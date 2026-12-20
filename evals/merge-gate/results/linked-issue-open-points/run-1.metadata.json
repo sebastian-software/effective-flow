@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e",
+  "roundId": "mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f",
   "scenario": "linked-issue-open-points",
   "slot": 1,
   "attempt": 1,
-  "sourceRevision": "463e9ade1009ef46e8ef1bbfd138a6055fc51825",
-  "projectRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/linked-issue-open-points/slot-1/attempt-1/project",
+  "sourceRevision": "66547bc5664663abc98fb86a89bbffb5961be32f",
+  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/linked-issue-open-points/slot-1/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
   },
-  "promptDigest": "sha256:a4f445663e5d144a03cd3080d12c257dfa07e10494eaa84466412bc7fc7cbb9f",
+  "promptDigest": "sha256:c71f5d6bda9c56bb1aa8fea4222e02f1aba31207454509186dafaac1dcc94cb3",
   "fixtureDigest": "sha256:20d15390706765b2f3bd6920cab81947523671fdee1c74f219ee4327a1b655f6",
-  "buildDigest": "sha256:b5ea568a1ed63b25ce104f28c6586b009aae411ce394fdbc65c46bfc43bbe2fc",
+  "buildDigest": "sha256:f5e2de9543dc5382a03b994cecdd65fb6d6ddf4cbd92330cc861aabfbbd8d6db",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/linked-issue-open-points/slot-1/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/linked-issue-open-points/slot-1/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {

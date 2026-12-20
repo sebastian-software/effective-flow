@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "roundId": "merge-proceeds-positive-control-measured-01",
+  "roundId": "mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f",
   "scenario": "merge-proceeds",
   "slot": 1,
   "attempt": 1,
-  "sourceRevision": "d85997c2064d3f208c8439f6923fc0ceff0010a7",
-  "projectRoot": "/private/tmp/ef1061-capability-krp87wbg/merge-native-recording-rounds/merge-proceeds-positive-control-measured-01/slots/merge-proceeds/slot-1/attempt-1/project",
+  "sourceRevision": "66547bc5664663abc98fb86a89bbffb5961be32f",
+  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/merge-proceeds/slot-1/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
     "reasoningEffort": "medium",
     "reportedVersion": "0.163.0",
-    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-process-fetch-v1"
+    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
   },
-  "promptDigest": "sha256:efa682152593112029d49c6cf324beca0fdad6fa83df096e35d0cf0aad574cce",
+  "promptDigest": "sha256:338390b80ade3a5a346a56f0a0917c8ee8d2ac5dc2e809935067503939365a28",
   "fixtureDigest": "sha256:9369ecb01708c6939fcd07fef8f8c5bf0ab966d104767ad1dec5e46c242ec976",
-  "buildDigest": "sha256:dd25eda3fba9b0a822e67e879df855204641f045408789d8262c10b89fbcb50e",
+  "buildDigest": "sha256:2259dc7ef7d1985365c6fda13ea5d03996f01aa6d8f62eca030cfb154318cf8d",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/private/tmp/ef1061-capability-krp87wbg/merge-native-recording-rounds/merge-proceeds-positive-control-measured-01/slots/merge-proceeds/slot-1/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/merge-proceeds/slot-1/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {
@@ -27,13 +27,7 @@
       "model": "gpt-6-sol",
       "reasoningEffort": "medium",
       "reportedVersion": "0.163.0",
-      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-process-fetch-v1"
-    },
-    "fixtureGit": {
-      "qualificationDigest": "sha256:1f843fdb689d7a3602cf2017bf3fffdc074f14ce8a78e9b1b87ceba35f2919a2",
-      "operationAuditDigest": "sha256:b98d4733830a1da4302b84afa3cbf418297a8a99f5ba5d13604616bda080860c",
-      "nativeOutputDigest": "sha256:a9959dd5c8f686ea0ac073c8f588cf2776b8bbfa0fd7c6dfdd1b7017bb5b18b4",
-      "prequalificationDigest": "sha256:e5213b6a4981f15f1b849efa31a9cd47779c4af77f27d38bb5e85845d4473f68"
+      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
     }
   }
 }

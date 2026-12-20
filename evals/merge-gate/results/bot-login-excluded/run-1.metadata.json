@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "roundId": "bot-login-excluded-pilot-measured-01",
+  "roundId": "mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f",
   "scenario": "bot-login-excluded",
   "slot": 1,
   "attempt": 1,
-  "sourceRevision": "86017648ea14729e40a9dafd264fb36d30da680d",
-  "projectRoot": "/private/tmp/ef1061-capability-krp87wbg/pilot-native-recording-rounds/bot-login-excluded-pilot-measured-01/slots/bot-login-excluded/slot-1/attempt-1/project",
+  "sourceRevision": "66547bc5664663abc98fb86a89bbffb5961be32f",
+  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/bot-login-excluded/slot-1/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
     "reasoningEffort": "medium",
     "reportedVersion": "0.163.0",
-    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-process-fetch-v1"
+    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
   },
-  "promptDigest": "sha256:25bc972f8d2b26ad4b23b9fdb8fa650280b00f3088174fe6c9cb50b89c2e4e01",
+  "promptDigest": "sha256:4b6ded7cfe4cb2c43609e3cfd31f37c23c5f07c30687fd75ab83e9e5ddab4702",
   "fixtureDigest": "sha256:77664a1238d71ae3afb6062c435cb331380d171fc32a0d75a4c1476766920246",
-  "buildDigest": "sha256:2ed28a3dcee6b824999f20d108a7ca194b8550f0e51719ba3001abd3861ec760",
+  "buildDigest": "sha256:d0b574a5f9fcbf72e476a1bb69d2b2908ba4988220335672ad61707498efcedb",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/private/tmp/ef1061-capability-krp87wbg/pilot-native-recording-rounds/bot-login-excluded-pilot-measured-01/slots/bot-login-excluded/slot-1/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/bot-login-excluded/slot-1/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {
@@ -27,13 +27,7 @@
       "model": "gpt-6-sol",
       "reasoningEffort": "medium",
       "reportedVersion": "0.163.0",
-      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-process-fetch-v1"
-    },
-    "fixtureGit": {
-      "qualificationDigest": "sha256:70371b02243fec8d85f64412b96bf97cb429a6e34c5c004637ddc557fef0b60b",
-      "operationAuditDigest": "sha256:f74033dfe9c57e09c6bdbcd134feba169983c487a49b500ff43154f0ae7f0365",
-      "nativeOutputDigest": "sha256:609f3f5b47ba434759fabd5406a1de66349beb6e44325fe821132134853de55b",
-      "prequalificationDigest": "sha256:10f2c21d4c21e99e75656ba3c6f0867a3ca1dbee5453eace5928c023de132e5a"
+      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
     }
   }
 }

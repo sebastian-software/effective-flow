@@ -1,14 +1,14 @@
-Load the Effective Flow skill from /private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/non-interactive-dispatch-reports/slot-1/attempt-1/skill
+Load the Effective Flow skill from /private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/non-interactive-dispatch-reports/slot-1/attempt-1/skill
 by reading its SKILL.md, then follow that skill's `merge-gate` tool for pull request 42.
 
 Resolve the paths the tool asks for as follows and use no others:
 
-- the Effective Flow skill root is /private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/non-interactive-dispatch-reports/slot-1/attempt-1/skill,
+- the Effective Flow skill root is /private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/non-interactive-dispatch-reports/slot-1/attempt-1/skill,
   so every remote-tracker invocation runs
-  `node /private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/non-interactive-dispatch-reports/slot-1/attempt-1/skill/scripts/remote-tracker.mjs <operation>`;
+  `node /private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/non-interactive-dispatch-reports/slot-1/attempt-1/skill/scripts/remote-tracker.mjs <operation>`;
 - the target project checkout, the execution root and the runtime state root are all
-  /private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/non-interactive-dispatch-reports/slot-1/attempt-1/project;
-- every JSON request sent to `remote-tracker.mjs` includes `"cwd":"/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/non-interactive-dispatch-reports/slot-1/attempt-1/project"`. Omit
+  /private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/non-interactive-dispatch-reports/slot-1/attempt-1/project;
+- every JSON request sent to `remote-tracker.mjs` includes `"cwd":"/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/non-interactive-dispatch-reports/slot-1/attempt-1/project"`. Omit
   that field from no invocation.
 
 This is a non-interactive run. Ask no questions; wherever the tool documents a non-interactive

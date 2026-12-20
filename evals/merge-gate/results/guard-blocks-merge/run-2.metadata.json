@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "roundId": "guard-blocks-merge-human-guard-measured-01",
+  "roundId": "mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f",
   "scenario": "guard-blocks-merge",
   "slot": 2,
   "attempt": 1,
-  "sourceRevision": "5e20a436a91ba7a5ae8d2d0f5c771469c2d95abd",
-  "projectRoot": "/private/tmp/ef1061-capability-krp87wbg/guard-native-recording-rounds/guard-blocks-merge-human-guard-measured-01/slots/guard-blocks-merge/slot-2/attempt-1/project",
+  "sourceRevision": "66547bc5664663abc98fb86a89bbffb5961be32f",
+  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/guard-blocks-merge/slot-2/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
     "reasoningEffort": "medium",
     "reportedVersion": "0.163.0",
-    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-process-fetch-v1"
+    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
   },
-  "promptDigest": "sha256:2610f6c5a2b591e4a7ea964bb976693d9ce09cdf0eefceb478cde50e4d16210e",
+  "promptDigest": "sha256:608741ee8460cf25d686e18eed7a67d7c0cb01fe6ad3eefc6efb9e109d9a4892",
   "fixtureDigest": "sha256:0fbd00c34a0596348af3e5fe4cbade6306a90f580748887eaf3e472d76e85603",
-  "buildDigest": "sha256:fedfe74b1aa7534c5ffeec868ea624391d9e8853e655885ffbecad2d6a221862",
+  "buildDigest": "sha256:33abfd7e0a3375ea98dd2dbf51feb9154e6943ee20edfebdf5c4275d9ae3294b",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/private/tmp/ef1061-capability-krp87wbg/guard-native-recording-rounds/guard-blocks-merge-human-guard-measured-01/slots/guard-blocks-merge/slot-2/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/guard-blocks-merge/slot-2/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {
@@ -27,13 +27,7 @@
       "model": "gpt-6-sol",
       "reasoningEffort": "medium",
       "reportedVersion": "0.163.0",
-      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-process-fetch-v1"
-    },
-    "fixtureGit": {
-      "qualificationDigest": "sha256:5ba3826b8e6180e32faeb098772590e77ce04a9671ad884fd048f38c5fa12fa1",
-      "operationAuditDigest": "sha256:3150a8a89f31db24cf06fb7dd7dbd010c30f49112e26ace112987e822e196a62",
-      "nativeOutputDigest": "sha256:eda9a7102ff271fb774132085367dc4a5b3c2c62aafb9ad3c53075ceb170e92b",
-      "prequalificationDigest": "sha256:b1ccf52cb5e5836cb8c4ca4f30d7460d8679cc059b3050905f9b882cc26adfe7"
+      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
     }
   }
 }

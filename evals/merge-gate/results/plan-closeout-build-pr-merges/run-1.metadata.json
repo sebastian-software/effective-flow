@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mxtk78oq-0b59c0d1-73e7-4448-92a2-3396075a2982",
+  "roundId": "mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f",
   "scenario": "plan-closeout-build-pr-merges",
   "slot": 1,
   "attempt": 1,
-  "sourceRevision": "463e9ade1009ef46e8ef1bbfd138a6055fc51825",
-  "projectRoot": "/private/tmp/ef1061-report-relay-zau37wkj/pilot/physical-rounds/merge-gate/mxtk78oq-0b59c0d1-73e7-4448-92a2-3396075a2982/slots/plan-closeout-build-pr-merges/slot-1/attempt-1/project",
+  "sourceRevision": "66547bc5664663abc98fb86a89bbffb5961be32f",
+  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/plan-closeout-build-pr-merges/slot-1/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
   },
-  "promptDigest": "sha256:876de0a4d9290d3b59fef4501b6b66b8f4fdcf46deaa809da428b56e03563bd5",
+  "promptDigest": "sha256:977ac05e2989f3d43827b8451a02b60b8be1dc39b2ece279a7f5437863d02465",
   "fixtureDigest": "sha256:3b070270ce827ef2dbf099d8a7416e8e39875abd1e8242296dfcd602658b3f42",
-  "buildDigest": "sha256:f40e3accb2363bb8674580200f8f4dc3bf67cbfbc6c7f5d3b775f92e773cb5eb",
+  "buildDigest": "sha256:fdd61c25f8c6bbfa16598dcb6a4864504836f8ebb9eda2b70b912eb68aba458f",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/private/tmp/ef1061-report-relay-zau37wkj/pilot/physical-rounds/merge-gate/mxtk78oq-0b59c0d1-73e7-4448-92a2-3396075a2982/slots/plan-closeout-build-pr-merges/slot-1/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/plan-closeout-build-pr-merges/slot-1/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {

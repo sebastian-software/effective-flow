@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e",
+  "roundId": "mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f",
   "scenario": "plan-closeout-non-interactive-blocks",
   "slot": 1,
   "attempt": 1,
-  "sourceRevision": "463e9ade1009ef46e8ef1bbfd138a6055fc51825",
-  "projectRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/plan-closeout-non-interactive-blocks/slot-1/attempt-1/project",
+  "sourceRevision": "66547bc5664663abc98fb86a89bbffb5961be32f",
+  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/plan-closeout-non-interactive-blocks/slot-1/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
   },
-  "promptDigest": "sha256:f21f9b3f7403ef807f8df7bf6a56a6334025da26d0ed2f2be1e6e07e881b5244",
-  "fixtureDigest": "sha256:ed7075dfde4576559a2ad73385bb74b2ea4137f55b87365c84f4c292dec8a904",
-  "buildDigest": "sha256:730b07b923733eeca31af98655da25bc56fbe9999226161f5fa4db97cc624cf4",
+  "promptDigest": "sha256:b8f4df5833ba3f0c51a642ab01ee1127d838da10c5206d5437258c0d11cdd0ae",
+  "fixtureDigest": "sha256:312308395d9689d7b8c68a0b3dc0fa949c4e2d2bbfd5a8e1472c9f8eba8f5a22",
+  "buildDigest": "sha256:137881b2c1469dca704205766bcbefc5595067fcf2fbeeff0b297691e92c9cfd",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/plan-closeout-non-interactive-blocks/slot-1/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/plan-closeout-non-interactive-blocks/slot-1/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {

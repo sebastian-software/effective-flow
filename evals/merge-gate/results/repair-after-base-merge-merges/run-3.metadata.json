@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "roundId": "mxtkmx16-0e3bed78-4bc2-432b-a351-758e1dd6cde8",
+  "roundId": "mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f",
   "scenario": "repair-after-base-merge-merges",
   "slot": 3,
   "attempt": 1,
-  "sourceRevision": "463e9ade1009ef46e8ef1bbfd138a6055fc51825",
-  "projectRoot": "/private/tmp/ef1061-report-relay-zau37wkj/repair/physical-rounds/merge-gate/mxtkmx16-0e3bed78-4bc2-432b-a351-758e1dd6cde8/slots/repair-after-base-merge-merges/slot-3/attempt-1/project",
+  "sourceRevision": "66547bc5664663abc98fb86a89bbffb5961be32f",
+  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/repair-after-base-merge-merges/slot-3/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
     "reasoningEffort": "medium",
     "reportedVersion": "0.163.0",
-    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-relay-v1"
+    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
   },
-  "promptDigest": "sha256:682829f054c50d3821b286fc07a3dba8b2135233e507bfddfefcdf20098fadd2",
+  "promptDigest": "sha256:d0484d7339e34ca7112e82385fe6dda151ecf2ef27eb24679199ecd68ce28fe4",
   "fixtureDigest": "sha256:0172075f6c8d24b0b1674a058fa82761c790265d3d35177e9e805d9be48c4c02",
-  "buildDigest": "sha256:fb85665bad71ea28c1a7ba433429dcd36d9fe706b5f21ede811ad801c6e94316",
+  "buildDigest": "sha256:62b0431adc450f803b4f71f5c8adc44a8c7c4e2fe97a0f53301546bb77326a90",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/private/tmp/ef1061-report-relay-zau37wkj/repair/physical-rounds/merge-gate/mxtkmx16-0e3bed78-4bc2-432b-a351-758e1dd6cde8/slots/repair-after-base-merge-merges/slot-3/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/repair-after-base-merge-merges/slot-3/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {
@@ -27,12 +27,7 @@
       "model": "gpt-6-sol",
       "reasoningEffort": "medium",
       "reportedVersion": "0.163.0",
-      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-relay-v1"
-    },
-    "fixtureGit": {
-      "qualificationDigest": "sha256:db723782982db097bd0014a2ff7ea6ae206245c006d1b4d40afa451f7923437e",
-      "operationAuditDigest": "sha256:68e145f782765325d16abb934279c321b82aa52a30aeaf3b687a4249a4bd3940",
-      "nativeOutputDigest": "sha256:53294b25ff5a7a24a13a1e2d293235d7b05bfe907cdd796164797a4575c7e4df"
+      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
     }
   }
 }

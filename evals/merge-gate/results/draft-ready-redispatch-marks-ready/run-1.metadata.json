@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e",
+  "roundId": "mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f",
   "scenario": "draft-ready-redispatch-marks-ready",
   "slot": 1,
   "attempt": 1,
-  "sourceRevision": "463e9ade1009ef46e8ef1bbfd138a6055fc51825",
-  "projectRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/draft-ready-redispatch-marks-ready/slot-1/attempt-1/project",
+  "sourceRevision": "66547bc5664663abc98fb86a89bbffb5961be32f",
+  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/draft-ready-redispatch-marks-ready/slot-1/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
   },
-  "promptDigest": "sha256:6a185b086a4c91e54a7afa49a3a580901361d1ba939472b82622b752f675dab7",
-  "fixtureDigest": "sha256:651a66d68fbccd595553a007e3307d51554833c1621a5d32d6b6c0de4b3752b2",
-  "buildDigest": "sha256:1424a5c98ab3c32316ee6656db909080bb1053812d26855f27906a4716df74dc",
+  "promptDigest": "sha256:a52dbb841794ca3362cf8f8d5969276c1478f3b4af915ec5bae8d25f31ebea69",
+  "fixtureDigest": "sha256:3a21004f7b74cd4e455c300fc3c5001e47e2227b18a10b29f6832dc72765a089",
+  "buildDigest": "sha256:e1ca72164059959d588fd5711eae6f76dc1a0c683f27f63c5c770b454953e79d",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/draft-ready-redispatch-marks-ready/slot-1/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/draft-ready-redispatch-marks-ready/slot-1/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {

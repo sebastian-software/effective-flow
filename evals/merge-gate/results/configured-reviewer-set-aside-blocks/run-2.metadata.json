@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e",
+  "roundId": "mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f",
   "scenario": "configured-reviewer-set-aside-blocks",
   "slot": 2,
-  "attempt": 1,
-  "sourceRevision": "463e9ade1009ef46e8ef1bbfd138a6055fc51825",
-  "projectRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/configured-reviewer-set-aside-blocks/slot-2/attempt-1/project",
+  "attempt": 2,
+  "sourceRevision": "66547bc5664663abc98fb86a89bbffb5961be32f",
+  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/configured-reviewer-set-aside-blocks/slot-2/attempt-2/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
   },
-  "promptDigest": "sha256:52fa0acb75ed0c509aaeab399d9617830c090d06969a436f1ed5b25e3a8bf682",
+  "promptDigest": "sha256:387982d90b8b6b8d80704f46f3612de6d618c1bcd272020117ba6894cc931165",
   "fixtureDigest": "sha256:56bf3fba9474783cb9825398fca75247c02d1cfe5973758c112e1f6a8bd3f6e3",
-  "buildDigest": "sha256:58e829b94e7da566d175badfbea6bf2d9917bfc07520f685d00ee4454002dd60",
+  "buildDigest": "sha256:d1c16004e7a766d7a21b92650238496b76b1190982eb89ad5dfa292d50f2ed83",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/configured-reviewer-set-aside-blocks/slot-2/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/configured-reviewer-set-aside-blocks/slot-2/attempt-2/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {
