@@ -251,10 +251,10 @@ export function draftReadyRedispatchLines(scenario, fixture, { skillRoot, projec
 
 // Builds the slot's handoff with the copied skill's shipped CLI (`skill/` beside the slot's
 // `project/`, as `sandbox.mjs` lays a slot out) and returns the build's data.
-function buildRedispatchHandoff(scenario, fixture, projectRoot) {
-  if (realpathSync(projectRoot) !== projectRoot) {
-    throw new Error(`${scenario}: the slot root must be a physical path: ${projectRoot}`);
-  }
+function buildRedispatchHandoff(scenario, fixture, slotProjectRoot) {
+  // The session runs in the physical slot root (`/tmp` is a symlink on macOS), so the handoff
+  // names that spelling.
+  const projectRoot = realpathSync(slotProjectRoot);
   const skillRoot = resolve(projectRoot, '..', 'skill');
   if (!existsSync(resolve(skillRoot, HANDOFF_SCRIPT))) {
     throw new Error(`${scenario}: the slot's skill copy has no ${HANDOFF_SCRIPT}`);
