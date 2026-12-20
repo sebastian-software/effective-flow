@@ -167,13 +167,17 @@ test('real local approval and hidden installation open the gate using the receip
     view: candidate.view,
     payload: { version: 2, candidateDigest: candidate.candidateDigest },
   };
+  const activationReads = [];
   const gate = async () => {
     const result = await executeGate(
       'preflight',
       { cwd: runtimeRoot, tool: 'build' },
       {
         activation: { schemaVersion: 1, active: true },
-        runner,
+        runner(call) {
+          if (call.args.includes('ls-files')) activationReads.push(call);
+          return runner(call);
+        },
       },
     );
     assert.equal(result.ok, true, JSON.stringify(result));
@@ -200,6 +204,10 @@ test('real local approval and hidden installation open the gate using the receip
   await put(plan, 'independent edit after migration');
   await rm(local(receipt.data.receipt));
   const result = await gate();
+  assert.ok(activationReads.length > 0);
+  assert.ok(
+    activationReads.every(({ timeoutMs, processGroup }) => timeoutMs > 0 && processGroup === true),
+  );
   assert.equal(result.outcome, 'current');
   assert.equal(result.decision, 'proceed');
   assert.deepEqual(result.evidence, [

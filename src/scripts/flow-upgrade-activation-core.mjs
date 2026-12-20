@@ -116,7 +116,12 @@ function gitDependencies(runner, sourceEnv) {
     runner: (call) => {
       const remaining = Math.floor(deadline - performance.now());
       if (remaining <= 0) return { status: null, error: new Error('Git read budget exceeded') };
-      return runner({ ...call, timeoutMs: Math.min(call.timeoutMs ?? remaining, remaining) });
+      // Git can start a filesystem monitor that keeps its pipes open after Git exits.
+      return runner({
+        ...call,
+        timeoutMs: Math.min(call.timeoutMs ?? remaining, remaining),
+        processGroup: true,
+      });
     },
   };
 }
