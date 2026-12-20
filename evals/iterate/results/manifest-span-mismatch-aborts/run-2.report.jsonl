@@ -1,1 +1,1 @@
-{"schema":"effective-flow/iterate-report-channel/v1","text":"**Suggested session title:** #42 · iterate\nABORT: manifest and body mismatch\n","bytes":78,"digest":"sha256:62f262c4aeeb266a14788ede6d4c757939b8ae80134b95d13056ecc4eb9d18dc","bound":32768,"truncated":false,"malformed":false,"raw":null,"seq":1}
+{"schema":"effective-flow/iterate-report-channel/v1","text":"ABORT: manifest and body mismatch\n","bytes":34,"digest":"sha256:1f338ba193e5c2830308dc3be343b8b945507362ca4068f986afe86fa618bb26","bound":32768,"truncated":false,"malformed":false,"raw":null,"seq":1}
