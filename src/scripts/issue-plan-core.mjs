@@ -315,9 +315,9 @@ async function fetchBranch(git, branch) {
   return (await git(['rev-parse', '--verify', `${ref}^{commit}`], blocker)).toString('utf8').trim();
 }
 
-async function readTarget(git, input, inventory) {
+async function readTarget(git, input, inventory, provedLocalTargetOid) {
   const blocker = 'target-read-failed';
-  const commit = await fetchBranch(git, input.baseBranch);
+  const commit = provedLocalTargetOid ?? (await fetchBranch(git, input.baseBranch));
   inventory.targetOid = commit;
   for (const blob of await planBlobs(git, commit, input.planDir, blocker)) {
     inventory.targetPaths.push(blob.path);
@@ -528,7 +528,7 @@ export async function readPlanInventory(input, references, deps) {
   };
   const git = gitReader(deps.runner, input.cwd);
   try {
-    await readTarget(git, input, inventory);
+    await readTarget(git, input, inventory, deps.provedLocalTargetOid);
     await readPullRequests(git, input, references, inventory, {
       tracker: trackerOperation,
       ...deps,

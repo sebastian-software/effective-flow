@@ -654,7 +654,13 @@ async function reconcileImport(input, deps, session, imported, file, preview) {
     const envelope = await sync(operation, syncInput, {
       runner: deps.runner,
       readInventory: async (request, references, inventoryDeps) => {
-        const inventory = await readPlanInventory(request, references, inventoryDeps);
+        await session.targetStillProved();
+        const inventory = await readPlanInventory(request, references, {
+          ...inventoryDeps,
+          ...(input.targetRef.startsWith('refs/heads/')
+            ? { provedLocalTargetOid: session.targetCommit }
+            : {}),
+        });
         if (inventory.blocker !== undefined || inventory.targetOid === session.targetCommit) {
           return inventory;
         }

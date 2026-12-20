@@ -50,7 +50,7 @@ async function fixture(t) {
   return cwd;
 }
 
-async function activate(cwd, metadata, decisions) {
+async function activate(cwd, metadata, decisions, local = false) {
   for (const dir of confinement.directories) await mkdir(path.join(cwd, dir), { recursive: true });
   await mkdir(path.join(cwd, 'docs/adr'), { recursive: true });
   await writeFile(
@@ -79,15 +79,15 @@ async function activate(cwd, metadata, decisions) {
       schema: 1,
       structureVersion: 2,
       objectFormat: 'sha1',
-      route: 'pr',
-      target: 'origin/develop',
+      route: local ? 'local-merge' : 'pr',
+      target: local ? 'develop' : 'origin/develop',
       view: 'Confirmed tracker migration',
       withheld: null,
       files: [{ path: planPath, blob }],
       decisions,
       details: [formatTrackerRecordDetail(metadata)],
     },
-    { recordPath, confinement },
+    { recordPath, confinement, ...(local ? { confirmation: 'a'.repeat(64) } : {}) },
   );
   await writeFile(path.join(cwd, recordPath), record);
   git(cwd, 'add', '.');
@@ -209,7 +209,7 @@ function fakeTracker() {
   };
 }
 
-async function scenario(t) {
+async function scenario(t, { local = false } = {}) {
   const cwd = await fixture(t);
   const forge = fakeTracker();
   const metadata = {
@@ -233,11 +233,11 @@ async function scenario(t) {
     },
     { id: 'issue:#3', decision: 'keep', detail: 'The label alone does not settle this issue.' },
   ];
-  await activate(cwd, metadata, decisions);
+  await activate(cwd, metadata, decisions, local);
   const input = {
     cwd,
     runtimeRoot: cwd,
-    targetRef: 'refs/remotes/origin/develop',
+    targetRef: local ? 'refs/heads/develop' : 'refs/remotes/origin/develop',
     recordPath,
     confinement,
     planDir: 'docs/plan',
@@ -473,6 +473,15 @@ test('the real issue-state-sync publishes the plan from the verified target and 
   const repeated = await reconcileUpgradeTracker(input, { ...deps, sync: undefined });
   assert.equal(repeated.imports[0].outcome, 'unchanged');
   assert.equal(forge.writes.length, writeCount);
+});
+
+test('local delivery mirrors an imported plan from the proved local commit without fetching origin', async (t) => {
+  const { input, deps, forge } = await scenario(t, { local: true });
+  git(input.cwd, 'remote', 'set-url', 'origin', path.join(input.cwd, 'unreachable-origin'));
+  const result = await reconcileUpgradeTracker(input, { ...deps, sync: undefined });
+  assert.equal(result.imports[0].outcome, 'applied', JSON.stringify(result));
+  assert.match(forge.comments.get(1)[1].body, /2026-12-16-plan\.md/u);
+  assert.deepEqual(forge.issues.get(1).labels, ['planned']);
 });
 
 test('a closure whose reason exists still requires unchanged issue contents', async (t) => {
