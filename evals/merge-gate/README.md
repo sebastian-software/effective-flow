@@ -253,7 +253,8 @@ shipped native Codex workers declare (`codex.model` in `src/agents/*.md`) are co
 and may differ from it.
 
 Preparation may run concurrently in different checkouts or for different rounds. Every round has
-its own collision-resistant directory under `/tmp/effective-flow-merge-gate-eval/rounds/`, and every
+its own collision-resistant directory under the physical `/tmp/effective-flow-merge-gate-eval/rounds/`
+(`/private/tmp/…` on macOS, where the runtime-state helpers refuse the `/tmp` alias), and every
 `(scenario, slot, attempt)` owns its own skill copy, project checkout, fixture, trace, and locks.
 
 ### 2. Launch fresh sessions at the host boundary
@@ -346,7 +347,9 @@ This mapping does not replace the inherited environment or PATH. The ordered arg
 separate temporary paths with `-c shell_environment_policy.set.TMPDIR=<JSON-quoted tmpdir>` and then
 `-c shell_environment_policy.set.TMPPREFIX=<JSON-quoted join(tmpdir, 'zsh')>` immediately after
 `sandbox_workspace_write.exclude_slash_tmp=true`. Both temporary-root exclusions remain true;
-network access remains false and the sole writable root remains `[attemptRoot]`.
+network access remains false. The writable roots are `[attemptRoot]` for iterate and next-steps; a
+merge-gate launch adds the slot checkout's own `join(cwd, '.git')`, because the Codex sandbox keeps
+every `.git` below a writable root read-only and the gate must fetch into that checkout.
 The verifier is synchronous and read-only; a refusal stops the spawn. It does not launch, write
 receipts, repair a host or change the lifecycle API.
 

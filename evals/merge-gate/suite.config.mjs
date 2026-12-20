@@ -20,6 +20,7 @@
 // up in `skill.files`, the modules below are hashed by name, and the sandbox base is a scratch path
 // no run reads. What it adds is the binding itself — which of those files this suite selected.
 
+import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { STRUCTURE_GATE_SEEDS } from '../_scaffold/build-identity.mjs';
 import {
@@ -184,7 +185,9 @@ const suite = {
   root: SUITE_ROOT,
   // The scratch tree every round is provisioned into. It is outside the checkout on purpose, and
   // its name is the suite's own so two suites' rounds can never share a slot path.
-  sandboxBase: resolve('/tmp', 'effective-flow-merge-gate-eval', 'rounds'),
+  // Physical, because the runtime-state helpers refuse an aliased root (`/tmp` is a symlink on macOS)
+  // and the launch guard runs each session from the physical slot root.
+  sandboxBase: resolve(realpathSync('/tmp'), 'effective-flow-merge-gate-eval', 'rounds'),
   // The directory under `.effective-flow/` that holds this suite's publication locks.
   runtimeStateDir: 'merge-gate-eval',
   scenarios: SCENARIOS,

@@ -119,7 +119,11 @@ function args(mode, launch, binary) {
     '-c',
     'sandbox_workspace_write.network_access=false',
     '-c',
-    `sandbox_workspace_write.writable_roots=${JSON.stringify([launch.attemptRoot])}`,
+    `sandbox_workspace_write.writable_roots=${JSON.stringify(
+      mode.startsWith('merge-gate')
+        ? [launch.attemptRoot, join(launch.cwd, '.git')]
+        : [launch.attemptRoot],
+    )}`,
     '-c',
     'sandbox_workspace_write.exclude_tmpdir_env_var=true',
     '-c',
