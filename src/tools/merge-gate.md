@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 1089
+contextBudget: 1095
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -149,9 +149,9 @@ The delegated run returns exactly one of:
   without one, the pending checks
   or bots and what this dispatch has done so far, including one line per ignored handoff request;
 - `SUSPENDED deferred-gate`, only under `Host: t3-code` or `Host: claude-code` and the
-  `Deferred gate: eligible` grant, followed by the lines of `deferred-gate-continuation`; like
-  `SUSPENDED host-pr-watch`, a keyword of this channel only;
-- `ABORT <reason>`, followed by its Phase-6 report except on an Entry abort and on `ABORT nested-spawn-unavailable`, which only delegated Entry step 7 can return; an Entry abort adds the line `Entry abort: yes`.
+  `Deferred gate: eligible` grant, followed by the lines of `deferred-gate-continuation` and one
+  line per ignored handoff request; like `SUSPENDED host-pr-watch`, a keyword of this channel only;
+- `ABORT <reason>`, followed by its Phase-6 report except on an Entry abort and on `ABORT nested-spawn-unavailable`, which only delegated Entry step 7 can return; an Entry abort adds the line `Entry abort: yes` and, when it ignored any, `Ignored handoff requests: <n>`.
 
 `BLOCKED-USER` is a keyword of this channel and of "Returned outcome record" in
 `merge-gate-delegation-contract` only; the completion protocol's keyword-less resume never applies
@@ -321,10 +321,16 @@ when: an open pull request is about to enter the normal gate, inline or delegate
 After Phase 0 – in observer-only mode after step 2 – the caller dispatches the rest of the gate in the
 host's built-in general-purpose subagent (Claude) or default agent (Codex), never as a `src/agents`
 worker role, with zero inherited turns where supported. The delegated gate is a workflow orchestrator.
-Never append a no-subagents restriction to its handoff. The handoff says to read
-`<skill root>/tools/merge-gate.md` and follow its delegated-run section, including Entry steps 1–6
-even when nesting is unavailable. Use a plain sentence, never `<key>: ` form, and pass only the
-named lines plus that read instruction, each once:
+Before every dispatch, re-dispatches included, build a fresh handoff from exactly the applicable
+lines below, each once, as `"<Key>: <value>"` strings in `lines`:
+`node <skill-root>/scripts/merge-gate-handoff.mjs build <<< '{"cwd":"<RUNTIME_STATE_ROOT>","lines":[<every applicable line below>]}'`
+Its `data.message` tells the run to read `<skill root>/tools/merge-gate.md` and follow its
+delegated-run section with that file and digest. Send it verbatim as the whole spawn message and add
+nothing to it: no restriction, no instruction, no line. Before the first dispatch, an
+`INVALID_PAYLOAD` allows one build with the lines corrected, never by dropping or narrowing
+`Caller limits:`; any other failed build ends the gate:
+report it, dispatch nothing more, delete the wisdom file if one exists and, after
+`SUSPENDED host-pr-watch`, unwatch per that fragment.
 <!-- spawn-site:merge-gate/delegated-run -->
 
 - `PR: <number>` and `Provider: <github|forgejo>`, from Phase 0 with `AMBIGUOUS_HOST` answered;
@@ -422,7 +428,7 @@ line as T1.
   `ABORT invalid wisdom file`, delete the wisdom file. The delegated run emits no next-step block on
   `ABORT`, so this caller alone applies the abort clause of the retrospective slot in `next-steps`
   (T4); an `Entry abort: yes` return never qualifies.
-  Then stop the caller's run and dispatch nothing more.
+  Then stop the caller's run and dispatch nothing more; never answer `ABORT invalid handoff` with a rebuild.
 
 Every caller ending, here or under `host-pr-watch`, that deletes a wisdom file still holding a pilot
 observation handle first finalizes it per "Suspended observation" in `shared/pilot-measurement.md`.

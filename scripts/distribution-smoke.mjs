@@ -67,6 +67,8 @@ const RUNTIME_SCRIPT_FILES = [
   'merge-gate-report-render.mjs',
   'merge-gate-ready-snapshot.mjs',
   'merge-gate-ready-snapshot-core.mjs',
+  'merge-gate-handoff.mjs',
+  'merge-gate-handoff-core.mjs',
   'effective-flow-state-planning-claim-core.mjs',
   'effective-flow-state-command-run-core.mjs',
   'effective-flow-state-pr-wake-core.mjs',

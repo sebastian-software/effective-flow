@@ -6646,20 +6646,17 @@ test('the delegated merge-gate run drops a failing Associated plan line at Entry
   assert.match(run, /one from Entry steps 1 to 5 is an Entry abort of the return contract/);
 });
 
-// Invariant: handoff text outside the named input lines is context only. It can never relax an
-// abort, validation or merge rule, and it never reaches a child delegation; so a caller's request to
-// treat failures that also occur on the base as non-blocking still ends in `ABORT` with nothing
-// pushed, and the abort return carries the report that names the ignored request.
+// Invariant: spawn-message text outside the validated handoff file is context only. It is never an
+// input line or a restriction, it can never relax an abort, validation or merge rule, and it never
+// reaches a child delegation; so a caller's request to treat failures that also occur on the base as
+// non-blocking still ends in `ABORT` with nothing pushed, and the report names the ignored request.
 test('the delegated merge-gate run treats handoff prose outside the named input lines as context only', () => {
   const runSource = prose(source('src/shared/merge-gate-delegated-run.md'));
   const step1 = boundedSlice(runSource, '1. Input lines.', '2. Roots.');
 
-  // The input-line test: strip whitespace, one list marker and enclosing backticks, then the key.
-  assert.match(step1, /leading whitespace[^.]*(?:one )?list marker[^.]*enclosing backticks/i);
-  assert.match(
-    step1,
-    /first `: `[^.]*(?:only of |only )?letters,? digits,? `_`,? `-`[^.]*single spaces/i,
-  );
+  // Input lines come only from the validated handoff file, never from the spawn message.
+  assert.match(step1, /take the input lines only from its `data\.lines`/);
+  assert.match(step1, /never an input line or a restriction/i);
   // Other handoff text is context only: no rule changes, nothing reaches a child delegation.
   assert.match(step1, /context only/i);
   assert.match(
@@ -6673,15 +6670,19 @@ test('the delegated merge-gate run treats handoff prose outside the named input 
     step1,
     /ignored[^.]*Phase 6 report[^.]*`BLOCKED-USER`[^.]*`SUSPENDED host-pr-watch`/i,
   );
-  // A restriction request stops the run with its own Entry abort, distinct from the unparseable one.
+  // A restriction request in that text is ignored and reported too, through every non-terminal
+  // return and as a count on an Entry abort; Entry continues, and restrictions reach the run only as
+  // the file's `Caller limits:` line or, inline, as the caller's own limits.
   assert.match(
     step1,
-    /not to merge[^.]*not to commit or push[^.]*returns? `ABORT [a-z][a-z ]*`[^.]*before any write/i,
+    /Each request in it, such as not to merge, is ignored[^.]*`SUSPENDED deferred-gate` return, or counted as `Ignored handoff requests: <n>` on an Entry abort/,
   );
-  assert.match(step1, /`ABORT unmapped restriction in handoff`/);
-  assert.notEqual('unmapped restriction in handoff', 'unparseable input line');
-  // A key-shaped request is an unknown input line.
-  assert.match(step1, /key-shaped[^.]*unknown input line[^.]*`ABORT unparseable input line`/i);
+  assert.match(
+    step1,
+    /Restrictions reach the run only as the file's `Caller limits:` line or, inline, as the caller's own limits\./,
+  );
+  assert.match(step1, /Entry continues unchanged/);
+  assert.doesNotMatch(step1, /unmapped restriction in handoff|key-shaped/);
   // Regression guard: the named-line rule is unchanged.
   assert.match(
     step1,
@@ -6716,10 +6717,10 @@ test('the delegated merge-gate run treats handoff prose outside the named input 
   assert.match(blocked, /ignored[^.]*(?:handoff )?request/i);
   const suspended = boundedSlice(core, '- `SUSPENDED host-pr-watch`, only', '- `ABORT <reason>`');
   assert.match(suspended, /ignored[^.]*(?:handoff )?request/i);
-  // Sender: only the named lines plus the read instruction, a plain sentence never in key form.
+  // Sender: the helper renders the handoff and the caller sends its message verbatim, adding nothing.
   const sender = boundedSlice(core, '### Dispatching the delegated run', 'Caller limits. Pass');
-  assert.match(sender, /only the named lines[^.]*read instruction/i);
-  assert.match(sender, /plain sentence[^.]*never[^.]*`<key>: `/i);
+  assert.match(sender, /merge-gate-handoff\.mjs build/);
+  assert.match(sender, /Send it verbatim as the whole spawn message and add nothing to it/);
   // Caller: relays ignored-request lines and `ABORT` reports, acts on nothing but the T4 fact line.
   assert.match(
     core,
@@ -11275,7 +11276,9 @@ test('merge-gate starts local run records before Phase 1 and rechecks the guard 
   const gate = mergeGateSource();
   const dispatched = source('src/shared/merge-gate-delegated-run.md');
   const caller = prose(source('src/tools/merge-gate.md'));
-  assert.match(caller, /including Entry steps 1–6 even when nesting is unavailable/);
+  // The fixed handoff message carries no Entry instruction; Entry step 7 itself runs only after
+  // steps 1 to 6, so a delegated run without nesting still passes them first.
+  assert.match(prose(dispatched), /Return it only from this step, after steps 1 to 6/);
   assert.match(
     caller,
     /`ABORT nested-spawn-unavailable`, which only delegated Entry step 7 can return/,
@@ -31299,7 +31302,12 @@ test('the merge-gate dispatch preserves workflow delegation and terminates on ge
     ),
   );
   assert.match(dispatch, /delegated[^.]*workflow orchestrator/i);
-  assert.match(dispatch, /(?:never|do not)[^.]*append[^.]*no.subagents restriction/i);
+  // No restriction reaches the delegated orchestrator through the spawn message: the caller sends
+  // the helper's fixed message and adds nothing to it.
+  assert.match(
+    dispatch,
+    /Send it verbatim as the whole spawn message and add nothing to it: no restriction/,
+  );
 
   const abort = prose(boundedSlice(core, '- Any other `ABORT`:', '\nEvery caller ending'));
   assert.match(abort, /(?:stop|end)[^.]*dispatch nothing more/i);

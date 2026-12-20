@@ -176,6 +176,8 @@ const RUNTIME_SCRIPT_FILES = [
   'protected-validation-core.mjs',
   'delegation-envelope.mjs',
   'delegation-envelope-core.mjs',
+  'merge-gate-handoff.mjs',
+  'merge-gate-handoff-core.mjs',
   'diff-baseline.mjs',
   'diff-baseline-core.mjs',
   'effective-flow-state.mjs',

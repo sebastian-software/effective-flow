@@ -205,6 +205,8 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'issue-state-sync-mark-core.mjs',
   'issue-state-sync-session-core.mjs',
   'issue-state-sync.mjs',
+  'merge-gate-handoff-core.mjs',
+  'merge-gate-handoff.mjs',
   'merge-gate-ready-snapshot-core.mjs',
   'merge-gate-ready-snapshot.mjs',
   'merge-gate-report-render.mjs',

@@ -527,7 +527,7 @@ pair is shipped as `scripts/issue-buddy.mjs` and `scripts/issue-buddy-core.mjs`;
 entry point accepts one JSON object on standard input and delegates deterministic collection,
 trust filtering, fingerprinting and pass-state operations to its core. The remaining named
 families include `scripts/remote-tracker.mjs`,
-`scripts/build-run.mjs`, `scripts/config-resolve.mjs`, `scripts/delivery-selection.mjs`, `scripts/delegation-envelope.mjs`,
+`scripts/build-run.mjs`, `scripts/config-resolve.mjs`, `scripts/delivery-selection.mjs`, `scripts/delegation-envelope.mjs`, `scripts/merge-gate-handoff.mjs`,
 `scripts/diff-baseline.mjs`, `scripts/effective-flow-mechanics.mjs`, `scripts/model-selection.mjs`,
 `scripts/overview.mjs`, `scripts/plan-lint.mjs`, `scripts/plan-publication.mjs`, `scripts/setup-status.mjs`, `scripts/structure-gate.mjs`, `scripts/tool-name-suggest.mjs`,
 `scripts/verification-evidence.mjs`, and `scripts/effective-flow-state.mjs`, each
@@ -569,7 +569,7 @@ for at most 10 s, so parallel passes for different issues serialize only their s
 steps. A legacy `pass.lock` and unknown legacy operation or per-write locks remain refusal
 conditions with an operator hint and are never broken automatically.
 The delegation-envelope pair makes no network call: it writes `merge-gate`'s outgoing `iterate`
-messages below `<RUNTIME_STATE_ROOT>/.effective-flow/merge-gate/` and validates them there. The
+messages below `<RUNTIME_STATE_ROOT>/.effective-flow/merge-gate/` and validates them there. The merge-gate-handoff pair makes no network call either: it runs local read-only `git` and writes the fixed delegated-gate spawn message below the same directory. The
 diff-baseline pair makes no network call either: it runs local `git` against a private index and
 object directory below `<RUNTIME_STATE_ROOT>/.effective-flow/runs/<RUN_ID>/diff-baseline/`. The
 setup-status pair writes nothing and makes a single anonymous `GET` to the published repository's
