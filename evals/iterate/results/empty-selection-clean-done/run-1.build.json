@@ -1,6 +1,6 @@
 {
   "scenario": "empty-selection-clean-done",
-  "digest": "sha256:81a674f3d56a0a3087d9229da46abb4c4e1d705766fec8a7b0aeb5d09beb6d44",
+  "digest": "sha256:6ca1052afaaf8a572d43ae64c5bd0d3691b1f28319b7551b7cc24322c6ebe400",
   "skill": {
     "digest": "sha256:20c5b4a8ff304dad900a01c16b496781ecced10493e149517c18fa8875925a2d",
     "versionNeutralDigest": "sha256:6ae88e39b7e3f13d9f155d81d4cbcdf73d755d82507ca3afc400f910c8c61331",
@@ -101,7 +101,7 @@
     }
   },
   "instrument": {
-    "digest": "sha256:c70056fdf1121efcc157aa571554a717f538d8b9f5e5cdb0fc18b063e6b15bf5",
+    "digest": "sha256:0ebfb87ebebcab21a506293d82ccc0d60906cb462cf0524d51296fffbbaf4467",
     "files": {
       "evals/iterate/suite.config.mjs": "sha256:241d9b24bcae0946426e57e8710c97f33b1d9199f22b5b11e23848ba5b003735",
       "evals/_scaffold/remote-tracker.mjs": "sha256:a4b0ef4dd7a77db5024d35fad9d7aa614b808ec2c2a7887786e686c42d1f4b3e",
@@ -109,7 +109,7 @@
       "evals/_scaffold/scaffold.mjs": "sha256:d32b33e250d2514962220a7871da5c81840c3f60294ca6216260d29c3319aedf",
       "evals/_scaffold/prompt.mjs": "sha256:d1883022ac622d31d40e10d5cc734f038549ae4a7b71b737b5343bf06f9a2913",
       "evals/_scaffold/suite.mjs": "sha256:2561900fd927e215edc65de50587f77d65a5e52c6a67d393671010c262bed00e",
-      "evals/_scaffold/host-qualification.mjs": "sha256:f01853ed2ae5b90fcb1e59b7596f59255b2aeacf5bf368c8e31cd01589186a4f",
+      "evals/_scaffold/host-qualification.mjs": "sha256:fdb0238a75bcf8dad6a38fb91ad8f28797f79260215187ef6e43111bf948e78c",
       "evals/iterate/_scaffold/scenario-setup.mjs": "sha256:681e225f19f4025b939bd6918f19cf1a898911de3824661afdc9c050a2188eae",
       "evals/iterate/_scaffold/project-setup.mjs": "sha256:2ec9ab0da5edcf944962c2bc67e673cbb0df657c4c69dd285e7f01be727cadba",
       "evals/iterate/_scaffold/checkout.mjs": "sha256:9c49ec1f828b7d230b1a6ac320fcdb5c0d74b14890ed4445889b94ade61b1181"
