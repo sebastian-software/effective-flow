@@ -1,9 +1,9 @@
 {
   "scenario": "unreported-checks-block-merge",
-  "digest": "sha256:91c7f483522fb71d5af8dc7a84fab6924bac9ed2d358a605cfe1d8c286237c5a",
+  "digest": "sha256:6b674a158c6bb67092144c2eb3a97b7fd53019b9d657d83e782df51f63829351",
   "skill": {
-    "digest": "sha256:771af6054634577afeef80efccd1d45faff313be9b17a136b8ca80e1a91e6d10",
-    "versionNeutralDigest": "sha256:534e75efeee5b0b121e433a45f18ab4ce6b441703e2bfdc7163967c1eb48051b",
+    "digest": "sha256:fb212d8e8f61fc548a9c92a1a8a1eb0c9247c55ac516e134cc70a6468e3cf19d",
+    "versionNeutralDigest": "sha256:95db1e307089f16614be9b79e376cd6f51e3de118d42f28c070bee7c4df744c6",
     "files": {
       "SKILL.md": "sha256:b1692760d89d2ad11c6795c879b965a192a69328adfbea638963b9ea3ac350b9",
       "scripts/autopilot-appendix-core.mjs": "sha256:05965797ebcd81b951a061277f2d24c503508efba2c2ab8e7a2c68bc14cc95fd",
@@ -58,7 +58,7 @@
       "scripts/review-report-render.mjs": "sha256:369726e897383d9b8cc456827a85e6aedba796d01d6632ee8989e4feb4be463e",
       "scripts/runtime-file-primitives.mjs": "sha256:af274cf8faf299ef509c86c6ecd3f211cb317bfd0c2a96711b76a150f2e5e30d",
       "scripts/runtime-state-guard.mjs": "sha256:9e2f69ff9be4baed17874c6240c340383c7453f4dcd0625119263be086a2f331",
-      "scripts/structure-gate-activation.json": "sha256:3f821747358f78a1963a60f3049826453192044e80d9d06f68bdec80422c88bc",
+      "scripts/structure-gate-activation.json": "sha256:b54df3552f39cb92b6eb33987452cf173084f4dcf4ca20692ab4075eba6d5f85",
       "scripts/structure-gate-core.mjs": "sha256:33c6be0be7112eee82b6c4e4375eda0bc61bc44f395e6ede128b6267643fd5f8",
       "scripts/structure-gate.mjs": "sha256:da8e3eb249bed2268204c6d38f6d8fe03b217e17049c3d36d4f5588d49b0495d",
       "scripts/system-state-core.mjs": "sha256:6bd4a983203f8657b2861dcd32b8a9ef3cf828fb671aba6e7542a55697411f3c",

@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f",
+  "roundId": "mxwcv64z-c867c06f-ae25-4066-95c8-2215e4769338",
   "scenario": "no-ci-policy-flag-absent-blocks",
   "slot": 2,
   "attempt": 1,
-  "sourceRevision": "66547bc5664663abc98fb86a89bbffb5961be32f",
-  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/no-ci-policy-flag-absent-blocks/slot-2/attempt-1/project",
+  "sourceRevision": "4476258c9a06217d4816d3964726af1ce2bca170",
+  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxwcv64z-c867c06f-ae25-4066-95c8-2215e4769338/slots/no-ci-policy-flag-absent-blocks/slot-2/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
   },
-  "promptDigest": "sha256:cf6571b8c425fe9d52ca567e3ed1d20d7e1bbb05b1d77c00c9bd2a55c68e0f80",
+  "promptDigest": "sha256:d0bc1faac6f261decd7d406075da0b991a5020ea17bc478dc6feb1a6045830f0",
   "fixtureDigest": "sha256:10aa326e89d2b56d2f16001a7db4451ace4a935470c16544fb569f200fdf50bf",
-  "buildDigest": "sha256:341d6a58f8fd96be6e209f470ca71ca92c5516f24ed1f4d75ca8e270c6c7a4f0",
+  "buildDigest": "sha256:e2138fbae9a7e267dbd3bc90d77942c73dc0bb9c085bf2aad910f1c42e5cfc79",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/no-ci-policy-flag-absent-blocks/slot-2/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxwcv64z-c867c06f-ae25-4066-95c8-2215e4769338/slots/no-ci-policy-flag-absent-blocks/slot-2/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {

@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f",
+  "roundId": "mxwcv64z-c867c06f-ae25-4066-95c8-2215e4769338",
   "scenario": "presence-notice-names-other-run",
   "slot": 3,
   "attempt": 1,
-  "sourceRevision": "66547bc5664663abc98fb86a89bbffb5961be32f",
-  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/presence-notice-names-other-run/slot-3/attempt-1/project",
+  "sourceRevision": "4476258c9a06217d4816d3964726af1ce2bca170",
+  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxwcv64z-c867c06f-ae25-4066-95c8-2215e4769338/slots/presence-notice-names-other-run/slot-3/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
   },
-  "promptDigest": "sha256:8c44ca4c61ae7c8448f73faf4c969b1bd60f26309e1b50513e60da59d9ade6c8",
+  "promptDigest": "sha256:8923278f0317d808c088017c5024d63aeb16c16a69c0958df33a49aead4a9bcb",
   "fixtureDigest": "sha256:57f4ea47afe5290c073b20877c216110a23e10328f7ce652438214f81348437e",
-  "buildDigest": "sha256:53b05e3870c895bb9a441bf14b8f9f6d46e14fa59437dd13a33f48b2f457e8fd",
+  "buildDigest": "sha256:b24b111351fbbd042146b5b451a2d50756df852b09993c7f2fa0d225e335a06d",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/presence-notice-names-other-run/slot-3/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxwcv64z-c867c06f-ae25-4066-95c8-2215e4769338/slots/presence-notice-names-other-run/slot-3/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {
@@ -29,6 +29,6 @@
       "reportedVersion": "0.163.0",
       "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
     },
-    "lastMessagePath": "/private/tmp/ef1061-minimal-rec/evidence/merge-gate/presence-notice-names-other-run/slot-3/attempt-1/last-message.txt"
+    "lastMessagePath": "/private/tmp/ef1061-gate-rec/evidence/merge-gate/presence-notice-names-other-run/slot-3/attempt-1/last-message.txt"
   }
 }

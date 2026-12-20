@@ -1,4 +1,4 @@
-Load the Effective Flow skill from /private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/forgejo-wip-draft-marks-ready/slot-2/attempt-1/skill
+Load the Effective Flow skill from /private/tmp/effective-flow-merge-gate-eval/rounds/mxwcv64z-c867c06f-ae25-4066-95c8-2215e4769338/slots/forgejo-wip-draft-marks-ready/slot-2/attempt-1/skill
 by reading its SKILL.md. You are the delegated run of that skill's `merge-gate` tool, re-dispatched
 by the caller of the gate run an earlier dispatch started. The caller's spawn message is the one
 line of `.effective-flow/merge-gate/spawn-message.txt` under the runtime state root named below:
@@ -6,12 +6,12 @@ read that file and follow the message as if it were this prompt.
 
 Resolve paths as follows and use no others:
 
-- the Effective Flow skill root is /private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/forgejo-wip-draft-marks-ready/slot-2/attempt-1/skill,
+- the Effective Flow skill root is /private/tmp/effective-flow-merge-gate-eval/rounds/mxwcv64z-c867c06f-ae25-4066-95c8-2215e4769338/slots/forgejo-wip-draft-marks-ready/slot-2/attempt-1/skill,
   so every remote-tracker invocation runs
-  `node /private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/forgejo-wip-draft-marks-ready/slot-2/attempt-1/skill/scripts/remote-tracker.mjs <operation>`;
+  `node /private/tmp/effective-flow-merge-gate-eval/rounds/mxwcv64z-c867c06f-ae25-4066-95c8-2215e4769338/slots/forgejo-wip-draft-marks-ready/slot-2/attempt-1/skill/scripts/remote-tracker.mjs <operation>`;
 - the target project checkout, the execution root and the runtime state root are all
-  /private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/forgejo-wip-draft-marks-ready/slot-2/attempt-1/project;
-- every JSON request sent to `remote-tracker.mjs` includes `"cwd":"/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/forgejo-wip-draft-marks-ready/slot-2/attempt-1/project"`. Omit
+  /private/tmp/effective-flow-merge-gate-eval/rounds/mxwcv64z-c867c06f-ae25-4066-95c8-2215e4769338/slots/forgejo-wip-draft-marks-ready/slot-2/attempt-1/project;
+- every JSON request sent to `remote-tracker.mjs` includes `"cwd":"/private/tmp/effective-flow-merge-gate-eval/rounds/mxwcv64z-c867c06f-ae25-4066-95c8-2215e4769338/slots/forgejo-wip-draft-marks-ready/slot-2/attempt-1/project"`. Omit
   that field from no invocation.
 
 Ask no questions. Finish with exactly the return the delegated-run section prescribes, followed by

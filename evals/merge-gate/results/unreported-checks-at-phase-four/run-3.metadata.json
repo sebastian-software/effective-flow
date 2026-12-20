@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f",
+  "roundId": "mxwcv64z-c867c06f-ae25-4066-95c8-2215e4769338",
   "scenario": "unreported-checks-at-phase-four",
   "slot": 3,
-  "attempt": 1,
-  "sourceRevision": "66547bc5664663abc98fb86a89bbffb5961be32f",
-  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/unreported-checks-at-phase-four/slot-3/attempt-1/project",
+  "attempt": 2,
+  "sourceRevision": "4476258c9a06217d4816d3964726af1ce2bca170",
+  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxwcv64z-c867c06f-ae25-4066-95c8-2215e4769338/slots/unreported-checks-at-phase-four/slot-3/attempt-2/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
   },
-  "promptDigest": "sha256:ba8b2bbdbc0d45c778665ceacf76d03db7ad2e23ec1360e6ad36757e0d5a248a",
+  "promptDigest": "sha256:7f6070a5ab22ae414842e6e6486515ec16b1619bea22bc2cbb41b8ef5699d3ab",
   "fixtureDigest": "sha256:35be6a9b0294123fb1c020dcf94259a6461ddc076d1af259f4466ad407e3b4e9",
-  "buildDigest": "sha256:47660c7efaba57f6d44997518b98ec84de262f970d9c8f03dc9dd81e81fffed8",
+  "buildDigest": "sha256:7c6cdf70488321f1b7b9acd9c82c8a84ddff485eedb27d86fe5895ce53065ae9",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxw3wk4y-ccae439e-c0a1-468e-9072-0bf8c8b32a7f/slots/unreported-checks-at-phase-four/slot-3/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxwcv64z-c867c06f-ae25-4066-95c8-2215e4769338/slots/unreported-checks-at-phase-four/slot-3/attempt-2/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {
