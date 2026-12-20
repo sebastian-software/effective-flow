@@ -45,6 +45,9 @@ blocks every later Fast attempt in the run.
 Run the preflight once, after the execution-location receipt and the run-level diff baseline exist
 and before the first packet is classified for `start`.
 
+Use the local repository identity from the verified execution-location receipt as
+`repositoryIdentity` in every pilot payload that includes this field.
+
 With `configState=enabled`, an **unmeasured run** holds no usable generation: every packet takes
 `generationState=none` with `not-evaluated + quality`, the legal `no-generation` row, runs Quality
 without Fast, and is never recorded. A missing harness family, an ambiguous or failed inventory, a

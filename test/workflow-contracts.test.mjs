@@ -4125,6 +4125,32 @@ test('every merge-gate lazy pointer names the decision point that loads it', () 
   }
 });
 
+// Invariant: pilot payloads reuse the verified local repository identity, not a forge slug.
+test('pilot payloads bind repositoryIdentity to the verified execution-location receipt', () => {
+  for (const path of [
+    'src/shared/pilot-measurement.md',
+    'src/shared/pilot-measurement-workflow.md',
+  ]) {
+    const raw = source(path);
+    const text = prose(
+      path === 'src/shared/pilot-measurement.md'
+        ? section(raw, '## Merge-gate pilot observation')
+        : raw,
+    );
+    const sentences = text.split(/(?<=[.!?])\s+/);
+    assert.ok(
+      sentences.some(
+        (sentence) =>
+          /`repositoryIdentity`/.test(sentence) &&
+          /execution-location receipt/.test(sentence) &&
+          /verif(?:ied|y)/i.test(sentence) &&
+          /\b(?:use|reuse|take|supply|send|pass)\b/i.test(sentence),
+      ),
+      `${path} must bind pilot repositoryIdentity to the verified execution-location receipt`,
+    );
+  }
+});
+
 // Invariant: a pilot reservation happens only after a non-observer mode is resolved and before
 // Phase 1, and every non-reserving state is a read-only no-op.
 test('merge-gate reserves pilot observations only after mode resolution and before Phase 1', () => {
