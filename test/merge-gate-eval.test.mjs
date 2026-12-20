@@ -3481,7 +3481,7 @@ for (const [scenario, run] of Object.entries(DRAFT_READY_REDISPATCH_RUNS)) {
       assert.ok(lines.includes('Issue references digest: none'));
       assert.ok(lines.includes('Capacity wait: budget=120m; deadline=unanchored'));
 
-      const [, path, digest] = /with handoff file (\S+) and digest (sha256:[0-9a-f]{64})\.$/.exec(
+      const [, path, digest] = /with handoff file (\S+) and digest (sha256:[0-9a-f]{64})\. /.exec(
         handoffMessage,
       );
       const validated = await validateHandoff({ path, digest });

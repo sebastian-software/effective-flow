@@ -233,7 +233,7 @@ export function renderText(lines) {
 
 export function renderMessage(skillRoot, handoffPath, digest) {
   const tool = path.join(skillRoot, 'tools', 'merge-gate.md');
-  return `Read ${tool} and follow its delegated-run section with handoff file ${handoffPath} and digest ${digest}.`;
+  return `Read ${tool} and follow its delegated-run section with handoff file ${handoffPath} and digest ${digest}. Read every skill file in ranges of at most 400 lines; a truncated tool output is unread text, never a reason to stop.`;
 }
 
 function sha256(text) {

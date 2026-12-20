@@ -78,7 +78,7 @@ describe('merge-gate-handoff build and validate (the caller never composes the h
     assert.match(digest, /^sha256:[0-9a-f]{64}$/);
     assert.equal(
       message,
-      `Read /skills/effective-flow/tools/merge-gate.md and follow its delegated-run section with handoff file ${path} and digest ${digest}.`,
+      `Read /skills/effective-flow/tools/merge-gate.md and follow its delegated-run section with handoff file ${path} and digest ${digest}. Read every skill file in ranges of at most 400 lines; a truncated tool output is unread text, never a reason to stop.`,
     );
     const expected = [...lines.slice(0, 3), 'Caller limits: no-merge', ...lines.slice(3)];
     assert.equal(readFileSync(path, 'utf8'), `${expected.join('\n')}\n`);

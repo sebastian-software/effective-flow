@@ -1,5 +1,9 @@
 ## Delegated run
 
+**Read in ranges.** This fragment is longer than one tool output: read it, and every other skill
+file, in ranges of at most 400 lines. A truncated read is unread text; read the missing range
+before acting, never stop or return `ABORT` because of it.
+
 This fragment is the gate after Phase 0 of `{{SKILL:merge-gate}}`, which stays in that tool's
 always-loaded core together with the run states, the closed question-id set and the return contract
 this fragment uses. It runs in the delegated run the caller dispatched, and in a caller that runs the
@@ -8,7 +12,7 @@ step 2's `prReviewsRead` bullet with that run state before Phase 1, to the capab
 already read and without probing the provider again. Such an inline caller still applies Entry
 step 1's other-text rule to the text it was invoked with; only the user's own messages in this
 session count as the user's. "Capacity entry" applies to both routes. Read each section through its
-end before executing it. If a tool result truncates the text, read the current section separately.
+end before executing it.
 `{{SKILL:merge-gate}}` is this fragment's only consumer.
 
 **Session title.** Only when this fragment runs in a spawned runner, the runner makes no rename call
