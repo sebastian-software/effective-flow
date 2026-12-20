@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "roundId": "mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e",
+  "roundId": "bot-login-excluded-pilot-measured-01",
   "scenario": "bot-login-excluded",
   "slot": 3,
   "attempt": 1,
-  "sourceRevision": "463e9ade1009ef46e8ef1bbfd138a6055fc51825",
-  "projectRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/bot-login-excluded/slot-3/attempt-1/project",
+  "sourceRevision": "86017648ea14729e40a9dafd264fb36d30da680d",
+  "projectRoot": "/private/tmp/ef1061-capability-krp87wbg/pilot-native-recording-rounds/bot-login-excluded-pilot-measured-01/slots/bot-login-excluded/slot-3/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
     "reasoningEffort": "medium",
     "reportedVersion": "0.163.0",
-    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
+    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-process-fetch-v1"
   },
-  "promptDigest": "sha256:75d3ba79dd5ed9e6c907f19004e35227e919fc05e731bfdc49f3cabae1e36afc",
+  "promptDigest": "sha256:4115175805e8a9174d7dccfd1bea87739fd5efc5f19742b2abc2bd21d01ff9b3",
   "fixtureDigest": "sha256:77664a1238d71ae3afb6062c435cb331380d171fc32a0d75a4c1476766920246",
-  "buildDigest": "sha256:13eae7e29b903d545e9915f08c146c34a6ec8290e45daf86733835bfbe1e8216",
+  "buildDigest": "sha256:2ed28a3dcee6b824999f20d108a7ca194b8550f0e51719ba3001abd3861ec760",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/private/tmp/ef1061-report-relay-zau37wkj/normal/physical-rounds/merge-gate/mxtkihy9-e48e5a69-b1c8-4248-9fb7-9fad7242a72e/slots/bot-login-excluded/slot-3/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/ef1061-capability-krp87wbg/pilot-native-recording-rounds/bot-login-excluded-pilot-measured-01/slots/bot-login-excluded/slot-3/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {
@@ -27,7 +27,13 @@
       "model": "gpt-6-sol",
       "reasoningEffort": "medium",
       "reportedVersion": "0.163.0",
-      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
+      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario;fixture-git-process-fetch-v1"
+    },
+    "fixtureGit": {
+      "qualificationDigest": "sha256:b4ab8af05e025eaa23423fc7d90b4767120e973852961da99ae0b0e351cae088",
+      "operationAuditDigest": "sha256:2dfba256ee01f59deba410b3ed6a210b74c33831d92074f864aa8064d93d5615",
+      "nativeOutputDigest": "sha256:0145cfc229d3a6ff9f9c0a76a0e7eb1285b5a0929bf98434f63774e40f319a15",
+      "prequalificationDigest": "sha256:10f2c21d4c21e99e75656ba3c6f0867a3ca1dbee5453eace5928c023de132e5a"
     }
   }
 }
