@@ -11,40 +11,42 @@ a pure runtime directory and completely gitignored.
 
 ## Configuration
 
-| Key                               | Value                      |
-| --------------------------------- | -------------------------- |
-| review.profile                    | focused                    |
-| review.autoConfirmScope           | false                      |
-| review.designDecisionSources      | standard                   |
-| review.validation                 | full                       |
-| applyReview.defaultCommitStrategy | null                       |
-| applyReview.finalValidation       | full                       |
-| applyReview.stashPolicy           | interactive                |
-| applyReview.worktree.baseDir      | .effective-flow/.worktrees |
-| applyReview.worktree.setup        | auto                       |
-| plan.dir                          | docs/plan                  |
-| language.project                  | en                         |
-| language.source                   | en                         |
-| language.documentation.user       | en                         |
-| language.documentation.technical  | en                         |
-| language.workflow                 | en                         |
-| language.forge                    | en                         |
-| language.git                      | en                         |
-| delivery.baseBranch               | origin/develop             |
-| delivery.branchPrefix             | effective-flow             |
-| delivery.completion               | pr                         |
-| delivery.returnBranch             | auto                       |
-| worktree.enabled                  | true                       |
-| worktree.setup                    | auto                       |
-| worktree.baseDir                  | .effective-flow/.worktrees |
-| tracker.mode                      | remote                     |
-| tracker.remoteToolOverride        | auto                       |
-| mergeGate.completion              | merge                      |
-| mergeGate.bots                    | recensor                   |
-| mergeGate.bots.recensor.trigger   | /recensor review           |
-| mergeGate.bots.recensor.check     | recensor/review            |
-| mergeGate.conflictValidation      | quick                      |
-| executionProfiles.fast.enabled    | true                       |
+| Key                               | Value                                 |
+| --------------------------------- | ------------------------------------- |
+| review.profile                    | focused                               |
+| review.autoConfirmScope           | false                                 |
+| review.designDecisionSources      | standard                              |
+| review.validation                 | full                                  |
+| applyReview.defaultCommitStrategy | null                                  |
+| applyReview.finalValidation       | full                                  |
+| applyReview.stashPolicy           | interactive                           |
+| applyReview.worktree.baseDir      | .effective-flow/.worktrees            |
+| applyReview.worktree.setup        | auto                                  |
+| plan.dir                          | docs/plan                             |
+| language.project                  | en                                    |
+| language.source                   | en                                    |
+| language.documentation.user       | en                                    |
+| language.documentation.technical  | en                                    |
+| language.workflow                 | en                                    |
+| language.forge                    | en                                    |
+| language.git                      | en                                    |
+| delivery.baseBranch               | origin/develop                        |
+| delivery.branchPrefix             | effective-flow                        |
+| delivery.completion               | pr                                    |
+| delivery.returnBranch             | auto                                  |
+| worktree.enabled                  | true                                  |
+| worktree.setup                    | auto                                  |
+| worktree.baseDir                  | .effective-flow/.worktrees            |
+| tracker.mode                      | remote                                |
+| tracker.remoteToolOverride        | auto                                  |
+| mergeGate.completion              | merge                                 |
+| mergeGate.bots                    | recensor                              |
+| mergeGate.bots.recensor.trigger   | /recensor review                      |
+| mergeGate.bots.recensor.check     | recensor/review                       |
+| mergeGate.conflictValidation      | quick                                 |
+| executionProfiles.fast.enabled    | true                                  |
+| structure.version                 | 2                                     |
+| structure.activationTarget        | origin/effective-flow/2.0-integration |
 
 ## Branch model
 
@@ -86,7 +88,6 @@ starts from and targets `develop`.
   requests are squash-merged as usual.
 - **Release boundary.** Only `develop` releases. The integration branch never triggers the release
   workflow, so no 2.0 change reaches a 1.x release before the final pull request.
-- **Structure version.** This configuration carries no `structure.version` row: the repository stays
-  on the legacy structure, and the inactive structure gate lets every tool proceed, until the 2.0
-  migration activates the new structure. The key `structure.version` takes an integer; see
+- **Structure version.** This configuration declares structure version 2. The structure gate
+  checks the migration proof on the configured activation target. The key `structure.version` takes an integer; see
   [Structure version](../developer-guide/configuration.md#structure-version-structureversion).

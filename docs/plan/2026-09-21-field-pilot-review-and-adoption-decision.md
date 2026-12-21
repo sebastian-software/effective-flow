@@ -4,6 +4,12 @@
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
+## Approval view
+
+- Use real opt-in build and refactor runs to make one reversible Keep, Change or Stop decision.
+- Preserve the correctness gate and report confounders or missing comparators as limits on the decision.
+- Use a maintainer-run procedure and publish aggregates only after separate approval.
+
 **Current policy note (November 23, 2026):** The [pragmatic test and release policy](../adr/pragmatic-test-release-policy.md#recording-scope-and-capability-re-entry)
 supersedes earlier blanket release-freshness rules. This plan's own pilot sample, strict
 qualification, and adoption criteria still govern any claim that the pilot is complete or a
