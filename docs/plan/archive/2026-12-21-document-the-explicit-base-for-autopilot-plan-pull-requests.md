@@ -1,6 +1,6 @@
 # Document the explicit base for Autopilot plan pull requests
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Documentation (`effective-flow docs`)
 **Doc category:** user-guide
@@ -20,7 +20,7 @@ The Autopilot guide shows how to continue a draft plan PR but omits the plan hea
 
 ## Outcome checkpoint
 
-**Primary source:** [Effective Flow 2.0 pilot acceptance](2026-12-08-ship-resumable-flow-upgrade-and-release-effective-flow-2-0.md#implementation-details)
+**Primary source:** [Effective Flow 2.0 pilot acceptance](../2026-12-08-ship-resumable-flow-upgrade-and-release-effective-flow-2-0.md#implementation-details)
 **Original outcome:** Show users how to continue a plan PR on an explicitly selected non-default base.
 **Last evaluated attempt:** None.
 **No-progress count:** 0
@@ -35,9 +35,9 @@ The Autopilot guide shows how to continue a draft plan PR but omits the plan hea
 
 ## Implementation details
 
-1. Confirm the behavior in the plan PR steps of [the continuation contract](../../src/shared/autopilot-issue-source.md).
+1. Confirm the behavior in the plan PR steps of [the continuation contract](../../../src/shared/autopilot-issue-source.md).
 2. Add a short paragraph near the `--plan-pr` example. Show the literal header `**Base branch:** origin/<branch>` and explain that both the plan and the already-open draft must select the same branch.
-3. Link the existing guide section [Naming the base branch](../user-guide/tools-deliver.md#naming-the-base-branch) for details. Keep the existing distinction between issue, local-plan, and plan-PR inputs.
+3. Link the existing guide section [Naming the base branch](../../user-guide/tools-deliver.md#naming-the-base-branch) for details. Keep the existing distinction between issue, local-plan, and plan-PR inputs.
 
 ## Acceptance criteria
 
@@ -69,3 +69,12 @@ The plan names the existing implementation contract and a single guide target. I
 ## Open points
 
 - No open points.
+
+## Test results
+
+- `pnpm agent:check` passed through the project runner.
+- Verified the branch guidance against the plan-PR continuation contract and checked the guide link.
+
+## Review findings
+
+- Corrected three relative links after moving this plan into the archive.

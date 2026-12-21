@@ -30,6 +30,11 @@ questions yourself.
 - `/effective-flow autopilot docs/plan/2026-11-16-my-feature.md` – implement an approved local
   plan that has no plan pull request.
 
+To target a non-default branch, add `**Base branch:** origin/<branch>` to the plan and target the
+same branch with its draft pull request. `autopilot --plan-pr <N>` continues that existing draft;
+it stops if the plan's base conflicts with the pull request's target. See
+[Naming the base branch](tools-deliver.md#naming-the-base-branch) for details.
+
 Exactly one argument is accepted. A bare number always means an issue; a plan pull request is
 accepted only through `--plan-pr <N>` or its URL. An issue that is an epic, a container or a review
 finding is a usage error that points to `apply`. A plan file that already has a plan pull request
