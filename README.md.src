@@ -37,6 +37,13 @@ when the running host supports it and an exact identity plus granted account/pro
 one native historical session, then returns a small, evidence-backed set of improvements to the environment
 and working practice, grouped by where the remedy lands, directly in read-only chat.
 
+## Upgrading to Effective Flow 2.0
+
+Existing projects must migrate to Structure 2 to resume normal workflows. Run
+`/effective-flow flow-upgrade` (Codex: `$effective-flow flow-upgrade`), review the proposed
+migration, and confirm delivery. For the available migration routes and recovery steps, see
+the [upgrade guide](docs/user-guide/flow-upgrade.md).
+
 ## Why Effective Flow
 
 - **One tool for the whole cycle.** `investigate` and `plan` clarify the task,
