@@ -488,7 +488,8 @@ issue comes from the archived plan's `**Issue:** #<N>` header, never from pull-r
 head branch of the form `plan/issue-<M>` must agree with it. The pull request then carries one
 receipt with the non-closing relationship `refs`, plus `Refs #<N>` when the plan pull request's
 reference was dropped, so [`merge-gate`](./tools-deliver.md) can observe the issue after the merge.
-No in-progress label and no pull-request link comment are added. Without a valid header, with a
+The issue's labels and status comment come from the
+[plan mirror](./remote-tracker.md#mirrored-plan-status) instead. Without a valid header, with a
 different `Refs` already supplied, on a local or external tracker, without a configured tracker, or
 in hidden mode, the run adds neither and reports why, without asking for a tracker mode; the pull
 request stays legacy. Under autopilot the continuation adds nothing itself: autopilot is the only
@@ -584,6 +585,17 @@ trace of Effective Flow in the branch, its history, or the pull request:
 - `delivery.prReview` is forced to `off`, so no review findings are posted on the pull request, and
   comments posted by `iterate` carry no marker (see
   [Remote tracker](./remote-tracker.md#hidden-mode)).
+
+Approved requirement deltas stay in the main checkout's private runtime state until delivery is
+confirmed. Worktrees linked to that checkout share the records. An automatic PR merge requires
+local evidence for the current delivery, including a receipt for a verified delivery without
+deltas. The merge gate hands back a PR when it cannot verify that evidence. For pending deltas,
+the existing forge routes also hand back for manual merge.
+
+After a manual merge, run `merge-gate` in merge mode from the same checkout or use `cleanup` to
+preview and confirm reconciliation. The replay verifies the actual merge target and checks the
+deltas against the current local specs. An unexpected target or a stale delta stays pending with
+a local repair report.
 
 ## Interplay with `/effective-flow pr`
 

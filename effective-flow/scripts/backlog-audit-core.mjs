@@ -17,9 +17,17 @@ import {
   executeOperation as trackerOperation,
   parseDecompositionRecords,
 } from './remote-tracker-core.mjs';
+import { readStatusComment } from './issue-state-sync-core.mjs';
 import { inspectDecompositionKey } from './remote-tracker-decomposition-core.mjs';
 import { normalizeExternalLifecycleReference } from './remote-tracker-shared-core.mjs';
-import { createIssueIntake, resolveAuthor, trustedAuthor } from './issue-intake-core.mjs';
+import {
+  carriesCommentMarker,
+  createIssueIntake,
+  resolveAuthor,
+  runnerAuthored,
+  trustedAuthor,
+} from './issue-intake-core.mjs';
+import { carriesLabel, resolveConfiguration, roleLabelNames } from './config-resolve-core.mjs';
 import { slugify } from './dated-name-allocation.mjs';
 import { classifyPlanText, listTopLevel, readPlanFile, resolveRoots } from './plan-lint-core.mjs';
 import {
@@ -59,27 +67,19 @@ export const VERDICTS = Object.freeze([
   'obsolete-architecture',
   'unclear',
 ]);
-// The closed write vocabulary. No close, no label removal and no delete exists here, so no input
-// can make this helper withdraw or destroy tracker state.
+// The selected obsolete entry permits only a not-planned close with its exact reason.
 export const WRITE_ACTIONS = Object.freeze([
   'label-create',
   'issue-create',
   'issue-update-body',
   'issue-comment',
   'issue-label-add',
+  'issue-close-not-planned',
 ]);
-export const LABELS = Object.freeze({
-  epic: 'effective-flow-goal-epic',
-  obsolete: 'effective-flow-goal-obsolete',
-  needsPlanning: 'effective-flow-needs-planning',
-});
-const LABEL_DEFINITIONS = Object.freeze({
-  [LABELS.epic]: { color: '5319e7', description: 'Effective Flow goal epic (backlog-audit)' },
-  [LABELS.obsolete]: {
-    color: 'cfd3d7',
-    description: 'Contradicts the current architecture (backlog-audit); stays open',
-  },
-  [LABELS.needsPlanning]: { color: 'fbca04', description: 'Needs planning before implementation' },
+// The readiness label takes its name from the `tracker.labels` role the inventory recorded.
+const NEEDS_PLANNING_DEFINITION = Object.freeze({
+  color: 'fbca04',
+  description: 'Needs planning before implementation',
 });
 export const DEFAULT_MAX_ITEMS = 80;
 export const DEFAULT_MAX_SNAPSHOT_KIB = 400;
@@ -87,7 +87,10 @@ export const NARROWING_OPTIONS = Object.freeze(['--label', '--issues-only', '--p
 
 export const EPIC_END_MARKER = '<!-- /effective-flow-backlog-audit -->';
 export const OBSOLETE_MARKER = '<!-- effective-flow-backlog-audit-obsolete -->';
-const PLAN_ISSUES_MARKER = '<!-- effective-flow-plan-issues -->';
+const LEGACY_PLANNING_MARKERS = [
+  '<!-- effective-flow-plan-issues -->',
+  '<!-- firmo-plan-issues -->',
+];
 const SLUG = '[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?';
 const EPIC_BEGIN_LINE = new RegExp(`^<!-- effective-flow-backlog-audit goal=(${SLUG}) -->$`);
 const EPIC_BEGIN_ANY = /^<!-- effective-flow-backlog-audit goal=/;
@@ -102,24 +105,10 @@ const FOLLOW_UP_PHRASE = new RegExp(
   String.raw`(?:^|[^\p{L}\p{N}])(?:follow[- ]?up (?:of|to)|split from|folge von|nachfolger von|abgespalten von)\s+(?:#\d+|[A-Z][A-Z0-9]*-\d+)(?![\p{L}\p{N}])`,
   'iu',
 );
-const EXCLUSION_LABELS = Object.freeze([
-  ['goal-epic', [LABELS.epic]],
-  ['legacy-review-epic', ['effective-flow-review-epic', 'firmo-review-epic']],
-  ['follow-up-closed', ['effective-flow-follow-up-closed']],
-  ['goal-obsolete', [LABELS.obsolete]],
-]);
-const IN_FLIGHT_LABELS = Object.freeze([
-  'effective-flow-issue-in-progress',
-  'effective-flow-issue-done',
-  'firmo-issue-done',
-]);
-const REVIEW_FINDING_LABELS = Object.freeze([
-  'effective-flow-review-finding',
-  'firmo-review-finding',
-]);
-const NEEDS_PLANNING_LABELS = Object.freeze([LABELS.needsPlanning, 'firmo-needs-planning']);
 const TARGET_KINDS = Object.freeze(['forge', 'external', 'local', 'unset']);
 const RUN_ID = /^\d{4}-\d{2}-\d{2}-[0-9a-f]{8}$/;
+const CLOSE_SEGMENTS = Object.freeze([RUNTIME_STATE_DIR, 'backlog-audit', 'close-attempts']);
+const WRITE_SET_VERSION = 2;
 const SNAPSHOT_SEGMENTS = Object.freeze([RUNTIME_STATE_DIR, 'backlog-audit', 'snapshots']);
 const SNAPSHOT_FILE = /^issue-[a-z0-9-]{1,80}\.md$/;
 const SNAPSHOT_TEMP_PREFIX = '.backlog-audit-';
@@ -308,10 +297,6 @@ function isoDate(value, label) {
   return value;
 }
 
-function hasLabel(labels, names) {
-  return labels.some((label) => names.includes(label));
-}
-
 // ---------------------------------------------------------------------------------------------
 // Configuration
 
@@ -469,7 +454,7 @@ function forgeCapabilities(probe) {
     'issue-comment': capabilities.issueComment !== false,
     'issue-label-add': capabilities.issueLabelAdd !== false,
     decompose: capabilities.issueSubIssueCreate === true,
-    atomicCreateLabels: true,
+    'issue-close-not-planned': capabilities.issueClose === true,
   };
 }
 
@@ -479,7 +464,8 @@ const intake = createIssueIntake({
   capabilitiesFromProbe: forgeCapabilities,
   capabilitiesFromAttestation: (attestation) => ({
     decompose: attestation.nativeContainer === true,
-    atomicCreateLabels: false,
+    // The external audit connection has no proven not-planned transition contract.
+    'issue-close-not-planned': false,
   }),
   withHash,
 });
@@ -644,12 +630,6 @@ function epicMarkerSlugs(body) {
     .map((line) => line.trim().match(EPIC_BEGIN_LINE)?.[1] ?? null);
 }
 
-function exclusionReason(issue, epicReferences) {
-  for (const [reason, names] of EXCLUSION_LABELS) if (hasLabel(issue.labels, names)) return reason;
-  if (epicReferences.has(issue.reference)) return 'goal-epic';
-  return null;
-}
-
 async function listForgeIssues(session, label) {
   const listed = await session.call('issue-list', {
     state: 'open',
@@ -670,6 +650,8 @@ async function listForgeIssues(session, label) {
       body: typeof issue.body === 'string' ? issue.body : '',
       labels: Array.isArray(issue.labels) ? issue.labels : [],
       state: 'open',
+      stateReason: issue.stateReason ?? null,
+      updatedAt: issue.updatedAt ?? null,
       author: { login: issue.author?.login ?? null, write: undefined },
       comments: undefined,
     };
@@ -678,28 +660,23 @@ async function listForgeIssues(session, label) {
 
 function epicCandidate(issue) {
   const slugs = epicMarkerSlugs(issue.body);
-  const labeled = issue.labels.includes(LABELS.epic);
-  if (!labeled && slugs.length === 0) return null;
+  if (slugs.length === 0) return null;
   return {
     reference: issue.reference,
-    labeled,
     slug: slugs.length === 1 ? slugs[0] : null,
     markers: slugs.length,
     bodyHash: bodyHash(issue.body),
   };
 }
 
-// An issue is an epic candidate through the goal-epic label, or through a begin marker in a body
-// whose author is trusted; a marker pasted by anyone else neither binds nor hides that issue.
+// Only a goal marker in a trusted author's issue body binds or excludes that issue.
 async function epicCandidatesFrom(issues, { permissionOf, runnerLogin }) {
   const candidates = [];
   for (const issue of issues) {
     const candidate = epicCandidate(issue);
     if (!candidate) continue;
-    if (!candidate.labeled) {
-      await resolveAuthor(issue.author, permissionOf);
-      if (!trustedAuthor(issue.author, runnerLogin)) continue;
-    }
+    await resolveAuthor(issue.author, permissionOf);
+    if (!trustedAuthor(issue.author, runnerLogin)) continue;
     candidates.push(candidate);
   }
   const bySlug = new Map();
@@ -852,10 +829,10 @@ export function spliceManagedSection(body, section) {
 // ---------------------------------------------------------------------------------------------
 // Item classification
 
-function provenanceSignals(text, labels) {
+function provenanceSignals(text, trusted) {
   const classes = [];
-  if (hasLabel(labels, REVIEW_FINDING_LABELS)) classes.push('review-finding');
-  for (const [name, marker] of PROVENANCE_MARKERS) if (text.includes(marker)) classes.push(name);
+  if (trusted)
+    for (const [name, marker] of PROVENANCE_MARKERS) if (text.includes(marker)) classes.push(name);
   if (FOLLOW_UP_PHRASE.test(text)) classes.push('follow-up-reference');
   return classes;
 }
@@ -875,13 +852,13 @@ function splitMarkerOf(comments, runnerLogin) {
   return found;
 }
 
-// The one split-resolution rule of `backlog-audit-split.md`: a split is resolved once a planning
-// comment was created after its marker, or once the canonical planning comment's decomposition is
-// active or all `declined`, wherever that comment stands, since plan-issue edits it in place.
+// The one split-resolution rule of `backlog-audit-split.md`: a split is resolved once a
+// split record was created after its marker, or once that record's decomposition is active or all
+// `declined`, wherever the comment stands, since plan-issue edits it in place.
 function splitResolved(split, decomposition) {
-  const { planIssuesIndex, records } = decomposition;
+  const { recordIndex, records } = decomposition;
   return (
-    planIssuesIndex > split.index ||
+    recordIndex > split.index ||
     records?.active === true ||
     (records?.found === true &&
       records.records.length > 0 &&
@@ -889,19 +866,42 @@ function splitResolved(split, decomposition) {
   );
 }
 
-function decompositionOf(comments) {
-  let planIssuesIndex = -1;
+const isLegacyPlanning = (body) =>
+  LEGACY_PLANNING_MARKERS.some((marker) => body.startsWith(marker));
+
+// The split record of `runner-comment-records.md`: the runner's own newest decomposition comment
+// wins whatever else the thread holds. Only without one do the records of the newest legacy planning
+// comment count, and only from an author this run trusts. `own` and `trusted` judge one comment.
+function splitRecordComment(comments, { own, trusted }) {
+  return (
+    comments.findLast(
+      (comment) => carriesCommentMarker(comment.body, 'decomposition') && own(comment),
+    ) ??
+    comments.findLast((comment) => isLegacyPlanning(comment.body) && trusted(comment)) ??
+    null
+  );
+}
+
+function decompositionOf(comments, runnerLogin) {
+  const own = (comment) => runnerAuthored(comment.author, runnerLogin);
+  const trusted = (comment) => trustedAuthor(comment.author, runnerLogin);
+  const comment = splitRecordComment(comments, { own, trusted });
   let records = null;
-  comments.forEach((comment, index) => {
-    if (!comment.body.startsWith(PLAN_ISSUES_MARKER)) return;
-    planIssuesIndex = index;
+  if (comment !== null) {
     try {
       records = parseDecompositionRecords(comment.body);
     } catch {
       records = { found: false, active: false, records: [], malformed: true };
     }
-  });
-  return { planIssuesIndex, records };
+  }
+  return {
+    planIssues: comments.some((entry) => isLegacyPlanning(entry.body) && trusted(entry)),
+    recordIndex: comments.indexOf(comment),
+    records,
+    foreign: comments.filter(
+      (entry) => carriesCommentMarker(entry.body, 'decomposition') && !own(entry),
+    ).length,
+  };
 }
 
 function childOf(body, targetKind) {
@@ -915,15 +915,49 @@ function childOf(body, targetKind) {
   return null;
 }
 
+// Bind fresh writes to the runner's issue-state record as well as the assessed issue body.
+function deliveryStatus(comments, login, number, reference) {
+  const { comment, record, recordState, foreign } = readStatusComment(
+    comments,
+    login,
+    number ? { issue: number } : { externalIssue: reference },
+  );
+  return {
+    state: recordState === 'none' && foreign.length ? 'foreign' : recordState,
+    fingerprint: comment ? bodyHash(comment.body) : null,
+    started: record?.plans.some((plan) => plan.state === 'open' && plan.started) ?? false,
+    delivered:
+      record?.plans.some(
+        (plan) => plan.state === 'implemented' && record.settled.includes(plan.delivery),
+      ) ?? false,
+  };
+}
+
+function statusUsable(status) {
+  return status.state === 'none' || status.state === 'valid';
+}
+
+function issueLifecycle(issue) {
+  return { stateReason: issue.stateReason ?? null, updatedAt: issue.updatedAt ?? null };
+}
+
 async function classifyIssues(
   rawIssues,
-  { session, targetKind, permissionOf, runnerLogin, epicReferences },
+  { session, targetKind, permissionOf, runnerLogin, epicReferences, trackerLabels },
 ) {
+  const needsPlanningLabels = [
+    ...roleLabelNames(trackerLabels, 'needsPlanning'),
+    'firmo-needs-planning',
+  ];
+  const humanLabels = [
+    ...needsPlanningLabels,
+    ...roleLabelNames(trackerLabels, 'ready'),
+    ...roleLabelNames(trackerLabels, 'wontfix'),
+  ];
   const issues = [];
   for (const raw of rawIssues) {
-    const excluded = exclusionReason(raw, epicReferences);
-    if (excluded) {
-      issues.push({ raw, excluded });
+    if (epicReferences.has(raw.reference)) {
+      issues.push({ raw, excluded: 'goal-epic' });
       continue;
     }
     let comments = raw.comments;
@@ -950,10 +984,12 @@ async function classifyIssues(
       if (write === null) commentFlags.unknown += 1;
     }
     const split = splitMarkerOf(comments, runnerLogin);
-    const decomposition = decompositionOf(comments);
+    const decomposition = decompositionOf(comments, runnerLogin);
     const records = decomposition.records;
     const active = records?.active === true;
     const currentHash = bodyHash(raw.body);
+    const trustedBody = trustedAuthor({ ...raw.author, write: authorWrite }, runnerLogin);
+    const status = deliveryStatus(comments, runnerLogin, raw.number, raw.reference);
     issues.push({
       raw: { ...raw, comments },
       item: {
@@ -961,19 +997,17 @@ async function classifyIssues(
         kind: 'issue',
         reference: raw.reference,
         ...(raw.number ? { number: raw.number } : {}),
-        state: hasLabel(raw.labels, IN_FLIGHT_LABELS)
-          ? 'in-flight'
-          : active
-            ? 'container'
-            : 'assessed',
-        labels: [...raw.labels],
+        state: status.started ? 'in-flight' : active ? 'container' : 'assessed',
+        status,
+        lifecycle: issueLifecycle(raw),
+        labels: raw.labels.filter((label) => carriesLabel([label], humanLabels)),
         bodyHash: currentHash,
         authorWrite: authorWrite ?? null,
         commentFlags,
         flagged: authorWrite !== true || commentFlags.withoutWrite + commentFlags.unknown > 0,
-        provenance: { classes: provenanceSignals(raw.body, raw.labels) },
+        provenance: { classes: provenanceSignals(raw.body, trustedBody) },
         decomposition: {
-          child: childOf(raw.body, targetKind),
+          child: trustedBody ? childOf(raw.body, targetKind) : null,
           active,
           canonical: records?.found === true,
           children: [],
@@ -992,11 +1026,11 @@ async function classifyIssues(
               firstLine(comment.body) === OBSOLETE_MARKER &&
               trustedAuthor(comment.author, runnerLogin),
           ),
-          planIssues: decomposition.planIssuesIndex >= 0,
+          planIssues: decomposition.planIssues,
+          ...(decomposition.foreign > 0 ? { foreignDecomposition: decomposition.foreign } : {}),
         },
         flags: {
-          needsPlanning: hasLabel(raw.labels, NEEDS_PLANNING_LABELS),
-          obsoleteLabel: raw.labels.includes(LABELS.obsolete),
+          needsPlanning: carriesLabel(raw.labels, needsPlanningLabels),
         },
       },
     });
@@ -1422,6 +1456,18 @@ function normalizeScope(value = {}) {
   return { ...(label ? { label } : {}), issuesOnly, plansOnly };
 }
 
+// The label roles as `config-resolve` states them, so a mapped name guards and is written here
+// without the caller copying it. An unusable map stops the run instead of guarding with defaults.
+async function configuredLabels(cwd, deps) {
+  const { trackerLabels } = await resolveConfiguration(
+    { cwd, tool: 'backlog-audit' },
+    { runner: deps.runner },
+  );
+  if (trackerLabels === null)
+    invalid('tracker.labels holds an invalid or duplicate label name', { key: 'tracker.labels' });
+  return trackerLabels;
+}
+
 async function inventoryBuild(input, deps) {
   exactKeys(
     input,
@@ -1442,6 +1488,7 @@ async function inventoryBuild(input, deps) {
   const checkoutRoot = nodeFs.realpathSync(cwd);
   const scope = normalizeScope(input.scope);
   const config = validateConfig(input.config);
+  const trackerLabels = await configuredLabels(cwd, deps);
   const trackerMode = permission.mode === 'tracker' && permission.proven === true;
   if (scope.issuesOnly && !trackerMode)
     fail('ISSUES_ONLY_UNAVAILABLE', '--issues-only needs tracker access, which this run lacks', {
@@ -1474,7 +1521,6 @@ async function inventoryBuild(input, deps) {
       epic = {
         reference: bound.reference,
         bodyHash: bodyHash(bound.body),
-        labeled: bound.labels.includes(LABELS.epic),
         slug: section.slug ?? candidate.slug ?? null,
         entries: section.entries,
         supporting: section.supporting.map(({ reference }) => reference),
@@ -1495,8 +1541,8 @@ async function inventoryBuild(input, deps) {
   const epicReferences = new Set(candidates.candidates.map(({ reference }) => reference));
 
   // The item bound, and a lower bound of the snapshot size, right after the listing and the plan
-  // discovery: an oversized scope stops before any comment or permission read.
-  const inScope = listed.filter((raw) => !exclusionReason(raw, epicReferences));
+  // discovery: an oversized scope stops before reading assessment comments.
+  const inScope = listed.filter((raw) => !epicReferences.has(raw.reference));
   const textBytes = (...texts) => texts.reduce((sum, text) => sum + Buffer.byteLength(text), 0);
   const listing = boundsResult(config, {
     items: inScope.length + plansResult.plans.length,
@@ -1518,6 +1564,7 @@ async function inventoryBuild(input, deps) {
     permissionOf,
     runnerLogin: permission.login,
     epicReferences,
+    trackerLabels,
   });
   const assessedIssues = classified.filter(({ item }) => item);
   const items = [...assessedIssues.map(({ item }) => item), ...plansResult.plans];
@@ -1566,6 +1613,7 @@ async function inventoryBuild(input, deps) {
       scope,
       target,
       config,
+      trackerLabels,
       capabilities: trackerMode ? permission.capabilities : null,
       items,
       excluded,
@@ -2071,7 +2119,10 @@ async function writeSetBuild(input, deps) {
   exactKeys(drafts, [], ['epic', 'splits', 'obsolete'], 'drafts');
 
   const persist = (value) =>
-    persistOutput(deps, inventory.runtimeStateRoot, 'writeSet', inventory.runId, value);
+    persistOutput(deps, inventory.runtimeStateRoot, 'writeSet', inventory.runId, {
+      version: WRITE_SET_VERSION,
+      ...value,
+    });
   if (inventory.mode !== 'tracker' || permission.mode !== 'tracker')
     return persist({ mode: 'plans-only', entries: [], notices: ['plans-only'] });
   const capabilities = permission.capabilities;
@@ -2239,32 +2290,17 @@ async function writeSetBuild(input, deps) {
           planBullets,
           otherPlans: unionOtherPlans,
         });
-        const atomic = capabilities.atomicCreateLabels === true;
-        labelsNeeded.add(LABELS.epic);
         epicEntries.push(
           entryWithHash({
             id: 'epic:create',
             action: 'issue-create',
             target: { kind: 'new-epic', slug },
-            payload: { title, body: `${intro}${section}\n`, labels: atomic ? [LABELS.epic] : [] },
+            payload: { title, body: `${intro}${section}\n`, labels: [] },
             precondition: { slugAbsent: slug },
             status: unavailable('issue-create') ? 'unavailable' : 'available',
             ...(unavailable('issue-create') ? { reason: unavailable('issue-create') } : {}),
           }),
         );
-        if (!atomic)
-          epicEntries.push(
-            entryWithHash({
-              id: 'epic:label',
-              action: 'issue-label-add',
-              target: { kind: 'issue', reference: null, from: 'epic:create' },
-              payload: { labels: [LABELS.epic] },
-              dependsOn: 'epic:create',
-              precondition: { open: true, labelAbsent: LABELS.epic },
-              status: unavailable('issue-label-add') ? 'unavailable' : 'available',
-              ...(unavailable('issue-label-add') ? { reason: unavailable('issue-label-add') } : {}),
-            }),
-          );
       }
     } else if (epicInput.mode === 'existing') {
       if (!existing || existing.reference !== epicInput.reference)
@@ -2290,30 +2326,17 @@ async function writeSetBuild(input, deps) {
           action: 'issue-update-body',
           target: { kind: 'issue', reference: existing.reference },
           payload: { section },
-          precondition: { open: true, expectedBodyHash: existing.bodyHash },
+          precondition: { open: true, expectedBodyHash: existing.bodyHash, trustedBody: true },
           removedEntries: removed,
           status: unavailable('issue-update-body') ? 'unavailable' : 'available',
           ...(unavailable('issue-update-body') ? { reason: unavailable('issue-update-body') } : {}),
         }),
       );
-      if (!existing.labeled) {
-        labelsNeeded.add(LABELS.epic);
-        epicEntries.push(
-          entryWithHash({
-            id: `epic:label:${existing.reference}`,
-            action: 'issue-label-add',
-            target: { kind: 'issue', reference: existing.reference },
-            payload: { labels: [LABELS.epic] },
-            precondition: { open: true, labelAbsent: LABELS.epic },
-            status: unavailable('issue-label-add') ? 'unavailable' : 'available',
-            ...(unavailable('issue-label-add') ? { reason: unavailable('issue-label-add') } : {}),
-          }),
-        );
-      }
     } else invalid('epic.mode must be new or existing');
   }
 
   // --- Split hand-offs ---
+  const needsPlanningLabel = inventory.trackerLabels.needsPlanning;
   const splitDrafts = new Map();
   for (const [index, draft] of (drafts.splits ?? []).entries()) {
     exactKeys(draft, ['item', 'body'], [], `drafts.splits[${index}]`);
@@ -2328,17 +2351,18 @@ async function writeSetBuild(input, deps) {
     const hasLabelAlready = item.flags.needsPlanning;
     if (marker && marker.current) {
       if (!hasLabelAlready) {
-        labelsNeeded.add(LABELS.needsPlanning);
+        labelsNeeded.add(needsPlanningLabel);
         splitEntries.push(
           entryWithHash({
             id: `split-label:${item.id}`,
             action: 'issue-label-add',
             target: { kind: 'issue', reference: item.id },
-            payload: { labels: [LABELS.needsPlanning] },
+            payload: { labels: [needsPlanningLabel] },
             precondition: {
               open: true,
               bodyHash: item.bodyHash,
-              labelAbsent: LABELS.needsPlanning,
+              status: item.status,
+              labelAbsent: needsPlanningLabel,
               markerPresent: 'split',
             },
             status: unavailable('issue-label-add') ? 'unavailable' : 'available',
@@ -2362,6 +2386,7 @@ async function writeSetBuild(input, deps) {
       precondition: {
         open: true,
         bodyHash: item.bodyHash,
+        status: item.status,
         markerAbsent: 'split',
         decompositionInactive: true,
       },
@@ -2369,15 +2394,21 @@ async function writeSetBuild(input, deps) {
       ...(reason ? { reason } : {}),
     });
     splitEntries.push(comment);
-    if (!reason) labelsNeeded.add(LABELS.needsPlanning);
+    if (!reason) labelsNeeded.add(needsPlanningLabel);
     splitEntries.push(
       entryWithHash({
         id: `split-label:${item.id}`,
         action: 'issue-label-add',
         target: { kind: 'issue', reference: item.id },
-        payload: { labels: [LABELS.needsPlanning] },
+        payload: { labels: [needsPlanningLabel] },
         dependsOn: comment.id,
-        precondition: { open: true, bodyHash: item.bodyHash, labelAbsent: LABELS.needsPlanning },
+        precondition: {
+          open: true,
+          bodyHash: item.bodyHash,
+          status: item.status,
+          labelAbsent: needsPlanningLabel,
+          markerPresent: 'split',
+        },
         status: reason ? 'unavailable' : 'available',
         ...(reason ? { reason } : {}),
       }),
@@ -2387,7 +2418,7 @@ async function writeSetBuild(input, deps) {
     if (verdictOf(id) !== 'oversized' || items.get(id)?.kind !== 'issue')
       invalid('a split draft names an item that is not an oversized issue', { item: id });
 
-  // --- Obsolete marks ---
+  // --- Obsolete closures ---
   const obsoleteDrafts = new Map();
   for (const [index, draft] of (drafts.obsolete ?? []).entries()) {
     exactKeys(draft, ['item', 'body'], [], `drafts.obsolete[${index}]`);
@@ -2403,65 +2434,43 @@ async function writeSetBuild(input, deps) {
   const obsoleteEntries = [];
   for (const item of inventory.items) {
     if (item.kind !== 'issue' || verdictOf(item.id) !== 'obsolete-architecture') continue;
-    if (item.markers.obsolete) {
-      if (!item.flags.obsoleteLabel) {
-        labelsNeeded.add(LABELS.obsolete);
-        obsoleteEntries.push(
-          entryWithHash({
-            id: `obsolete-label:${item.id}`,
-            action: 'issue-label-add',
-            target: { kind: 'issue', reference: item.id },
-            payload: { labels: [LABELS.obsolete] },
-            precondition: {
-              open: true,
-              bodyHash: item.bodyHash,
-              labelAbsent: LABELS.obsolete,
-              markerPresent: 'obsolete',
-            },
-            status: unavailable('issue-label-add') ? 'unavailable' : 'available',
-            ...(unavailable('issue-label-add') ? { reason: unavailable('issue-label-add') } : {}),
-          }),
-        );
-      }
-      continue;
-    }
-    if (!obsoleteDrafts.has(item.id)) continue;
-    const reason = unavailable('issue-comment') ?? unavailable('issue-label-add');
-    const comment = entryWithHash({
-      id: `obsolete-comment:${item.id}`,
-      action: 'issue-comment',
-      target: { kind: 'issue', reference: item.id },
-      payload: { body: `${OBSOLETE_MARKER}\n${obsoleteDrafts.get(item.id)}\n` },
-      precondition: { open: true, bodyHash: item.bodyHash, markerAbsent: 'obsolete' },
-      citations: records.get(item.id).citations,
-      status: reason ? 'unavailable' : 'available',
-      ...(reason ? { reason } : {}),
-    });
-    obsoleteEntries.push(comment);
-    if (!reason) labelsNeeded.add(LABELS.obsolete);
+    const reason = item.markers.obsolete
+      ? 'close-history-unproven'
+      : (unavailable('issue-close-not-planned') ??
+        unavailable('issue-comment') ??
+        (!statusUsable(item.status) ? 'status-unavailable' : null) ??
+        (permission.login ? null : 'runner-identity-unproven'));
+    if (!obsoleteDrafts.has(item.id) && !item.markers.obsolete) continue;
     obsoleteEntries.push(
       entryWithHash({
-        id: `obsolete-label:${item.id}`,
-        action: 'issue-label-add',
+        id: `obsolete-close:${item.id}`,
+        action: 'issue-close-not-planned',
         target: { kind: 'issue', reference: item.id },
-        payload: { labels: [LABELS.obsolete] },
-        dependsOn: comment.id,
-        precondition: { open: true, bodyHash: item.bodyHash, labelAbsent: LABELS.obsolete },
+        payload: obsoleteDrafts.has(item.id)
+          ? { body: `${OBSOLETE_MARKER}\n${obsoleteDrafts.get(item.id)}\n` }
+          : {},
+        precondition: {
+          open: true,
+          bodyHash: item.bodyHash,
+          markerAbsent: 'obsolete',
+          status: item.status,
+          lifecycle: item.lifecycle,
+        },
+        citations: records.get(item.id).citations,
         status: reason ? 'unavailable' : 'available',
         ...(reason ? { reason } : {}),
       }),
     );
   }
 
-  // --- Fixed order: labels, epic, splits, obsolete marks ---
-  for (const name of [LABELS.epic, LABELS.needsPlanning, LABELS.obsolete]) {
-    if (!labelsNeeded.has(name)) continue;
+  // Readiness labels are the only labels an audit writes.
+  for (const name of labelsNeeded) {
     entries.push(
       entryWithHash({
         id: `label-create:${name}`,
         action: 'label-create',
         target: { kind: 'label', name },
-        payload: { name, ...LABEL_DEFINITIONS[name] },
+        payload: { name, ...NEEDS_PLANNING_DEFINITION },
         precondition: {},
         status: unavailable('label-create') ? 'unavailable' : 'available',
         ...(unavailable('label-create') ? { reason: unavailable('label-create') } : {}),
@@ -2474,6 +2483,7 @@ async function writeSetBuild(input, deps) {
       fail('INTERNAL_ERROR', 'write action outside the allowlist');
   return persist({
     mode: external ? 'external' : 'forge',
+    runtimeStateRoot: inventory.runtimeStateRoot,
     inventoryHash: inventory.inventoryHash,
     target: inventory.target,
     goal,
@@ -2496,6 +2506,8 @@ function issueNumberOf(reference) {
 
 function verifyWriteSet(value) {
   const set = verifyHashed(value, 'setHash', 'writeSet');
+  if (set.version !== WRITE_SET_VERSION)
+    fail('TAMPERED_INPUT', 'the write-set contract changed; start a fresh audit');
   if (!Array.isArray(set.entries)) invalid('writeSet.entries must be an array');
   for (const entry of set.entries) {
     const { hash, ...rest } = entry;
@@ -2514,32 +2526,58 @@ function authorTrust(permissionOf, runnerLogin) {
   return async (author) => trustedAuthor(await resolveAuthor(author, permissionOf), runnerLogin);
 }
 
-async function readTarget(session, number, trusted) {
-  const issue = (await session.call('issue-read', { number })).result;
+async function readTarget(session, input, trusted, runnerLogin, checkBodyAuthor) {
+  const { number } = input;
+  const issue = (await session.call('issue-read', input)).result;
   const listed = (await session.call('issue-comments-read', { number })).result;
   if (!Array.isArray(listed)) fail('FORGE_READ_FAILED', 'incomplete comment listing');
   const comments = [];
   for (const comment of listed) {
     const body = comment.body ?? '';
-    // Only a marker comment needs its author's permission; every other comment is never trusted.
-    const trust = isAuditMarker(firstLine(body))
-      ? await trusted({ login: comment.author?.login ?? null, write: undefined })
-      : false;
-    comments.push({ body, trusted: trust });
+    // Only a marker or legacy planning comment needs its author's permission; every other comment is
+    // never trusted.
+    const trust =
+      isAuditMarker(firstLine(body)) || isLegacyPlanning(body)
+        ? await trusted({ login: comment.author?.login ?? null, write: undefined })
+        : false;
+    comments.push({
+      body,
+      author: comment.author,
+      createdAt: comment.createdAt ?? null,
+      trusted: trust,
+      own: runnerAuthored(comment.author, runnerLogin),
+    });
   }
-  return { issue, comments };
+  return {
+    issue,
+    comments,
+    status: deliveryStatus(comments, runnerLogin, number),
+    trustedBody: checkBodyAuthor ? await trusted(issue.author ?? { login: null }) : false,
+  };
 }
 
 // Re-reads the target immediately before its write; any change since the gate skips the entry.
-// Split and obsolete markers count only from trusted authors (`comment.trusted`).
-function preconditionSkip(entry, current) {
+// Split, obsolete and legacy planning markers count only from trusted authors (`comment.trusted`), a
+// decomposition comment only from the runner itself (`comment.own`).
+function preconditionSkip(entry, current, { afterReason = false } = {}) {
   const { issue, comments } = current;
   const pre = entry.precondition;
   if (pre.open && issue.state !== 'open') return 'target-closed';
+  if (pre.trustedBody && !current.trustedBody) return 'body-author-unproven';
   if (pre.labelAbsent && (issue.labels ?? []).includes(pre.labelAbsent)) return 'already-labeled';
   if (pre.expectedBodyHash && bodyHash(issue.body ?? '') !== pre.expectedBodyHash)
     return 'stale-body';
   if (pre.bodyHash && bodyHash(issue.body ?? '') !== pre.bodyHash) return 'target-changed';
+  if (pre.status && canonical(current.status) !== canonical(pre.status)) return 'status-changed';
+  if (pre.status && !statusUsable(current.status)) return 'status-unavailable';
+  if (pre.lifecycle) {
+    const lifecycle = issueLifecycle(issue);
+    if (
+      lifecycle.stateReason !== pre.lifecycle.stateReason ||
+      (!afterReason && lifecycle.updatedAt !== pre.lifecycle.updatedAt)
+    )
+      return 'issue-state-changed';
+  }
   const firstLines = comments
     .filter((comment) => comment.trusted)
     .map((comment) => firstLine(comment.body));
@@ -2549,14 +2587,15 @@ function preconditionSkip(entry, current) {
   const hasSplit = firstLines.some((line) => line.match(SPLIT_MARKER_LINE)?.[2] === currentHash);
   const hasObsolete = firstLines.includes(OBSOLETE_MARKER);
   if (pre.markerAbsent === 'split' && hasSplit) return 'marker-present';
-  if (pre.markerAbsent === 'obsolete' && hasObsolete) return 'marker-present';
+  if (pre.markerAbsent === 'obsolete' && hasObsolete && !afterReason)
+    return 'close-history-unproven';
   if (pre.markerPresent === 'split' && !hasSplit) return 'marker-missing';
-  if (pre.markerPresent === 'obsolete' && !hasObsolete) return 'marker-missing';
   if (pre.decompositionInactive) {
-    const planning = comments
-      .filter((comment) => comment.body.startsWith(PLAN_ISSUES_MARKER))
-      .at(-1);
-    if (planning) {
+    const planning = splitRecordComment(comments, {
+      own: (comment) => comment.own,
+      trusted: (comment) => comment.trusted,
+    });
+    if (planning !== null) {
       let active = false;
       try {
         active = parseDecompositionRecords(planning.body).active;
@@ -2567,6 +2606,33 @@ function preconditionSkip(entry, current) {
     }
   }
   return null;
+}
+
+// Record the attempt before posting the reason. The marker may be edited or deleted and the
+// provider may lose the response to an accepted write. Keep the claim across runs so neither case
+// can cause a replay, and serialize concurrent audits that share this runtime root.
+async function claimCloseAttempt(deps, root, repository, number, entry) {
+  const context = runtimeContext(deps);
+  try {
+    await resolveRuntimeRoot(context, root);
+    const directory = await ensureChain(context, CLOSE_SEGMENTS);
+    const { provider, host, slug } = repository;
+    const key = contentHash([
+      provider,
+      host?.toLowerCase(),
+      provider === 'github' ? slug.toLowerCase() : slug,
+      number,
+    ]);
+    const written = await createNoClobber(
+      context,
+      path.join(directory, `${key}.json`),
+      `${JSON.stringify({ version: 1, number, entryHash: entry.hash })}\n`,
+      { tempPrefix: '.backlog-audit-close-' },
+    );
+    return written.created;
+  } catch (error) {
+    guardFailure(error);
+  }
 }
 
 async function writeSetApply(input, deps) {
@@ -2633,8 +2699,12 @@ async function writeSetApply(input, deps) {
     return { mode: 'external', ...result };
   }
 
+  if (!runnable.length) return { mode: 'forge', ...result };
   const session = await forgeSession(trackerContext(deps), cwd, target);
   requireSameRepository(session, permission);
+  const viewer = (await session.call('viewer-read')).result?.login;
+  if (!runnerAuthored({ login: viewer }, permission.login))
+    fail('PERMISSION_CHANGED', 'the authenticated runner changed since the audit');
   const permissionOf = intake.permissionCache(session);
   const trusted = authorTrust(permissionOf, permission.login);
   const created = new Map();
@@ -2645,6 +2715,7 @@ async function writeSetApply(input, deps) {
       outcome.set(entry.id, 'skipped');
       continue;
     }
+    let reasonPosted = false;
     try {
       let applied;
       if (entry.action === 'label-create') {
@@ -2669,8 +2740,18 @@ async function writeSetApply(input, deps) {
         const number = entry.target.from
           ? created.get(entry.target.from)
           : issueNumberOf(entry.target.reference);
-        const current = await readTarget(session, number, trusted);
-        const skip = preconditionSkip(entry, current);
+        const issueRead = {
+          number,
+          ...(entry.action === 'issue-close-not-planned' ? { requireRevision: true } : {}),
+        };
+        const read = () =>
+          readTarget(session, issueRead, trusted, permission.login, entry.precondition.trustedBody);
+        const current = await read();
+        const skip =
+          entry.action === 'issue-close-not-planned' &&
+          !forgeCapabilities(session.probe)[entry.action]
+            ? 'capability-missing:issue-close-not-planned'
+            : preconditionSkip(entry, current);
         if (skip) {
           result.skipped.push({ id: entry.id, reason: skip });
           outcome.set(entry.id, 'skipped');
@@ -2703,6 +2784,47 @@ async function writeSetApply(input, deps) {
             { number, payload: entry.payload },
             { apply: true },
           );
+        } else if (entry.action === 'issue-close-not-planned') {
+          const claimed = await claimCloseAttempt(
+            deps,
+            set.runtimeStateRoot,
+            permission.repository,
+            number,
+            entry,
+          );
+          if (!claimed) {
+            result.skipped.push({ id: entry.id, reason: 'close-history-unproven' });
+            outcome.set(entry.id, 'skipped');
+            continue;
+          }
+          await session.call('issue-comment', { number, payload: entry.payload }, { apply: true });
+          reasonPosted = true;
+          const fresh = await read();
+          const posted = fresh.comments.findLast(
+            ({ own, body }) => own && body.trimEnd() === entry.payload.body.trimEnd(),
+          );
+          const updatedAt = fresh.issue.updatedAt ?? null;
+          // A comment may advance the issue's update time to its own creation time. Any other
+          // change is ambiguous, including providers that cannot attribute the new timestamp.
+          const updateExplained =
+            updatedAt === entry.precondition.lifecycle.updatedAt ||
+            (posted?.createdAt && updatedAt === posted.createdAt);
+          const reason =
+            preconditionSkip(entry, fresh, { afterReason: true }) ??
+            (!posted ? 'closure-reason-unconfirmed' : null) ??
+            (!updateExplained ? 'issue-state-changed' : null);
+          if (reason) {
+            result.skipped.push({ id: entry.id, reason, reasonPosted });
+            outcome.set(entry.id, 'skipped');
+            continue;
+          }
+          applied = await session.call('issue-close-not-planned', { number }, { apply: true });
+          if (
+            applied.result?.state !== 'closed' ||
+            (session.repository.provider === 'github' &&
+              applied.result?.stateReason !== 'not_planned')
+          )
+            fail('CLOSE_UNCONFIRMED', 'the provider did not confirm the not-planned closure');
         } else {
           applied = await session.call(
             'issue-label-add',
@@ -2725,6 +2847,7 @@ async function writeSetApply(input, deps) {
         code:
           error instanceof BacklogAuditError ? (error.trackerCode ?? error.code) : 'INTERNAL_ERROR',
         message: error?.message ?? 'unexpected write failure',
+        ...(reasonPosted ? { reasonPosted } : {}),
       };
       result.remaining = runnable.slice(index + 1).map(({ id }) => id);
       break;
@@ -2733,7 +2856,7 @@ async function writeSetApply(input, deps) {
   return { mode: 'forge', ...result };
 }
 
-// Whether an open epic candidate (labeled, or marked by a trusted author) carries `slug`.
+// Whether an open epic marked by a trusted author carries `slug`.
 async function epicSlugPresent(issues, slug, trust) {
   const { candidates } = await epicCandidatesFrom(issues, trust);
   const references = new Set(candidates.map(({ reference }) => reference));
@@ -2745,8 +2868,8 @@ async function epicSlugPresent(issues, slug, trust) {
 // ---------------------------------------------------------------------------------------------
 // external-call-check
 
-function externalCurrent(value, action, runnerLogin) {
-  if (action === 'issue-create') {
+function externalCurrent(value, entry, runnerLogin) {
+  if (entry.action === 'issue-create') {
     exactKeys(value, ['issues'], [], 'current');
     if (!Array.isArray(value.issues)) invalid('current.issues must be an array');
     return value.issues.map((issue, index) => {
@@ -2769,11 +2892,27 @@ function externalCurrent(value, action, runnerLogin) {
       };
     });
   }
-  exactKeys(value, ['state', 'labels', 'body', 'comments'], [], 'current');
+  exactKeys(value, ['state', 'labels', 'body', 'comments'], ['author'], 'current');
   if (typeof value.state !== 'string') invalid('current.state must be a string');
   if (!Array.isArray(value.labels) || value.labels.some((label) => typeof label !== 'string'))
     invalid('current.labels must be an array of strings');
   if (!Array.isArray(value.comments)) invalid('current.comments must be an array');
+  const comments = value.comments.map((comment, index) => {
+    const where = `current.comments[${index}]`;
+    exactKeys(comment, ['author', 'body'], [], where);
+    const body = boundedText(comment.body, `${where}.body`, {
+      max: 1_000_000,
+      allowEmpty: true,
+      raw: true,
+    });
+    const author = externalAuthor(comment.author, `${where}.author`);
+    return {
+      body,
+      author,
+      trusted: trustedAuthor(author, runnerLogin),
+      own: runnerAuthored(author, runnerLogin),
+    };
+  });
   return {
     issue: {
       state: value.state,
@@ -2784,17 +2923,11 @@ function externalCurrent(value, action, runnerLogin) {
         raw: true,
       }),
     },
-    comments: value.comments.map((comment, index) => {
-      const where = `current.comments[${index}]`;
-      exactKeys(comment, ['author', 'body'], [], where);
-      const body = boundedText(comment.body, `${where}.body`, {
-        max: 1_000_000,
-        allowEmpty: true,
-        raw: true,
-      });
-      const author = externalAuthor(comment.author, `${where}.author`);
-      return { body, trusted: trustedAuthor(author, runnerLogin) };
-    }),
+    comments,
+    status: deliveryStatus(comments, runnerLogin, null, entry.target.reference),
+    trustedBody:
+      value.author !== undefined &&
+      trustedAuthor(externalAuthor(value.author, 'current.author'), runnerLogin),
   };
 }
 
@@ -2828,7 +2961,7 @@ async function externalCallCheck(input) {
     return { id: entry.id, proceed: false, reason: 'dependency-not-applied' };
   if (entry.action === 'label-create')
     return { id: entry.id, proceed: true, payload: entry.payload };
-  const current = externalCurrent(input.current, entry.action, permission.login);
+  const current = externalCurrent(input.current, entry, permission.login);
   if (entry.action === 'issue-create') {
     const present = await epicSlugPresent(current, entry.precondition.slugAbsent, {
       permissionOf: async () => null,

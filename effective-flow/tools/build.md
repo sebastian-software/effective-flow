@@ -140,7 +140,7 @@ Before asking, score each option for this context: start its description with "n
 
 For Bugfix or Refactoring visibly explain the route, refer to `effective-flow fix` or `effective-flow refactor`, and end. For Documentation refer to `effective-flow docs` and end unless the user explicitly confirmed `effective-flow build`. Only Feature continues.
 
-**Load on demand:** Read `shared/initial-state-documentation.md`, when the project has no plan files yet and its initial state must be documented, before implementation.
+A repository with no plan file and no system state gets one line pointing to `effective-flow setup` and `effective-flow foundation` for a new project, or to `effective-flow flow-upgrade` for an existing product; the build continues.
 
 Current workflow for plan references: Feature (`effective-flow build`).
 
@@ -156,7 +156,7 @@ Guiding principle: **No assumptions except the absolutely obvious.** When in dou
 
 **Load on demand:** Read `shared/plan-lint.md`, when the basis is a plan file, before its open-points and acceptance-criteria criteria are evaluated.
 
-- **Open points:** for a plan file, the gate lints the basis with `files: [<plan path>]` and plan-lint reports `openPoints` greater than 0, and a failed lint call blocks as well; for an issue or finding, an `Offene Punkte` / `Open points` section at any heading level (issue planning comments use `###`) has entries other than the empty state (`- Keine offenen Punkte.` / `- No open points.`).
+- **Open points:** for a plan file, the gate lints the basis with `files: [<plan path>]` and plan-lint reports `openPoints` greater than 0, and a failed lint call blocks as well; a plan known only as bytes of a commit is linted once a checkout holds those bytes, before implementation starts; for an issue or finding, an `Offene Punkte` / `Open points` section at any heading level (issue planning comments use `###`) has entries other than the empty state (`- Keine offenen Punkte.` / `- No open points.`).
 - **Missing measurable acceptance criteria:** for a plan file, plan-lint reports `acceptanceCriteria` other than `present`; for an issue or finding, there are none. Criteria formulated without a named check/metric (no concrete check, no verifiable target state) block as well — measurability stays judgment.
 - **Implementation-relevant assumptions:** the plan contains uncertainties marked as assumptions that
   materially affect the behavior, scope, or risk of the implementation.
@@ -174,15 +174,15 @@ Pure, uncritical assumptions with no implementation relevance do not block.
 - **Not passed:** briefly name the affected points, refer back to a clarification round,
   and end the current skill instead of partially implementing or guessing.
   Target skill of the clarification: a plan file goes to `effective-flow plan` or its in-depth
-  plan review (`effective-flow review <planfile>`); an issue or finding goes to
-  `effective-flow plan-issue`. Under an Automation caller's scored decision mode, a failure is a
+  plan review (`effective-flow review <planfile>`); an issue goes to `effective-flow plan #<issue>`, a
+  finding to `effective-flow plan-issue`. Under an Automation caller's scored decision mode, a failure is a
   blocker instead, and its "Decided by score" records count as decisions (`scored-decisions`).
 
 The gate replaces the former separate "check open points" check: where a workflow previously
 ran this check on its own, this gate now serves as the single authoritative instance,
 to avoid duplicate maintenance.
 
-A referenced unbuilt Feature plan must pass the clarification gate. Failure refers to `effective-flow plan` or `effective-flow review <planfile>` and ends this run. Passing skips Phase 1: referencing that plan is approval for phases 2–7, because the user deliberately chose it and it passed clarification. Preserve any verified association supplied by `tools/apply-plan.md`; it follows this caller in the current run and creates no additional runner boundary. Initial state documentation and every execution gate still apply.
+A referenced unbuilt Feature plan must pass the clarification gate. Failure refers to `effective-flow plan` or `effective-flow review <planfile>` and ends this run. Passing skips Phase 1: referencing that plan is approval for phases 2–7, because the user deliberately chose it and it passed clarification. That consent covers the plan's stated intent only: a material change found during implementation stops as `build-delegated-run` applies `material-change-gate`. Preserve any verified association supplied by `tools/apply-plan.md`; it follows this caller in the current run and creates no additional runner boundary. Every execution gate still applies.
 
 ## Phase 1: Planning when no unbuilt plan was referenced
 
@@ -199,6 +199,10 @@ Ask the user: **Implementation plan approved?**
 Derive one explicit measurable completion condition from the acceptance criteria and validation plan, covering phases 2–7 and the scope boundary; report it before dispatch. Declared post-merge criteria stay out of it and are carried as pending. Resolve the concrete destination languages. The existing gate and approval basis must pass before selecting either path below.
 
 **Load on demand:** Read `shared/post-merge-criteria.md`, when an acceptance criterion starts with `Post-merge (` or `Nach dem Merge (`, before the completion condition is derived.
+
+**Load on demand:** Read `shared/system-state.md`, when the approved plan reaches this seam, before Phase 2 handoffs are built.
+
+Read the system state once per `system-state` here; its anchors join every Phase 2 handoff.
 
 **Load on demand:** Read `shared/build-delegated-run.md`, when the approved plan reaches dispatch; current policy selects complete inline Quality execution before mutation.
 

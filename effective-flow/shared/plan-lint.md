@@ -36,6 +36,9 @@ keep the order of `files`. Every file entry carries all of these keys:
 - `title` (first H1), `workflow`, `docCategory`, `targetPath`: header values as strings, or `null`.
 - `baseBranch`: the Base branch header value, or `null`; `baseBranchError` is `invalid` (not
   `origin/<branch>`) or `ambiguous` (repeated), else `null`. A non-null error is a lint finding.
+- `issue` (a number) or `externalIssue` (a string): the value of the plan's one issue header, else
+  `null`; `issueHeaderError` is `invalid` (a malformed header of either kind) or `ambiguous` (more
+  than one, both kinds counted), else `null`. A non-null error is a lint finding.
 
 Lines inside fenced code blocks never count, except in the open-points section, where every
 non-blank line counts; an unclosed code fence never hides the content after it. Besides the contract labels, the script owns the legacy headings `## Open Points` and
@@ -50,6 +53,6 @@ dangling-symlink or non-directory `planDir`) or `INTERNAL`.
 **Fail closed.** A nonzero exit, an envelope that does not parse, `ok: false`, a missing entry for
 a requested file, or a failure to launch `node` is never read as a pass, and the caller does not
 fall back to evaluating these rules by hand. The clarification gate treats the plan as **not
-passed**; `effective-flow open-plans` stops with a report instead of listing plans; `effective-flow plan`
+passed**; `effective-flow plan`
 stops before its completion report (the Phase 5 check and its Phase 7 rerun). Each report names
 the error code or the failure.

@@ -1,14 +1,14 @@
 ---
 name: effective-flow
-description: "Effective Flow — software engineering workflows as tools, invoked via effective-flow <tool>. Thin router skill with lazy loading: a tool's full instructions are read only when the tool is invoked. Tools: capture, concept, investigate, plan, open-plans, overview, plan-issue, triage, issue-buddy, backlog-audit, apply, build, fix, refactor, docs, maintain, iterate, review, retro, focus, deliver, commit, pr, merge-gate, autopilot, setup, cleanup, version."
-argument-hint: "[capture|concept|investigate|plan|open-plans|overview|plan-issue|triage|issue-buddy|backlog-audit|apply|build|fix|refactor|docs|maintain|iterate|review|retro|focus|deliver|commit|pr|merge-gate|autopilot|setup|cleanup|version]"
+description: "Effective Flow — software engineering workflows as tools, invoked via effective-flow <tool>. Thin router skill with lazy loading: a tool's full instructions are read only when the tool is invoked. Tools: capture, concept, foundation, investigate, plan, overview, plan-issue, triage, issue-buddy, backlog-audit, apply, build, fix, refactor, docs, maintain, iterate, review, retro, focus, deliver, commit, pr, merge-gate, autopilot, setup, flow-upgrade, cleanup, version."
+argument-hint: "[capture|concept|foundation|investigate|plan|overview|plan-issue|triage|issue-buddy|backlog-audit|apply|build|fix|refactor|docs|maintain|iterate|review|retro|focus|deliver|commit|pr|merge-gate|autopilot|setup|flow-upgrade|cleanup|version]"
 metadata:
   source-repository: "https://github.com/sebastian-software/effective-flow"
 ---
 
 # Effective Flow
 
-Effective Flow bundles complete software-engineering lifecycle coverage as tools invoked via `effective-flow <tool>` (version 1.93.0 (2c4f4b60)).
+Effective Flow bundles complete software-engineering lifecycle coverage as tools invoked via `effective-flow <tool>` (version 2.0.1 (7b3aa446)).
 
 This router skill is deliberately **thin**. It carries the tool catalog, the dispatch rule, and
 the minimal universal worker-resolution and leaf-handoff bootstrap under "Rules", and the
@@ -57,11 +57,11 @@ _turn a described problem or idea into tracker issues_
 _Analysis & planning before code_
 
 - `effective-flow concept` — Creates the concept for a new application – complete, but still on the surface.
+- `effective-flow foundation` — Turns an approved concept into the founding documents and the first plan of a new project.
 - `effective-flow investigate` — Finds the cause of a bug or surprising behavior – pure analysis, no code.
-- `effective-flow plan` — Writes actionable local plans and can publish them; for a single forge issue, offers issue planning or a local plan (hidden mode: local plan directly).
-- `effective-flow open-plans` — Shows which plans are still open when you pick the thread back up.
+- `effective-flow plan` — Writes actionable local plans and can publish them; `plan #N` plans an issue as one local plan file.
 - `effective-flow overview` — Shows where a plan, concept or goal stands and the best next step.
-- `effective-flow plan-issue` — Completes the planning for issues that still need clarification.
+- `effective-flow plan-issue` — Clarifies issues before planning and splits them into sub-issues; plan an issue with `plan #N`.
 - `effective-flow triage` — Decides whether single issues should be rejected, implemented or need work, with cited reasons.
 - `effective-flow issue-buddy` — Checks trusted issues and optionally publishes draft plans.
 - `effective-flow backlog-audit` — Checks open issues and plans against one goal and maintains its goal epic.
@@ -98,6 +98,7 @@ _unattended from issue or plan to a draft pull request_
 ### Set up & info
 
 - `effective-flow setup` — Sets up Effective Flow from a workflow profile, Express defaults, or a guided wizard.
+- `effective-flow flow-upgrade` — Migrate an existing project to 2.0, resume a migration or re-stamp an active record.
 - `effective-flow cleanup` — Cleans migration remnants and safely reports or removes verified Effective Flow worktrees, stopped merge-gate ones and schema-invalid records included, plus finished merge-gate presence markers and report records, autopilot ledgers, orphaned planning claims, pilot reservations and pilot gate observations.
 - `effective-flow version` — Shows the installed Effective Flow version.
 
@@ -125,7 +126,7 @@ clarification instead of a guess.
 
 ## Session title
 
-Only the main-session orchestrator titles the session. `version`, `setup`, `cleanup`, `open-plans`,
+Only the main-session orchestrator titles the session. `version`, `setup`, `cleanup`,
 `overview`, `retro` and `focus` stay silent. Workers, sub-agent-delegated workflows, phase runners
 and runs under an unattended envelope never rename, the envelope being `Run state: non-interactive`.
 

@@ -159,7 +159,8 @@ suitable to deeply cross-check an existing plan before implementation.
   entire code
 - `/effective-flow review <area>` – reviews only the described area
 - `/effective-flow review <plan file>` – starts the deeper interactive
-  plan review for that plan file instead
+  plan review for that plan file instead, and an interactive run ends with the
+  [intent-approval offer](tools-understand.md#intent-approval)
 - `/effective-flow review <concept file>` – starts the deep concept review for that concept file
   instead: it elaborates the concept, clarifies decisions, and records the first work packages. An
   argument that matches both a plan and a concept is not guessed; the tool asks.
@@ -246,6 +247,7 @@ can be controlled via `review.profile` (`full`/`focused`/`fast`) in the project-
 
 ## Further reading
 
+- [Hidden-mode delivery](worktree-and-delivery.md#hidden-mode) – local delivery evidence, Merge Gate reconciliation, and cleanup
 - [Tools: Implement](tools-implement.md) – how findings feed into `fix`/`refactor`/`build`/`docs`
 - [Tools: Deliver](tools-deliver.md) – `commit`, `pr`, and the `merge-gate` merge gate
 - [Language support](language-support.md) – specialist depth, reduced-depth review, and limitations

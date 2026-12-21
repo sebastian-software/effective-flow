@@ -157,8 +157,8 @@ invalidates the preview: stop, or rebuild the complete preview and obtain a new 
 ### Hidden visibility
 
 `effective-flow setup` asks its Visibility question after the two common questions and before Step 1.
-With `Hidden`, the configuration building block forces `plan.dir`, `concept.dir`, `tracker.mode =
-local`, `delivery.prReview = off`, and an empty default `delivery.branchPrefix`, so the selected
+With `Hidden`, the configuration building block forces `plan.dir`, `concept.dir`, `system.dir`,
+`tracker.mode = local`, `delivery.prReview = off`, and an empty default `delivery.branchPrefix`, so the selected
 overlay yields on those keys:
 
 | Profile          | In hidden mode                                                                                                                    |

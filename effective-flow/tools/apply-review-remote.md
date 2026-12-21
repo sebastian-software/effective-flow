@@ -92,7 +92,7 @@ Reading the Effective Flow configuration from the project setup ADR (including t
 
 At the start of the run, determine the effective mode in this order (the first matching rule wins):
 
-1. **Argument type:** The passed argument type overrides the config mode for this run. A report file (`*.md` under `.effective-flow/review/`) forces `local`; a forge issue reference (issue number, `#123` or a forge issue URL) forces `remote`; a tool-native identifier or URL of the configured external tool forces `external`. In hidden mode (config locator step 0) no argument overrides the forced `local` target: an issue reference stops the run instead. The only exception is `plan`'s local issue source: it may read exactly one caller-named forge issue and the read-only context the local issue source needs (its comments, author permission and open pull requests) through a read-only forge source, which is no tracker target and not subject to that stop, runs no probe, label migration or tracker mutation, and leaves the target `local`. Hidden `capture` resolves its own creation destination outside tracker mode selection.
+1. **Argument type:** The passed argument type overrides the config mode for this run. A report file (`*.md` under `.effective-flow/review/`) forces `local`; a forge issue reference (issue number, `#123` or a forge issue URL) forces `remote`; a tool-native identifier or URL of the configured external tool forces `external`. In hidden mode (config locator step 0) no argument overrides the forced `local` target: an issue reference stops the run instead. The only exception is `plan`'s local issue source: it may read exactly one caller-named forge issue and the read-only context the local issue source needs (its comments, the runner login, author permission and open pull requests) through a read-only forge source, which is no tracker target and not subject to that stop, runs no probe, label migration or tracker mutation, and leaves the target `local`. Hidden `capture` resolves its own creation destination outside tracker mode selection.
 2. **Per-run wish of the user:** A **generic** wish for issue/tracker work ("as issues", "publish to the tracker") activates the **configured** target and never redirects a run to a different one; without a configured target it selects `remote`. Only a wish that explicitly names the forge (GitHub, Forgejo, `origin`) selects `remote`, and only a wish that explicitly names the configured external tool selects `external`. If the user explicitly requests local work ("local", "without issues", "report only"), `local` is active — that stays the escape hatch on every target.
 3. **Config:** otherwise `tracker.mode` from the Effective Flow configuration (project setup ADR) applies.
 4. **First-invocation query:** If `tracker.mode` is not set in the config and neither argument nor per-run wish delivers a signal, run the first-invocation query below.
@@ -124,33 +124,41 @@ The complete external contract — connection discovery with its fail-closed rul
 
 This fragment is the provider-neutral contract for an issue that is the implementation basis of
 `tools/apply-issues.md` or remote `tools/apply-review.md`; receipt-only producers load only
-`issue-lifecycle-receipt`. It keeps three different facts separate:
+`issue-lifecycle-receipt`. It keeps these facts separate:
 
 - the tracker's native workflow state (unstarted, started, later active, or terminal);
-- Effective Flow classifications such as `effective-flow-issue-done`, which means that delivery is
-  secured in a pull request and does **not** mean that the tracker issue is closed; and
+- the started and delivery facts that `issue-state-sync` projects for a linked plan, or the
+  verified runner's PR-link comment for an issue without a plan; and
 - the pull request's versioned lifecycle receipt, which is the durable handoff to
   `effective-flow merge-gate`.
+
+**An issue with a linked plan file has no comment stream here.** Its started, delivery and terminal
+transitions and its one status comment belong to `issue-state-sync`. The pull request carries
+its lifecycle receipt. A failed mirror write, or an external started state that
+does not resolve, is only reported for it: the plan file carries the status, so nothing stops. The
+PR-link comment is for an issue without a plan.
 
 ### Started transition
 
 After issue clarity and the workflow approval are established, but **immediately before the first
 implementation delegation**, advance every implementable work item at least to started:
 
-- on the forge, read the issue state fresh, ensure `effective-flow-issue-in-progress` exists through
-  the helper's idempotent label creation, and add it idempotently;
+- on the forge, use the linked plan's `started` transition when a plan exists. Otherwise read the
+  issue fresh and add the mapped `inProgress` display label idempotently, retaining ownership
+  only for a newly added label;
 - on an external target, use the freshly validated native state selected by
   `tracker.externalStartedState` under the loaded `tracker-target` contract.
 
 Never move a terminal issue, reopen it, or move a later active state backwards. Already-started or
 later-active issues are idempotent no-ops. Skipped, `wontfix`, terminal, container-only, and
-failed-before-start items receive no transition. If the required state read or transition cannot be
-proved, stop before delegation and before code changes.
+failed-before-start items receive no transition. If the required state read or transition of an issue
+without a linked plan cannot be proved, stop before delegation and before code changes.
 
-An issue already marked in progress but lacking a retained PR-link comment or receipt is an
-interrupted delivery, not permission to implement twice. Read its comments and search the current
-forge exactly once by the exact issue reference. Exactly one candidate whose repository, issue
-reference, and PR relationship all verify may have its PR-link comment and receipt restored through
+A verified started plan projection or native started/later-active state without a delivery link
+or receipt indicates an interrupted delivery. A display label cannot establish that state.
+Read its comments and search the current forge exactly once by the exact issue reference.
+Exactly one candidate whose repository, issue
+reference, and PR relationship all verify may have its pull-request link and receipt restored through
 the normal fresh-read and guarded-write paths. Zero or multiple candidates fail closed: preserve the
 issue state, branches, and pull requests; list the candidates and the exact manual recovery needed;
 never reset the issue to unstarted and never start a replacement implementation automatically.
@@ -214,8 +222,9 @@ the helper's hash-guarded `pr-update-body` path. `STALE_WRITE`, an invalid exist
 concurrent edit aborts delivery bookkeeping without overwriting prose or silently dropping the
 receipt.
 
-PR creation may add the PR-link comment and `effective-flow-issue-done`, whose existing meaning is
-"implementation secured in a PR". It must **not** complete a native sub-item or tick a container
+PR creation may add the verified runner's PR-link comment for an issue without a linked plan.
+When the started transition newly added the `inProgress` role label,
+that comment names the label as added by Effective Flow: the post-merge removal accepts no other proof. It must **not** complete a native sub-item or tick a container
 checklist. The optional container and mechanism travel in the receipt for post-merge reconciliation.
 
 **Load on demand:** Read `shared/tracker-target.md`, when the resolved tracker target is `external`.
@@ -235,11 +244,12 @@ Everything below is phrased for the forge target and applies unchanged to an ext
 Classify the passed argument via the "apply-source detection" (stage A and — for issue references — stage B) and derive mode and sub-mode from the source type:
 
 - **`review-report`** (report file under `.effective-flow/review/`) → `local` (existing behavior, unchanged).
-- **`review-epic`** (issue with `effective-flow-review-epic` label, legacy `firmo-review-epic` equivalent) → `remote`, **epic mode**: work through all finding issues linked in the epic.
+- **`review-epic`** (proven legacy review epic) → `remote`, **epic mode**: work through all finding issues linked in the epic.
 - **`review-finding`** (a single finding issue or a list of finding-issue references) → `remote`, **issue-list mode**: work through exactly these findings only. A corresponding legacy epic is retained from the optional `Epic` field/reference, if present, solely for backward-compatible lifecycle reconciliation.
 - **`remote` without argument** → list open direct review-finding issues plus closure-marked direct
-  findings across states for the freshness comparison below, suppress those whose receipts remain
-  current, and list stale ones for reclassification; also list legacy review epics. Exclude children
+  findings across states for the freshness comparison below. Use the Stage B record classifier
+  with label-free listing; suppress those whose receipts remain current and list stale ones for
+  reclassification. Also list proven legacy review epics. Exclude children
   of a listed legacy epic from the direct list so the same finding is not offered twice.
 - **`plan`, `container-issue` or `plain-issue`** → does not belong to `tools/apply-review.md`: point to the responsible skill (`tools/apply-plan.md` for plan files, `tools/apply-issues.md` for other issues, or `effective-flow apply` for automatic routing) and end. When delegating from `effective-flow apply` this case should not occur; the switch remains as a safeguard.
 
@@ -261,42 +271,38 @@ stable labels, IDs, action values, references, and markers are never translated.
   (`Ziel-PR: #<nr>`, `Target PR: #<nr>` or a PR URL), note the PR number, URL,
   head branch and base branch of the PR. A target PR overrides the
   default strategy "one PR per finding" for this finding.
-- **Label `wontfix`** → do not implement, create an ADR (Phase 3 remote).
-- **Admission closure receipt:** parse the helper-owned
-  `<!-- effective-flow-follow-up-admission:v1 -->` comment payload through the helper with verified
-  `RUNTIME_STATE_ROOT` as `cwd`, and read the canonical
-  `effective-flow-follow-up-closed` classification. Skip it only while gate version, normalized
-  signature, evidence digest, and reachability anchor/digest still match. Perform this comparison
-  before any generic checked-off or terminal-state handling; a stale receipt re-enters admission
-  even when the issue is closed or its legacy epic entry is checked.
-- **already checked off/closed without a stale admission closure receipt** → skip.
-- **Missing or stale admission record:** re-evaluate through “Durable derived-work gate”. A credible
-  qualifying path with incomplete evidence is `uncertain` and blocks for its one bounded check. A
-  candidate with no credible qualifying consequence becomes `closed`: use the helper to build the
-  deterministic closure comment, preview and apply the unchanged comment/classification mutations
-  with verified `RUNTIME_STATE_ROOT` as `cwd`, fresh reads and stale-write failure. Use a proven
-  cancelled/not-planned state only when the target exposes exactly those semantics; otherwise leave
-  the issue open but excluded by the receipt. Never call completed `issue-close`, never add
-  `wontfix`, and reconcile an optional legacy epic entry.
-- **A stale closure re-evaluated to `admitted`:** reverse only the closure owned by the exact stale
-  receipt before this finding becomes implementable. Read the issue state fresh. Proceed only when
-  it is already non-terminal, and preserve that state unchanged during this reversal; an open issue
-  that admission closure never terminalized keeps its normal started transition in Phase 4. Any
-  terminal state, including one proven cancelled/not planned, stops before cleanup or task creation,
-  leaves the closure comment and classification intact, and reports that manual tracker restoration
-  plus a fresh run is required; create no task.
-
-  For the eligible non-terminal issue, read comments fresh and require exactly one comment whose
-  helper-parsed active or superseded stale receipt is the closure being reversed. Pass its body and
-  the current freshness keys to `follow-up-admission-supersede`; use only its deterministic body. If
-  it is not already superseded, use `body-hash`, then call `issue-comment-update` for the exact
-  comment ID with the fresh `expectedBodyHash`, previewing and applying the same payload. It must not
-  fall back to `issue-comment` or create a competing comment. Only after the guarded update succeeds
-  or the helper proves an idempotent prior supersession, read classifications fresh and preview then
-  apply `issue-label-remove` for `effective-flow-follow-up-closed`. Re-read the exact comment and
-  classifications fresh and prove that the marker is superseded and the classification absent.
-  Any missing, ambiguous, stale, failed, or mismatched step stops this finding with no task. Only
-  after both mutations succeed may it enter the implementable set.
+- **Mapped `wontfix` label or exact `wontfix` alias** → do not implement, create an ADR (Phase 3 remote).
+- **Admission closure receipt:** freshly read comments and use only the authenticated runner's
+  unique receipt. Parse the exact body with `follow-up-admission-parse` and compare gate version,
+  normalized signature, evidence digest, and reachability anchor. A current receipt excludes the
+  finding whether it is open or closed. A stale receipt re-enters admission before generic
+  terminal or checklist handling. Malformed or ambiguous runner records block the finding.
+- **Already checked off or closed without a stale admission receipt** → skip.
+- **Missing or stale admission record:** re-evaluate through “Durable derived-work gate”.
+  `uncertain` blocks for its one bounded check. For a `closed` result, show the issue and exact
+  reason and obtain explicit confirmation before publishing the reason or closing. A non-interactive
+  run reports the required decision and leaves the finding alone.
+  Reread the issue and comments after confirmation. Stop on changed evidence, a terminal issue,
+  or an existing active closure receipt. Build the canonical reason with `follow-up-admission-build`
+  and preview its exact comment payload with the same reason as visible text. Before publishing, call
+  `follow-up-admission-claim` with `{cwd: RUNTIME_STATE_ROOT, scope, reference, viewer, issue, comments, receipt}`.
+  Use the finding classifier's normalized context, fresh comments, and the builder's `data.receipt`.
+  Supply the fresh issue with `state: "open"` only when the tracker proves it is open.
+  Apply the previewed comment once only if `ok` and `data.claimed` are both `true`. Otherwise report
+  the refusal or failure and leave the finding untouched. The claim survives a reopen and a deleted reason.
+  Verify the new runner-authored comment ID and full body hash and confirm the issue still matches
+  the open snapshot except for that comment. Only this invocation with the acknowledged new
+  comment may preview and apply `issue-close-not-planned` on the forge. On an external target use
+  a proven cancelled/not-planned state or retain the reason alone if the target offers none.
+  A partial or ambiguous result is reported for manual reconciliation. Seeing an existing reason
+  on a retry never authorizes another close or another comment, including after a human reopen.
+  Observe the actual terminal state before reconciling an optional legacy epic entry.
+- **A stale closure re-evaluated to `admitted`:** read the issue and comments fresh. Require an
+  already non-terminal issue and exactly one authentic stale or superseded receipt. Run
+  `follow-up-admission-supersede` with that exact body and the current freshness keys. Use only its
+  deterministic body, with the fresh `expectedBodyHash` for `issue-comment-update`. A fresh
+  reread must prove supersession before creating a task. A terminal issue needs manual tracker
+  restoration. An absent, changed, or ambiguous receipt stops the finding without a task.
 
 - **Sub-issue without target action or prompt** (manually altered) → report as not implementable, do not guess.
 - **Developer comment (non-Effective Flow) present** → implement **with context**: pass the comment text as additional context to the delegation skill. This is the remote equivalent of the local "developer note" in the "Implement with context" case. Deliberate rejection in remote mode still runs **exclusively** via the label `wontfix`, not via comment text; Effective Flow comments (e.g. `<!-- … -->`-marked status or PR-link comments) do not count as a developer note.
@@ -334,7 +340,7 @@ resolution owns the ADR file name, and an unnumbered name is not a form this wor
 Per implementable finding, in its verified execution root:
 
 1. Immediately before the first implementation delegation, transition the finding at least to
-   started under "Issue implementation lifecycle": add `effective-flow-issue-in-progress` on the
+   started under "Issue implementation lifecycle": add the `inProgress` role label on the
    forge, or freshly validate and apply `tracker.externalStartedState` on an external target. A
    terminal finding is skipped and a later-active finding is preserved. Missing, stale, ambiguous,
    or unavailable lifecycle capabilities stop before code. An already-started finding without
@@ -363,7 +369,7 @@ Per implementable finding, in its verified execution root:
 
 5. **Immediately after a successful push or PR creation**, optionally write the PR link through the
    helper's comment payload/mutation, or through the external connection's create-comment
-   capability. Direct findings have no container state. For a legacy finding: Do not set a native
+   capability; it is required, with the added label named, when step 1 newly added the forge label. Direct findings have no container state. For a legacy finding: Do not set a native
    sub-item to done or tick an epic checklist. `effective-flow merge-gate` completes any retained relation only
    after merge and freshly observed terminal issue state. Never mix native and checklist mechanisms.
    The pull request stays on the forge behind `origin`.
@@ -385,7 +391,7 @@ governs comment noise rather than disclosure.
 
 ### Phase 5 remote: Tracking surface instead of report
 
-No report file is updated. Ensure comments and classifications reflect delivery. Direct findings
+No report file is updated. Verify the delivery receipt and PR-link record. Direct findings
 have no container state. Keep an implemented legacy finding's epic checkbox or native sub-item
 incomplete until merge reconciliation. `wontfix` findings keep their existing decision path.
 

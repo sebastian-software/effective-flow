@@ -1,7 +1,8 @@
 # Planning gateway for non-empty arguments
 
 Run this gateway before plan inventory, legacy migration, follow-up questions, skill discovery, or
-local artifact creation:
+local artifact creation. An issue reference is always planned as one local plan file; there is no
+choice of planning target.
 
 ## Apply source detection
 
@@ -89,17 +90,19 @@ access — the host/CLI detection and availability check of the "Remote helper c
 `tools/apply-plan.md` does not need stage B — for a plan skill, stage A is enough
 to recognize an issue reference as a foreign type and forward it.
 
-Per issue, read classification values, body, and comments **once fresh** from the tracker and
-determine the subtype in this precedence — **classification before body structure**. Select the
-newest comment that begins with `<!-- effective-flow-plan-issues -->` (or the one-generation legacy
-marker) exactly as `effective-flow plan-issue` does; a quoted or embedded marker is not canonical. Parse
-its decomposition records through `decomposition-records-parse`, never with ad hoc prose or JSON
+Per issue, read the tracker facts fresh. Run the "Finding records" contract in
+`remote-tracker-operations.md` before evaluating generic containment. An invalid owned finding
+record makes the reference ambiguous. Select the
+split record in either of its two forms per "Split record" in `shared/runner-comment-records.md`.
+Parse its decomposition records through `decomposition-records-parse`, never with ad hoc prose or JSON
 matching.
+
+**Load on demand:** Read `shared/runner-comment-records.md`, when Stage B is about to select an issue's split record.
 
 On the forge target, obtain native-child evidence only through the helper operation
 `issue-sub-issues-read` with the candidate issue as `parent`. GitHub's normalized result is the
 authoritative native-child list. `UNSUPPORTED_CAPABILITY` on Forgejo means that this provider has no
-usable native-containment signal and classification continues from labels and body structure; any
+usable native-containment signal and classification continues from records and body structure; any
 other read error stops classification instead of guessing. On an external target, use only the
 resolved connection's proven native-child listing capability. For a found active canonical
 decomposition, pass that comment and the fresh normalized child list to
@@ -110,31 +113,14 @@ downgraded to a plain issue. An all-`declined` record set is inactive and does n
 container. Never infer containment from issue prose, a matching title, or an unverified provider
 feature.
 
-1. Label `effective-flow-review-epic` (or old `firmo-review-epic`) → `review-epic`.
-2. Label `effective-flow-review-finding` (or old `firmo-review-finding`) → `review-finding`.
-3. no review label, but an active canonical decomposition exists, the body contains a sub-issue checklist
-   (`- [ ] <reference> …` / `- [x] <reference> …`, where `<reference>` is a forge `#NNN` or a
-   tool-native identifier such as `ABC-123`), or the issue has native sub-items on a target that
-   models containment natively → `container-issue`.
-4. otherwise → `plain-issue`.
+1. `finding-classify` returns `review-epic` or `review-finding` → use that subtype.
+2. An active canonical decomposition, a sub-issue checklist in the body
+   (`- [ ] <reference> …` / `- [x] <reference> …`, with a forge or tool-native reference), or
+   documented native sub-items → `container-issue`.
+3. Otherwise → `plain-issue`.
 
-The checklist form is reference-agnostic on purpose: an external target without a native
-parent/sub-issue relation carries exactly this checklist as the contract's fallback container, so a
-`#NNN`-only pattern would fail to re-detect a container Effective Flow itself created.
-
-On an external target the canonical label strings are read from whichever classification primitive
-that target uses (see the `tracker-target` classification mapping); the `firmo-` variants are forge
-history and are not looked up there.
-
-Secondary signal when a label is missing (e.g. removed manually): a title in the format
-`[R-XXXXXXX] …` together with a helper-parsed `Signature` field (legacy `Signatur` accepted on
-read) is treated like `review-finding`. If the subtype remains unclear afterwards → `ambiguous`.
-
-Why label before body: a `review-epic` carries — like a generic
-`container-issue` — a `- [ ] <reference>` checklist. The label `effective-flow-review-epic` or
-`effective-flow-review-finding` (old prefix `firmo-` equivalent, see "Label convention" in
-`issue-tracker-forge.md`) is the reliable discriminator and takes precedence over the
-body structure.
+The checklist is the external target's fallback when native containment is unavailable. Use the
+verified review subtype first because a legacy review epic may carry the same checklist.
 
 ### Ownership and target
 
@@ -165,7 +151,8 @@ argument type; report which target the argument selected.
   lists local candidates (open plans from `<plan.dir>/`, report files under the absolute
   `<RUNTIME_STATE_ROOT>/.effective-flow/review/` directory) and asks for the specific source. If the resolved
   tracker target is the forge or an external tool, it additionally lists open direct
-  `review-finding` issues and legacy review epics (including old `firmo-review-epic`). Exclude the
+  verified `review-finding` issues and provenance-verified legacy review epics. Discover them
+  with the label-free candidate scan in "Finding records". Exclude the
   known children of each listed legacy epic from the direct list. A valid admission-closure receipt
   excludes a direct finding while its gate/signature/evidence/reachability inputs remain current.
   On the forge, build and parse that receipt only through the shipped helper with the verified
@@ -181,8 +168,7 @@ argument type; report which target the argument selected.
   no usable external connection): stage B cannot run → clear error message with a remediation hint
   per "Error and edge cases" in `issue-tracker-forge.md`; no silent fallback to a local type and none to
   another target.
-- **Unresolvable path:** `ambiguous` → ask or error message; note that
-  `effective-flow open-plans` can list open plans.
+- **Unresolvable path:** `ambiguous` → ask or error message; point to `<plan.dir>/` for direct lookup.
 
 ### Use by the skills
 
@@ -209,34 +195,27 @@ argument type; report which target the argument selected.
    `<plan.dir>`. Preserve its precedence exactly: in particular, a bare four-digit value is a legacy
    plan reference, never an issue reference. If issue classification outside hidden mode encounters
    an invalid `tracker.mode`, name the key and stop rather than guessing the reference kind.
-3. If Stage A returns `issue-reference`, ask below only for exactly one parsed forge reference
-   outside hidden mode; there a forge reference forces `remote` for the run regardless of
-   configured tracker mode. In hidden mode, only after Stage A returned `issue-reference` or
-   `ambiguous`, parse the complete argument with the local helper operation `reference-parse`
-   (`cwd: RUNTIME_STATE_ROOT`, `expectedKind: "issue"`); a bare four-digit value without `#` or URL
-   never enters this arm and goes to step 4, as step 2 requires. Exactly one forge issue returns the
-   gateway-only result `issue` with its number and its parsed repository, if any, to
-   `effective-flow plan`, with no question and no handoff; several forge references hand off below; a
-   parse failure or a non-issue result goes to step 4. The target stays `local`; only the read-only forge read of `issue-tracker` rule 1 is
-   allowed. Do not inspect tracker state, check claims, create or migrate a plan file, or perform
-   any other write before the answer, the hidden-mode return or the handoff.
+3. If Stage A returns `issue-reference` outside hidden mode, take its parsed reference list:
+   - Exactly one forge issue reference returns the gateway-only result `issue` with its positive
+     number and its parsed repository, if any, to `effective-flow plan`; a forge reference forces
+     `remote` for the run regardless of configured tracker mode.
+   - Exactly one tool-native identifier or URL of the configured external tool returns the
+     gateway-only result `external-issue` with that exact identifier to `effective-flow plan`.
+   - More than one reference, or a list mixing forge and external references, stops with the named
+     reason `several-issue-references`: name the parsed references and recommend one
+     `effective-flow plan <reference>` call per issue.
 
-If Stage A returned exactly one forge issue reference and hidden mode is not active: Ask the user: **Plan on the issue itself or write a local plan file based on it?**
-Before asking, score each option except "Abort" for this context: start its description with "n/10 – <short reason>; " before the original text (1–2 not recommended, 3–4 weak, 5–6 viable with trade-offs, 7–8 good fit, 9–10 clearly right; a 9–10 names its edge over the next-best option unless the two are tied; equal fit gets equal scores); keep the listed options in order, leave labels unchanged except for chat-language translation, and add neither a "(Recommended)" marker nor a translated equivalent.
-- Plan on the issue -- Hand off to issue planning to prepare or update the plan on the issue
-- Local plan file -- Use the issue as input for a local plan file without writing to the issue
-- Abort -- End without reading or writing tracker state or changing plan files
+   In hidden mode, only after Stage A returned `issue-reference` or `ambiguous`, parse the complete
+   argument with the local helper operation `reference-parse` (`cwd: RUNTIME_STATE_ROOT`,
+   `expectedKind: "issue"`); a bare four-digit value without `#` or URL never enters this arm and
+   goes to step 4, as step 2 requires. Exactly one forge issue returns `issue` with its number and
+   its parsed repository, if any; several forge references stop with `several-issue-references`;
+   a parse failure or a non-issue result goes to step 4. The target stays `local`; only the
+   read-only forge read of `issue-tracker` rule 1 is allowed.
 
-`Abort` or no answer ends the run unchanged. `Local plan file` returns the gateway-only result
-`issue` with the parsed positive forge issue number to `effective-flow plan`. Otherwise —
-`Plan on the issue`, multiple references or an external reference — delegate to
-`effective-flow plan-issue` with the complete original argument unchanged and end the local
-`effective-flow plan` workflow immediately. On that handoff `plan-issue` owns all fresh tracker reads;
-any native-child decision uses `issue-sub-issues-read` or the external connection's proven
-equivalent, never Stage A or a checklist inference.
+   Do not inspect tracker state, check claims, create or migrate a plan file, or perform any other
+   write before the gateway returns or stops.
 
 4. For `none`, `plan`, `review-report`, or `ambiguous`, do not infer an issue beyond the hidden-mode
    arm of step 3. Return the complete argument to the existing local planning workflow.
    Natural-language requirement text therefore retains the existing local-plan behavior.
-
-The non-returning issue-reference handoff transfers the current overview to plan-issue; same-session routing integrates directly. Eligible cross-agent context follows `shared/subagent-progress.md`, never issue text or an invented recipient; retain source association and the gateway's no-write boundary.

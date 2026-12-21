@@ -647,6 +647,10 @@ a stable order. A partially staged path exposes its staged state and full workin
 different choices. Never collapse them or infer which one the user means.
 
 On the local path, `deliver-local-merge` replaces the committed-range route below.
+Before that route calls `pr` outside hidden mode, apply "Publication recheck" with `route: forge`,
+its refreshed range base and its verified `headOid`. A stop reports the retained branch.
+
+**Load on demand:** Read `shared/requirement-deltas.md`, when either deliver pull-request route is about to hand off a verified head to pr.
 
 **Load on demand:** Read `shared/deliver-committed-range.md`, when the reconciled candidate is empty and the source tree and index are clean, untracked paths included.
 
@@ -882,8 +886,15 @@ commits, and never push or create a PR. A failed `ledger append` is such a failu
 
 After every group is a verified commit, require a clean delivery worktree and a non-empty commit
 range against the refreshed base. Record the final head OID and strongest Conventional Commit effect
-across the range. On the pull-request path,
-withdraw only the run-owned worktree with one `worktree remove` call for its record, which
+across the range.
+
+Before PR handoff or withdrawal, apply "Publication recheck" on the standard-mode PR path with
+`route: forge`, the refreshed resolved base and the final verified head. A stop keeps the
+committed branch and follows the delivery stop lifecycle.
+In hidden mode apply the handoff proof under "Hidden delivery" before publication. For a kept
+delivery use the verified original source ref for lookup and the final delivery branch for the
+new attempt. After publication bind any recorded attempt to the verified PR number.
+On the pull-request path, withdraw only the run-owned worktree with one `worktree remove` call for its record, which
 removes only the verified clean worktree without force and retains the local branch;
 any not-`ok` item or failed call takes the lifecycle denial fallback to `cleanup-ready`.
 On the consented host-thread transport, withdraw only after `effective-flow pr` has returned and

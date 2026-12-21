@@ -116,7 +116,7 @@ blocks the run.
   delegated run's Entry re-read link nothing.
 - Top-level `effective-flow iterate`: as the next call after the Phase 5 step 1 push, before step 2.
 - `apply-issues` and `apply-review` in tracker mode: the orchestrator links each pull request a
-  work item delivered, right after that delivery and before the item's PR-link comment: a `pr`
+  work item delivered, right after that delivery and before the item's issue bookkeeping: a `pr`
   result of `created`, a `mutationMayHaveSucceeded` match included, a `pr` result of `reused`, or
   a target PR the item pushed to. Link the URL `pr` returned; for a target PR, the `url` of a
   fresh `pr-read` after the push, never URL text from the issue, and only when that read returns
@@ -385,7 +385,8 @@ keeping the suspended dispatch's `Relayed answer:` line unchanged, `none` includ
 `BLOCKED-USER` re-dispatch: re-run Phase 0 step 1 for the observer-only flag, ending where that read
 ends (report, delete the wisdom file, unwatch). Otherwise pass `Observer-only re-entry:` and
 `Issue references digest:` from that read and `Caller limits:` as the union of earlier limits, and keep the other input lines, `Wait transport:` included, minus
-`Completion answer:` in observer-only mode, with `Host build:` per "Host build". Only this re-dispatch carries `Resumed wait:`; every other
+`Completion answer:` in observer-only mode, with `Host build:` per "Host build", as a fresh handoff
+built per "Dispatching the delegated run". Only this re-dispatch carries `Resumed wait:`; every other
 re-dispatch of the gate run drops it. A non-interactive run takes the same path and stays
 `non-interactive`.
 

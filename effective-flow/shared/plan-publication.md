@@ -76,6 +76,9 @@ no separate completion question is asked.
 
 ### Availability
 
+The interactive plan overlap inventory has its own read contract in `plan-overlap`. It reuses the
+publication marker, with bounded open-PR pages and target-pinned evidence across plan paths.
+
 **Load on demand:** Read `shared/worktree-integration.md`, when the mode and gates above left publication open — its receipt, base-resolution, provisioning and lifecycle rules apply from here, and reading it is mandatory before any `git worktree add`.
 
 **Load on demand:** Read `shared/remote-helper-contract.md`, when the mode and gates above left publication open and the helper's `probe` or `pr-list` is about to run.
@@ -338,6 +341,13 @@ normally with `git -C <RUNTIME_STATE_ROOT> push origin '<head-branch>'`. `effect
 because the open pull request already carries the new commit. A rejected push means the remote head
 moved: stop and report it, and never overwrite remote history.
 
+### Issue mirror
+
+**Load on demand:** Read `shared/issue-state-sync.md`, when the plan header names an issue and the publication ended as `published` or `updated`.
+
+Mirror that issue once with no `event`, reference and target from the published plan. A failed mirror
+changes neither the publication result nor the plan; it is its own line beside the publication line.
+
 ### Withdrawal
 
 Once the commit is verified, withdraw the worktree after the push and pull-request step, whatever
@@ -360,6 +370,11 @@ after a controlled stop, or to `failed` after an error, and retains the worktree
   step 9 and keeps the marker line.
 - **Unattended Issue Buddy plans** get the same title and body shape, plus the recommended workflow
   and review status, rendered inside the `plan-publication.mjs` helper from the plan bytes.
+
+### Approval binding
+
+Publication approves nothing; the unattended `publish` reports the committed plan's approval
+digest as `approvalDigest` beside `commitOid` for the confirmation `shared/plan-approval.md` owns.
 
 ### Prohibited on every path
 

@@ -6,11 +6,11 @@ duplicate tie re-score, a scoring-leaf failure after its retry, an unknown quest
 clarity gate, the decision cap, a local-only security finding), a plan that did not end
 `Approved` with zero open points (`plan-not-approved`), an appendix scan finding
 (`appendix-scan`), a failure after branch creation (`post-branch-failure`) and a worktree path a
-loaded instruction forbids (`worktree-location-conflict`, `worktree-conflict-stop`). Record each one
-with `blocker-record` as `scored-decisions` "Records" defines, unless the helper already recorded
-it.
+loaded instruction forbids (`worktree-location-conflict`, `worktree-conflict-stop`), and the gate
+stops below. Record each one with `blocker-record` as `scored-decisions` "Records" defines, unless
+the helper already recorded it.
 
-**Load on demand:** Read `shared/pr-automation-lines.md`, when autopilot is about to run the appendix-only update itself (an issue source's blocker or an unchanged plan-only draft on a rerun).
+**Load on demand:** Read `shared/pr-automation-lines.md`, when autopilot is about to run the appendix-only update itself (a blocker on an issue source with a plan pull request or on a plan pull-request source, or an unchanged plan-only draft on a rerun).
 
 **Load on demand:** Read `shared/worktree-integration.md`, when the plan-only draft path is about to provision its worktree; reading it is mandatory before any `git worktree add`.
 
@@ -22,6 +22,20 @@ branch; never stage, commit or push implementation work, and never retry the blo
 Uncommitted or unvalidated work stays in the retained worktree, which the report names. Then
 choose exactly one ending below.
 
+### Gate stop
+
+`intent-not-approved`, `moved-head`, `material-change` and `implementation-claimed` write nothing
+to the forge, whatever else stands: no push, no appendix, no description update and no plan-only
+draft. `pr-appendix` returns `withheld` and `appendix-merge` refuses with `APPENDIX_WITHHELD`. A stop
+before any implementation write (the entry gate, the plan-on-base claim) withdraws the run-owned
+worktree with one `worktree remove` call, so a rerun after approval provisions again: the delivery
+worktree, whose `retain` policy keeps the branch, or the plan-on-base worktree as "Plan on the
+base" withdraws it. A later stop keeps the workflow's retained worktree. Close
+with `plan-pull-request-unchanged` and its number on a plan pull-request source, otherwise with
+`no-pull-request`; `run-close` refuses any other outcome. Report as `autopilot-intent-gates`
+"Reporting" says; `implementation-claimed` names the holder, and `effective-flow cleanup` prunes the
+claim of a dead holder or closed ledger.
+
 ### Worktree location conflict
 
 When the ledger holds a `worktree-location-conflict` blocker, whatever else stands and on every
@@ -29,9 +43,9 @@ repository, push nothing and open or update no pull request: not the implementat
 plan-only draft, not an appendix. `pr-appendix` returns `withheld` for this state and
 `appendix-merge` refuses it. Report locally with the neutral message of `worktree-conflict-stop`;
 the computed path and the forbidding instruction appear only there. Close with
-`outcome: "no-pull-request"`, or, on an issue source with a plan pull request, with
-`plan-pull-request-unchanged` and that pull request's number; `run-close` refuses any other
-outcome.
+`outcome: "no-pull-request"`, or, on an issue source with a plan pull request or a plan
+pull-request source, with `plan-pull-request-unchanged` and that pull request's number;
+`run-close` refuses any other outcome.
 
 ### Security blocker on a public repository
 
@@ -39,14 +53,18 @@ When the ledger holds a `security` blocker and the repository is not `private` (
 counts as public), push nothing and open or update no pull request: not the implementation, not
 the plan-only draft, not an appendix. `pr-appendix` returns `withheld` for exactly this state.
 Report locally with the review-report path and finding ID only, then close with
-`outcome: "no-pull-request"`, or, on an issue source with a plan pull request, with
-`plan-pull-request-unchanged` and that pull request's number.
+`outcome: "no-pull-request"`, or, on an issue source with a plan pull request or a plan
+pull-request source, with `plan-pull-request-unchanged` and that pull request's number.
 
 ### Issue source: appendix-only update
 
-Every other blocker on an issue source with a plan pull request updates that pull request's
-description and nothing else; it stays a draft and receives no implementation commit. Make the
-literal `autopilot.mjs pr-appendix` call with `{cwd, runId, planPullRequest}`. On `rendered`, run
+Every other blocker on an issue source with a plan pull request, or on a plan pull-request source,
+updates that pull request's description and nothing else; it stays a draft and receives no
+implementation commit. Make the literal `autopilot.mjs pr-appendix` call with
+`{cwd, runId, planPullRequest}`; a plan pull-request source adds `headOid`, its head fetched again
+now, and passes the same `headOid` to `run-close`. A head that differs from the recorded creation
+OID returns `withheld` (`moved-head`), a gate stop the helper recorded: take "Gate stop". On
+`rendered`, run
 the "Appendix-only update" of `pr-automation-lines` yourself against that pull request, with the
 returned `sha256` as `appendixSha256`, instead of calling `effective-flow pr`, so retained
 implementation work can never reach the forge. Close with `outcome: "appendix-update"` and the
@@ -72,7 +90,7 @@ used and stays unchanged. In hidden mode this path never runs: take the "Local b
    resolved path. Run no `worktree.setup`.
    **Existing branch** (a rerun on the same plan): when that branch exists locally or on the
    remote, make the literal `remote-tracker.mjs pr-list` call with
-   `{cwd, state: "open", head: "<branch>"}`. Continue only on exactly one item that is
+   `{cwd, state: "open", head: "<branch>", planMarker: true}`. Continue only on exactly one item that is
    `sameRepository: true`, `draft: true`, whose `base` is the resolved local base branch and whose
    valid `planPrMarker` names this plan. Fetch the branch; its changes against
    `git merge-base <resolved base ref> <remote>/<branch>` must touch only this plan file. Add the

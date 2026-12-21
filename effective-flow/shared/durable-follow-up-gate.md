@@ -101,13 +101,10 @@ only while the gate version, normalized signature, evidence digest, and reachabi
 still match; changed code, configuration, contract, evidence, or reachability reopens classification.
 
 For an existing local artifact, persist one canonical admission field and one dated gate note. For a
-remote finding, use the helper-owned marker
-`<!-- effective-flow-follow-up-admission:v1 -->` and classification
-`effective-flow-follow-up-closed`. A closing transition may use only a target state whose semantics
-are unambiguously cancelled/not planned; never use the completed `issue-close` operation or the
-separate `wontfix` product-decision path. If no such terminal state is proven, leave the issue open
-but exclude it from discovery through the marker/classification receipt. Reconcile a legacy epic
-entry when one exists.
+remote finding, use the runner-authored `<!-- effective-flow-follow-up-admission:v1 -->`
+receipt. Close only with unambiguous cancelled/not-planned semantics, through the remote
+workflow's confirmed exclusion path. When no such state is proven, the receipt excludes the
+open issue from discovery. Reconcile a legacy epic entry only after observing the terminal state.
 
 Within one run, keep closed signatures only in the existing transient wisdom state. Create no
 persistent ledger, registry, parking lot, review epic, or configuration switch.

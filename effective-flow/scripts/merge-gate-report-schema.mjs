@@ -44,6 +44,18 @@ const repairCount = fields({ name: identifier, attempts: count });
 const guardSurface = oneOf('review-thread', 'top-level-comment', 'changes-requested-review');
 const eventSchemas = {
   start: fields({ type: oneOf('start') }),
+  presence: fields({
+    type: oneOf('presence'),
+    markers: list(
+      fields({
+        prNumber: positive,
+        possiblyStale: boolean,
+        ageSeconds: count,
+        files: list(identifier),
+      }),
+    ),
+    malformed: count,
+  }),
   checks: fields({ type: oneOf('checks'), round: positive, outcome: summary }),
   conflict: fields({
     type: oneOf('conflict'),

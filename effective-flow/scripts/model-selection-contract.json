@@ -453,6 +453,28 @@
       ]
     },
     {
+      "id": "foundation/draft",
+      "downAllowed": false,
+      "panel": false,
+      "clauses": [
+        {
+          "role": null,
+          "tier": "deep"
+        }
+      ]
+    },
+    {
+      "id": "flow-upgrade/derive",
+      "downAllowed": false,
+      "panel": false,
+      "clauses": [
+        {
+          "role": null,
+          "tier": "deep"
+        }
+      ]
+    },
+    {
       "id": "docs/implementation",
       "downAllowed": true,
       "panel": false,
@@ -1114,17 +1136,6 @@
       "clauses": [
         {
           "role": "marketing-writer",
-          "tier": "standard"
-        }
-      ]
-    },
-    {
-      "id": "initial-state-documentation/state-investigation",
-      "downAllowed": true,
-      "panel": false,
-      "clauses": [
-        {
-          "role": null,
           "tier": "standard"
         }
       ]

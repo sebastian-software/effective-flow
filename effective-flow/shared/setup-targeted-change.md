@@ -139,7 +139,7 @@ switches" below are `setup-guided-core-switches`, numbered blocks those of
 | `review.*`                                                                                  | advanced block 1                                       | —                                                                                    |
 | `applyReview.*`                                                                             | block 2                                                | —                                                                                    |
 | `language.project`, `language.*` overrides                                                  | core switches (Language), `config-setup-migration`     | a `language.workflow` change offers the owner's legacy-key migration proposal        |
-| `plan.dir`, `concept.dir`                                                                   | block 4                                                | canonicalized, neither the same directory nor nested                                 |
+| `plan.dir`, `concept.dir`, `system.dir`                                                     | block 4                                                | block 4's canonicalization and rejection checks apply unchanged                      |
 | `delivery.completion`, `delivery.prReview`                                                  | core switches                                          | —                                                                                    |
 | `delivery.baseBranch`, `delivery.returnBranch`                                              | Step 4 base-branch rule                                | `git remote` / `origin/HEAD` proposal; a divergence is named in the preview          |
 | `delivery.branchPrefix`, `delivery.mergeMethod`                                             | block 5                                                | —                                                                                    |
@@ -147,6 +147,7 @@ switches" below are `setup-guided-core-switches`, numbered blocks those of
 | `worktree.setup`, `worktree.baseDir`                                                        | block 6                                                | name the base precedence of `worktree path-resolve` (`shared/worktree-lifecycle.md`) |
 | `tracker.mode`, `tracker.remoteToolOverride`                                                | core switches (Tracker)                                | see below                                                                            |
 | `tracker.externalTool`, `…Hint`, `…StartedState`, `…DoneState`                              | core switches (external), block 7                      | see below                                                                            |
+| `tracker.labels.*`                                                                          | block 7                                                | the name rules of that block; resetting a role to its default removes its row        |
 | `skills.*`                                                                                  | block 8                                                | `agents.<name>` / `tools.<name>` only with source agent or tool names                |
 | `mergeGate.*`, `.bots`, `.trigger`, `.check`, `.botAccounts`, `iterate.reviewFixValidation` | block 9, Step 5 collapse                               | see below                                                                            |
 | `executionProfiles.fast.enabled`                                                            | block 10 (`setup-execution-profiles`), loaded directly | its question alone, the requested answer pre-selected, then the pilot action step    |
@@ -181,7 +182,7 @@ switches" below are `setup-guided-core-switches`, numbered blocks those of
 
 **Load on demand:** Read `shared/setup-guided-core-switches.md`, when a Targeted operation touches a core-switch key: `worktree.enabled`, `delivery.completion`, `delivery.prReview`, `language.*`, `tracker.mode`, `tracker.remoteToolOverride`, or a `tracker.external*` key.
 
-**Load on demand:** Read `shared/setup-advanced-settings.md`, when a Targeted operation touches a block key: `review.*`, `applyReview.*`, `plan.dir`, `concept.dir`, `delivery.branchPrefix`, `delivery.mergeMethod`, `worktree.setup`, `worktree.baseDir`, a `tracker.external*` key, `skills.*`, `mergeGate.*`, `iterate.reviewFixValidation`, or `validation.capacityWaitBudgetMinutes`.
+**Load on demand:** Read `shared/setup-advanced-settings.md`, when a Targeted operation touches a block key: `review.*`, `applyReview.*`, `plan.dir`, `concept.dir`, `system.dir`, `delivery.branchPrefix`, `delivery.mergeMethod`, `worktree.setup`, `worktree.baseDir`, a `tracker.external*` or `tracker.labels.*` key, `skills.*`, `mergeGate.*`, `iterate.reviewFixValidation`, or `validation.capacityWaitBudgetMinutes`.
 
 ### Hidden mode
 

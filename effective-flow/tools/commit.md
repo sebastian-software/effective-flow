@@ -111,6 +111,8 @@ translate an existing ADR.
 
 **Load on demand:** Read `shared/execution-location.md`, when a delivery caller supplies an execution-location receipt.
 
+**Load on demand:** Read `shared/requirement-deltas.md`, when the user supplies a captured hidden plan key for an in-place commit.
+
 ## Goal
 
 - commit only files that are already staged
@@ -207,10 +209,16 @@ names the base branch as its head. A direct invocation does not fabricate a deli
 6. Do not run any standalone project validation; linting, tests, and other quality checks are the
    job of other skills such as `effective-flow-code-validator` and `effective-flow-test-writer`.
 7. Revalidate a supplied receipt and run `git commit` for exactly the staged changes.
+   For an explicit hidden plan key, ask the operator to confirm that the staged changes are
+   the full implementation. Before committing, call `pending-record` under "Hidden delivery"
+   with route `in-place` and the checked-out branch as both branch and target. A record failure
+   stops the commit.
 8. After success, resolve the created commit OID, its parent, branch, and tree OID. Require the
    commit to be the new `HEAD`, its parent to be the pre-commit `HEAD`, its branch to equal the
    verified branch, and its tree to equal the recorded staged-tree OID. A hook-created mismatch is
    reported with expected and actual values and is never amended or otherwise rewritten.
+   For a verified in-place commit bind the attempt and replay under "Hidden delivery". Report
+   any replay stop locally and retain the record for reconciliation.
 9. Inventory the remaining staged, unstaged, and untracked paths without changing them. Report the
    created commit's full 40-character OID, never abbreviated (64 characters in a SHA-256
    repository), plus the actual branch, commit tree

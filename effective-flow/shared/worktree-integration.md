@@ -639,11 +639,14 @@ When delivery or worktree is active:
    partial-diff PR by the procedure described below.
 4. Name the delivery branch with the helper's `delivery-branch-name` (call and fail-closed rule as
    under "Base-branch resolution"): `cwd`, `branchPrefix` (`delivery.branchPrefix`), `skill` (this
-   workflow), `text` (the plan title, task description, issue or finding), `visibility`
+   workflow), `text` (the plan title, task description, issue or finding; the literal `change`
+   in hidden mode with a plan file), `visibility`
    (the resolver's `data.visibility`, passed verbatim), `excludeNames: []`. Names read `<delivery.branchPrefix>/<skill>/<slug>`; an empty prefix, the
    hidden-mode default and valid in every mode, drops the prefix segment and its slash: `<skill>/<slug>`.
    `named`: use `data.branch`, reported when `data.suffix` is not `null`; when `data.sanitized`, report
    `data.originalSlug` and `data.slug` in one line. `prefix-discloses`: stop, naming `delivery.branchPrefix` and effective-flow setup.
+   Before exposing an existing or generated hidden branch, check the exact ref for private
+   plan or spec content as well, including requirement IDs and names.
 
 ### Run-owned delivery state
 
@@ -922,7 +925,9 @@ If Delivery was active and no valid value for `delivery.completion` is set: Ask 
 - Merge -- Merge the branch locally into the base branch, without a PR
 - Branch only -- Leave the branch in the local repo, no further action
 
-4. **Withdraw an Effective Flow-owned worktree:** Only when the receipt is
+4. **Withdraw an Effective Flow-owned worktree:** For hidden local merge, defer this step until
+   step 5 confirms and reconciles the delivery. If reconciliation stops, preserve the owned
+   worktree and branch through the controlled-stop lifecycle. Otherwise, only when the receipt is
    `effective-flow-created` and the intended changes are durably committed on its delivery
    branch, call `worktree remove` once, with `cwd` and `executionRoot` = `RUNTIME_STATE_ROOT` in the literal
    shape, with the record ID of every
@@ -938,13 +943,15 @@ If Delivery was active and no valid value for `delivery.completion` is set: Ask 
    delivery branch and its commits are repository-wide and need no worktree. Never fall back to
    `EXECUTION_ROOT` for this step.
    - `branch` / Branch only: leave the branch, report the name and a note about later
-     PR creation.
-   - `merge`: the target is the recorded resolved local base branch or the
-     explicit `delivery.returnBranch`. Ensure that the target working tree
-     is clean; otherwise inform instead of merging. If the local target branch is
-     behind its remote-tracking ref, point that out. Merge the delivery branch –
-     prefer fast-forward, otherwise a merge commit; on conflict stop, leave the branch
-     and inform the user, no automatic conflict resolution.
+     PR creation, and any `Requirement deltas:` blocked or unplaced line archival reported.
+     In hidden mode attach the exact committed branch tip using `pending-record` with the
+     archive key and `keep` route under "Hidden delivery". Leave the delta pending until the
+     target contains that delivery.
+   - `merge`: the target is the recorded resolved local base branch or the explicit
+     `delivery.returnBranch`. Pin its local tip as `expectedOid` and the verified delivery
+     branch tip as `deliveryTipOid`. Point out when the local target is behind its
+     remote-tracking ref. Prepare and apply the exact candidate per "Direct local merge" below.
+     Keep the delivery branch and report any failure or repair.
    - `pr`: resolve and record the final delivery-branch head OID after every intended commit and
      require a non-empty verified commit range against the recorded resolved base ref. Delegate to
      `effective-flow pr` and pass the exact delivery branch, base branch, verified final head OID,
@@ -957,7 +964,8 @@ If Delivery was active and no valid value for `delivery.completion` is set: Ask 
      that closes this run. Under scored decision mode, run the Automation caller's pre-delivery
      steps first and pass the further lines `scored-decisions` names under "Before `pr`". A
      verification producer (`build`, `fix`, `refactor`) also passes its
-     `Verification evidence:` line verbatim on its own line; every other caller passes no `Verification evidence:` line. Hand
+     `Verification evidence:` line verbatim on its own line; every other caller passes no `Verification evidence:` line.
+     In standard mode, each `Requirement deltas:` blocked or unplaced line from archival is passed verbatim on its own line. In hidden mode run `pending-record` with the archive key and the final `pr` candidate before calling `pr`, then `pending-bind` with its verified PR number after the return. Without a plan, require that both checked no-change verdicts cover the final head's tree and actual target OID. Otherwise report that automatic merge cannot be authorized. Keep all delta diagnostics in the local completion report. Hand
      the base over typed rather than as one bare value: pass **both** recorded results, the resolved base ref and the resolved local base branch, each named as
      such, so the delegated run recomputes neither and needs no arm name beside them —
      "Base-branch resolution" states how a pair identifies the arm that produced it. Freshness is
@@ -990,6 +998,34 @@ source path from a removed execution worktree. Suppressed delegations still emit
    Do not switch a reused harness-managed checkout back, including from a branch
    `harness-branch-reuse` created there. If an applicable switch-back fails,
    explicitly report the actual branch as a side effect.
+
+### Direct local merge
+
+Run `node <skill-root>/scripts/delivery-selection.mjs local-merge-direct` at
+`RUNTIME_STATE_ROOT` with
+`{runtimeStateRoot, localBranch, deliveryBranch, deliveryTipOid, expectedOid, message}`.
+`localBranch` is the actual target and `message` is the merge message in `language.git`.
+`already-integrated` completes without a Git write. In hidden mode first attach or find the
+verified attempt and reconcile its delta before withdrawal. `candidate` names the fast-forward's exact
+`targetOid`. On `needs-merge-commit` repeat with `--apply` to prepare a merge commit without
+updating any ref, index or checkout. A conflict stops and retains the branch for manual repair.
+
+**Load on demand:** Read `shared/requirement-deltas.md`, when hidden handback uses a captured key or a no-change receipt, or direct local completion has a prepared or already-integrated merge candidate.
+
+Outside hidden mode apply "Merge-time check" with this workflow as `tool`, `route: local`,
+`base: expectedOid` and `candidate: targetOid`. After it passes, call `local-merge-direct --apply`
+with the same payload replacing `message` with `targetOid`. In hidden mode attach the archive
+key using `pending-record` with the actual `localBranch`, `expectedOld: expectedOid` and
+`head: deliveryTipOid`. For a pending delta use `pending-merge` with that exact apply payload.
+Verify `already-integrated` and replay its pending record before cleanup. A verified no-delta
+record or a delivery without a kept plan follows the existing guarded update.
+The helper rechecks the target and delivery tip, refuses a target in use elsewhere or a dirty
+target checkout, and updates the actual target by compare-and-swap against `expectedOid`.
+If the target was checked out here, Git aligns the checkout to the candidate with its index
+lock, without force or overwriting ignored files. Report the resulting checkout and any
+`refRestored`, `worktreeRestored` or `mutationMayHaveSucceeded` details on a failure.
+A lost compare-and-swap stops without retrying. Report any `Requirement deltas:` blocked or
+unplaced line archival reported as information.
 
 ### Build user pause
 

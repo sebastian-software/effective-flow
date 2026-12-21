@@ -111,6 +111,8 @@ action or a decision.
   its own routing.
 - Do not start any implementer, test, validator, code-review, or documentation specialists.
 - Do not create any commits.
+- Never offer intent approval: run no `view`, `receipt-write` or `verify` and write no approval
+  into the concept. The calling `concept` or `review` run offers it after this tool returns.
 - The review is a concept review, not a code review. It may read code context but must not propose
   code changes.
 
@@ -292,8 +294,6 @@ finding, the checked scope instead. A `DONE` with zero findings and no checked s
 completed: its resume hint asks for the checked scope plus `DONE`/`ABORT`, then the protocol's retry
 escalation and user options follow. `ABORT` is terminal for the step.
 
-**Load on demand:** Read `shared/judgment-draft-snapshot.md`, when issue mode – the judged artifact is a remote planning comment.
-
 **Load on demand:** Read `shared/judgment-inline-fallback.md`, when the judgment spawn is unavailable, declined, aborted, or escalated past Retry 1, or the judged artifact already holds a `Record (` / `Vermerk (` line or a `not performed` / `nicht durchgeführt` open point.
 
 For eligible longer analysis, the orchestrator supplies the delegation mandate's compact progress
@@ -313,7 +313,10 @@ channel and preserve this analysis's exact terminal output and read-only authori
 4. Ensure that the language-matching `## Roadmap and work packages`, `## Concept review`, and
    `## Open points` sections exist, in that order at the end of the file. Create a missing section
    with its empty state; move an existing one without changing its entries.
-5. Except for that normalization, preserve existing content, order, marker, and complete language.
+5. When the language-matching `## Approval view` (`## Freigabeansicht`) is missing, as in a legacy
+   concept, draft it from the body per the concept contract, directly after the header fields,
+   within the one-file boundary.
+6. Except for these normalizations, preserve existing content, order, marker, and complete language.
 
 ### Phase 2: Identify findings
 
@@ -329,7 +332,8 @@ data-model architecture to `effective-engineering`, and a second entry point to 
 rules or data, or a new runtime component that shares them, to `effective-engineering` as well; a
 narrow concept stays narrow. The wording of the concept text routes to `effective-writing` per
 `## Recommended skills`. If a skill is missing, the minimal generic fallback from the building
-block applies instead of a local full checklist.
+block applies instead of a local full checklist. An approval view that disagrees with the body or
+misses a material decision is an Important finding.
 
 Split the reported findings into two groups:
 
@@ -393,6 +397,9 @@ After the user's answer:
    `effective-flow plan`.
 4. Mark durable decisions in the concept as ADR candidates with a one-line rationale. Write no ADR
    and do not ask for one; the developer decides later.
+5. Update the language-matching `## Approval view` (`## Freigabeansicht`) whenever the deepening
+   changed the outcome, boundaries, decisions or risks, within its 40-line budget; a changed view
+   needs a new approval.
 
 ### Phase 5: Persist
 

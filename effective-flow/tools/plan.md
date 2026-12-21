@@ -16,8 +16,9 @@ You are the orchestrator for pure implementation planning.
 
 ## Goal
 
-Create an actionable, validated plan in `<plan.dir>/` without implementation, or hand off to
-`effective-flow plan-issue` according to the planning gateway. Recommend the follow-up workflow.
+Create an actionable, validated plan in `<plan.dir>/` without implementation. An issue reference
+is planned as one local plan file, never on the issue; publication (Phase 7) mirrors only its
+status there. Recommend the follow-up workflow.
 
 **Load on demand:** Read `shared/language-rules.md`, when an artifact output language or delegated language context must be resolved.
 
@@ -100,17 +101,15 @@ Recognize the unattended envelope before the gateway; its contract overrides int
 
 **Load on demand:** Read `shared/plan-input-gateway.md`, when the user supplied a non-empty argument whose first non-empty line does not begin with `Run state:` and that carries no `--- end of control lines ---` line.
 
-The gateway's handoff to `effective-flow plan-issue` deliberately carries **no** `Next steps: suppressed`
-line: the gateway ends this run immediately, so the receiving run owns the rest of the work and is
-the one that closes in front of the user. It emits its own next-step block.
+**Load on demand:** Read `shared/plan-reference-routing.md`, when the gateway classified the argument as an existing plan file, or the local issue path found one open plan to offer for revision.
 
-**Load on demand:** Read `shared/plan-reference-routing.md`, when the gateway classified the argument as an existing plan file, or the local issue path found one open local plan to offer for revision.
-
-**Load on demand:** Read `shared/plan-issue-local-source.md`, when the gateway returned `issue`.
+**Load on demand:** Read `shared/plan-issue-local-source.md`, when the gateway returned `issue` or `external-issue`.
 
 **Load on demand:** Read `shared/issue-tracker.md`, when the local issue source resolves the forge target or, in hidden mode, its read-only forge source.
 
-This forge-only read deliberately carries **no** deferred `tracker-target` pointer; external targets go to `effective-flow plan-issue`.
+**Load on demand:** Read `shared/tracker-target.md`, when the resolved tracker target is `external`.
+
+Only a gateway `external-issue` result reaches it here, for one read-only connection.
 
 **Load on demand:** Read `shared/issue-tracker-forge.md`, when the local issue source needs the forge read operations.
 
@@ -162,9 +161,10 @@ Rules:
 - In the local-plan path, only analysis, follow-up questions, and documentation changes under
   `<plan.dir>/` are allowed.
 - Creating `<plan.dir>/` is allowed if the directory is missing.
-- Two Phase 7 exceptions allow state outside `<plan.dir>/`. Phase 7 publication: a temporary
-  worktree, the plan branch, its push, and the draft pull request. Phase 7 formatting: only the
-  formatter tooling state that `interactive-plan-formatting` allows.
+- Three Phase 7 exceptions allow state outside `<plan.dir>/`. Phase 7 publication: a temporary
+  worktree, the plan branch, its push, the draft pull request, and the issue's status mirror. Phase 7 formatting: only the
+  formatter tooling state that `interactive-plan-formatting` allows. Phase 7 intent approval: only
+  the state `plan-approval` names.
 - Changes to source code, tests, configuration, build files, README files, ADRs, and other project files outside `<plan.dir>/` are forbidden.
 - Implementer, test, validator, or reviewer phases that could generate or modify code are forbidden.
 - The plan itself should contain as little code as possible, or none. Describe the desired changes in natural language, with file references, interface names, data shapes, and acceptance criteria instead of complete code blocks.
@@ -339,8 +339,6 @@ finding, the checked scope instead. A `DONE` with zero findings and no checked s
 completed: its resume hint asks for the checked scope plus `DONE`/`ABORT`, then the protocol's retry
 escalation and user options follow. `ABORT` is terminal for the step.
 
-**Load on demand:** Read `shared/judgment-draft-snapshot.md`, when issue mode – the judged artifact is a remote planning comment.
-
 **Load on demand:** Read `shared/judgment-inline-fallback.md`, when the judgment spawn is unavailable, declined, aborted, or escalated past Retry 1, or the judged artifact already holds a `Record (` / `Vermerk (` line or a `not performed` / `nicht durchgeführt` open point.
 
 For eligible longer analysis, the orchestrator supplies the delegation mandate's compact progress
@@ -349,13 +347,14 @@ channel and preserve this analysis's exact terminal output and read-only authori
 
 ### Phase 1: Scope and context
 
-If the gateway returned `issue`, run `plan-issue-local-source` before the steps below. Keep its
-parsed issue number and base OID; continue only if it returns usable planning input.
+If the gateway returned `issue` or `external-issue`, run `plan-issue-local-source` before the
+steps below. Keep its parsed issue reference and base OID; continue only if it returns usable
+planning input.
 
 1. Analyze the requirement thoroughly.
 2. Review existing plan files in `<plan.dir>/` to adopt structure and existing architecture decisions.
-3. Except for an `issue` source, check whether any plans in the old format (`NNNN-slug.md`) still exist in `<plan.dir>/`. If so, perform the bulk migration according to `Plan file convention`, section "Migration of old plans (NNNN → date)". The actual plan file for this run is only created in Phase 3/7, under the name `Plan file convention` allocates — there is no stub, no reservation, and no number.
-4. **Revision mode.** If the local issue path found one open working-tree plan, use its exact path
+3. Except for an `issue` or `external-issue` source, check whether any plans in the old format (`NNNN-slug.md`) still exist in `<plan.dir>/`. If so, perform the bulk migration according to `Plan file convention`, section "Migration of old plans (NNNN → date)". The actual plan file for this run is only created in Phase 3/7, under the name `Plan file convention` allocates — there is no stub, no reservation, and no number.
+4. **Revision mode.** If the local issue path found one open plan, use its exact path
    and status and always send it through the Revision question below. Otherwise enter this step
    only if the gateway returned source type `plan`: this run revises that existing
    plan file instead of writing a new one. Resolve the reference **after** the bulk migration of
@@ -376,13 +375,13 @@ parsed issue number and base OID; continue only if it returns usable planning in
    not open is the case the fragment would otherwise ask about. In either case, report the resolved
    path with the plan's title and status first, then ask exactly once:
 
-If an open working-tree plan matched the issue, the revision target was resolved from a legacy number or a title slug, or the resolved plan does not carry the canonical open status: Ask the user: **Revise the resolved plan file in place, start a new plan, or stop?**
+If an open plan matched the issue, the revision target was resolved from a legacy number or a title slug, or the resolved plan does not carry the canonical open status: Ask the user: **Revise the resolved plan file in place, start a new plan, or stop?**
 Before asking, score each option except "Abort" for this context: start its description with "n/10 – <short reason>; " before the original text (1–2 not recommended, 3–4 weak, 5–6 viable with trade-offs, 7–8 good fit, 9–10 clearly right; a 9–10 names its edge over the next-best option unless the two are tied; equal fit gets equal scores); keep the listed options in order, leave labels unchanged except for chat-language translation, and add neither a "(Recommended)" marker nor a translated equivalent.
 - Revise in place -- Reuse the reported file, reset its status to the canonical open value of its plan language, and move an archived plan file back to <plan.dir>/ without staging that move
 - New plan -- Leave the resolved plan untouched and write a new dated plan file for this requirement
 - Abort -- End the run without changing any plan file
 
-For an open working-tree plan found by issue, explain before asking that only `Revise in place`
+For an open plan found by issue, explain before asking that only `Revise in place`
 continues; `New plan` also stops without writing, to avoid a second open plan for that issue.
 
 On a revision run:
@@ -391,14 +390,14 @@ On a revision run:
 - Reset the status to the canonical open value of the plan's complete language, **unconditionally**
   and not only when the plan was archived. A plan left at `Umgesetzt` / `Implemented` inside
   `<plan.dir>/` would make the emitted `effective-flow apply <plan-file>` reopen the implemented-plan
-  question this revision just answered, and `effective-flow open-plans` would not list it. An archived
+  question this revision just answered. An archived
   plan additionally moves back from `<plan.dir>/archive/` to `<plan.dir>/`, exactly as the question
   stated.
 - **For an archived plan the move comes first, and the status reset follows on the file at its
   final path.** The order is what keeps a refused move from leaving a half-applied revision behind:
   reset first and a move that is then refused strands an archived file marked open — an
   implemented plan sitting in `<plan.dir>/archive/` under the canonical open status, which
-  `effective-flow apply` and `effective-flow open-plans` both read as a plan that was never implemented. In
+  `effective-flow apply` reads as a plan that was never implemented. In
   this order the run writes nothing at all until the plan is at its new path, so every stop below
   leaves the archive exactly as it found it. A plan that was not archived has no move and is reset
   where it lies.
@@ -410,13 +409,10 @@ On a revision run:
   the general rule the two orderings above are instances of, and it is what makes a decline safe at
   every point: before the move a decline changes nothing because nothing has been written, and
   after the move a decline or "Decide later" leaves the moved plan valid, with open points. Posing the unclear-status question after the move would leave
-  the declining user a plan sitting in `<plan.dir>/` without a valid status marker — visible only
-  in `effective-flow open-plans`'s status-unclear list rather than among the open plans, and answering
-  the same question again on the next `effective-flow apply`.
+  the plan in `<plan.dir>/` without a valid status marker and repeat the question on the next `effective-flow apply`.
 - Perform that move back as a **plain filesystem move**, never with `git mv`. This run commits
   nothing from the user's checkout, so a staged rename would sit in the user's index until some
-  later, unrelated commit swept it up. Nothing depends on the move being staged: `effective-flow open-plans` lists the top level
-  of `<plan.dir>/` from the file system, and the plan-reference rule resolves against
+  later, unrelated commit swept it up. The plan-reference rule resolves against
   `<plan.dir>/` and `<plan.dir>/archive/` the same way, so the reset status is visible to both the
   moment the file lands at its new path.
 - **The destination must be absent, and the move itself has to enforce that.** `git mv` refuses to
@@ -430,7 +426,7 @@ On a revision run:
   the collision case, not a completed one.
 - **On a collision, stop having written nothing.** A present destination is not this run's to
   resolve: it is a same-name duplicate across `<plan.dir>/` and `<plan.dir>/archive/`, which the
-  plan-file convention forbids and `effective-flow open-plans` reports on its own. Report both paths,
+  plan-file convention forbids. Report both paths,
   revise nothing, and stop, so the user decides which of the two files survives. Because the status
   reset happens only after the move has been confirmed, this stop needs no cleanup of its own —
   there is no rewritten marker to undo.
@@ -463,14 +459,16 @@ On a revision run:
 - Record this run's review per the single review-result rule of `plan-contract`; never delete
   earlier passes.
 - Report a changed classification and obtain explicit confirmation before rewriting
-  `**Recommended workflow:**`. `tools/apply-plan.md` and `effective-flow open-plans` both route on that
+  `**Recommended workflow:**`. `tools/apply-plan.md` routes on that
   field, so it never flips silently.
 - Offer Phase 6b again, as on any other run.
 
-5. Delegate the read-only examination of the relevant areas of the codebase to an internal sub-agent; examine them inline only under the delegation mandate's triviality exception:
+**Load on demand:** Read `shared/system-state.md`, when Phase 1 step 5 is about to orient on the codebase, or Phase 3, 4 or 6 handles glossary terms.
+
+5. Delegate the read-only examination of the relevant areas of the codebase to an internal sub-agent; examine them inline only under the delegation mandate's triviality exception. First read the system state once per `system-state` (for an `issue` source with `oid: <base OID>`), and hand its entry and section anchors, inline in hidden mode, to the leaf to read before wider reads:
    Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).
    Model selection site: `plan/codebase-examination` (`shared/model-selection.md`).
-   For an `issue` source use only the retained base OID, with `git ls-tree`,
+   For an `issue` or `external-issue` source use only the retained base OID, with `git ls-tree`,
    `git show '<oid>:<path>'` and `git grep <pattern> <oid>`; never examine the working tree as code context.
    - project structure
    - affected modules and files
@@ -532,8 +530,12 @@ review prose, and the fixed German placeholder tokens from its placeholder table
 <!-- Only for Recommended workflow: Documentation: -->
 **Doc category:** user-guide | developer-guide | operations | runbooks
 **Target path:** docs/<category>/<topic-slug>.md
-<!-- For the local issue source or the unattended single-issue path: -->
+<!-- For the local issue source or the unattended single-issue path, or `**External issue:** <id>`: -->
 **Issue:** #<N>
+
+## Approval view
+
+[Intent, affected requirement IDs, non-goals, decisions, glossary changes, and risks]
 
 ## Requirement
 
@@ -633,6 +635,14 @@ Rules:
   and is otherwise removed, never written as "Not relevant"; so is `### New required dependencies`
   under the `new-required-dependency` trigger.
 - Use concrete file references as soon as they can be derived from the codebase.
+- Write the approval view per `plan-contract` "Approval view" last, from the finished body, and
+  keep it in agreement with every later revision, including its glossary change lines when Phase 1
+  found a glossary.
+- When the plan changes normative behavior a capability spec states, write its
+  `## Requirement deltas` section and one view line per delta:
+
+**Load on demand:** Read `shared/requirement-deltas.md`, when the plan adds, changes, renames or removes a requirement of a capability spec.
+
 - Formulate the acceptance criteria so that together they yield exactly one measurable completion condition. The implementing workflow derives its completion condition from them; avoid vague criteria without a named check. Start a criterion only verifiable after the merge with `Post-merge (<verifier>):` (German `Nach dem Merge (<Prüfer>):`) exactly per `shared/post-merge-criteria.md`, so executing workflows carry it as pending.
 - Under `## Validation plan` (`## Validierungsplan`), a known failure the implementing run must not
   repair is one exact line (German `Erwarteter Fehlschlag:`):
@@ -656,8 +666,9 @@ Rules:
   target-path fields directly below it per `Doc categories`. Omit the HTML comment and the two
   fields for the other workflows. For an `issue` source, write exactly `**Issue:** #<N>` with the
   retained issue number as the last header line. Do not start the file slug with `issue-<M>-` for
-  another issue. Other interactive runs add no Issue field and preserve any existing one on
-  revision. Omit the Issue template comment in all output.
+  another issue. For an `external-issue` source write `**External issue:** <id>` there instead,
+  with the retained identifier. Other interactive runs add neither field and preserve an existing
+  one on revision. Omit the Issue template comment in all output.
 
 ### Phase 4: Gap analysis
 
@@ -675,7 +686,7 @@ Under it, an undecided material addition is recorded as excluded under `Standard
 Under it, an undecided new required dependency is a blocking open point. Re-check the trigger on each batch answer and in the ladder re-judgment.
 
 The gap judgment rests with `effective-delivery` (see "Delegating the domain judgment to
-central skills"). Apply the skill to the plan and let it assess the generic gaps —
+central skills"). Apply the skill to the plan, with the glossary sections its terms touch, and let it assess the generic gaps —
 over-engineering, scope creep, unspoken assumptions, missing or non-measurable acceptance
 criteria, edge cases, hidden intentions, implementation risks, evidence vs. guessing. If the
 concrete plan crosses a declared specialist boundary (product, design, browser/accessibility,
@@ -706,11 +717,13 @@ If a criterion is not met, revise the plan; a missing decision joins the batch p
 
 **Load on demand:** Read `shared/plan-lint.md`, when the plan file is written and its mechanical check runs in Phase 5 or reruns in Phase 7.
 
-**Mechanical check:** run plan-lint on the written plan with `files: [<the plan path>]`. Fix every finding in the plan itself and do not report it to the user as a problem: a `status` other than `open`; a `language` other than the resolved plan language; any `placeholders` except the review-result value and the plan-review finding token that Phase 6 fills; an `acceptanceCriteria` other than `present`; an `openPoints` of `null` (add the section); non-empty `duplicates` on a new plan (rename it to a fresh Phase 3 `name-allocate` result); a missing `workflow`, or for a Documentation plan a missing `targetPath`; a non-null `baseBranchError`. An `openPoints` greater than 0 is never resolved by assumption: here it may hold points pending the batch. At completion an entry still carrying the marker is converted like an unanswered point: a concrete open point (blocking in an unattended run) with a re-entry note, its marker removed, without a new round. Lint the resulting file for the final count. A failed lint stops the run before publication and the completion report.
+**Mechanical check:** run plan-lint on the written plan with `files: [<the plan path>]`. Fix every finding in the plan itself and do not report it to the user as a problem: a `status` other than `open`; a `language` other than the resolved plan language; any `placeholders` except the review-result value and the plan-review finding token that Phase 6 fills; an `acceptanceCriteria` other than `present`; an `openPoints` of `null` (add the section); non-empty `duplicates` on a new plan (rename it to a fresh Phase 3 `name-allocate` result); a missing `workflow`, or for a Documentation plan a missing `targetPath`; a non-null `baseBranchError` or `issueHeaderError`. An `openPoints` greater than 0 is never resolved by assumption: here it may hold points pending the batch. At completion an entry still carrying the marker is converted like an unanswered point: a concrete open point (blocking in an unattended run) with a re-entry note, its marker removed, without a new round. Lint the resulting file for the final count. A failed lint stops the run before publication and the completion report.
 
 ### Phase 6: Plan review
 
 Before completion, perform a review of the plan itself. This review checks the planned changes at the plan level and is **not a code review**.
+
+**Load on demand:** Read `shared/plan-overlap.md`, when the top-level orchestrator reaches Phase 6 before standard judgment.
 
 Rules:
 
@@ -739,7 +752,7 @@ Classify the findings reported by the skill into the Effective Flow severity (ar
 
 Approach:
 
-1. Obtain the review judgment via `effective-delivery` (plus relevant specialists); it receives the pending points as known open points and does not report them again.
+1. Obtain the review judgment via `effective-delivery` (plus relevant specialists); it receives the pending points as known open points and does not report them again, plus the glossary sections the plan's terms touch, and checks that the glossary change lines match the body.
 2. Incorporate all critical findings directly into the plan.
 3. A decision-requiring important finding joins the batch; incorporate the other important findings or document in the matching `## Plan-Review` / `## Plan review` section why they are deliberately not implemented.
 4. Update that language-matching review section with the result, summary, and findings.
@@ -768,6 +781,7 @@ On `Yes`: Read the internal instruction `tools/plan-review.md` and run it with t
 just-created plan file. Continue to observe the write boundary: only the
 plan file under `<plan.dir>/` may be changed. The delegation payload carries the literal line
 `Next steps: suppressed` on its own line, because that run returns its result here.
+Pass the current published overlap facts per `plan-overlap`.
 
 On `No`: Continue with Phase 7; the next-step block of that phase carries the re-entry.
 
@@ -781,6 +795,13 @@ On `No`: Continue with Phase 7; the next-step block of that phase carries the re
    Unattended planning passes `non-interactive` without `consent: given-by-caller`, preserving the publication gate before any Git/forge operations or questions.
    With an `outstanding` formatting result, first report its blocker in a visible line, then also
    hand the contract `formatting: outstanding <blocker>`.
+
+   **Intent approval** is its own sub-step, independent of publication: in an interactive run of
+   the top-level session, whether publication ran, was declined or failed, run the offer of the
+   `plan-approval` pointer below on the final file, handing it the plan pull request and its commit
+   when publication reported them. A positive retained `openPoints` count or `Revision required`
+   skips the offer: the plan is not settled, and its open-points row comes first.
+
 4. Report to the user:
    - the path of the created plan file
    - a brief summary of the planned approach
@@ -792,11 +813,14 @@ On `No`: Continue with Phase 7; the next-step block of that phase carries the re
      its Git effect, per the revision-mode reporting rule of Phase 1
    - the formatting result, and any setup that ran
    - the publication line, when the publication contract was loaded
+   - the `Intent approval:` line from `verify`, when the approval offer ran
 5. Emit the next-step block per `next-steps` as the last element of the report. Any
    `Revision required` result or a positive final `plan-lint` `openPoints` count takes the open-points row,
    ahead of plan-aware execution selection.
 
 **Load on demand:** Read `shared/interactive-plan-formatting.md`, when Phase 7 step 2 is reached in an interactive run.
+
+**Load on demand:** Read `shared/plan-approval.md`, when the Phase 7 intent-approval sub-step is reached in an interactive top-level run with zero final open points and no `Revision required` result.
 
 **Load on demand:** Read `shared/plan-publication.md`, when Phase 7 step 2 passed and the resolved `delivery.completion` is `pr`, `null`, or an invalid value, and the formatting result is not `stopped`.
 

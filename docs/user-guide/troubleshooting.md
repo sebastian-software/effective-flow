@@ -77,10 +77,11 @@ had not written anything.
 ## The external started state could not be resolved
 
 Issue-backed implementation needs one writable native state that the selected tracker context
-normalizes as started. Effective Flow lists the states fresh immediately before implementation and
-fails before code changes when `tracker.externalStartedState` is missing, stale, belongs to another
+normalizes as started. Effective Flow lists the states fresh immediately before implementation. The
+state does not resolve when `tracker.externalStartedState` is missing, stale, belongs to another
 workspace or team, is terminal or read-only, or no longer resolves by stable ID or exact accepted
-token. It never falls back to matching a display name such as “In Progress.”
+token. A review finding then fails before code changes; an issue with a linked plan is implemented and
+the report names the missing transition. It never falls back to matching a display name such as “In Progress.”
 
 If the run reports exactly one qualifying candidate, check its displayed name and stable value,
 then run `/effective-flow setup` to discover and persist it through the confirmed before/after
@@ -98,16 +99,23 @@ retire the interrupted one manually, then rerun `apply`.
 ## A linked issue remains open after merge
 
 `/effective-flow merge-gate` waits for tracker automation for one fixed 30-second grace period after
-a confirmed merge. A still-open issue does not make the merge fail, and Effective Flow never closes
-it forcibly. Read the issue row in the report: it names the first observed next action—an
+a confirmed merge. An issue with a linked plan is closed by the
+[plan mirror](./remote-tracker.md#mirrored-plan-status); when it stays open, its status comment says
+why, for example another open plan. The gate report names the two cases the comment does not:
+`plan-targets-other-branch` after a merge into a branch the plan does not target, and
+`close-undecided`, where you decide whether to close it: Effective Flow may already have closed it
+before you reopened it, or, on GitHub, the issue was reopened at some point and the merged pull
+request was never recorded as its delivery. Run `/effective-flow cleanup` when the merge had no gate run or a
+write failed; it revisits every delivery it left unsettled until it settles, but does not find a merge whose commit subject names no pull request number, such as a rebase merge. For any other issue a still-open state does not make the merge fail, and Effective Flow
+never closes it forcibly. Read the issue row in the report: it names the first observed next action—an
 intentional non-closing `Refs` relationship, open sub-items or checklist entries, the
-`effective-flow-needs-planning` path, a still-started external state, or only the terminal tracker
+`needs-planning` path, a still-started external state, or only the terminal tracker
 transition when no remaining implementation work is visible.
 
 That last case is the one the gate offers to perform for you, so the row says why it did not. Expect
 one of four reasons. The completion verdict was `incomplete` – the report names which criterion by
 its position in the criteria section, and which sub-item, checklist entry, or
-`effective-flow-needs-planning` classification is still unmet. It quotes no criterion text; you read
+`needs-planning` classification is still unmet. It quotes no criterion text; you read
 the wording at the issue URL.
 The verdict was `undetermined` – most often because the issue states no acceptance criteria under an
 `Acceptance criteria`, `Akzeptanzkriterien`, or `Done criteria` heading, which is never enough for a
@@ -128,7 +136,8 @@ next `merge-gate` run. On a `gt`-backed forge it says the offer is unavailable o
 hidden mode that it is unavailable in hidden mode, because a hidden review publishes no summary the
 gate could read.
 
-The row also gives you what the issue's canonical planning comment recorded as **open points** – the
+The row also gives you what the issue's clarification comment, or the planning comment of an earlier
+version, recorded as **open points** – the
 implementation-blocking decisions `/effective-flow plan-issue` left standing there rather than in the
 issue body. You get them for every issue the run assessed, whichever next action it named, and their
 text is quoted, which no other issue text in this report is: they are report-only, so no verdict, no
@@ -153,7 +162,7 @@ only the reconciliation the previous run left open.
 
 A parent issue may intentionally remain open for later packages. That alone does not call for
 observer-only re-entry. The final recommendation compares the associated canonical planning record
-with the completed work: a stale record may lead to `/effective-flow plan-issue <known-issue>` to
+with the completed work: a stale record may lead to `/effective-flow plan #<known-issue>` to
 record completion and prepare the next package. Remaining approvals and dependencies still apply;
 the recommendation neither updates the issue nor authorizes the next package. If the associated
 context cannot be read or resolved, the report names the limitation and offers only a valid generic
@@ -174,8 +183,8 @@ A report of a missing receipt is also expected for two kinds of pull request. On
 created before `autopilot` and the plan-pull-request continuation began to write a receipt. The other
 is one recovered by a direct `/effective-flow pr` run after a failed finish of a continued plan pull
 request, because that run rebuilds the description without a receipt. Both stay legacy and re-entering
-`merge-gate` does not change that: close the issue by hand once the pull request is merged and its
-acceptance criteria are met.
+`merge-gate` does not change that: run `/effective-flow cleanup`, which closes an issue whose plan was
+delivered, or close it by hand once its acceptance criteria are met.
 
 ## Worktree conflicts and uncommitted changes
 
@@ -377,7 +386,8 @@ back to the clarification:
 
 - a plan file goes to [`/effective-flow plan`](./tools-understand.md) or its deeper review
   (`/effective-flow review <plan file>`),
-- an issue or finding goes to [`/effective-flow plan-issue`](./tools-understand.md).
+- an issue or finding goes to [`/effective-flow plan-issue`](./tools-understand.md) for its open
+  questions, then to `/effective-flow plan #<issue>`.
 
 Add the missing information there and then call the implementing tool again.
 

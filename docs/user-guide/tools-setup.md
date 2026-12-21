@@ -322,6 +322,31 @@ page. `Hidden` switches the run to [hidden mode](#hidden-mode). The question pre
 when a hidden local configuration already exists, and `Standard` otherwise. A run that cannot ask
 keeps the pre-selected value and reports it.
 
+### New project or existing product
+
+On a first installation – no project-setup ADR, hidden configuration or legacy JSON configuration
+exists yet – setup classifies the repository read-only before it asks its configuration questions:
+
+- **Eligible:** no tracked file beyond a bootstrap set (readme, licence, ignore and editor files,
+  agent instructions, concepts, the setup ADR) and no Effective Flow structure. Setup asks once
+  whether this is a **New project** or an **Existing product**.
+- **Established:** tracked product files or existing plans or system state. Setup asks nothing,
+  continues as usual and points in one line to the coming `flow-upgrade`.
+- **Ambiguous:** for example only untracked product files, or tracked files that are neither
+  bootstrap nor clearly product, such as a `CONTRIBUTING.md` or a `.github/` folder. Setup names
+  the evidence and asks **Existing product** or **Stop to review**; it never offers New project
+  here.
+
+Only **New project** adds the two rows `structure.version | 2` and
+`structure.initialization | greenfield` to the configuration (in hidden mode to the hidden
+configuration); they appear in the before/after list. The summary then points to
+`/effective-flow concept` and, once the concept is elaborated and approved, to
+`/effective-flow foundation <concept file>`. A run that cannot ask never writes the rows, and a
+repository that already has a configuration is never classified. After a wrong "Existing product"
+answer or an unattended setup, remove the setup ADR (or the hidden setup file) before any other
+Effective Flow structure exists and run setup again. Details:
+[Structure initialization](https://github.com/sebastian-software/effective-flow/blob/develop/docs/developer-guide/configuration.md#structure-initialization-structureinitialization).
+
 ### Hidden mode
 
 Hidden mode is for a repository whose team has not adopted Effective Flow. The configuration,
@@ -346,7 +371,7 @@ A hidden setup run:
 
 It never writes or edits `.gitignore`, a tracked ADR, `AGENTS.md`, or `CLAUDE.md`, and it skips the
 ADR-convention resolution, the marker, the legacy JSON migration, and the `CLAUDE.md` offer. It asks
-no question whose key is forced, such as the plan and concept directories, PR review, or tracker. A
+no question whose key is forced, such as the plan, concept and system-state directories, PR review, or tracker. A
 `delivery.branchPrefix` containing `effective-flow` is rejected. Among the profiles, Fully local is
 unchanged and Forge issues and development keeps its pull-request delivery while issue tracking
 stays local. External issues and forge development is incompatible with hidden mode, so setup stops
@@ -361,8 +386,9 @@ you. Hidden to standard: answer `Standard` while the local file exists. Setup ru
 standard path, seeded from the local values without `visibility` and the forced rows. After the
 tracked write succeeds, it asks whether to delete `.effective-flow/project-setup.md`. Keeping the
 file keeps hidden mode active. The `info/exclude` line stays in either case, because it still
-ignores runtime state. Local plans and concepts are never moved; setup lists their paths so you can
-move them into the tracked `plan.dir` and `concept.dir` yourself.
+ignores runtime state. Local plans, concepts and system-state files are never moved; setup lists
+their paths so you can move them into the tracked `plan.dir`, `concept.dir` and `system.dir`
+yourself.
 
 Setup follows an ADR file-naming convention your project has already decided on instead of
 imposing its own. Before writing, it looks for a naming rule stated in `AGENTS.md`, `CLAUDE.md`,
@@ -599,6 +625,12 @@ over, confirms each carry-over candidate, and deletes removable legacy data **gi
 after explicit confirmation. Outdated `.gitignore` entries are reported but left untouched for
 setup to repair.
 
+Cleanup also brings issues in line with their published plans. It repeats label, comment and close
+writes that failed, catches up a merge that had no gate run, and marks plans that were discarded. The
+dry run lists every such write and one question covers them all. Without anyone to answer, it lists
+and applies only these writes; see
+[Mirrored plan status](./remote-tracker.md#mirrored-plan-status).
+
 After the initial legacy inventory, cleanup automatically invokes the same shared
 runtime-directory migration when `.firmo/` or `.sf-plugin/` exists and the versioned completion
 marker is missing. It then refreshes the legacy, counterpart, config, and worktree inventory
@@ -712,7 +744,7 @@ and the `iterate` thread ledger `.effective-flow/merge-gate/thread-ledger.json`;
 state, not leftovers. It may copy confirmed runtime files into
 `.effective-flow/`, remove a confirmed legacy config from that directory, or remove a confirmed
 stale diff baseline, remove a merge-gate presence marker whose run is provably over, remove a
-finished autopilot ledger, release a confirmed planning claim, Issue Buddy pass record or
+finished autopilot ledger, release a confirmed planning claim, autopilot implementation claim, Issue Buddy pass record or
 unlisted trusted issue text, or abandon a confirmed open pilot record; otherwise
 it preserves active runtime state. A true no-op means there are no
 migration actions, no stale diff baselines, and no eligible worktrees, but the remaining-worktree
@@ -744,6 +776,13 @@ once per claim or pass record. Pruning a pass record also releases the claims th
 holds. Trusted issue text that no pass record lists any more is offered in one more confirmation;
 while any pass record is unreadable, none is offered. A leftover
 `.effective-flow/issue-buddy/pass.lock` from an earlier version is reported, never removed.
+
+An `autopilot` run that implements an approved plan also holds an **implementation claim** per plan
+below `.effective-flow/implementation-claims/` (see [Remote tracker](remote-tracker.md)). Cleanup
+lists it with its plan path, holder, age, liveness and whether the holder's run ledger is closed.
+Because implementation runs often take longer than two hours, age proves nothing: the helper
+re-verifies a proof – the run ledger is closed or the process is dead – or you confirm that a claim
+whose holder is gone is stale. A holder that is alive with an open ledger keeps its claim.
 
 A crashed `build`, `fix` or `refactor` run can leave an open pilot record behind, a sixth class
 (see [Model-tiering pilot data and privacy](model-tiering-pilot.md)). It keeps the Fast pilot's

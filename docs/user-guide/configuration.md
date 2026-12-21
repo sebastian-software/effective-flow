@@ -134,7 +134,7 @@ In hidden mode:
 - The configuration lives in `.effective-flow/project-setup.md` in the main checkout. It uses the
   same envelope and table encoding as the project-setup ADR and carries the row
   `visibility | hidden`. Plans and concepts live under `.effective-flow/plan` and
-  `.effective-flow/concept`.
+  `.effective-flow/concept`, and the system state under `.effective-flow/system`.
 - `.effective-flow/` is ignored through one `.effective-flow/` line in the Git common directory's
   `info/exclude` (`git rev-parse --git-common-dir`), which every linked worktree reads.
   `.gitignore` is not written.
@@ -150,6 +150,7 @@ once per run as overridden and never honoured. A missing row takes the forced va
 | ----------------------- | ------------------------------------------------------------------------------------ |
 | `plan.dir`              | `.effective-flow/plan`                                                               |
 | `concept.dir`           | `.effective-flow/concept`                                                            |
+| `system.dir`            | `.effective-flow/system`                                                             |
 | `tracker.mode`          | `local`                                                                              |
 | `delivery.prReview`     | `off`                                                                                |
 | `delivery.branchPrefix` | empty by default; a value containing `effective-flow` in any letter case is rejected |
@@ -248,6 +249,7 @@ per-agent and per-tool skill rows demonstrate optional overrides.
 | executionProfiles.fast.enabled       | false                      |
 | plan.dir                             | docs/plan                  |
 | concept.dir                          | docs/concept               |
+| system.dir                           | docs/system                |
 | delivery.baseBranch                  | origin/main                |
 | delivery.branchPrefix                | effective-flow             |
 | delivery.completion                  | merge                      |
@@ -741,6 +743,24 @@ reference and a concept reference could no longer be told apart. Concept files f
 one-language rule as plans and use their own status marker
 (`**Concept status:** Draft`/`Elaborated` or `**Konzeptstatus:** Entwurf`/`Ausgearbeitet`).
 
+## Block `system`
+
+Controls where the compact [system state](tools-understand.md#system-state) lives: the entry
+file, the glossary and the architecture overview that `plan`, `review`, `build`, `triage` and
+`backlog-audit` read at orientation, and the optional `specs/` directory of
+[capability specs](tools-understand.md#system-state). Setup asks for it beside `plan.dir` and `concept.dir`
+(advanced settings, block 4).
+
+| Key   | Values | Default       | Meaning                                                         |
+| ----- | ------ | ------------- | --------------------------------------------------------------- |
+| `dir` | String | `docs/system` | Directory in which the system-state files live (`<system.dir>`) |
+
+`system.dir` must differ from `plan.dir` and `concept.dir` and may not nest with either; setup
+rejects such a value. It is relative to the checkout root and must stay inside it: an absolute
+path, a path that leaves the checkout, and a path inside `.git/` or `.effective-flow/` are
+rejected. In hidden mode the value is forced to `.effective-flow/system`, so the files stay local
+and are never committed.
+
 ## Block `delivery`
 
 Describes the delivery branch, its base, its generated name, and its completion action. There is
@@ -831,14 +851,24 @@ Controls where issue-shaped work lives: in local Markdown reports, in GitHub/For
 an external project-management tool. See [Remote tracker](./remote-tracker.md) for target
 selection, CLI requirements, and what an external target sends to a third party.
 
-| Key                    | Values                           | Default   | Meaning                                                                         |
-| ---------------------- | -------------------------------- | --------- | ------------------------------------------------------------------------------- |
-| `mode`                 | `local` / `remote` / `external`  | `local`   | Markdown report, forge issues, or issues in the tool named below                |
-| `remoteToolOverride`   | `auto` / `github` / `forgejo`    | `auto`    | Override host-based CLI detection; forge only, ignored for `external`           |
-| `externalTool`         | Short identifier                 | `(unset)` | Tool that holds the issues; required for `mode: external`, no whitelist         |
-| `externalToolHint`     | Free text                        | `(unset)` | How to find the connection: MCP server, workspace, key, state names             |
-| `externalStartedState` | Stable ID / exact token / `null` | `(unset)` | Writable, non-terminal native state normalized as started; external target only |
-| `externalDoneState`    | Stable ID / exact token / `null` | `(unset)` | Writable, terminal native state normalized as done; external target only        |
+| Key                    | Values                           | Default          | Meaning                                                                         |
+| ---------------------- | -------------------------------- | ---------------- | ------------------------------------------------------------------------------- |
+| `mode`                 | `local` / `remote` / `external`  | `local`          | Markdown report, forge issues, or issues in the tool named below                |
+| `remoteToolOverride`   | `auto` / `github` / `forgejo`    | `auto`           | Override host-based CLI detection; forge only, ignored for `external`           |
+| `externalTool`         | Short identifier                 | `(unset)`        | Tool that holds the issues; required for `mode: external`, no whitelist         |
+| `externalToolHint`     | Free text                        | `(unset)`        | How to find the connection: MCP server, workspace, key, state names             |
+| `externalStartedState` | Stable ID / exact token / `null` | `(unset)`        | Writable, non-terminal native state normalized as started; external target only |
+| `externalDoneState`    | Stable ID / exact token / `null` | `(unset)`        | Writable, terminal native state normalized as done; external target only        |
+| `labels.needsPlanning` | Label name                       | `needs-planning` | Open questions block planning                                                   |
+| `labels.planned`       | Label name                       | `planned`        | A plan for the issue is published                                               |
+| `labels.approved`      | Label name                       | `approved`       | The merge of the plan is approved                                               |
+| `labels.inProgress`    | Label name                       | `in-progress`    | Implementation has started                                                      |
+
+The `labels.*` rows map the four plan-status roles to labels your project already uses. A name has at
+most 50 characters and no comma, two roles never share one, and the prefixes `effective-flow-`,
+`firmo-` and `sf-` are reserved; with an invalid row, runs that need a role stop instead of guessing.
+Changing a name does not rename labels on existing issues. The earlier names
+`effective-flow-needs-planning` and `effective-flow-issue-in-progress` stay recognized when reading.
 
 `externalTool` and `externalToolHint` are hints for the run, not an adapter: Effective Flow ships
 no product-specific integration and establishes every capability from the connection it resolves
@@ -863,12 +893,14 @@ stable ID may it store the exact token accepted by the transition operation. Bef
 Effective Flow lists writable states fresh in that same context and requires the configured value
 to resolve to exactly one writable, non-terminal state normalized as started. A stale,
 cross-context, read-only, terminal, missing, or display-name-only match fails before implementation.
+That applies to work without a linked plan, such as a review finding. For an issue with a linked plan
+the state is not set and only reported, and the implementation continues.
 
 When this key is absent and the tracker exposes exactly one qualifying started candidate, an
 interactive implementation run may propose the candidate's display name and stable value for that
 run. The run does not edit configuration. Only `/effective-flow setup`, after repeating discovery
 and showing the before/after table for confirmation, persists the suggestion. Zero or several
-candidates and non-interactive runs fail closed instead of choosing a familiar state name.
+candidates and non-interactive runs choose no familiar state name and follow the same rule.
 
 `externalDoneState` is the terminal counterpart and follows the same rules with one deliberate
 difference in consequence. It stores the stable ID — or, only where the connection exposes none, the
@@ -942,7 +974,7 @@ default-off form and selects Quality; only setup block 10 writes it, from Guided
 
 `visibility` is absent too: a standard setup writes no `visibility` row, and absence means
 `standard`. Only the hidden local file carries `visibility | hidden`. That file also gets the forced
-rows `plan.dir`, `concept.dir`, `tracker.mode`, and `delivery.prReview`, plus a
+rows `plan.dir`, `concept.dir`, `system.dir`, `tracker.mode`, and `delivery.prReview`, plus a
 `delivery.branchPrefix` row when you chose a valid non-empty prefix (see
 [Hidden mode](#hidden-mode)).
 
@@ -973,6 +1005,7 @@ rows `plan.dir`, `concept.dir`, `tracker.mode`, and `delivery.prReview`, plus a
 | `tracker.mode`                      | `local`                      |
 | `plan.dir`                          | `docs/plan`                  |
 | `concept.dir`                       | `docs/concept`               |
+| `system.dir`                        | `docs/system`                |
 
 `delivery.baseBranch` is the one row whose safe value depends on the repository: `origin/main`
 holds where a remote named `origin` is configured and `origin/HEAD` names `main` or is missing;

@@ -3,9 +3,9 @@
   "tools": [
     "capture",
     "concept",
+    "foundation",
     "investigate",
     "plan",
-    "open-plans",
     "overview",
     "plan-issue",
     "triage",
@@ -27,6 +27,7 @@
     "merge-gate",
     "autopilot",
     "setup",
+    "flow-upgrade",
     "cleanup",
     "version"
   ],

@@ -8,7 +8,8 @@ failure rule named below are that fragment's.
 
 ### Listing and loop
 
-When the run is gated, list each tick-eligible issue in chat immediately before the `Tick & close`
+An issue the plan-state mirror of step 1 owns is never tick-eligible. When the run is gated, list
+each other tick-eligible issue in chat immediately before the `Tick & close`
 question: its reference, then per criterion its ordinal, its `key8`, its `displayText` and its
 evidence reference, rendered from the `pr-acceptance-verdicts` record — the review's id or URL, its
 `commitSha` and `issue-<n>#criterion-<key8>: complete` — and never copied from a review body. That
@@ -51,5 +52,5 @@ whatever its digest, and an issue that becomes tick-eligible only afterwards sta
 run poses nothing, ticks nothing, and carries the recommendation into the Phase-6 summary.
 
 If at least one linked issue is tick-eligible per step 3 of this phase and the run is gated: Ask the user: **The linked issues listed above are incomplete only because their reviewed acceptance criteria are unticked. May this run tick those criteria and set the issues to their terminal tracker state?**
-- Tick and set to done -- Tick exactly the listed criteria of each issue through a hash-guarded body update, then transition each issue whose fresh re-read is still complete to its terminal state, remove its effective-flow-issue-in-progress label, and complete its recorded container entry
+- Tick and set to done -- Tick exactly the listed criteria of each issue through a hash-guarded body update, then transition each issue whose fresh re-read is still complete to its terminal state, remove its in-progress label where Effective Flow set it, and complete its recorded container entry
 - Leave open -- Tick and transition nothing; every listed issue keeps its body, its state, its in-progress label and its container entry, and the summary carries the recommendation

@@ -29,6 +29,7 @@ import {
   issueNumber,
   jsonStdin,
   mergeMethod,
+  mergeBody,
   mergeSubject,
   mutationPlan,
   payloadInteger,
@@ -159,6 +160,8 @@ export function buildForgejoRepositoryReadPlan(step, repository, params = {}) {
   }
 }
 
+// Only IDs resolved from a fresh forge read enter the write plan. POST adds to the current
+// label set and DELETE targets one member, so neither rewrites unrelated labels.
 export function buildForgejoCommandPlan(operation, input, repository) {
   const { owner, repository: repo, slug } = repository;
   // Both provider CLIs address the same REST path shape, so this builder and the one in
@@ -285,6 +288,7 @@ export function buildForgejoCommandPlan(operation, input, repository) {
     // one: a token without `write:issue`, a locked or archived issue, a rate limit, and Gitea's 412
     // for an issue with open blocking dependencies.
     case 'issue-close':
+    case 'issue-close-not-planned':
       assertNoIssueCloseStateOverride(input);
       return gtApiWritePlan(apiEndpoint(`issues/${issueNumber(input)}`), 'PATCH', {
         state: 'closed',
@@ -343,6 +347,7 @@ export function buildForgejoCommandPlan(operation, input, repository) {
       return gtApiReadPlan(repository, apiEndpoint(`issues/${prNumber(input)}/comments`));
     // `normalizeBranchRef` in `remote-tracker-core.mjs` owns which of the object's two branch keys
     // states the head branch.
+    case 'plan-inventory-page':
     case 'pr-list':
       return gtApiReadPlan(
         repository,
@@ -476,7 +481,16 @@ export function buildForgejoCommandPlan(operation, input, repository) {
         repository,
         forgejoPagedEndpoint(apiEndpoint(`pulls/${prNumber(input)}/reviews`), 1),
       );
-    // `modules/structs.Repository`. This is part (a) of the
+    // Class A: raw API JSON (`modules/structs.Comment`), whose `created_at` and `updated_at` are the
+    // only edit evidence Forgejo states for a comment. The preview is the first comment page;
+    // `executePrApprovalEvidence` in `remote-tracker-core.mjs` also pages the commits and lists
+    // every request it ran.
+    case 'pr-approval-evidence-read':
+      return gtApiReadPlan(
+        repository,
+        forgejoPagedEndpoint(apiEndpoint(`issues/${prNumber(input)}/comments`), 1),
+      );
+    // Raw repository JSON (`modules/structs.Repository`). This is part (a) of the
     // visibility read only: `executeOperation` classifies `private`, `internal` and
     // `owner.visibility` and, for a public candidate, runs the anonymous proof in
     // `remote-tracker-core.mjs` before it reports `public`.
@@ -536,6 +550,7 @@ export function buildForgejoCommandPlan(operation, input, repository) {
     case 'pr-merge': {
       const method = mergeMethod(payload);
       const subject = mergeSubject(payload, method);
+      const body = mergeBody(input, payload, method);
       return gtApiWritePlan(
         apiEndpoint(`pulls/${prNumber(input)}/merge`),
         'POST',
@@ -556,6 +571,7 @@ export function buildForgejoCommandPlan(operation, input, repository) {
           Do: method,
           head_commit_id: expectedHeadSha(payload),
           ...(subject === undefined ? {} : { MergeTitleField: subject }),
+          ...(body === undefined ? {} : { MergeMessageField: body }),
         },
       );
     }

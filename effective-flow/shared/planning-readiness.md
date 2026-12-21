@@ -22,8 +22,8 @@ All four criteria must pass:
 **Load on demand:** Read `shared/issue-assessment-criteria.md`, when R3 is judged and the A4 size scale is not already in context.
 
 Doubt counts as `not-ready`: report every criterion that cannot be established as failed, and
-choose no answer for an unresolved direction. The label `effective-flow-needs-planning` affects
-ordering only and never satisfies a criterion or proves readiness.
+choose no answer for an unresolved direction. The `needsPlanning` role label
+never satisfies a criterion or proves readiness.
 
 **Output projections.** `triage` projects the result as the `readiness` field defined in
 `issue-assessment`. For `issue-buddy`, return exactly three lines with stable keys and values;

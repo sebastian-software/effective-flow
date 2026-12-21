@@ -13,8 +13,8 @@ New to Effective Flow? Read in this order:
    and the typical flow from planning to pull request.
 2. Tool reference, grouped by intent:
    - [Record work](tools-record.md) – `capture`, from a description to approved tracker issues.
-   - [Understand what needs doing](tools-understand.md) – `concept`, `investigate`,
-     `plan`, `open-plans`, `overview`, `plan-issue`, `issue-buddy`, `backlog-audit`.
+   - [Understand what needs doing](tools-understand.md) – `concept`, `foundation`, `investigate`,
+     `plan`, `overview`, `plan-issue`, `issue-buddy`, `backlog-audit`.
    - [Implement a change](tools-implement.md) – `apply`, `build`, `fix`,
      `refactor`, `docs`, `maintain`, `iterate`.
    - [Ensure quality](tools-quality.md) – `review`, `retro`, `focus`.
@@ -24,6 +24,7 @@ New to Effective Flow? Read in this order:
    - [Set up & info](tools-setup.md) – profile-first `setup`, explicit Express/Guided modes, the read-only
      `setup status` diagnosis, `cleanup`, and `version`.
 3. In-depth guides:
+   - [Upgrade an existing project](flow-upgrade.md) – migration, confirmation, activation and recovery.
    - [Tool flow](tool-flow.md) – how a completed run follows its associated plan and selects a
      valid next step, with the generic fallback table.
    - [Configuration](configuration.md) – the complete project-setup ADR reference and profile
@@ -54,6 +55,7 @@ New to Effective Flow? Read in this order:
 | [tools-deliver.md](tools-deliver.md)                 | Tool reference: local delivery, commit, PR & merge gate |
 | [tools-automation.md](tools-automation.md)           | Tool reference: unattended autopilot to a draft PR      |
 | [tools-setup.md](tools-setup.md)                     | Tool reference: profiles, setup, cleanup & version      |
+| [flow-upgrade.md](flow-upgrade.md)                 | Upgrade to structure 2 and recover an interrupted migration |
 | [configuration.md](configuration.md)                 | Project-setup ADR and profile overlay reference         |
 | [model-tiering-pilot.md](model-tiering-pilot.md)     | Pilot data, privacy, retention, and deletion            |
 | [worktree-and-delivery.md](worktree-and-delivery.md) | Worktree, delivery branch, completion types             |

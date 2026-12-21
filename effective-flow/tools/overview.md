@@ -190,7 +190,8 @@ changes requested or dismissed); a later `COMMENTED`, `UNKNOWN` or pending revie
 `review` is `changes-requested` when any reviewer's standing verdict requests changes, else
 `approved` when any is an approval, else `none`. In project mode attach a pull request to the item of its
 `planPrMarker` plan, and add one item per other listed pull request; the seed leaves room for all
-10, so never drop a seed item.
+10, so never drop a seed item or the seed's
+`claimedPrs`.
 
 ## 3. Sessions
 

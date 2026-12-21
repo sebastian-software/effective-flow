@@ -545,7 +545,7 @@ error code. Report a true `data.archiveIgnored` (unsafe archive, unsearched). Ou
 - `resolved`: the plan is `data.path`; `data.exact` is true for a path or file-name reference.
 - `ambiguous`: ask the user which of `data.candidates` is meant; never pick one heuristically.
 - `not-found`, or `outside-plan-dir` (a path outside `<plan.dir>/` and its archive): report the
-  error and note that `effective-flow open-plans` can list open plans.
+  error and point to `<plan.dir>/` for direct lookup.
 
 ### Check the status
 
@@ -599,7 +599,7 @@ Guiding principle: **No assumptions except the absolutely obvious.** When in dou
 
 **Load on demand:** Read `shared/plan-lint.md`, when the basis is a plan file, before its open-points and acceptance-criteria criteria are evaluated.
 
-- **Open points:** for a plan file, the gate lints the basis with `files: [<plan path>]` and plan-lint reports `openPoints` greater than 0, and a failed lint call blocks as well; for an issue or finding, an `Offene Punkte` / `Open points` section at any heading level (issue planning comments use `###`) has entries other than the empty state (`- Keine offenen Punkte.` / `- No open points.`).
+- **Open points:** for a plan file, the gate lints the basis with `files: [<plan path>]` and plan-lint reports `openPoints` greater than 0, and a failed lint call blocks as well; a plan known only as bytes of a commit is linted once a checkout holds those bytes, before implementation starts; for an issue or finding, an `Offene Punkte` / `Open points` section at any heading level (issue planning comments use `###`) has entries other than the empty state (`- Keine offenen Punkte.` / `- No open points.`).
 - **Missing measurable acceptance criteria:** for a plan file, plan-lint reports `acceptanceCriteria` other than `present`; for an issue or finding, there are none. Criteria formulated without a named check/metric (no concrete check, no verifiable target state) block as well — measurability stays judgment.
 - **Implementation-relevant assumptions:** the plan contains uncertainties marked as assumptions that
   materially affect the behavior, scope, or risk of the implementation.
@@ -617,8 +617,8 @@ Pure, uncritical assumptions with no implementation relevance do not block.
 - **Not passed:** briefly name the affected points, refer back to a clarification round,
   and end the current skill instead of partially implementing or guessing.
   Target skill of the clarification: a plan file goes to `effective-flow plan` or its in-depth
-  plan review (`effective-flow review <planfile>`); an issue or finding goes to
-  `effective-flow plan-issue`. Under an Automation caller's scored decision mode, a failure is a
+  plan review (`effective-flow review <planfile>`); an issue goes to `effective-flow plan #<issue>`, a
+  finding to `effective-flow plan-issue`. Under an Automation caller's scored decision mode, a failure is a
   blocker instead, and its "Decided by score" records count as decisions (`scored-decisions`).
 
 The gate replaces the former separate "check open points" check: where a workflow previously
@@ -814,6 +814,7 @@ eligibility is never evaluated again.
    - no new behavior
    - no new features
    - no unplanned bug fixes
+   - no new transfer of data to a third party: stop before it, under scored decision mode with a `material-change` blocker
    - anchors: the locations from the Phase 1 analysis and the Phase 2 baseline
 3. A required behavior or public-contract change, migration, concurrency or unsafe-code change, or
    open architecture decision lies outside the refactoring, and Quality does not authorize it: stop

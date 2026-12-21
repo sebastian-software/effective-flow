@@ -31,6 +31,7 @@ import {
   jsonStdin,
   markBody,
   mergeMethod,
+  mergeBody,
   mergeSubject,
   mutationPlan,
   payloadInteger,
@@ -547,6 +548,66 @@ export function buildGithubReviewThreadCommentsPlan(repository, threadId, cursor
 export const PR_CLOSING_REFERENCES_LIMIT = 50;
 const PR_CLOSING_ISSUES_QUERY = `query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){defaultBranchRef{name} pullRequest(number:$number){baseRefName closingIssuesReferences(first:${PR_CLOSING_REFERENCES_LIMIT}){totalCount nodes{number repository{nameWithOwner}}}}}}`;
 
+// The approval evidence of `pr-approval-evidence-read`: one page of one pull-request connection per
+// query, addressed by its own cursor, so each connection pages to its own end. REST states no edit
+// history, so the comment and review reads are GraphQL: `lastEditedAt` and `includesCreatedEdit`
+// are the provider's own edit evidence, and `author{__typename}` states the account class.
+export const APPROVAL_EVIDENCE_CONNECTIONS = Object.freeze(['comments', 'reviews', 'commits']);
+const APPROVAL_EVIDENCE_SELECTIONS = Object.freeze({
+  comments: `comments(first:100,after:$cursor){nodes{databaseId body createdAt updatedAt lastEditedAt includesCreatedEdit author{__typename login}}${PAGE_INFO}}`,
+  reviews: `reviews(first:100,after:$cursor){nodes{databaseId state submittedAt lastEditedAt includesCreatedEdit commit{oid} author{__typename login}}${PAGE_INFO}}`,
+  commits: `commits(first:100,after:$cursor){totalCount nodes{commit{oid}}${PAGE_INFO}}`,
+});
+
+export function buildGithubPlanMarkerPagePlan(repository, cursor) {
+  const query = `query($owner:String!,$repo:String!,$cursor:String){
+    repository(owner:$owner,name:$repo){id
+      pullRequests(first:100,after:$cursor,states:[OPEN,CLOSED,MERGED],orderBy:{field:CREATED_AT,direction:ASC}){
+        totalCount nodes{number body headRepository{id}} ${PAGE_INFO}
+      }
+    }
+  }`;
+  return mutationPlan(
+    'gh',
+    ['api', ...ghHostArgs(repository), 'graphql', '--input', '-'],
+    jsonStdin({
+      query,
+      variables: { owner: repository.owner, repo: repository.repository, cursor },
+    }),
+    { timeoutMs: REPOSITORY_READ_TIMEOUT_MS },
+  );
+}
+
+export function buildGithubApprovalEvidencePagePlan(
+  repository,
+  number,
+  connection,
+  cursor,
+  strict = false,
+) {
+  let selection = APPROVAL_EVIDENCE_SELECTIONS[connection];
+  if (selection === undefined) {
+    fail('INVALID_PAYLOAD', `unknown approval evidence connection: ${connection}`);
+  }
+  if (strict && connection !== 'commits') {
+    selection = selection.replace('nodes{', 'totalCount nodes{id ');
+  }
+  const query = `query($owner:String!,$repo:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){${selection}}}}`;
+  return mutationPlan(
+    'gh',
+    ['api', ...ghHostArgs(repository), 'graphql', '--input', '-'],
+    jsonStdin({
+      query,
+      variables: {
+        owner: repository.owner,
+        repo: repository.repository,
+        number,
+        ...(cursor === undefined ? {} : { cursor }),
+      },
+    }),
+  );
+}
+
 export function buildGithubCommandPlan(operation, input, repository, checksWatchTimeoutMs) {
   const { owner, repository: repo } = repository;
   // Both provider CLIs address the same REST path shape, so this builder and the one in
@@ -693,10 +754,9 @@ export function buildGithubCommandPlan(operation, input, repository, checksWatch
       );
     // A close is a state change of the issue itself, so it is a `PATCH` of the issue resource
     // exactly as `issue-update-body` is — not a `POST` to a sub-resource the way
-    // `issue-label-add` is. Both body values are literals rather than payload fields: the only
-    // transition this adapter offers is the one that records a completed issue, and `completed`
-    // is the only state reason that statement has.
+    // `issue-label-add` is. The selected operation determines the reason.
     case 'issue-close':
+    case 'issue-close-not-planned':
       assertNoIssueCloseStateOverride(input);
       return mutationPlan(
         'gh',
@@ -709,7 +769,10 @@ export function buildGithubCommandPlan(operation, input, repository, checksWatch
           '--input',
           '-',
         ],
-        jsonStdin({ state: 'closed', state_reason: 'completed' }),
+        jsonStdin({
+          state: 'closed',
+          state_reason: operation === 'issue-close-not-planned' ? 'not_planned' : 'completed',
+        }),
       );
     case 'issue-comment':
       return mutationPlan(
@@ -837,6 +900,21 @@ export function buildGithubCommandPlan(operation, input, repository, checksWatch
         `${ghEndpoint(`pulls/${prNumber(input)}/reviews`)}?${query}`,
       ]);
     }
+    // The preview of the composite approval read: its first comment page. `executePrApprovalEvidence`
+    // in `remote-tracker-core.mjs` pages every connection and lists each request it ran.
+    case 'pr-approval-evidence-read':
+      return buildGithubApprovalEvidencePagePlan(repository, prNumber(input), 'comments');
+    case 'plan-inventory-page':
+      return mutationPlan('gh', [
+        'api',
+        ...hostArgs,
+        `${ghEndpoint('pulls')}?${new URLSearchParams({
+          state: 'open',
+          base: input.base,
+          per_page: String(input.limit),
+          page: String(input.page),
+        })}`,
+      ]);
     case 'pr-list': {
       const query = new URLSearchParams({ state: input.state ?? 'open', per_page: '100' });
       if (input.head) query.set('head', input.head);
@@ -966,6 +1044,7 @@ export function buildGithubCommandPlan(operation, input, repository, checksWatch
     case 'pr-merge': {
       const method = mergeMethod(payload);
       const subject = mergeSubject(payload, method);
+      const body = mergeBody(input, payload, method);
       return mutationPlan(
         'gh',
         [
@@ -975,10 +1054,11 @@ export function buildGithubCommandPlan(operation, input, repository, checksWatch
           ...ghRepoArgs(repository),
           MERGE_METHOD_FLAGS[method],
           ...(subject === undefined ? [] : ['--subject', subject]),
+          ...(body === undefined ? [] : ['--body-file', '-']),
           '--match-head-commit',
           expectedHeadSha(payload),
         ],
-        undefined,
+        body,
         { expectsJson: false },
       );
     }

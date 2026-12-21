@@ -17,7 +17,9 @@ The receiving workflow then:
 - works in place in that execution root as in-place without delivery, even when it is a linked
   worktree: no worktree, no delivery branch, no branch switch;
 - stages nothing, creates no commit and runs no completion action, so "Handback and completion
-  action" does not run, and no plan is switched or archived. A plan file the workflow itself
+  action" does not run, and no plan is switched or archived. For a plan file that is
+  already published the caller owns archival and any plan pull request, so `plan-pr-continuation`
+  does not run. The caller also sends every `issue-state-sync` transition of that plan. A plan file the workflow itself
   wrote, such as an unplanned `build`'s Phase 1 plan under `<plan.dir>/`, is never among the
   returned paths: it stays untracked and is reported in the `DONE` result. A `build` runs its phases inline and starts no delegated build runner, whose in-place variant no
   caller-created flag may select;

@@ -492,14 +492,33 @@ function sameFile(left, right) {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
+// The formats `readRuntimeInputFile` returns: `json` parses the file as one JSON value (the
+// default every input-file caller relies on); `text` returns the decoded UTF-8 text unparsed, for
+// a Markdown reader such as `system-state-core.mjs`.
+export const RUNTIME_INPUT_FORMATS = Object.freeze(['json', 'text']);
+
 export async function readRuntimeInputFile(
   inputFile,
   segments,
   remove,
   context,
   errorFactory,
-  { namePattern = INPUT_FILE, verifyBytes, strict = false } = {},
+  {
+    namePattern = INPUT_FILE,
+    verifyBytes,
+    strict = false,
+    format = 'json',
+    maxBytes = MAX_INPUT_BYTES,
+  } = {},
 ) {
+  if (!RUNTIME_INPUT_FORMATS.includes(format)) {
+    throw new TypeError(`format must be one of ${RUNTIME_INPUT_FORMATS.join('|')}`);
+  }
+  // `maxBytes` lets a caller with a smaller cap (a system-state layer file) bound the opened file
+  // itself, so a file swapped in after the caller's own size check is never read past that cap.
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0 || maxBytes > MAX_INPUT_BYTES) {
+    throw new TypeError(`maxBytes must be an integer from 0 to ${MAX_INPUT_BYTES}`);
+  }
   const reject = (kind, message, cause) => {
     throw errorFactory(kind, message, cause);
   };
@@ -508,7 +527,10 @@ export async function readRuntimeInputFile(
   const name = path.basename(inputFile);
   const root = path.resolve(path.dirname(inputFile), ...segments.map(() => '..'));
   if (!namePattern.test(name) || path.join(root, ...segments, name) !== inputFile)
-    reject('path', `inputFile must name <runtime root>/${segments.join('/')}/<name>.json`);
+    reject(
+      'path',
+      `inputFile must name <runtime root>/${segments.join('/')}/<name>${format === 'json' ? '.json' : ''}`,
+    );
 
   try {
     await resolveRuntimeRoot(context, root);
@@ -550,7 +572,7 @@ export async function readRuntimeInputFile(
       const opened = await handle.stat();
       if (!opened.isFile() || !sameFile(opened, expected))
         reject('path', 'inputFile must be a regular file');
-      if (opened.size > MAX_INPUT_BYTES) reject('path', 'inputFile exceeds the input bound');
+      if (opened.size > maxBytes) reject('path', 'inputFile exceeds the input bound');
       if (strict) {
         const buffer = Buffer.alloc(opened.size + 1);
         let length = 0;
@@ -578,13 +600,13 @@ export async function readRuntimeInputFile(
         }
       } else {
         text = await handle.readFile('utf8');
-        if (Buffer.byteLength(text) > MAX_INPUT_BYTES)
-          reject('path', 'inputFile exceeds the input bound');
+        if (Buffer.byteLength(text) > maxBytes) reject('path', 'inputFile exceeds the input bound');
       }
     } finally {
       await handle.close();
     }
     if (remove && !strict) await guardedUnlink(context, target);
+    if (format === 'text') return text;
     try {
       return JSON.parse(text);
     } catch {
@@ -758,7 +780,8 @@ const LINK_UNSUPPORTED_CODES = Object.freeze(['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 
 // holds the same way: a taken name is EEXIST. This fallback has a partial-file window: between the
 // exclusive create and the end of the write, a concurrent reader can see `target` empty or
 // partially written. A failed write removes the target only while it is still the inode this call
-// created.
+// created. Callers with a lock recovery protocol can require hard links so a failed link never
+// exposes a partially written owner record.
 //
 // Returns `{ created: true, bytes }`, or `{ created: false, code: 'EEXIST' }` when the target name
 // is taken; nothing is left behind in that case. After the create the target is verified: it must
@@ -794,7 +817,7 @@ export async function createNoClobber(context, target, content, options = {}) {
   } catch (error) {
     await fs.unlink(temporary).catch(() => {});
     if (error?.code === 'EEXIST') return { created: false, code: 'EEXIST' };
-    if (!LINK_UNSUPPORTED_CODES.includes(error?.code)) {
+    if (options.requireHardLink || !LINK_UNSUPPORTED_CODES.includes(error?.code)) {
       fail('WRITE_FAILED', `cannot create ${target}: ${error?.code ?? error?.message}`);
     }
     created = await writeExclusive(fs, target, bytes);

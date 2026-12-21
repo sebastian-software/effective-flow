@@ -88,8 +88,8 @@ The connection must cover the provider-neutral operations the forge flows alread
 | list or search issues             | by classification and by description content — the `Signature` deduplication and work lists |
 | create an issue                   | title, description, and classification in one operation                                     |
 | read comments                     | the full comment list with stable comment identifiers                                       |
-| create a comment                  | status comments and the canonical planning comment                                          |
-| update a comment by its ID        | the idempotent update of that one canonical comment                                         |
+| create a comment                  | status, clarification and decomposition comments                                            |
+| update a comment by its ID        | the idempotent update of one own clarification or decomposition comment                     |
 | add and remove a classification   | Effective Flow orchestration metadata such as done or needs-planning                        |
 | patch an exact block or checklist | replacing one exact marked block or checklist entry inside a body                           |
 
@@ -125,6 +125,9 @@ run may use that value for this run only after confirmation; only `effective-flo
 non-interactive run, zero candidates, or multiple candidates aborts before code and lists the
 evidence without choosing a favorite. Never infer a state from `tracker.externalTool` or from a
 brand-specific name such as "In Progress".
+
+Both aborts concern only work without a linked plan. For an issue with one, the unresolved state is
+reported, no started state is set and the implementation goes on (`issue-lifecycle`).
 
 Before the offered post-merge terminal transition, **and before recording the terminal split for an
 issue post-merge observation finds already terminal**, list those states fresh in the same context and
@@ -163,7 +166,7 @@ state from `tracker.externalTool` or from a brand-specific name such as "Done".
 A connection that cannot cover one of them makes the flows depending on it unavailable: abort
 before the first write and name the missing capability — the external equivalent of
 `UNSUPPORTED_CAPABILITY`. The typical cases are a connection without comment update, where the
-canonical planning comment cannot stay single, and one without description search, where
+clarification comment cannot stay single, and one without description search, where
 `Signature` deduplication cannot run.
 
 One capability is **conditional**: a native parent/sub-issue relation **whose sub-item completion
@@ -192,7 +195,8 @@ follows itself:
   overwriting, and re-enter the workflow from a fresh read.
 - **One canonical comment.** After a failed or unsupported update, never create a second marked
   comment as a replacement; report that a fresh run is required.
-- **Byte-identical identity keys.** `<!-- effective-flow-plan-issues -->`,
+- **Byte-identical identity keys.** `<!-- effective-flow-clarification -->`,
+  `<!-- effective-flow-decomposition -->`, the legacy `<!-- effective-flow-plan-issues -->`,
   `<!-- effective-flow-apply-issues -->`, the `Signature` field, and the `R-XXXXXXX` IDs are the
   tool-independent idempotency and deduplication keys. They are never localized, reformatted, or
   dropped, and the canonical field name stays `Signature`.
@@ -214,28 +218,24 @@ through a forge-gated include, because the exact strings are needed here and now
 
 **Load on demand:** Read `shared/issue-tracker-forge.md`, when the canonical Effective Flow label strings must be read for the classification mapping below.
 
-Keep those exact strings and store them in whichever classification primitive the resolved
+Keep those exact strings, role labels by their resolved name, and store them in whichever classification primitive the resolved
 connection exposes — labels, tags, workflow states, or a custom field. Report the chosen primitive
-in the run summary. If the connection exposes **no** classification primitive, the lifecycle cannot
-be represented: `tools/apply-issues.md` and `effective-flow plan-issue` abort rather than losing
-`effective-flow-needs-planning` or `effective-flow-issue-done`, and review publication aborts
-rather than creating findings without severity and action.
+in the run summary. Planning and review publication require the classification capabilities
+for the configured labels they write. A delivery is recorded by its verified PR receipt.
 
 Classification values and native workflow states are separate concepts even when a connection
-represents both through one product field. In particular, `effective-flow-issue-done` remains
-orchestration metadata for a secured PR and never substitutes for a terminal native state;
-`tracker.externalStartedState` is a tool-native state value and is never stored as an Effective Flow
-classification.
+represents both through one product field. `tracker.externalStartedState` is a tool-native state
+value and is never stored as an Effective Flow classification.
 
 The `firmo-` read compatibility and the one-time `sf-` migration are forge history. Do not run,
 emulate, or record them against an external target.
 
-For admission closure, map `effective-flow-follow-up-closed` through the chosen classification
-primitive. Resolve a terminal state separately and use it only when the connection proves its
-semantics are cancelled/not planned. A generic terminal or completed state is insufficient; never
-reuse `tracker.externalDoneState` or `wontfix`. Without an unambiguous cancellation state, leave the
-item open and exclude it through the marker/classification receipt. Repeated writes follow the same
-preview, fresh re-read, unchanged-payload, and stale-write discipline as every other mutation.
+For admission closure, resolve a terminal state only when the connection proves its semantics
+are cancelled/not planned. Without an unambiguous cancellation state, preserve the open issue and
+exclude it through the verified runner receipt. Follow the established preview and fresh-read
+discipline for the reason and terminal transition.
+
+**Load on demand:** Read `shared/remote-tracker-operations.md`, when an external issue is classified, deduplicated or published through the Finding records contract.
 
 ### Container mechanism
 
@@ -274,7 +274,7 @@ reconcile it; decomposition is unavailable unless that complete mechanism was se
 connection that can create a free issue and attach it later does not satisfy atomic create, and a
 connection that can read and populate a relation but cannot write its completion does not satisfy
 the native-container prerequisite. Missing coverage blocks decomposition only, names the missing
-capability, and leaves the ordinary canonical-comment planning path available. It never falls back
+capability, and leaves clarification available. It never falls back
 to the forge, to generic issue creation, or to the checklist container mechanism. When every
 guarantee is proven, every child create supplies the current parent as a mandatory input and every
 retry starts from a fresh native-child list plus the persisted stable decomposition key.
@@ -284,7 +284,7 @@ without writing and re-reading a marker on a real item, which is a mutation befo
 approved any create. It is proven instead by the bounded post-create check in
 `effective-flow plan-issue` Phase 4: after each child, the just-created key must be readable again from
 the freshly re-read child, and a missing key stops the run after at most one child — before any
-sibling and before the canonical comment update.
+sibling and before the decomposition comment update.
 
 On an external target the forge's native-child listing and its marker normalization do not exist,
 so the decomposition path runs through two dependency-free local operations instead:
@@ -323,17 +323,18 @@ selected above.
 are interpreted by the code host against **its own** issue 123, so on an external target such a
 line closes an unrelated forge issue when the PR merges. The rule per target is therefore:
 
-| Target     | PR body reference                                                                     |
-| ---------- | ------------------------------------------------------------------------------------- |
-| `forge`    | the auto-close keyword `Closes #<issue>` (or `Refs #<issue>` where it must stay open) |
-| `external` | a plain, non-auto-closing reference to the tool-native identifier or its URL          |
+| Target     | PR body reference                                                                                                                                                                |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `forge`    | `Refs #<issue>` for an issue with a linked plan, which `issue-state-sync` closes; otherwise the auto-close keyword `Closes #<issue>`, or `Refs #<issue>` where it must stay open |
+| `external` | a plain, non-auto-closing reference to the tool-native identifier or its URL                                                                                                     |
 
 Both forge reference keywords above are machine tokens — the auto-close keyword with its variants
 and the non-closing `Refs` alike. The code host parses them, so they stay English whatever
 `language.forge` resolves to.
 
 On an external target the issue lifecycle is carried by the classification value plus the PR-link
-comment, never by a code-host keyword. Do not substitute a forge issue number for the external
+comment, or the status comment of `issue-state-sync` for an issue with a linked plan, never by a
+code-host keyword. Do not substitute a forge issue number for the external
 identifier, and do not emit both forms.
 
 Plan files are unaffected. `effective-flow plan` keeps writing a committed Markdown file below

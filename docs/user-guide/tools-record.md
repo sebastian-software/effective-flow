@@ -51,7 +51,7 @@ detect tampering and do not authenticate a user approval.
 
 On T3 Code, each created issue is linked once; a failed link is reported without blocking the run.
 The result lists number, title, URL and actual labels. Continue with `/effective-flow triage #<N>`
-or `/effective-flow plan-issue #<N>` in standard mode. In hidden mode, use
+or `/effective-flow plan #<N>` in standard mode. In hidden mode, use
 `/effective-flow plan #<N>` to plan locally from the new issue.
 
 ### Issues for another repository

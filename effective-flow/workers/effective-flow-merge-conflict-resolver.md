@@ -222,7 +222,18 @@ language rule itself.
 
 ## Conflict inventory
 
-Build the inventory first, before editing anything:
+Build the inventory first, before editing anything. Pin `HEAD`, the single `MERGE_HEAD` and
+their unique merge base with Git replacements disabled and no grafts or redirected object
+database. For each OID, use `system-state read` with `tool: merge-gate` and `oid` to resolve
+the capability-spec directory from that commit's configuration (the verified hidden directory
+in hidden mode). Require an OK result bound to the exact commit and a safe directory for all
+three reads. If the commit or directory cannot be established, return `ABORT: stale-delta`.
+If any unmerged endpoint is a capability spec under any of those `specs/` directories, return
+`ABORT: stale-delta` with the paths and the repair: rebase the requirement delta and renew
+approval. This applies to every conflict shape, including rename endpoints, and no path is
+edited or staged in that case.
+
+For all other paths:
 
 1. Capture the merge state: `git status --porcelain` for the conflicted and modified paths, plus the
    staged/unstaged status of each one.

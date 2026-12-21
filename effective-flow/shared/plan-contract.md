@@ -15,10 +15,13 @@ use it consistently throughout the artifact:
 | Target path          | `**Ziel-Pfad:**`                                    | `**Target path:**`                           |
 | Base branch          | `**Basisbranch:**`                                  | `**Base branch:**`                           |
 | Issue                | `**Issue:**`                                        | `**Issue:**`                                 |
+| External issue       | `**External issue:**`                               | `**External issue:**`                        |
+| Approval view        | `## Freigabeansicht`                                | `## Approval view`                           |
 | Requirement          | `## Anforderung`                                    | `## Requirement`                             |
 | Outcome checkpoint   | `## Ergebnis-Checkpoint`                            | `## Outcome checkpoint`                      |
 | Architecture         | `## Architekturentscheidungen`                      | `## Architecture decisions`                  |
 | Affected files       | `## Betroffene Dateien`                             | `## Affected files`                          |
+| Requirement deltas   | `## Anforderungsdeltas`                             | `## Requirement deltas`                      |
 | Implementation       | `## Implementierungsdetails`                        | `## Implementation details`                  |
 | Approach             | `### Vorgehen`                                      | `### Approach`                               |
 | Component structure  | `### Komponentenstruktur`                           | `### Component structure`                    |
@@ -50,20 +53,21 @@ alternatives included, with real content:
 
 <!-- plan-contract-placeholders:start -->
 
-| Placeholder           | German                                                          | English                                                              |
-| --------------------- | --------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Title                 | `[Titel]`                                                       | `[Title]`                                                            |
-| Requirement           | `[Anforderung, Ziel und Begründung der Workflow-Empfehlung]`    | `[Requirement, goal, and rationale for the workflow recommendation]` |
-| Architecture decision | `[Entscheidung mit Begründung]`                                 | `[Decision with rationale]`                                          |
-| Affected file change  | `[geplante Änderung]`                                           | `[planned change]`                                                   |
-| Implementation step   | `[konkreter Implementierungsschritt]`                           | `[concrete implementation step]`                                     |
-| Optional subsection   | `[Nur falls relevant]`                                          | `[Only if relevant]`                                                 |
-| Edge case             | `[Randfall und erwartetes Verhalten]`                           | `[Edge case and expected behavior]`                                  |
-| Acceptance criterion  | `[messbares Kriterium]`                                         | `[measurable criterion]`                                             |
-| Validation step       | `[geplanter Test, geplante Prüfung oder manuelle Verifikation]` | `[planned test, check, or manual verification]`                      |
-| Assumption            | `[Annahme oder bewusst dokumentierter offener Punkt]`           | `[Assumption or deliberately documented remaining point]`            |
-| Plan-review finding   | `[Befund mit Bereich, Schweregrad, Problem und Anpassung]`      | `[Finding with area, severity, problem, and adjustment]`             |
-| Review result         | `Freigegeben / Überarbeitung nötig`                             | `Approved / Revision required`                                       |
+| Placeholder           | German                                                                                               | English                                                                                 |
+| --------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Title                 | `[Titel]`                                                                                            | `[Title]`                                                                               |
+| Approval view         | `[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen, Glossaränderungen und Risiken]` | `[Intent, affected requirement IDs, non-goals, decisions, glossary changes, and risks]` |
+| Requirement           | `[Anforderung, Ziel und Begründung der Workflow-Empfehlung]`                                         | `[Requirement, goal, and rationale for the workflow recommendation]`                    |
+| Architecture decision | `[Entscheidung mit Begründung]`                                                                      | `[Decision with rationale]`                                                             |
+| Affected file change  | `[geplante Änderung]`                                                                                | `[planned change]`                                                                      |
+| Implementation step   | `[konkreter Implementierungsschritt]`                                                                | `[concrete implementation step]`                                                        |
+| Optional subsection   | `[Nur falls relevant]`                                                                               | `[Only if relevant]`                                                                    |
+| Edge case             | `[Randfall und erwartetes Verhalten]`                                                                | `[Edge case and expected behavior]`                                                     |
+| Acceptance criterion  | `[messbares Kriterium]`                                                                              | `[measurable criterion]`                                                                |
+| Validation step       | `[geplanter Test, geplante Prüfung oder manuelle Verifikation]`                                      | `[planned test, check, or manual verification]`                                         |
+| Assumption            | `[Annahme oder bewusst dokumentierter offener Punkt]`                                                | `[Assumption or deliberately documented remaining point]`                               |
+| Plan-review finding   | `[Befund mit Bereich, Schweregrad, Problem und Anpassung]`                                           | `[Finding with area, severity, problem, and adjustment]`                                |
+| Review result         | `Freigegeben / Überarbeitung nötig`                                                                  | `Approved / Revision required`                                                          |
 
 <!-- plan-contract-placeholders:end -->
 
@@ -79,9 +83,12 @@ Workflow routing values and skill references remain stable: `Feature`, `Bugfix`,
 `user-guide`, `developer-guide`, `operations`, `runbooks`, and their stable paths.
 The optional `**Issue:** #<N>` header uses a machine-stable label and issue reference in both
 languages; it contributes no language evidence and is the last header line, after any Doc category
-and Target path fields. The optional Base branch field, directly before it, names the plan's
+and Target path fields. A plan for an issue of an external tracker carries
+`**External issue:** <id>` there instead, with the exact tool-native identifier and never a bare
+number. A plan has at most one issue header, both kinds counted. The optional Base branch field, directly before it, names the plan's
 integration target as `origin/<branch>`; base-branch resolution prefers it over
-`delivery.baseBranch`.
+`delivery.baseBranch`. The Source value `effective-flow foundation` marks a project's first plan,
+written by `effective-flow foundation` and linking its concept; a concept has at most one.
 
 - A writer must not combine fields or sections from both columns. A mixed plan is unclear and is
   not automatically rewritten. A requested translation converts the complete plan contract.
@@ -98,9 +105,31 @@ formatter keeps this form:
 
 **Load on demand:** Read `shared/post-merge-criteria.md`, when an acceptance criterion starts with `Post-merge (` or `Nach dem Merge (`, or one with that prefix is written.
 
+### Approval view
+
+New local plan files lead with `## Approval view` (German `## Freigabeansicht`), directly after
+the header fields and before Requirement: the part a person approves. It states the intent, the affected
+requirement IDs when the plan has any, the non-goals, the decisions taken and the risks, plus one
+summary line per requirement delta once the plan carries deltas —
+`Requirement delta: <operation> <ID> — <name>` (German `Anforderungsdelta: <operation> <ID> — <Name>`,
+the operation token unchanged; a `remove` names the removed requirement). When the project has a glossary
+(`system-state`), the view also carries one glossary change line per domain term the plan
+introduces or renames — `Glossary change: <term> — new` or
+`Glossary change: <term> — renamed from <old term>` (German `Glossaränderung: <Begriff> — neu` or
+`— umbenannt von <alter Begriff>`); without a glossary it carries none. These lines are ordinary
+view text and change none of the approval mechanics. Its budget is 40 lines, every line
+of the section body between its first and last non-blank line counted, delta summaries included.
+A view over budget blocks the approval offer with `approval-view-over-budget`: narrow or split the
+plan rather than compress the view; the full detail stays in the body. The view holds no approval
+state, and no heading or field anywhere in the plan records a person's approval; `**Result:**` stays
+the agent review result. Legacy plans without the section stay valid but cannot be approved until
+it is added. Offer, receipt, forge confirmation and the decision: `shared/plan-approval.md`.
+
+**Load on demand:** Read `shared/requirement-deltas.md`, when a plan changes a capability-spec requirement, or its `## Requirement deltas` / `## Anforderungsdeltas` section is written or read.
+
 ### Single review-result line
 
-The plan-review section, `##` in a plan file and `###` in a planning comment, holds exactly one
+The plan-review section holds exactly one
 review-result line, directly below its heading and followed by the current summary and findings.
 A pass is one run of `plan` (its Phase 6 review or a re-planning) or of `plan-review`, interactive
 or delegated. At its first write of the section, a pass moves any previous summary and findings
@@ -108,7 +137,7 @@ into one history subsection; later writes in the same pass update the current re
 findings in place. The unattended deep review that follows the internal review in the same `plan`
 run is its own `plan-review` pass, so the internal review becomes history.
 
-A history subsection sits one level below the section (`###` in a file, `####` in a comment) and
+A history subsection sits one level below the section (`###`) and
 carries its own Summary and Findings one level deeper. Its heading is
 `Review history (<YYYY-MM-DD>, <tool>)`, in German `Review-Verlauf (<YYYY-MM-DD>, <tool>)`. The
 heading carries the date and tool of the pass that recorded the moved result, or of the superseding
@@ -128,8 +157,7 @@ current section.
 
 ### Compact outcome checkpoint
 
-New local plans and canonical planning comments include this short section after Requirement
-(a planning comment uses `###`); legacy sources remain valid without it. Keep these prose fields
+New local plans include this short section after Requirement; legacy sources remain valid without it. Keep these prose fields
 in the artifact language, with no JSON fence or schema. Values name the verified repository/target
 and primary reference, original acceptance/safety/support boundaries, evaluated attempt and evidence
 delta, cumulative investment/components/remaining proof, and any bounded decision/authorization:

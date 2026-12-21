@@ -84,17 +84,19 @@ access — the host/CLI detection and availability check of the "Remote helper c
 `tools/apply-plan.md` does not need stage B — for a plan skill, stage A is enough
 to recognize an issue reference as a foreign type and forward it.
 
-Per issue, read classification values, body, and comments **once fresh** from the tracker and
-determine the subtype in this precedence — **classification before body structure**. Select the
-newest comment that begins with `<!-- effective-flow-plan-issues -->` (or the one-generation legacy
-marker) exactly as `effective-flow plan-issue` does; a quoted or embedded marker is not canonical. Parse
-its decomposition records through `decomposition-records-parse`, never with ad hoc prose or JSON
+Per issue, read the tracker facts fresh. Run the "Finding records" contract in
+`remote-tracker-operations.md` before evaluating generic containment. An invalid owned finding
+record makes the reference ambiguous. Select the
+split record in either of its two forms per "Split record" in `shared/runner-comment-records.md`.
+Parse its decomposition records through `decomposition-records-parse`, never with ad hoc prose or JSON
 matching.
+
+**Load on demand:** Read `shared/runner-comment-records.md`, when Stage B is about to select an issue's split record.
 
 On the forge target, obtain native-child evidence only through the helper operation
 `issue-sub-issues-read` with the candidate issue as `parent`. GitHub's normalized result is the
 authoritative native-child list. `UNSUPPORTED_CAPABILITY` on Forgejo means that this provider has no
-usable native-containment signal and classification continues from labels and body structure; any
+usable native-containment signal and classification continues from records and body structure; any
 other read error stops classification instead of guessing. On an external target, use only the
 resolved connection's proven native-child listing capability. For a found active canonical
 decomposition, pass that comment and the fresh normalized child list to
@@ -105,31 +107,14 @@ downgraded to a plain issue. An all-`declined` record set is inactive and does n
 container. Never infer containment from issue prose, a matching title, or an unverified provider
 feature.
 
-1. Label `effective-flow-review-epic` (or old `firmo-review-epic`) → `review-epic`.
-2. Label `effective-flow-review-finding` (or old `firmo-review-finding`) → `review-finding`.
-3. no review label, but an active canonical decomposition exists, the body contains a sub-issue checklist
-   (`- [ ] <reference> …` / `- [x] <reference> …`, where `<reference>` is a forge `#NNN` or a
-   tool-native identifier such as `ABC-123`), or the issue has native sub-items on a target that
-   models containment natively → `container-issue`.
-4. otherwise → `plain-issue`.
+1. `finding-classify` returns `review-epic` or `review-finding` → use that subtype.
+2. An active canonical decomposition, a sub-issue checklist in the body
+   (`- [ ] <reference> …` / `- [x] <reference> …`, with a forge or tool-native reference), or
+   documented native sub-items → `container-issue`.
+3. Otherwise → `plain-issue`.
 
-The checklist form is reference-agnostic on purpose: an external target without a native
-parent/sub-issue relation carries exactly this checklist as the contract's fallback container, so a
-`#NNN`-only pattern would fail to re-detect a container Effective Flow itself created.
-
-On an external target the canonical label strings are read from whichever classification primitive
-that target uses (see the `tracker-target` classification mapping); the `firmo-` variants are forge
-history and are not looked up there.
-
-Secondary signal when a label is missing (e.g. removed manually): a title in the format
-`[R-XXXXXXX] …` together with a helper-parsed `Signature` field (legacy `Signatur` accepted on
-read) is treated like `review-finding`. If the subtype remains unclear afterwards → `ambiguous`.
-
-Why label before body: a `review-epic` carries — like a generic
-`container-issue` — a `- [ ] <reference>` checklist. The label `effective-flow-review-epic` or
-`effective-flow-review-finding` (old prefix `firmo-` equivalent, see "Label convention" in
-`issue-tracker-forge.md`) is the reliable discriminator and takes precedence over the
-body structure.
+The checklist is the external target's fallback when native containment is unavailable. Use the
+verified review subtype first because a legacy review epic may carry the same checklist.
 
 ### Ownership and target
 
@@ -160,7 +145,8 @@ argument type; report which target the argument selected.
   lists local candidates (open plans from `<plan.dir>/`, report files under the absolute
   `<RUNTIME_STATE_ROOT>/.effective-flow/review/` directory) and asks for the specific source. If the resolved
   tracker target is the forge or an external tool, it additionally lists open direct
-  `review-finding` issues and legacy review epics (including old `firmo-review-epic`). Exclude the
+  verified `review-finding` issues and provenance-verified legacy review epics. Discover them
+  with the label-free candidate scan in "Finding records". Exclude the
   known children of each listed legacy epic from the direct list. A valid admission-closure receipt
   excludes a direct finding while its gate/signature/evidence/reachability inputs remain current.
   On the forge, build and parse that receipt only through the shipped helper with the verified
@@ -176,8 +162,7 @@ argument type; report which target the argument selected.
   no usable external connection): stage B cannot run → clear error message with a remediation hint
   per "Error and edge cases" in `issue-tracker-forge.md`; no silent fallback to a local type and none to
   another target.
-- **Unresolvable path:** `ambiguous` → ask or error message; note that
-  `effective-flow open-plans` can list open plans.
+- **Unresolvable path:** `ambiguous` → ask or error message; point to `<plan.dir>/` for direct lookup.
 
 ### Use by the skills
 

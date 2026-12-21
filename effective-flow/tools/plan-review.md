@@ -12,17 +12,14 @@ calls integrate directly without a fabricated native recipient.
 
 **Structure gate:** before any other step, once per run of this tool, call `node <skill-root>/scripts/structure-gate.mjs preflight <<< '{"cwd":"<checkout>","tool":"plan-review"}'` with `cwd` the absolute checkout this run works in; continue only on `data.decision: proceed`, otherwise, or when the call fails, read `shared/structure-gate.md` and follow it.
 
-You are the orchestrator for the deep interactive review of one existing planning artifact.
+You are the orchestrator for the deep interactive review of one existing plan file.
 
 ## Goal
 
-This internal skill checks either an existing plan file under `<plan.dir>/` or
-`<plan.dir>/archive/`, or one canonical issue-planning comment delegated by
-`effective-flow plan-issue`, for what is still unknown, imprecise wording, logical contradictions,
-implementation risks, and missing decisions. It walks through decision-requiring points one by
-one, incorporates decisions directly into that same artifact, and keeps its review and open-points
-sections current. The review judgment is shared; loading, persistence, readiness, and re-entry are
-artifact adapters.
+This internal skill checks an existing plan file under `<plan.dir>/` or `<plan.dir>/archive/` for
+what is still unknown, imprecise wording, logical contradictions, implementation risks, and missing
+decisions. It walks through decision-requiring points one by one, incorporates decisions directly
+into that same file, and keeps its review and open-points sections current.
 
 `<plan.dir>` is the plan directory from the Effective Flow configuration (project-setup ADR) `plan.dir` (default
 `docs/plan`).
@@ -141,19 +138,12 @@ Rules:
 
 ## Hard scope boundary
 
-- **File mode:** only analysis, user follow-up questions, and changes to exactly one referenced
-  plan file under `<plan.dir>/` or `<plan.dir>/archive/` are allowed.
-- **Issue mode:** only when delegated by `effective-flow plan-issue`; only analysis, user follow-up
-  questions, the draft snapshot of "Judgment handoff", and the targeted update of exactly one
-  supplied canonical planning-comment ID are allowed. The tracker adapter supplied with the
-  delegation is the resolved target's access path: the helper's `issue-comment-update` on the forge,
-  or the connection's update-comment-by-ID capability on an external target. Return readiness to the
-  caller; do not change labels here.
+- Only analysis, user follow-up questions, and changes to exactly one referenced plan file under
+  `<plan.dir>/` or `<plan.dir>/archive/` are allowed.
 - Changes to source code, tests, configuration, build files,
   README files, ADRs, review reports, and other project files are forbidden.
-- In issue mode, creating a plan file, adding a comment, updating another comment, changing the
-  issue body, or independently resolving a tracker/issue is forbidden. If the targeted update is
-  unsupported or stale, fail closed.
+- Every tracker read or write is forbidden. Use bounded published overlap facts supplied by the
+  caller as quoted review context. Analysis workers share this boundary.
 - Do not start any implementer, test, validator, code-review, or
   documentation specialists.
 - Do not create any commits.
@@ -162,24 +152,20 @@ Rules:
 
 ## Input
 
-Expect exactly one of these explicit modes:
+Expect exactly one plan reference under `<plan.dir>/` or `<plan.dir>/archive/`, in any form
+`plan-reference-resolve` accepts (Phase 1).
 
-- **File mode:** one plan reference under `<plan.dir>/` or `<plan.dir>/archive/`, in any form
-  `plan-reference-resolve` accepts (Phase 1).
+An issue reference, such as `#123` or an issue URL, stops before any read or write with the named
+reason `planning-moved-to-plan` and recommends `effective-flow plan #<N>`: plans live only in files.
 
-- **Issue mode:** a delegation receipt from `effective-flow plan-issue` containing exactly one issue
-  reference, the canonical planning-comment ID, its freshly read body and `expectedBodyHash`, the
-  already-resolved tracker adapter, and the concrete artifact language. Direct user invocation of
-  issue mode is invalid; point to `effective-flow plan-issue <issue>`.
-
-If the mode or reference is missing or ambiguous, ask for the specific plan file or return to the
-delegating `plan-issue` workflow. Never heuristically pick a newest file, issue, or comment.
+If the reference is missing or ambiguous, ask for the specific plan file. Never heuristically pick
+a newest file.
 
 ## Workflow
 
 Before the analysis, review useful skills according to the following building block. The boundary
 of this tool remains strict: skills only inform the review judgment, change nothing except the
-single active planning artifact through its adapter, and generate no code.
+plan file, and generate no code.
 
 ## Skill discovery
 
@@ -239,8 +225,7 @@ no skill directory or none fits, this step is a no-op — continue without an er
 
 The generic plan-review **judgment** of this tool (Phase 2) comes from the central skill
 `effective-delivery`; Effective Flow remains the plan-artifact orchestrator (interactive loop,
-adapter-scoped persistence, status and open-points normalization). The following building block
-applies:
+persistence, status and open-points normalization). The following building block applies:
 
 ## Delegating the domain judgment to central skills
 
@@ -339,63 +324,46 @@ finding, the checked scope instead. A `DONE` with zero findings and no checked s
 completed: its resume hint asks for the checked scope plus `DONE`/`ABORT`, then the protocol's retry
 escalation and user options follow. `ABORT` is terminal for the step.
 
-**Load on demand:** Read `shared/judgment-draft-snapshot.md`, when issue mode – the judged artifact is a remote planning comment.
-
 **Load on demand:** Read `shared/judgment-inline-fallback.md`, when the judgment spawn is unavailable, declined, aborted, or escalated past Retry 1, or the judged artifact already holds a `Record (` / `Vermerk (` line or a `not performed` / `nicht durchgeführt` open point.
 
 For eligible longer analysis, the orchestrator supplies the delegation mandate's compact progress
 handoff; the leaf never loads the detailed contract. Keep checkpoints on the separate parent
 channel and preserve this analysis's exact terminal output and read-only authority.
 
-### Phase 1: Load and normalize through the artifact adapter
+### Phase 1: Load and normalize the plan
 
-1. Select exactly one adapter from the explicit input:
-   - **File adapter:** resolve the plan reference with
-     `node <skill-root>/scripts/effective-flow-mechanics.mjs plan-reference-resolve` and exactly
-     one JSON object on standard input — `cwd` the verified root `plan.dir` resolves against (the
-     checkout root, or `RUNTIME_STATE_ROOT` in hidden mode), `planDir` the configured `plan.dir`,
-     `reference` the argument. `resolved`: read `data.path` fresh from the file system, reporting
-     a true `data.archiveIgnored`; `ambiguous`, `not-found` or `outside-plan-dir`: handle as a
-     missing or ambiguous reference under "Input". A nonzero exit, an unparsable envelope or
-     `ok: false` stops the run, naming the error code; never resolve the reference by hand.
-   - **Issue adapter:** accept only the complete delegation receipt from `plan-issue`. Verify that
-     the supplied body starts with `<!-- effective-flow-plan-issues -->` (the caller canonicalizes
-     the old marker before delegation), that the comment ID is positive, and that one issue and one
-     tracker adapter are retained. The supplied body is the active artifact; do not read or create
-     a local plan file.
-2. Determine and preserve the complete artifact language from its canonical fields and sections.
-   In issue mode, confirm it agrees with the concrete language in the delegation receipt. If the
-   artifact is mixed or unclear, clarify before editing; do not infer language from the marker.
-3. In file mode, check status according to the plan-status convention. If the plan is already
+1. Resolve the plan reference with
+   `node <skill-root>/scripts/effective-flow-mechanics.mjs plan-reference-resolve` and exactly
+   one JSON object on standard input — `cwd` the verified root `plan.dir` resolves against (the
+   checkout root, or `RUNTIME_STATE_ROOT` in hidden mode), `planDir` the configured `plan.dir`,
+   `reference` the argument. `resolved`: read `data.path` fresh from the file system, reporting
+   a true `data.archiveIgnored`; `ambiguous`, `not-found` or `outside-plan-dir`: handle as a
+   missing or ambiguous reference under "Input". A nonzero exit, an unparsable envelope or
+   `ok: false` stops the run, naming the error code; never resolve the reference by hand.
+2. Determine and preserve the complete artifact language from its canonical fields and sections. If
+   the artifact is mixed or unclear, clarify before editing.
+3. Check status according to the plan-status convention. If the plan is already
    implemented, ask whether it should be reviewed retrospectively, reopened for a follow-up
-   change, or the review aborted. Do not change status without an explicit decision. Issue mode
-   has no plan-file status and skips this step.
-4. Ensure that a language-matching section for open points exists at the end of the active
-   artifact. In file mode, retain the existing end-of-plan contract. In issue mode, keep Open
-   points after the Plan-review section as in the canonical planning-comment structure. If an
+   change, or the review aborted. Do not change status without an explicit decision.
+4. Ensure that a language-matching section for open points exists at the end of the plan. If an
    existing section is elsewhere, move it without changing its entries:
    - German-language plans use `## Offene Punkte` with `- Keine offenen Punkte.`
    - English-language plans use `## Open points` with `- No open points.`
-   - German issue comments use `### Offene Punkte` with `- Keine offenen Punkte.`
-   - English issue comments use `### Open points` with `- No open points.`
    - If one of the two sections already exists, require it to match the complete plan language.
    - In `## Annahmen und offene Punkte` or `## Assumptions and open points`, keep pure assumptions
-     and move points that require a decision to the matching open-points section. In file mode,
-     also keep explicit post-implementation or post-live-test deferrals with a re-entry note in
+     and move points that require a decision to the matching open-points section. Also
+     keep explicit post-implementation or post-live-test deferrals with a re-entry note in
      assumptions if implementation and acceptance criteria are already determinate.
-5. Ensure that a language-matching `## Plan-Review` / `## Plan review` section exists in file mode
-   or `### Plan-Review` / `### Plan review` in issue mode. Older issue comments missing these
-   sections are normalized in place; do not reject them or create another comment.
+5. Ensure that a language-matching `## Plan-Review` / `## Plan review` section exists.
 6. Except for the explicit open-points normalization above and the duplicate result-line rewrite
-   of `plan-contract`, preserve existing artifact content, order, marker, and complete language.
+   of `plan-contract`, preserve existing artifact content, order, and complete language.
    Pass that concrete language to any delegated reviewer; the delegate does not resolve
    configuration independently.
 
 ### Phase 2: Identify findings
 
-Before the handoff, the file adapter writes the plan file back when Phase 1 changed it, so that
-normalization is persisted before the user decides anything; the issue adapter writes only the draft
-snapshot, and its first tracker update stays in Phase 4.
+Before the handoff, write the plan file back when Phase 1 changed it, so that normalization is
+persisted before the user decides anything.
 
 The domain review **judgment** is provided by `effective-delivery` (see "Delegating the
 domain judgment to central skills"): apply the skill to the loaded planning artifact so that it
@@ -413,6 +381,21 @@ instead of a local full checklist.
 
 Under that trigger, report the fragment's three Scope findings at their default severities.
 
+Also check the approval view (`plan-contract`, "Approval view") against the body: it
+must agree with it and cover every material step. A body step that adds an external interface, a
+data transfer or a behavioral change the view does not name, a missing view, and a view over its
+budget are each an Important finding, resolved by correcting the view or by narrowing or splitting
+the plan.
+
+**Load on demand:** Read `shared/requirement-deltas.md`, when file mode reviews a plan that changes a capability-spec requirement or carries a `## Requirement deltas` / `## Anforderungsdeltas` section.
+
+**Load on demand:** Read `shared/system-state.md`, when checking the approval view's glossary change lines.
+
+Its glossary change lines must match the domain terms the body introduces or renames; a mismatch is
+an Important finding. Read the glossary sections those terms touch with one `system-state` `read`.
+For a plan with an `**Issue:**` header, read no working tree: say in one line that the
+`effective-flow plan` Phase 6 judgment, which held the base OID, already checked these lines.
+
 **Load on demand:** Read `shared/new-required-dependency.md`, when the loaded artifact makes a toolchain, runtime, CLI or external service newly required for an existing check or workflow, or a judgment finding names one.
 
 Split the reported findings into two groups (Effective Flow artifact handling):
@@ -421,8 +404,8 @@ Split the reported findings into two groups (Effective Flow artifact handling):
   decision. Incorporate it directly and document it in the active artifact's matching Plan-review
   section.
 - **Decision-requiring:** a decision significantly affects behavior, scope,
-  risk, or later implementation. Clarify it in Phase 3. In file mode, reopen a qualifying deferral
-  only if the review identifies an implementation or acceptance prerequisite.
+  risk, or later implementation. Clarify it in Phase 3. Reopen a qualifying deferral only if the
+  review identifies an implementation or acceptance prerequisite.
 
 ### Phase 3: Clarify decisions
 
@@ -452,11 +435,11 @@ After the user's answer:
 
 - For a domain decision: incorporate it into the appropriate artifact section,
   for example architecture decisions, approach, edge cases,
-  acceptance criteria, or validation plan. Remove its `Offene Punkte` or `Open points` entry. In
-  file mode, drop redundant question text and continue to recognize legacy `## Open Points`.
-- In file mode, a deferral meeting the Phase 1 rule goes in the matching assumptions section
+  acceptance criteria, or validation plan. Remove its `Offene Punkte` or `Open points` entry, drop
+  redundant question text and continue to recognize legacy `## Open Points`.
+- A deferral meeting the Phase 1 rule goes in the matching assumptions section
   with its re-entry note and is removed from open points.
-- For "Decide later" (unless the file-mode deferral rule applies) or an unanswered file-mode prerequisite, add or update a precise
+- For "Decide later" (unless the deferral rule applies) or an unanswered prerequisite, add or update a precise
   open point with a re-entry note. An unresolved entry blocks implementation.
 - For a material addition under `standard-workflow-fit`, "Decide later" or no answer records its
   exclusion and non-blocking re-entry note under `Standard workflow fit` instead, never an open
@@ -466,33 +449,16 @@ After the user's answer:
   that comes only with an optional fit addition follows the fit exclusion above.
 - Update the artifact's matching Plan-review section immediately.
 
-### Phase 4: Persist through the artifact adapter
+### Phase 4: Persist the plan file
 
 After each decision or direct correction:
 
-1. Persist exactly the active artifact:
-   - **File adapter:** write only the resolved plan file back.
-   - **Issue adapter:** preserve the leading `<!-- effective-flow-plan-issues -->` marker and call
-     `issue-comment-update` for only the supplied comment ID, issue, and tracker adapter. Use the
-     body hash from the immediately preceding successful read/update as `expectedBodyHash`, first
-     preview the dry run, then apply the identical payload. Refresh the retained body/hash after
-     each successful update. Never call `issue-comment`, create a file, update the issue body, or
-     choose another comment. On unsupported capability, missing target, ambiguity, or stale body,
-     return a blocking persistence failure to `plan-issue` without a fallback write.
-     The supplied adapter decides how that update is executed: on an external target it is the
-     resolved connection's update-comment-by-ID capability under the `tracker-target` write
-     discipline `plan-issue` has already loaded — preview the payload, re-read the exact comment
-     immediately before writing, and compare it verbatim against the retained basis. A missing
-     capability, a missing or ambiguous comment, and a changed body are the same blocking
-     persistence failure there, and never a second comment.
+1. Write only the resolved plan file back.
 2. Keep the artifact's open-points section up to date:
    - German: `## Offene Punkte` with the empty state `- Keine offenen Punkte.`
    - English: `## Open points` with the empty state `- No open points.`
-   - In issue mode use the same labels at heading level three.
-   - Keep open points decision-oriented and concrete, each with a re-entry note. In file mode,
-     preserve qualifying deferrals in assumptions and treat every remaining open point as blocking.
-3. Update the matching plan-review section in the artifact language and at its adapter's heading
-   level, keeping its single result line per `plan-contract`:
+   - Keep open points decision-oriented and concrete, each with a re-entry note. Preserve qualifying deferrals in assumptions and treat every remaining open point as blocking.
+3. Update the matching plan-review section in the artifact language, keeping its single result line per `plan-contract`:
    - German uses `**Ergebnis:** Freigegeben` / `**Ergebnis:** Überarbeitung nötig`.
    - English uses `**Result:** Approved` / `**Result:** Revision required`.
    - Use the approved value if no critical findings and no
@@ -514,23 +480,18 @@ The loop ends when one of these states is reached:
 - The next decision needs external research, product coordination, or
   other information not currently available.
 
-Return an artifact-specific result:
+Return the result:
 
-- **File mode, open points remain or `Revision required`:** return the plan path, open-point count
+- **Open points remain or `Revision required`:** return the plan path, open-point count
   and review result to the caller for its open-points row. Name no re-entry invocation here.
-- **File mode, ready:** return the plan path and that it is ready for its recommended workflow, on
+- **Ready:** return the plan path and that it is ready for its recommended workflow, on
   the same terms.
-- **Issue mode:** return to `plan-issue` the issue reference, canonical comment ID, latest body and
-  hash, review result, blocking-open-point count, and persistence status. If review is incomplete
-  or blocked, name re-entry via `effective-flow plan-issue <issue>`; never suggest the public `review`
-  gateway for an issue. `plan-issue` alone applies the Needs-Planning label decision.
 
 ## Rules
 
-- Change only the active artifact through its adapter: the referenced plan file in file mode or
-  the supplied canonical planning comment in issue mode.
+- Change only the referenced plan file.
 - Ask instead of guessing when a decision significantly affects the later
   implementation.
 - Directly fixable plan gaps without a product decision may be corrected
   without a follow-up question.
-- Keep the active artifact up to date after each step as a reliable re-entry point.
+- Keep the plan file up to date after each step as a reliable re-entry point.

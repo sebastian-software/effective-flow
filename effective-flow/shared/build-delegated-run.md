@@ -287,6 +287,10 @@ For a delegated run, apply “Helper invocation and failure handling” in `buil
 Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).
 Model selection site: `build-delegated-run/nested-spawn-probe` (`shared/model-selection.md`).
 
+Provide the absolute probe contract path in the child's original task and instruct it to read that path with one literal `cat` call. Join the child and require its exact `DONE` result.
+
+**Load on demand:** Read `shared/build-nesting-probe.md`, when the nested child receives its original probe task.
+
 A refused/unavailable nesting probe returns `ABORT` with a bounded pre-mutation capability-failure result. The caller can then select the complete inline fallback. An actual failed probe cannot be called successful. The caller binds and supplies the actual opaque agent handle as soon as spawn returns; after the probe, require that validated binding before mutation. A lost agent or transient pilot capability after mutation causes a controlled stop, retained recovery artifacts and explicit pending/unproven pilot finalization; do not reconstruct capabilities or restart implementation.
 
 The inline fallback follows this entire fragment, including every phases-2–7 gate and specialist. It skips only the runner transport and nesting probe, records isolation as unavailable, and applies the normal terminal lifecycle. This is the current inline Quality route while planned-build delegation is unqualified, never an isolation success. Select it before mutation; no failed mandatory helper or post-mutation transport loss authorizes a restart.
@@ -350,9 +354,17 @@ Current workflow for review-report backlinks: `effective-flow build`.
    each write-capable boundary revalidates it and roots every operation there.
    For delegated execution, record the already-resolved mode with `authorize-execution` before setup creates/switches artifacts; after actual setup/lifecycle proof, append `transition-execution` before baseline capture or any worker. Use this build-run ID as the owned lifecycle session ID. Follow `build-run-contract`; every subsequent snapshot uses that active receipt. Last, capture the diff baseline per "Diff baseline".
 
+**Load on demand:** Read `shared/issue-state-sync.md`, when step 0 is complete, the source is a plan file with an issue header, and no caller has sent the `started` event.
+
+**Start mirror.** After step 0, for a plan file whose header names an issue, mirror the start once
+with the `started` event, the plan path, the delivery branch and, on a plan pull request, its number.
+Under `Commit: caller-owned` or `Decision mode: scored` the caller has sent it: send nothing.
+
 **Load on demand:** Read `shared/execution-profiles.md`, when step 0 is complete and the initial packets are about to be classified, or a Fast fallback is handled.
 
 **Load on demand:** Read `shared/pilot-measurement-workflow.md`, when step 0 is complete and packets are about to be classified, and at every exit once a pilot record is reserved.
+
+**Load on demand:** Read `shared/material-change-gate.md`, when step 0 is complete and the first implementer is about to start.
 
 **Profile seam.** After step 0, every initial packet follows "Initial implementation phase" of the
 loaded `execution-profiles` fragment: its per-packet state, preflight, delegation, requirements
@@ -370,10 +382,10 @@ check, and Fast→Quality transition, with `build` as the record's `workflow`.
    - Other clearly identified product code: emit the contract’s reduced-depth notice, then use `Use the effective-flow-generic-product-implementer skill for this phase.` Fast: `effective-flow-generic-product-implementer` at the Fast tier.
    - Tooling/CI/configuration/repository metadata: `Use the effective-flow-generic-implementer skill for this phase.` Fast: `effective-flow-generic-implementer` at the Fast tier.
    - Fullstack: both in parallel with a batched Quality `select` per "Executable model selection", or in clearly separated subphases
-   - Anchors in every handoff: the plan's Affected files plus the locations the codebase examination already found
+   - Anchors in every handoff: the plan's Affected files plus the locations the codebase examination already found, plus the system-state anchors from the dispatch seam (inline excerpts in hidden mode)
 
 2. Check for the done protocol when delegating internally, and check the result against the
-   requirements.
+   requirements and its `Material change:` line under `material-change-gate`.
 
 ### Phase 3: Documentation
 
@@ -732,9 +744,12 @@ check command, its working directory when that is not the project root, and its 
 
 **Load on demand:** Read `shared/same-worker-correction.md`, when a Quality correction pass is about to be dispatched.
 
+**Load on demand:** Read `shared/material-change-gate.md`, when a later implementing phase or Quality correction is about to be dispatched or its result accepted.
+
 - Skip optional steps only with a short justification; the documentation sync gate is not one of them
 - Give internal sub-agents the instruction:
   - first summarize the task in 2-3 sentences
+  - an implementer reports its `Material change:` line (`material-change-gate`) before `DONE`
   - end with `DONE` or `ABORT: [reason]`
 - Write a wisdom summary after each completed phase
 - Pass the accumulated insights from the wisdom file to each delegated phase

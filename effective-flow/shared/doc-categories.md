@@ -97,6 +97,7 @@ renaming repository-native files to match the rules below.
 
 - The documentation workflow may write final documents exclusively into these four directories and their subfolders. When an established repository documentation structure took precedence over the prescribed standard structure, that approved structure replaces the four directories as the write boundary; it never widens it beyond the structure named in the doc plan.
 - **Exception root `README.md`:** As the marketing entry point of the standard doc structure, the root `README.md` is a sanctioned write target of the documentation workflow and does not need to be named individually in every plan table for that. It is written exclusively in this marketing-entry-point role; if a root README already exists, it is not silently overwritten but the replacement is clarified with the user (analogous to the collision rule for existing target paths).
+- **Exception `<system.dir>/`:** its three system-state files are write targets when the documentation sync gate assigns them.
 - Every **other** existing file outside these directories may only be changed if it is explicitly named in the `Affected files` table of the underlying plan file.
 
 ### Plan headers for documentation plans

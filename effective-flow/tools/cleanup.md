@@ -481,7 +481,7 @@ Reading the Effective Flow configuration from the project setup ADR (including t
 
 At the start of the run, determine the effective mode in this order (the first matching rule wins):
 
-1. **Argument type:** The passed argument type overrides the config mode for this run. A report file (`*.md` under `.effective-flow/review/`) forces `local`; a forge issue reference (issue number, `#123` or a forge issue URL) forces `remote`; a tool-native identifier or URL of the configured external tool forces `external`. In hidden mode (config locator step 0) no argument overrides the forced `local` target: an issue reference stops the run instead. The only exception is `plan`'s local issue source: it may read exactly one caller-named forge issue and the read-only context the local issue source needs (its comments, author permission and open pull requests) through a read-only forge source, which is no tracker target and not subject to that stop, runs no probe, label migration or tracker mutation, and leaves the target `local`. Hidden `capture` resolves its own creation destination outside tracker mode selection.
+1. **Argument type:** The passed argument type overrides the config mode for this run. A report file (`*.md` under `.effective-flow/review/`) forces `local`; a forge issue reference (issue number, `#123` or a forge issue URL) forces `remote`; a tool-native identifier or URL of the configured external tool forces `external`. In hidden mode (config locator step 0) no argument overrides the forced `local` target: an issue reference stops the run instead. The only exception is `plan`'s local issue source: it may read exactly one caller-named forge issue and the read-only context the local issue source needs (its comments, the runner login, author permission and open pull requests) through a read-only forge source, which is no tracker target and not subject to that stop, runs no probe, label migration or tracker mutation, and leaves the target `local`. Hidden `capture` resolves its own creation destination outside tracker mode selection.
 2. **Per-run wish of the user:** A **generic** wish for issue/tracker work ("as issues", "publish to the tracker") activates the **configured** target and never redirects a run to a different one; without a configured target it selects `remote`. Only a wish that explicitly names the forge (GitHub, Forgejo, `origin`) selects `remote`, and only a wish that explicitly names the configured external tool selects `external`. If the user explicitly requests local work ("local", "without issues", "report only"), `local` is active — that stays the escape hatch on every target.
 3. **Config:** otherwise `tracker.mode` from the Effective Flow configuration (project setup ADR) applies.
 4. **First-invocation query:** If `tracker.mode` is not set in the config and neither argument nor per-run wish delivers a signal, run the first-invocation query below.
@@ -509,11 +509,9 @@ The complete external contract — connection discovery with its fail-closed rul
 
 **Load on demand:** Read `shared/issue-tracker-forge.md`, when the resolved tracker target is the forge and the Phase 1 inventory is about to list issues carrying `firmo-` labels.
 
-This tool deliberately carries **no** deferred `tracker-target` pointer, unlike every other source
-that embeds the fragment above. It resolves the tracker target only to decide whether its
-`firmo-` label class runs at all, performs no tracker write of any kind, and skips that class
-entirely on an external target. Loading the external contract would therefore be pure context
-cost. Any tracker write added here must load the contract first.
+**Load on demand:** Read `shared/tracker-target.md`, when the resolved tracker target is `external`.
+
+On an external target only the issue-state class below applies; the `firmo-` label class is skipped.
 
 ## Project conventions
 
@@ -551,6 +549,7 @@ If the project has an `AGENTS.md`, read it before cleaning up and follow its gui
   `.effective-flow/project-setup.md` is current configuration, not a legacy `config.json`, and the
   hidden-mode processed-thread ledger `.effective-flow/merge-gate/thread-ledger.json` that
   `effective-flow iterate` keeps is current runtime state, never a leftover.
+- **Write to issues only through the issue-state class** and the confirmed `firmo-` relabeling.
 - **Delete only with consent.** Every deletion happens only after a dry run and explicit confirmation.
 
 ## Legacy classes
@@ -593,7 +592,10 @@ record lists are a fifth class. A killed run leaves them behind and blocks only 
 Cleanup never judges orphanhood itself: a claim or pass record is released only under an orphan
 proof its helper verifies again, or after its staleness (older than 2 h) is explicitly confirmed;
 age alone never decides, so a long live run that is stale but `alive` keeps its claim unless
-confirmed. A legacy `.effective-flow/issue-buddy/pass.lock` is reported for operator inspection,
+confirmed. Implementation claims (`.effective-flow/implementation-claims/<TARGET_KEY>/<PLAN_KEY>.json`),
+one per plan an autopilot run implements, belong to this class too; implementation runs often
+outlast two hours, so age proves nothing there and staleness is confirmable only for a holder whose
+process is dead or whose ledger is closed. A legacy `.effective-flow/issue-buddy/pass.lock` is reported for operator inspection,
 never removed. A kept `issue-planning` worktree (`aborted`, reason `plan-preserved`) holds a plan
 Issue Buddy preserved: it is retained, dirty, while that plan is present, and becomes an ordinary
 `worktree:` candidate once the user has moved or discarded the plan. While the plan is there, the
@@ -611,6 +613,12 @@ Finished triage reports (`.effective-flow/triage/reports/<runId>.md`) are a seve
 the fragment below.
 
 **Load on demand:** Read `shared/cleanup-triage-reports.md`, when Phase 1 step 4 finds the directory `<RUNTIME_STATE_ROOT>/.effective-flow/triage/reports/`.
+
+Out-of-date issue mirrors of published plans are an eighth class, owned by the fragment below.
+
+**Load on demand:** Read `shared/cleanup-issue-state.md`, when Phase 1 step 4 runs outside hidden mode with a resolved `tracker.mode` of `remote` or `external`.
+
+**Load on demand:** Read `shared/requirement-deltas.md`, when Phase 1 step 4 inventories hidden delivery state or applies its confirmed cleanup action.
 
 **Load on demand:** Read `shared/cleanup-command-runs.md`, when Phase 1 step 4 finds the directory `<RUNTIME_STATE_ROOT>/.effective-flow/command-runs/`.
 
@@ -684,6 +692,10 @@ under `delivery.branchPrefix` is in `retainedBranches` with one `reason`.
    (an `autopilot` holder whose ledger is closed or gone) or `process-dead` (`liveness: dead`, by
    pid and start time, on this host). A `stale: true` claim without a proof is a candidate only for
    explicit stale confirmation. Every other claim, and a `state: "invalid"` one, is kept with its reason.
+   Repeat the call with `"family":"implementation"` for implementation claims (`planKey`, `planPath`,
+   `pullRequest`): `run-ledger-closed` (`holderLedger: closed`) and `process-dead` are proofs, and
+   a claim with `confirmStale: true` but no proof is a candidate only for explicit stale
+   confirmation; a live holder with an open ledger is kept.
    **Pass records:** call
    `node <skill-root>/scripts/issue-buddy.mjs pass-list <<< '{"cwd":"<RUNTIME_STATE_ROOT>"}'`.
    A valid pass with `liveness: dead` is a candidate with proof `process-dead`; one with
@@ -695,6 +707,10 @@ under `delivery.branchPrefix` is in `retainedBranches` with one `reason`.
    `cleanup-pilot-reservations` defines, gate observations included.
    **Triage reports:** when `.effective-flow/triage/reports/` exists, inventory them as
    `cleanup-triage-reports` defines.
+   **Issue state:** outside hidden mode and with a remote or external tracker, inventory, list,
+   confirm and reconcile it as `cleanup-issue-state` defines, discarded plans included.
+   **Hidden delivery:** preview private pending records through "Hidden delivery". Apply only
+   confirmed replay, discard, journal repair or dead-lock recovery with the preview's version and fresh evidence.
    **Command runs:** when `.effective-flow/command-runs/` exists, inventory, list, confirm and prune
    its records with their log sizes as `cleanup-command-runs` defines; never stop a process.
    **PR wake results:** when `.effective-flow/pr-wake/` exists, inventory, list, confirm and prune
@@ -706,7 +722,7 @@ under `delivery.branchPrefix` is in `retainedBranches` with one `reason`.
    - **`info/exclude`:** read `$(git rev-parse --git-common-dir)/info/exclude` read-only and note
      whether it carries the `.effective-flow/` line. Inventory that line as the **active
      counterpart** of hidden mode, never as a legacy remnant and never as a removal candidate.
-   - **`firmo-` labels:** forge history, and therefore only on the forge target with an authenticated CLI (see "Remote helper contract" in `issue-tracker-forge.md`) — list issues with `firmo-` labels separately per prefix. If the forge target, a Git repository, `origin`, or an authenticated CLI is missing, skip this class and report that briefly. On an external target this class is skipped entirely and reported as skipped: `firmo-` recognition and the one-time `sf-` migration are never run, emulated, or recorded against an external tool. Because that skip needs no tracker access, this tool requires no external-target contract.
+   - **`firmo-` labels:** forge history, and therefore only on the forge target with an authenticated CLI (see "Remote helper contract" in `issue-tracker-forge.md`) — list issues with `firmo-` labels separately per prefix. If the forge target, a Git repository, `origin`, or an authenticated CLI is missing, skip this class and report that briefly. On an external target this class is skipped entirely and reported as skipped: `firmo-` recognition and the one-time `sf-` migration are never run, emulated, or recorded against an external tool.
 6. If at least one legacy runtime directory exists, read
    `<RUNTIME_STATE_ROOT>/.effective-flow/memory.json` without mutation and inspect
    `runtimeMigration.directory.version`. When the valid version `1` marker is missing, treat the
@@ -734,7 +750,8 @@ under `delivery.branchPrefix` is in `retainedBranches` with one `reason`.
    worktree counts (removal candidate, retained, recordless or not reliably checkable), stale
    diff baselines by run ID, presence markers by session ID and PR, autopilot ledgers by run
    ID, outcome and pull request, planning claims and pass records by issue, holder, age, `stale`
-   and `liveness`, unclaimed trusted text by issue, pilot reservations by workflow, age,
+   and `liveness`, implementation claims by plan path, holder, age, `liveness` and
+   `holderLedger`, unclaimed trusted text by issue, pilot reservations by workflow, age,
    `liveness` and `stale`, pilot gate observations by mode, age, referenced state and eligibility,
    triage reports by run ID, finished or `run-in-progress`, and proven and
    retained branches. Never end
@@ -809,7 +826,7 @@ Before any deletion, list exactly what will be removed — **without** deleting 
 7. List retained and recordless worktrees separately with their concrete reason. They are not
    offered for confirmation. List presence-marker candidates by session ID, PR and age; kept
    markers are not offered. List autopilot ledgers as `cleanup-autopilot-ledgers` defines. List
-   planning-claim and pass-record candidates with their issue, workflow, holder id, age, `stale`,
+   planning-claim, implementation-claim and pass-record candidates with their issue or plan path, workflow, holder id, age, `stale`,
    `liveness` and proof or "stale, needs confirmation"; kept ones with their reason; unclaimed
    trusted text by issue and path. List pilot reservations as `cleanup-pilot-reservations` defines, gate observations included.
    List triage reports as `cleanup-triage-reports` defines.
@@ -821,9 +838,9 @@ Before any deletion, list exactly what will be removed — **without** deleting 
    every merge-gate branch, remains. Cleanup never runs `git worktree prune` or `git branch -D`.
    Show `branch:` items as their own class as `cleanup-branches` defines; a `squash-tree` item
    distinctly: "the base changed these lines after the merge".
-9. If there are no deletable migration artifacts, stale diff baselines, presence-marker, merge-gate report record, ledger, claim, pass-record, trusted-text, triage-report, wake-result, pilot-reservation, gate-observation or worktree removal candidates (superseded-plan items included) and no `branch:` item, call the
-   action set a no-op, but continue to Phase 6 so the mandatory retained-worktree report is
-   still produced.
+9. If there are no deletable migration artifacts, stale diff baselines, presence-marker, merge-gate report record, ledger, claim, pass-record, trusted-text, triage-report, wake-result, pilot-reservation, gate-observation or worktree removal candidates (superseded-plan items included), no `branch:` item and no issue-state write, call the
+   action set a no-op, still run the issue-state advance step, and continue to Phase 6 so the
+   mandatory retained-worktree report is still produced.
 
 ### Phase 5: Confirm deletion and execute git-aware
 
@@ -862,7 +879,7 @@ If there is at least one stale diff baseline: Ask the user: **Discard the stale 
 - Select individually -- Choose which listed directories to discard; keep the rest
 - Keep all -- Discard no diff baseline; each stays for a later cleanup run
 
-If a planning claim or Issue Buddy pass record is listed as a removal candidate; ask once per item: Ask the user: **Release <item: the claim of issue <issue> held by <workflow> <holder id>, or the pass record <passId>>, age <age>, liveness <liveness>, under <proof, or confirmed staleness>?**
+If a planning claim, implementation claim or Issue Buddy pass record is listed as a removal candidate; ask once per item: Ask the user: **Release <item: the claim of issue <issue> or plan <planPath> held by <workflow> <holder id>, or the pass record <passId>>, age <age>, liveness <liveness>, under <proof, or confirmed staleness>?**
 - Release -- Check this item again and remove it only while its proof or staleness still holds
 - Keep -- Leave it in place for a later cleanup run
 
@@ -897,6 +914,8 @@ Execute per class:
   matching record whose wisdom file remains absent.
 - **Autopilot ledgers:** confirm and prune as `cleanup-autopilot-ledgers` defines.
 - **Triage reports:** confirm and prune as `cleanup-triage-reports` defines.
+- **Issue state:** confirm, apply and advance as `cleanup-issue-state` defines.
+- **Hidden delivery:** apply the confirmed operation under "Hidden delivery" with its previewed evidence. Report superseded, suspended and unresolved records locally.
 - **Pass records and planning claims:** For portable cleanup, load shared/issue-buddy-flat-planning.md and follow its guarded stale-findings prune contract; preserve every survivor whose ownership or inactive-process proof is incomplete. ask "Claim" above once per listed item, never for all at
   once. First prune each confirmed pass record with
   `node <skill-root>/scripts/issue-buddy.mjs pass-prune <<< '{"cwd":"<RUNTIME_STATE_ROOT>","passId":"<passId>","acquiredAt":"<acquiredAt from pass-list>","proof":"process-dead"}'`,
@@ -908,7 +927,9 @@ Execute per class:
   with `"confirmStale":true` in place of `proof` for a confirmed stale claim. The helper re-verifies
   each proof and the record's identity before unlinking (`removed`); `missing`, `not-regular`,
   `invalid`, `changed`, `not-stale` and `proof-refused` claims stay (`run-ledger-closed` is refused
-  `ledger-absent-in-grace` within 60 s of the claim). Last, send the issues "Trusted text" confirmed in one call
+  `ledger-absent-in-grace` within 60 s of the claim). Prune confirmed implementation claims the same
+  way with `"family":"implementation"` and `planKey` in place of `issueKey`; `confirmStale` is
+  refused `not-stale` while the holder lives with an open ledger. Last, send the issues "Trusted text" confirmed in one call
   `node <skill-root>/scripts/issue-buddy.mjs trusted-prune <<< '{"cwd":"<RUNTIME_STATE_ROOT>","issues":[<N>]}'`;
   `claimed`, `missing`, `not-regular` and `unverifiable` files stay.
 - **Pilot reservations:** ask and abandon as `cleanup-pilot-reservations` defines, gate
@@ -959,6 +980,7 @@ Report to the user:
 - which outdated `.gitignore` lines remain and that `effective-flow setup` owns their repair, not this run
 - whether the Git common directory's `info/exclude` carries the `.effective-flow/` line, reported as
   hidden mode's active ignore entry that this run left untouched
+- the issue-state result as `cleanup-issue-state` defines
 - which `firmo-` labels were detached from how many issues (or that the label class was skipped)
 - worktrees removed successfully, with their checkout identities and branch outcomes, every stopped
   `merge-gate` worktree released after its no-unpushed-commits proof with its kept head branch,

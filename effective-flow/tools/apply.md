@@ -241,17 +241,19 @@ access — the host/CLI detection and availability check of the "Remote helper c
 `tools/apply-plan.md` does not need stage B — for a plan skill, stage A is enough
 to recognize an issue reference as a foreign type and forward it.
 
-Per issue, read classification values, body, and comments **once fresh** from the tracker and
-determine the subtype in this precedence — **classification before body structure**. Select the
-newest comment that begins with `<!-- effective-flow-plan-issues -->` (or the one-generation legacy
-marker) exactly as `effective-flow plan-issue` does; a quoted or embedded marker is not canonical. Parse
-its decomposition records through `decomposition-records-parse`, never with ad hoc prose or JSON
+Per issue, read the tracker facts fresh. Run the "Finding records" contract in
+`remote-tracker-operations.md` before evaluating generic containment. An invalid owned finding
+record makes the reference ambiguous. Select the
+split record in either of its two forms per "Split record" in `shared/runner-comment-records.md`.
+Parse its decomposition records through `decomposition-records-parse`, never with ad hoc prose or JSON
 matching.
+
+**Load on demand:** Read `shared/runner-comment-records.md`, when Stage B is about to select an issue's split record.
 
 On the forge target, obtain native-child evidence only through the helper operation
 `issue-sub-issues-read` with the candidate issue as `parent`. GitHub's normalized result is the
 authoritative native-child list. `UNSUPPORTED_CAPABILITY` on Forgejo means that this provider has no
-usable native-containment signal and classification continues from labels and body structure; any
+usable native-containment signal and classification continues from records and body structure; any
 other read error stops classification instead of guessing. On an external target, use only the
 resolved connection's proven native-child listing capability. For a found active canonical
 decomposition, pass that comment and the fresh normalized child list to
@@ -262,31 +264,14 @@ downgraded to a plain issue. An all-`declined` record set is inactive and does n
 container. Never infer containment from issue prose, a matching title, or an unverified provider
 feature.
 
-1. Label `effective-flow-review-epic` (or old `firmo-review-epic`) → `review-epic`.
-2. Label `effective-flow-review-finding` (or old `firmo-review-finding`) → `review-finding`.
-3. no review label, but an active canonical decomposition exists, the body contains a sub-issue checklist
-   (`- [ ] <reference> …` / `- [x] <reference> …`, where `<reference>` is a forge `#NNN` or a
-   tool-native identifier such as `ABC-123`), or the issue has native sub-items on a target that
-   models containment natively → `container-issue`.
-4. otherwise → `plain-issue`.
+1. `finding-classify` returns `review-epic` or `review-finding` → use that subtype.
+2. An active canonical decomposition, a sub-issue checklist in the body
+   (`- [ ] <reference> …` / `- [x] <reference> …`, with a forge or tool-native reference), or
+   documented native sub-items → `container-issue`.
+3. Otherwise → `plain-issue`.
 
-The checklist form is reference-agnostic on purpose: an external target without a native
-parent/sub-issue relation carries exactly this checklist as the contract's fallback container, so a
-`#NNN`-only pattern would fail to re-detect a container Effective Flow itself created.
-
-On an external target the canonical label strings are read from whichever classification primitive
-that target uses (see the `tracker-target` classification mapping); the `firmo-` variants are forge
-history and are not looked up there.
-
-Secondary signal when a label is missing (e.g. removed manually): a title in the format
-`[R-XXXXXXX] …` together with a helper-parsed `Signature` field (legacy `Signatur` accepted on
-read) is treated like `review-finding`. If the subtype remains unclear afterwards → `ambiguous`.
-
-Why label before body: a `review-epic` carries — like a generic
-`container-issue` — a `- [ ] <reference>` checklist. The label `effective-flow-review-epic` or
-`effective-flow-review-finding` (old prefix `firmo-` equivalent, see "Label convention" in
-`issue-tracker-forge.md`) is the reliable discriminator and takes precedence over the
-body structure.
+The checklist is the external target's fallback when native containment is unavailable. Use the
+verified review subtype first because a legacy review epic may carry the same checklist.
 
 ### Ownership and target
 
@@ -317,7 +302,8 @@ argument type; report which target the argument selected.
   lists local candidates (open plans from `<plan.dir>/`, report files under the absolute
   `<RUNTIME_STATE_ROOT>/.effective-flow/review/` directory) and asks for the specific source. If the resolved
   tracker target is the forge or an external tool, it additionally lists open direct
-  `review-finding` issues and legacy review epics (including old `firmo-review-epic`). Exclude the
+  verified `review-finding` issues and provenance-verified legacy review epics. Discover them
+  with the label-free candidate scan in "Finding records". Exclude the
   known children of each listed legacy epic from the direct list. A valid admission-closure receipt
   excludes a direct finding while its gate/signature/evidence/reachability inputs remain current.
   On the forge, build and parse that receipt only through the shipped helper with the verified
@@ -333,8 +319,7 @@ argument type; report which target the argument selected.
   no usable external connection): stage B cannot run → clear error message with a remediation hint
   per "Error and edge cases" in `issue-tracker-forge.md`; no silent fallback to a local type and none to
   another target.
-- **Unresolvable path:** `ambiguous` → ask or error message; note that
-  `effective-flow open-plans` can list open plans.
+- **Unresolvable path:** `ambiguous` → ask or error message; point to `<plan.dir>/` for direct lookup.
 
 ### Use by the skills
 
@@ -365,7 +350,7 @@ Guiding principle: **No assumptions except the absolutely obvious.** When in dou
 
 **Load on demand:** Read `shared/plan-lint.md`, when the basis is a plan file, before its open-points and acceptance-criteria criteria are evaluated.
 
-- **Open points:** for a plan file, the gate lints the basis with `files: [<plan path>]` and plan-lint reports `openPoints` greater than 0, and a failed lint call blocks as well; for an issue or finding, an `Offene Punkte` / `Open points` section at any heading level (issue planning comments use `###`) has entries other than the empty state (`- Keine offenen Punkte.` / `- No open points.`).
+- **Open points:** for a plan file, the gate lints the basis with `files: [<plan path>]` and plan-lint reports `openPoints` greater than 0, and a failed lint call blocks as well; a plan known only as bytes of a commit is linted once a checkout holds those bytes, before implementation starts; for an issue or finding, an `Offene Punkte` / `Open points` section at any heading level (issue planning comments use `###`) has entries other than the empty state (`- Keine offenen Punkte.` / `- No open points.`).
 - **Missing measurable acceptance criteria:** for a plan file, plan-lint reports `acceptanceCriteria` other than `present`; for an issue or finding, there are none. Criteria formulated without a named check/metric (no concrete check, no verifiable target state) block as well — measurability stays judgment.
 - **Implementation-relevant assumptions:** the plan contains uncertainties marked as assumptions that
   materially affect the behavior, scope, or risk of the implementation.
@@ -383,8 +368,8 @@ Pure, uncritical assumptions with no implementation relevance do not block.
 - **Not passed:** briefly name the affected points, refer back to a clarification round,
   and end the current skill instead of partially implementing or guessing.
   Target skill of the clarification: a plan file goes to `effective-flow plan` or its in-depth
-  plan review (`effective-flow review <planfile>`); an issue or finding goes to
-  `effective-flow plan-issue`. Under an Automation caller's scored decision mode, a failure is a
+  plan review (`effective-flow review <planfile>`); an issue goes to `effective-flow plan #<issue>`, a
+  finding to `effective-flow plan-issue`. Under an Automation caller's scored decision mode, a failure is a
   blocker instead, and its "Decided by score" records count as decisions (`scored-decisions`).
 
 The gate replaces the former separate "check open points" check: where a workflow previously
@@ -443,7 +428,7 @@ Reading the Effective Flow configuration from the project setup ADR (including t
 
 At the start of the run, determine the effective mode in this order (the first matching rule wins):
 
-1. **Argument type:** The passed argument type overrides the config mode for this run. A report file (`*.md` under `.effective-flow/review/`) forces `local`; a forge issue reference (issue number, `#123` or a forge issue URL) forces `remote`; a tool-native identifier or URL of the configured external tool forces `external`. In hidden mode (config locator step 0) no argument overrides the forced `local` target: an issue reference stops the run instead. The only exception is `plan`'s local issue source: it may read exactly one caller-named forge issue and the read-only context the local issue source needs (its comments, author permission and open pull requests) through a read-only forge source, which is no tracker target and not subject to that stop, runs no probe, label migration or tracker mutation, and leaves the target `local`. Hidden `capture` resolves its own creation destination outside tracker mode selection.
+1. **Argument type:** The passed argument type overrides the config mode for this run. A report file (`*.md` under `.effective-flow/review/`) forces `local`; a forge issue reference (issue number, `#123` or a forge issue URL) forces `remote`; a tool-native identifier or URL of the configured external tool forces `external`. In hidden mode (config locator step 0) no argument overrides the forced `local` target: an issue reference stops the run instead. The only exception is `plan`'s local issue source: it may read exactly one caller-named forge issue and the read-only context the local issue source needs (its comments, the runner login, author permission and open pull requests) through a read-only forge source, which is no tracker target and not subject to that stop, runs no probe, label migration or tracker mutation, and leaves the target `local`. Hidden `capture` resolves its own creation destination outside tracker mode selection.
 2. **Per-run wish of the user:** A **generic** wish for issue/tracker work ("as issues", "publish to the tracker") activates the **configured** target and never redirects a run to a different one; without a configured target it selects `remote`. Only a wish that explicitly names the forge (GitHub, Forgejo, `origin`) selects `remote`, and only a wish that explicitly names the configured external tool selects `external`. If the user explicitly requests local work ("local", "without issues", "report only"), `local` is active — that stays the escape hatch on every target.
 3. **Config:** otherwise `tracker.mode` from the Effective Flow configuration (project setup ADR) applies.
 4. **First-invocation query:** If `tracker.mode` is not set in the config and neither argument nor per-run wish delivers a signal, run the first-invocation query below.
@@ -496,14 +481,9 @@ The complete external contract — connection discovery with its fail-closed rul
      `**Plan status:** Not implemented`) and report files under the verified absolute
      `<RUNTIME_STATE_ROOT>/.effective-flow/review/` directory.
      If the resolved tracker target is the forge or an external tool (see “Issue-tracker
-     integration (remote mode)”), additionally list direct findings with
-     `effective-flow-review-finding`: open findings without a closure receipt, plus closure-marked
-     findings across tracker states long enough to parse and compare the helper-owned receipt's gate
-     version, normalized signature, evidence digest, and reachability anchor/digest. Suppress a
-     still-current receipt; list a stale one so `apply-review` re-enters admission even if the issue
-     is terminal. Also list legacy review epics (`effective-flow-review-epic`, on the forge including
-     `firmo-review-epic`). Exclude every child of a listed legacy epic from the direct-finding list
-     so no candidate appears twice.
+     integration (remote mode)”), list provenance-verified findings and legacy epics using
+     the Stage B record classifier. Check a runner-authored closure receipt for freshness before
+     dropping terminal findings. Exclude children of a listed legacy epic from the direct list.
      Then ask the user for the specific source. Do not pick heuristically.
    - **`ambiguous`:** name the competing interpretations and ask.
    - **Mixed issue list:** if the passed issue references lead to different

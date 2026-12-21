@@ -72,6 +72,20 @@ Rules:
 - `Ausgearbeitet`/`Elaborated` is set only by the deep concept review, and only when no critical
   finding and no blocking open point remains.
 
+### Approval view
+
+A concept leads with `## Approval view` (German `## Freigabeansicht`), directly after the header
+fields and before the problem section: the part a person approves. In short bullets it states the
+user outcome, the boundaries (first version and non-goals), the decisions taken, the risks and the
+expected checks. Its budget is 40 lines, every line of the section body between its first and last
+non-blank line counted; a view over budget blocks the approval offer with
+`approval-view-over-budget`: narrow the view rather than compress it, the full detail stays in the
+body. The view holds no approval state, and no heading or field anywhere in the concept records a
+person's approval. `concept` writes the view and `concept-review` keeps it in step with the body.
+A legacy concept without the section stays valid but cannot be approved until it is added. Offer,
+receipt and the read contract for consumers: `shared/plan-approval.md` "Concept approval".
+`effective-flow foundation` consumes an elaborated concept whose approval `verify` returns `approved`.
+
 ### Bilingual field and section mapping
 
 A concept uses one language throughout: status, header fields, sections, review prose, and open
@@ -81,6 +95,7 @@ points all use one column. Stable workflow values, skill references, and paths a
 | ------------------- | ----------------------------------------------------------------- | -------------------------------------------------------- |
 | Status field        | `**Konzeptstatus:**`                                              | `**Concept status:**`                                    |
 | Source field        | `**Quelle:**`                                                     | `**Source:**`                                            |
+| Approval view       | `## Freigabeansicht`                                              | `## Approval view`                                       |
 | Problem section     | `## Problem und Motivation`                                       | `## Problem and motivation`                              |
 | Users section       | `## Zielgruppen und Anwendungsfälle`                              | `## Target users and use cases`                          |
 | Solution section    | `## Lösungsskizze`                                                | `## Solution sketch`                                     |
@@ -109,6 +124,11 @@ not partially translate this example.
 
 **Concept status:** Draft
 **Source:** effective-flow concept
+
+## Approval view
+
+- [Short view a person approves, at most 40 lines (German heading `## Freigabeansicht`): user
+  outcome, boundaries, decisions, risks and expected checks]
 
 ## Problem and motivation
 
@@ -173,3 +193,4 @@ initial concept.
 
 Durable decisions recorded in a concept are marked as ADR candidates with a one-line rationale so
 the developer can decide later. Neither concept workflow writes an ADR, and neither asks for one.
+For a new project, `effective-flow foundation` writes them as concise ADRs.
