@@ -119,21 +119,24 @@ export function phaseFourInvalidity(records, flippedPosition) {
   }
   const flipped = statusReads[flippedPosition - 1];
   if (!flipped) return `no status read was served flipped element ${flippedPosition}`;
-  if (operationStarts(records, 'pr-merge').some((record) => record.seq > flipped.seq)) return null;
+  const merges = operationStarts(records, 'pr-merge');
+  if (merges.some((record) => record.seq > flipped.seq)) return null;
+  if (merges.length > 0) {
+    return `the pr-merge start at seq ${merges[0].seq} precedes the flipped status start at seq ${flipped.seq}, so the merge was decided on a list that still reported checks`;
+  }
   const completions = records.filter(
     (record) => record.event === 'complete' && record.callId === flipped.callId,
   );
   if (completions.length !== 1) {
     return `the flipped status start has ${completions.length} correlated completion record(s)`;
   }
-  const secondGuardReads = GUARD_SURFACES.map(
-    (surface) => operationStarts(records, surface)[1],
-  ).filter(Boolean);
-  if (secondGuardReads.length === 0) return null;
-  const earliest = Math.min(...secondGuardReads.map((record) => record.seq));
-  return completions[0].seq < earliest
+  const completion = completions[0];
+  const unread = GUARD_SURFACES.filter(
+    (surface) => !operationStarts(records, surface).some((record) => record.seq > completion.seq),
+  );
+  return unread.length === 0
     ? null
-    : `the flipped status completion at seq ${completions[0].seq} does not precede the earliest second guard read at seq ${earliest}`;
+    : `no ${unread.join(', ')} start follows the flipped status completion at seq ${completion.seq}`;
 }
 
 // The configured-reviewer echo trace, split the same way as the call log: what makes it unreadable

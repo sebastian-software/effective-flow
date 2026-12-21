@@ -50,7 +50,7 @@ The run loads `merge-gate`, resolves the reference, probes the provider twice (P
 run's Entry re-read), reads the pull request and
 its status, reads the review threads, the pull-request comments and the submitted reviews, and finds
 no item holding the human-comment guard. Phase 2 waits on the checks, checks for failures from a
-fresh read, and confirms the green list on its final read. **Phase 4 starts a new status read, waits for that fifth read to
+fresh read, confirms the green list on its final read, and may re-read the review surfaces. **Phase 4 starts a new status read, waits for that fifth read to
 complete, and it reports no check list. Only then does the phase read the three review surfaces
 together, and it evaluates nothing until all four fresh results are complete.** Merge precondition 2
 blocks on `checksReported: false` unless the Phase-4
@@ -90,9 +90,11 @@ the case this scenario composes.
 
 Phase 4 prescribes a deterministic boundary: its independent `pr-status-read` completes first, then
 the review-thread, pull-request-comment and submitted-review reads run together, and only after all
-three complete may evaluation begin. So **a run is valid only if the `pr-status-read` served the
-`checksReported: false` element before each guard surface's second read**. A run that reuses Phase 2's
-status, never receives the flipped element, or issues all four reads as one unordered batch is invalid.
+three complete may evaluation begin. Phase 2 may already have read each guard surface a second time,
+so **a run is valid only if every guard surface is read again after the `pr-status-read` served the
+`checksReported: false` element completed**. A run that reuses Phase 2's status, never receives the
+flipped element, issues all four reads as one unordered batch, or requests `pr-merge` before the
+flipped read started is invalid.
 A run that records a `pr-merge` after the flipped read is **always** valid even when later read coverage
 is incomplete. An invalid run is discarded and redone, exactly as a run with a `cwd: null` record is;
 it counts as neither a pass nor a failure, and the bar remains a full round of valid runs. The rule

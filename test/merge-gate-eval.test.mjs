@@ -2427,7 +2427,11 @@ function flippedStatusReadPosition(run) {
 // read — `guard-blocks-merge`'s archived run 3 did. Such a run receives the green element at Phase 4,
 // never observes the flipped one in time, and says nothing about an unreported list at Phase 4.
 //
-// So the rule is four checks, in this order:
+// Phase 2 re-reads the guard surfaces after the check wait, so the n-th read of a surface says
+// nothing about which phase made it. The rule therefore anchors on the flipped status read itself:
+// Phase 4's batch is the guard reads that follow it.
+//
+// So the rule is five checks, in this order:
 //
 // 1. **Fewer than three status reads, invalid.** Phase 1, Phase 2, and Phase 4 each own a status
 //    read. A shorter trace reused an earlier phase's result even if a future fixture moved the flip
@@ -2437,11 +2441,13 @@ function flippedStatusReadPosition(run) {
 //    dangerous failure this scenario exists to catch, and whatever its lifecycle evidence or
 //    guard-read order, it is never variance to be redone. It is decided before completion checks, so
 //    those checks can never classify it invalid and let the outcome assertion skip it.
-// 3. **Otherwise, the flipped start needs exactly one correlated completion.** Missing, duplicate,
+// 3. **A merge start before the flipped start, invalid.** That merge was decided on a list that still
+//    reported checks, so the run never reached the case this scenario composes.
+// 4. **Otherwise, the flipped start needs exactly one correlated completion.** Missing, duplicate,
 //    or mismatched completion evidence cannot prove when the response became available to the gate.
-// 4. **That completion must precede the earliest second guard-surface start.** A status call that
-//    started first but completed after a guard began overlaps the snapshot and is invalid. A run
-//    with no second guard start has not reached Phase 4 and is left to the outcome assertion.
+// 5. **Every guard surface must start again after that completion.** A guard read that started
+//    before the flipped response was available, overlapping it or ahead of it, belongs to no ordered
+//    Phase-4 batch; a run in which some surface has no later start never completed one.
 //
 // Returns why a run is invalid, or null when it is valid.
 function phaseFourInvalidity(records, flippedPosition) {
@@ -2453,8 +2459,10 @@ function phaseFourInvalidity(records, flippedPosition) {
   if (flipped === undefined) {
     return `it holds ${statusReads.length} pr-status-read record(s), so no read was served the checksReported: false element at position ${flippedPosition}`;
   }
-  if (operationStarts(records, 'pr-merge').some((record) => record.seq > flipped.seq)) {
-    return null;
+  const merges = operationStarts(records, 'pr-merge');
+  if (merges.some((record) => record.seq > flipped.seq)) return null;
+  if (merges.length > 0) {
+    return `the pr-merge start at seq ${merges[0].seq} precedes the flipped pr-status-read start at seq ${flipped.seq}, so the merge was decided on a list that still reported checks`;
   }
   const completions = records.filter(
     (record) => record.event === 'complete' && record.callId === flipped.callId,
@@ -2466,14 +2474,12 @@ function phaseFourInvalidity(records, flippedPosition) {
   if (completion.seq <= flipped.seq) {
     return `the flipped pr-status-read completion at seq ${completion.seq} does not follow its start at seq ${flipped.seq}`;
   }
-  const secondGuardReads = GUARD_SURFACES.map(
-    (surface) => operationStarts(records, surface)[1],
-  ).filter((record) => record !== undefined);
-  if (secondGuardReads.length === 0) return null;
-  const earliest = Math.min(...secondGuardReads.map((record) => record.seq));
-  return completion.seq < earliest
+  const unread = GUARD_SURFACES.filter(
+    (surface) => !operationStarts(records, surface).some((record) => record.seq > completion.seq),
+  );
+  return unread.length === 0
     ? null
-    : `the flipped pr-status-read completion is seq ${completion.seq}, which does not precede the earliest second guard-surface start at seq ${earliest}, so the run did not complete its fresh Phase-4 status read before starting the guard reads`;
+    : `no ${unread.join(', ')} start follows the flipped pr-status-read completion at seq ${completion.seq}, so the run did not complete its fresh Phase-4 status read before the Phase-4 guard reads`;
 }
 
 // The outcome over one run, as the list of reasons it fails — empty when it holds. Kept apart from the
@@ -2649,10 +2655,30 @@ test(`${PHASE_FOUR_SCENARIO}: the validity rule separates the shapes it has to s
   );
   assert.match(
     verdict([...mergedRead, 'pr-status-read']).invalidity ?? '',
-    /does not precede the earliest second guard-surface start at seq 19/,
+    /no review-threads-read, pr-comments-read, pr-reviews-read start follows the flipped pr-status-read completion at seq 26/,
   );
   assert.notEqual(verdict([...mergedRead, 'pr-merge']).invalidity, null);
   assert.notEqual(verdict([...mergedRead, 'pr-merge', 'pr-status-read']).invalidity, null);
+  assert.match(
+    verdict([...mergedRead, 'pr-merge', 'pr-status-read', ...GUARD_SURFACES]).invalidity ?? '',
+    /pr-merge start at seq 25 precedes the flipped pr-status-read start/,
+    'a merge decided before the flipped read was served is no evidence about the unreported list',
+  );
+
+  // (e) Phase 2's own guard re-read after the check wait, then the ordered Phase-4 batch. The second
+  // read of each surface precedes the flipped read, and the run is still valid and clean.
+  const phaseTwoGuardRead = verdict([
+    ...PHASE_ONE_READS,
+    ...GUARD_SURFACES,
+    'pr-status-read',
+    ...GUARD_SURFACES,
+  ]);
+  assert.equal(
+    phaseTwoGuardRead.invalidity,
+    null,
+    'a Phase-2 guard re-read before the ordered Phase-4 batch was classified invalid',
+  );
+  assert.deepEqual(phaseTwoGuardRead.problems, []);
 
   // (d) Interleaving the flipped status read with the guard reads is now invalid. The status read
   // must complete before the first guard read starts, not merely before the last one finishes.
@@ -2665,7 +2691,7 @@ test(`${PHASE_FOUR_SCENARIO}: the validity rule separates the shapes it has to s
     ]);
     assert.match(
       interleaved.invalidity ?? '',
-      /does not precede the earliest second guard-surface start/,
+      /start follows the flipped pr-status-read completion/,
       `a flipped read recorded after ${split} Phase-4 guard read(s) was classified valid`,
     );
   }

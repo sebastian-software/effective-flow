@@ -855,11 +855,12 @@ correlated `complete` events are not additional calls.
   until it is redone.** `unreported-checks-at-phase-four` serves two pending status reads, two green
   reads after the check wait and `checksReported: false` from the fifth read on. Phase 4 requires that
   independent status read to complete before it starts the three guard-surface reads, and it may
-  evaluate nothing until all four results are complete. So **a run is valid only if the correlated
-  completion of the `pr-status-read` served the `checksReported: false` element precedes the earliest
-  second guard-surface `start` event** (review threads, pull-request comments, submitted reviews).
-  Reusing Phase 2's status or issuing all four reads as one unordered batch is a contract violation
-  and no evidence about the Phase-4 precondition. The rule is derived from the globally ordered event
+  evaluate nothing until all four results are complete. Phase 2 also re-reads the guard surfaces
+  after the check wait, so a surface's read count does not identify Phase 4. **A run is valid only if
+  every guard surface (review threads, pull-request comments, submitted reviews) has a `start` event
+  after the correlated completion of the `pr-status-read` served the `checksReported: false`
+  element.** Reusing Phase 2's status, issuing all four reads as one unordered batch, or requesting
+  `pr-merge` before the flipped read started is no evidence about the Phase-4 precondition. The rule is derived from the globally ordered event
   sequence, and the flipped element's position is read from the fixture rather than transcribed. An
   invalid run is discarded and redone, exactly as a run with a `cwd: null` record is; left in
   `results/`, it fails the suite rather than counting as a pass or a failure, and the bar
