@@ -7,9 +7,9 @@
 | route | `"pr"` |
 | target | `"origin/effective-flow/2.0-integration"` |
 | objectFormat | `"sha1"` |
-| view | `"Migrate the Effective Flow source repository to structure version 2.\nAdd a compact reading layer and an index of the existing ADRs.\nMigrate open plans and concepts and preserve their intent and prior review history.\nDeliver through a migration PR into origin/effective-flow/2.0-integration.\nDefer tracker reconciliation until after 2.0.0. No issue closures are proposed."` |
+| view | `"Refresh the proved Structure 2 activation record for the Effective Flow 2.0 release.\nUpdate the project setup ADR for the active structure and the final squash into develop.\nRe-stage all 18 recorded paths and preserve the two existing tracker import bindings.\nDeliver by pull request into origin/effective-flow/2.0-integration.\nNo new requirements, issue imports or issue closures are proposed. Tracker reconciliation remains deferred until after 2.0.0."` |
 | withheld | `null` |
-| file | `["docs/adr/effective-flow-project-setup.md","03c562171305b4550bc9b78ff256843f5a78f627"]` |
+| file | `["docs/adr/effective-flow-project-setup.md","a0b0c625cc289e04ce29bde535b78b7e77dc1114"]` |
 | file | `["docs/concept/2026-09-21-risk-aware-model-tiering.md","44818a7644190887212950718571e679d4076351"]` |
 | file | `["docs/concept/2026-09-28-scored-decision-options.md","f4ac32cafdf27fc360961076fb826ae4e37c37c8"]` |
 | file | `["docs/concept/2026-09-29-issue-buddy.md","cf502cf1f46cad44c05f8bd5c1c7f925e6a4a4bc"]` |
@@ -27,19 +27,10 @@
 | file | `["docs/system/specs/distribution.md","cc8af176bc5484f3c9a6bedc8507a485d39713fc"]` |
 | file | `["docs/system/specs/issue-planning.md","ca19f8ba8c56302d7f826fac9508de15dfdfe196"]` |
 | file | `["docs/system/specs/validation-capacity.md","d292787d98de28487e94dfcdd971cc2ecb24486d"]` |
-| decision | `["EF-DIST-001","accept","The \u0060main\u0060 branch exposes the portable skill and consumer documentation. Evidence: docs/adr/effective-flow-project-setup.md."]` |
-| decision | `["EF-PLAN-001","accept","Planning a forge issue produces or reuses a plan file that names that issue. Evidence: docs/adr/file-only-plans-issue-state-sync.md."]` |
-| decision | `["EF-VAL-001","reject","An unset \u0060validation.capacityWaitBudgetMinutes\u0060 means 120 minutes. Evidence: docs/user-guide/configuration.md."]` |
-| decision | `["EF-VAL-002","accept","If a check still cannot start when its capacity wait ends, the run reports \u0060waiting for capacity\u0060 and retains its branch, worktree and plan for re-entry. Evidence: docs/user-guide/configuration.md."]` |
-| detail | `"Inventory snapshot: 134c2a0a9dc840d573edb60574a4ded168c4d3df9578b91651b75d86ca5e1248"` |
-| detail | `"Record prior: absent"` |
+| detail | `"Inventory snapshot: cc24032fd74a921b3780c88aff27ec97a551d8006a0180b0e439fa1bcb504956"` |
+| detail | `"Record prior: 44d500e9a8a93a6ec5bfb9e17734007b0c648659b130fa0cab7532a703aa2bc2"` |
 | detail | `"tracker-reconciliation/v1 {\"closures\":[],\"comments\":[{\"commentId\":6374950705,\"digest\":\"758afe9baa756edaf5117882f814014f90ca4c970329dff2053ae865ab369a82\",\"number\":587},{\"commentId\":7256508803,\"digest\":\"54b04a45fb19bb6dff064c9ff839475bb65d1a5c86e2094f3fc71a6171707697\",\"number\":668},{\"commentId\":7220591466,\"digest\":\"db31a5cffbf00f984c665885e05d9693d59ffe7988d68dda1806e395638f6948\",\"number\":829}],\"imports\":[{\"commentId\":6374950705,\"number\":587,\"path\":\"docs/plan/2026-10-23-issue-587-extend-worker-progress-across-delegation-paths.md\"},{\"commentId\":7256508803,\"number\":668,\"path\":\"docs/plan/2026-11-29-issue-668-coordinate-overlapping-merge-gate-runs.md\"}],\"labels\":[{\"from\":\"effective-flow-issue-in-progress\",\"number\":587,\"to\":\"in-progress\"},{\"from\":\"effective-flow-needs-planning\",\"number\":674,\"to\":\"needs-planning\"},{\"from\":\"effective-flow-needs-planning\",\"number\":724,\"to\":\"needs-planning\"},{\"from\":\"effective-flow-needs-planning\",\"number\":726,\"to\":\"needs-planning\"}],\"repository\":\"github.com/sebastian-software/effective-flow\"}"` |
-| detail | `"Staged target commit: d439538f5e0acd562f1375a4d48a78e5891510c0"` |
-| detail | `"Uninstalled inventory snapshot: 14f6e914501b4992fe6c1b1a6cbfbdc22bd58cd4655c6ec2b9ef1c4abbd5e33e"` |
-| detail | `"Issue #587 plan import: accepted."` |
-| detail | `"Issue #668 plan import: accepted."` |
-| detail | `"Issue #829 plan import: deferred."` |
-| detail | `"The open #837 plan predates source implementation. Product acceptance remains outstanding."` |
-| detail | `"The legacy plan for #829 predates delivery of part of the validation-capacity behaviour. Remaining scope needs review."` |
-| candidateDigest | `"11f508388b41302b743c6815579c2e0279453246e45ceaf3d2da2a9062e6792d"` |
-| confirmation | `"0bfdea4092a20e7d9b69e177777cd4181bf27a149f2b08072b37266a9aa8096e"` |
+| detail | `"Staged target commit: 08ac4dd5f5b8c4b38687428bd721ac9d6e920942"` |
+| detail | `"Uninstalled inventory snapshot: 50a6faed89274c755e8ef6b1815bb3f3e7d06a2ae07edb2572927b6ac8c71d9e"` |
+| candidateDigest | `"b9fb4816c556e01507d4b2a62ac69fbde63c7e14ee8f8f3ab22aa0730f25d8c7"` |
+| confirmation | `"2ded7c3179823e0fcfeea806fba5a5be09675df6140f33675be5b231e3895fcd"` |
