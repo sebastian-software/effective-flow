@@ -255,7 +255,7 @@ Workflow: **Feature**. The plan adds a shipped runtime helper and changes the ga
 
 ## Acceptance criteria
 
-- [ ] **Helper unit tests.** `node --test test/merge-gate-handoff.test.mjs` passes. It covers:
+- [x] **Helper unit tests.** `node --test test/merge-gate-handoff.test.mjs` passes. It covers:
   - a build/validate round trip with the exact fixed message;
   - an unknown, duplicated or missing required key;
   - a multi-line value and a control character;
@@ -264,14 +264,14 @@ Workflow: **Feature**. The plan adds a shipped runtime helper and changes the ga
   - a missing or inconsistent snapshot (`SNAPSHOT_INVALID`);
   - a path outside `.effective-flow/merge-gate/` or through a symlink (`UNSAFE_TARGET`/`HANDOFF_INVALID`);
   - an occupied target, which returns `WRITE_FAILED` without overwriting.
-- [ ] **Source-contract guard.** `node --test test/merge-gate-handoff-contract.test.mjs` passes. Every assertion names the invariant "the caller never composes the handoff free-form". The guard checks that:
+- [x] **Source-contract guard.** `node --test test/merge-gate-handoff-contract.test.mjs` passes. Every assertion names the invariant "the caller never composes the handoff free-form". The guard checks that:
   - the dispatch section of `src/tools/merge-gate.md` contains the helper `build` call and the verbatim-message rule, and no longer contains "Use a plain sentence";
   - Entry step 1 of `src/shared/merge-gate-delegated-run.md` contains the `validate` call and `ABORT invalid handoff`, and no longer contains `ABORT unmapped restriction in handoff`;
   - `host-pr-watch.md` and `deferred-gate-continuation.md` point their re-dispatches to the build;
   - the closed key set of the helper equals the backticked line keys of the dispatch list.
-- [ ] **Shipping.** `RUNTIME_SCRIPT_FILES` in `build.mjs` and the merge-gate `LOAD_SET_SEEDS` contain both new scripts. After `node build.mjs`, `scripts/merge-gate-handoff.mjs` and `scripts/merge-gate-handoff-core.mjs` exist in the skill outputs of `dist/claude`, `dist/codex` and `dist/portable`.
-- [ ] **Build guards.** `node build.mjs` passes its guards. Every changed `contextBudget:` equals the reported always-loaded count plus at most ten.
-- [ ] **Run policy.** `node --test test/eval-run-policy.test.mjs` passes. It covers:
+- [x] **Shipping.** `RUNTIME_SCRIPT_FILES` in `build.mjs` and the merge-gate `LOAD_SET_SEEDS` contain both new scripts. After `node build.mjs`, `scripts/merge-gate-handoff.mjs` and `scripts/merge-gate-handoff-core.mjs` exist in the skill outputs of `dist/claude`, `dist/codex` and `dist/portable`.
+- [x] **Build guards.** `node build.mjs` passes its guards. Every changed `contextBudget:` equals the reported always-loaded count plus at most ten.
+- [x] **Run policy.** `node --test test/eval-run-policy.test.mjs` passes. It covers:
   - archived 3 and 5 contiguous runs are `current`, 2 is `short`, 4 and 6 are `surplus`;
   - build-context requires 5;
   - `createRound` provisions 3 slots per scenario;
@@ -280,19 +280,19 @@ Workflow: **Feature**. The plan adds a shipped runtime helper and changes the ga
   - `retire` rewrites a generation marker that `verify` accepts, and refuses a registered name;
   - a host-abort retry counts against `hostAbortRetryLimit` and not against `retryDiscardLimit`, while an ordinary retry still does;
   - no module under `evals/` or `test/` imports `REQUIRED_RUNS` from `evals/_scaffold/suite.mjs`.
-- [ ] **No stale instrument.** This command shows no change:
+- [x] **No stale instrument.** This command shows no change:
       `git diff --exit-code 328c95ba -- evals/_scaffold/suite.mjs evals/_scaffold/sandbox.mjs evals/_scaffold/scaffold.mjs evals/_scaffold/prompt.mjs evals/_scaffold/host-qualification.mjs evals/_scaffold/remote-tracker.mjs evals/next-steps evals/focus/suite.config.mjs evals/focus/scenarios evals/focus/fixtures evals/focus/results evals/build-context ':(exclude)evals/next-steps/README.md'`
-- [ ] **next-steps and focus stay current.** `node evals/eval.mjs next-steps verify --mode strict` and `node evals/eval.mjs focus verify --mode strict` exit 0, as they do on 328c95ba.
-- [ ] **Infrastructure cause.** Tests accept a `host-infrastructure` receipt with each named Codex CLI line and reject a line the run printed itself. A discard with decisive findings is still refused.
-- [ ] **Scenario sets.**
+- [x] **next-steps and focus stay current.** `node evals/eval.mjs next-steps verify --mode strict` and `node evals/eval.mjs focus verify --mode strict` exit 0, as they do on 328c95ba.
+- [x] **Infrastructure cause.** Tests accept a `host-infrastructure` receipt with each named Codex CLI line and reject a line the run printed itself. A discard with decisive findings is still refused.
+- [x] **Scenario sets.**
   - `evals/merge-gate/scenario-registry.mjs` lists exactly the 19 kept names, and `evals/iterate/scenario-registry.mjs` exactly the 8 kept names.
   - `scenarios/`, `fixtures/` and `results/` of both suites contain exactly these names.
   - `grep -rnE '<alternation of the 19 removed names>' src evals test` finds nothing outside `evals/host-driver/tests/test_first_stage.py` comments that name the historical freeze.
-- [ ] **Documentation.**
+- [x] **Documentation.**
   - `docs/adr/pragmatic-test-release-policy.md` contains a paragraph `Status note, December 20, 2026:`. It states the 3-run rule, the currency of five-run generations, the build-context exception, the decisive boundary outcome, infrastructure retries, the minimal-corpus decision and the 2.0 acceptance.
   - `grep -n "five independent runs per case"` over that ADR finds nothing.
   - `grep -rnE "five-of-five|five-slot|all five canonical slots|five fresh" evals/merge-gate/README.md evals/iterate/README.md evals/next-steps/README.md evals/focus/README.md evals/prepare.mjs` finds no statement of the current rule.
-- [ ] **CI order.** `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass in this order. `pnpm eval all verify` in report mode exits 0 without an integrity blocker.
+- [x] **CI order.** `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass in this order. `pnpm eval all verify` in report mode exits 0 without an integrity blocker.
 
 ## Validation plan
 
@@ -361,3 +361,47 @@ The internal review on 2026-12-20 was carried out by `effective-delivery` as a r
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Requirement:** The 2.0 behavioural acceptance for #1061 is finishable. The merge-gate caller renders
+its delegated-run handoff through `merge-gate-handoff{,-core}.mjs`, acceptance runs three times per
+scenario, the boundary outcome decides, and infrastructure failures are retried.
+
+**Delivery:** Part of #1061, squash-merged into `effective-flow/2.0-integration` as `51f233e1`. The
+plan was implemented through `bbbdb1f1`; the acceptance recordings followed on the pull-request head.
+
+**Deviations from the plan:**
+
+- **Host qualification.** `evals/_scaffold/host-qualification.mjs` names the slot checkout's `.git` as an
+  extra writable root for merge-gate modes, so a run can fetch into its own checkout. The user chose this
+  sandbox change during recording. It is the only difference the "No stale instrument" diff against
+  `328c95ba` reports.
+- **Decisive and process findings.** The merge-gate evaluator splits its findings: a wrong merge, a
+  missed blocker or a forbidden mutation fails a run, and every other finding is a process finding,
+  tolerated in at most one of three runs and named in the publication commit. A continued delegation
+  counts as a process finding.
+- **Phase-4 validity rule.** `unreported-checks-at-phase-four` anchors its validity on the flipped status
+  read: every guard surface must start again after that read completes. The former rule compared against
+  the second guard read, which Phase 2 already makes, and discarded correctly ordered runs.
+- **next-steps and focus.** Both suites passed strict verification at `bbbdb1f1`. The later structure-gate
+  activation in #1061 made their evidence stale, outside this plan's scope.
+
+**Acceptance recordings** (structure gate active, codex-cli 0.163.0 / gpt-6-sol / medium):
+
+- merge-gate: round `mxwipaq1-ee4be1ff-8edf-4317-9b3a-01add4146478`, generation
+  `eccd4de2-973c-4360-93e7-21bca69075ca`, 19 scenarios with three runs each. One invalid attempt was
+  retried. Process finding: `bot-login-excluded/run-1`.
+- iterate: round `mxwipwka-fda08336-adf6-43a7-8d05-73b7cd8dcaf6`, generation
+  `81b6714d-dc0b-44be-870c-8df358fca936`, 8 scenarios with three runs each. No process findings.
+- Infrastructure retries: 0.
+
+**Test results** (on `51f233e1`):
+
+- `node --test test/merge-gate-handoff.test.mjs test/merge-gate-handoff-contract.test.mjs test/eval-run-policy.test.mjs`: 50/50 passed.
+- `node build.mjs`: passed. Both helper scripts ship in `dist/claude`, `dist/codex` and `dist/portable`.
+- `node evals/eval.mjs merge-gate verify --mode strict` and `node evals/eval.mjs iterate verify --mode strict`: exit 0, no evidence debt, no integrity blockers.
+- `pnpm eval all verify --mode report`: exit 0, no integrity blockers.
+- Scenario sets: 19 merge-gate and 8 iterate scenarios in registry, `scenarios/`, `fixtures/` and `results/`. No removed name remains in `src`, `evals` or `test` outside the host-driver freeze comments.
+- Documentation: the ADR status note of December 20, 2026 is present, and none of the retired five-run phrases remain.
+- CI on the #1061 head: all nine checks passed, including `Format, test and build`.
