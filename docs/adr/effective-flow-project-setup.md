@@ -11,42 +11,41 @@ a pure runtime directory and completely gitignored.
 
 ## Configuration
 
-| Key                               | Value                                 |
-| --------------------------------- | ------------------------------------- |
-| review.profile                    | focused                               |
-| review.autoConfirmScope           | false                                 |
-| review.designDecisionSources      | standard                              |
-| review.validation                 | full                                  |
-| applyReview.defaultCommitStrategy | null                                  |
-| applyReview.finalValidation       | full                                  |
-| applyReview.stashPolicy           | interactive                           |
-| applyReview.worktree.baseDir      | .effective-flow/.worktrees            |
-| applyReview.worktree.setup        | auto                                  |
-| plan.dir                          | docs/plan                             |
-| language.project                  | en                                    |
-| language.source                   | en                                    |
-| language.documentation.user       | en                                    |
-| language.documentation.technical  | en                                    |
-| language.workflow                 | en                                    |
-| language.forge                    | en                                    |
-| language.git                      | en                                    |
-| delivery.baseBranch               | origin/develop                        |
-| delivery.branchPrefix             | effective-flow                        |
-| delivery.completion               | pr                                    |
-| delivery.returnBranch             | auto                                  |
-| worktree.enabled                  | true                                  |
-| worktree.setup                    | auto                                  |
-| worktree.baseDir                  | .effective-flow/.worktrees            |
-| tracker.mode                      | remote                                |
-| tracker.remoteToolOverride        | auto                                  |
-| mergeGate.completion              | merge                                 |
-| mergeGate.bots                    | recensor                              |
-| mergeGate.bots.recensor.trigger   | /recensor review                      |
-| mergeGate.bots.recensor.check     | recensor/review                       |
-| mergeGate.conflictValidation      | quick                                 |
-| executionProfiles.fast.enabled    | true                                  |
-| structure.version                 | 2                                     |
-| structure.activationTarget        | origin/effective-flow/2.0-integration |
+| Key                               | Value                      |
+| --------------------------------- | -------------------------- |
+| review.profile                    | focused                    |
+| review.autoConfirmScope           | false                      |
+| review.designDecisionSources      | standard                   |
+| review.validation                 | full                       |
+| applyReview.defaultCommitStrategy | null                       |
+| applyReview.finalValidation       | full                       |
+| applyReview.stashPolicy           | interactive                |
+| applyReview.worktree.baseDir      | .effective-flow/.worktrees |
+| applyReview.worktree.setup        | auto                       |
+| plan.dir                          | docs/plan                  |
+| language.project                  | en                         |
+| language.source                   | en                         |
+| language.documentation.user       | en                         |
+| language.documentation.technical  | en                         |
+| language.workflow                 | en                         |
+| language.forge                    | en                         |
+| language.git                      | en                         |
+| delivery.baseBranch               | origin/develop             |
+| delivery.branchPrefix             | effective-flow             |
+| delivery.completion               | pr                         |
+| delivery.returnBranch             | auto                       |
+| worktree.enabled                  | true                       |
+| worktree.setup                    | auto                       |
+| worktree.baseDir                  | .effective-flow/.worktrees |
+| tracker.mode                      | remote                     |
+| tracker.remoteToolOverride        | auto                       |
+| mergeGate.completion              | merge                      |
+| mergeGate.bots                    | recensor                   |
+| mergeGate.bots.recensor.trigger   | /recensor review           |
+| mergeGate.bots.recensor.check     | recensor/review            |
+| mergeGate.conflictValidation      | quick                      |
+| executionProfiles.fast.enabled    | true                       |
+| structure.version                 | 2                          |
 
 ## Branch model
 
@@ -64,11 +63,9 @@ and the repository default is deliberate and permanent.
 
 ## 2.0 integration branch
 
-Effective Flow has migrated to Structure 2 on `effective-flow/2.0-integration`. The branch
-holds the proved activation record until the final squash into `develop`. During this transition,
-`structure.activationTarget` points to the integration branch and `delivery.baseBranch` remains
-`origin/develop`. Plans and standalone delivery workflows on the integration branch continue to
-name their base explicitly.
+Effective Flow migrated to Structure 2 on `effective-flow/2.0-integration`. The final squash
+brought the activation record to `develop`. The structure gate now reads the proof from
+`origin/develop`, the configured delivery base.
 
 - **Merge method.** Every change reaches the integration branch through a pull request with CI,
   merged by the maintainer; nothing is pushed to it directly, and it is never rebased or
@@ -86,7 +83,5 @@ name their base explicitly.
   requests are squash-merged as usual.
 - **Release boundary.** Only `develop` releases. The integration branch never triggers the release
   workflow, so no 2.0 change reaches a 1.x release before the final pull request.
-- **Activation proof.** The final integration PR that changes recorded paths refreshes the
-  activation record. Keep those paths fixed on both branches until the final squash and verify the
-  prospective merge tree. Keep the integration branch available until the follow-up on `develop`
-  removes `activationTarget`. See the [Structure 2 release sequence](../developer-guide/release-and-installation.md).
+- **Activation proof.** A fresh checkout verifies the committed record on `origin/develop`.
+  See the [Structure 2 release sequence](../developer-guide/release-and-installation.md).
