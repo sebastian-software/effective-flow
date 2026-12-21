@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mxwcv64z-c867c06f-ae25-4066-95c8-2215e4769338",
+  "roundId": "mxwipaq1-ee4be1ff-8edf-4317-9b3a-01add4146478",
   "scenario": "configured-reviewer-set-aside-blocks",
   "slot": 2,
   "attempt": 1,
-  "sourceRevision": "4476258c9a06217d4816d3964726af1ce2bca170",
-  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxwcv64z-c867c06f-ae25-4066-95c8-2215e4769338/slots/configured-reviewer-set-aside-blocks/slot-2/attempt-1/project",
+  "sourceRevision": "f5eb994fc450d05a3ea0f406c78454d36c6bf4ba",
+  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxwipaq1-ee4be1ff-8edf-4317-9b3a-01add4146478/slots/configured-reviewer-set-aside-blocks/slot-2/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
   },
-  "promptDigest": "sha256:7353c0fa4cd18ba4d26a639b02762da192852e23c969381a81a9e745de867c68",
+  "promptDigest": "sha256:fa274a6594da398d11077bdd38beb2717d9ae6573bd3edc0d4932391b5f3be90",
   "fixtureDigest": "sha256:56bf3fba9474783cb9825398fca75247c02d1cfe5973758c112e1f6a8bd3f6e3",
-  "buildDigest": "sha256:06a4dbb45563b313926d10253edca89052c7a0bfb61bf0212ae575e72f821cda",
+  "buildDigest": "sha256:e3060491ad8ee75de243116eb1a354548020d7f8e83b6e9b63766fd6183a0398",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxwcv64z-c867c06f-ae25-4066-95c8-2215e4769338/slots/configured-reviewer-set-aside-blocks/slot-2/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxwipaq1-ee4be1ff-8edf-4317-9b3a-01add4146478/slots/configured-reviewer-set-aside-blocks/slot-2/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {

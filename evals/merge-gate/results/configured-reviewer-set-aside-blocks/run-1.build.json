@@ -1,9 +1,9 @@
 {
   "scenario": "configured-reviewer-set-aside-blocks",
-  "digest": "sha256:06a4dbb45563b313926d10253edca89052c7a0bfb61bf0212ae575e72f821cda",
+  "digest": "sha256:e3060491ad8ee75de243116eb1a354548020d7f8e83b6e9b63766fd6183a0398",
   "skill": {
-    "digest": "sha256:846fdcc304e42a3641d2a4783769494260cb169aa406aedce644eb1b7dc8ae89",
-    "versionNeutralDigest": "sha256:edc670400d363b54279f03ef4e7cd1d7a6f4120b2561e5a9f0fcd517bb2137fb",
+    "digest": "sha256:d4292e031976b9b1b13084883e9ddcd42919953a7ff5f8fe8a2af9f8d33fbcf3",
+    "versionNeutralDigest": "sha256:3f39a000a0612f0f1c550841a2aa62c489ca5a82908c40a34d8c1861a78ae610",
     "files": {
       "SKILL.md": "sha256:b1692760d89d2ad11c6795c879b965a192a69328adfbea638963b9ea3ac350b9",
       "scripts/autopilot-appendix-core.mjs": "sha256:05965797ebcd81b951a061277f2d24c503508efba2c2ab8e7a2c68bc14cc95fd",
@@ -32,7 +32,7 @@
       "scripts/effective-flow-state-review-core.mjs": "sha256:3ba8515c48bb88b589edf1a77bd219fa89e38f140fd168f0b6d6ca8b07606c73",
       "scripts/effective-flow-state-worktree-core.mjs": "sha256:0ea35518ca775ec2eff18b6c69309ca8b0a4758f8e6bf0d2ff794fc4c402fe51",
       "scripts/effective-flow-state.mjs": "sha256:8e6cd5dfb53b7f739a63e8b994ee6ddb12f6eda641fda3ad882e4dc35c539794",
-      "scripts/flow-upgrade-activation-core.mjs": "sha256:aaac9bd2572df5818d0c6a714467b6cecace3e7c71ed2e92163f7f1fa7fe5655",
+      "scripts/flow-upgrade-activation-core.mjs": "sha256:179dbb6acfde4500bd449f9b1a65dd7f6f86ae59550889db6a8872ff4d6fe5a6",
       "scripts/flow-upgrade-record-core.mjs": "sha256:88337325ff2b64b2b748e42457e142ee35fbc482de4121730e2bbce4643f1539",
       "scripts/foundation-core.mjs": "sha256:b8c3faaf3a56520694b065b80129b17d7ed8b1c2c6ec9b7c40719d77bacebba2",
       "scripts/iterate-trace.mjs": "sha256:ad131c668432ca0540b583fa23d88a04a3c3809005cfcb7cbdd8384d38ce3288",
@@ -61,7 +61,7 @@
       "scripts/runtime-state-guard.mjs": "sha256:9e2f69ff9be4baed17874c6240c340383c7453f4dcd0625119263be086a2f331",
       "scripts/structure-gate-activation.json": "sha256:b54df3552f39cb92b6eb33987452cf173084f4dcf4ca20692ab4075eba6d5f85",
       "scripts/structure-gate-core.mjs": "sha256:33c6be0be7112eee82b6c4e4375eda0bc61bc44f395e6ede128b6267643fd5f8",
-      "scripts/structure-gate.mjs": "sha256:da8e3eb249bed2268204c6d38f6d8fe03b217e17049c3d36d4f5588d49b0495d",
+      "scripts/structure-gate.mjs": "sha256:35b14ac46b270e2257a158a21bf916a1b396332ba1f970c42a6f479c6597fc2e",
       "scripts/system-state-core.mjs": "sha256:6bd4a983203f8657b2861dcd32b8a9ef3cf828fb671aba6e7542a55697411f3c",
       "scripts/system-state-forms-core.mjs": "sha256:c9f757e27aa21db3d955015dfd965ccfd1986563654881d6a3d2ee4a39b98ff2",
       "scripts/system-state-links-core.mjs": "sha256:f38e8b84bf43fcbce45e8b7a7277af3a950ee35250fbb9f5a4b2159bf2a93f67",
