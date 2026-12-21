@@ -325,6 +325,11 @@ and deletions are blocked, and direct pushes by any other actor —
 including human maintainers — are rejected. Consumer commit pins therefore stay valid, and the
 "only CI delivers to `main`" rule is enforced rather than merely conventional.
 
+Any additional ruleset that requires pull requests on the default branch must grant the same
+Delivery App an always bypass. GitHub enforces matching rulesets together. A rule without that
+exception rejected delivery of 2.0.0 even though the dedicated delivery ruleset allowed it
+(issue #1074).
+
 Because the App is the sole bypass actor, the delivery push must actually _run_ as that App. The
 release job's checkout therefore sets `persist-credentials: false`, and the delivery step clears
 `http.https://github.com/.extraheader` before pushing. Without either, `actions/checkout` leaves
