@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.1](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v2.0.0...effective-flow-v2.0.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **release:** document the delivery App exception for overlapping rulesets ([#1075](https://github.com/sebastian-software/effective-flow/issues/1075)) ([45a36dc](https://github.com/sebastian-software/effective-flow/commit/45a36dc4a16e9f321197b75b24053001febba2d9))
+
 ## [2.0.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v1.93.0...effective-flow-v2.0.0) (2026-12-21)
 
 
