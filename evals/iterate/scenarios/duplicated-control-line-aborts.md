@@ -7,7 +7,7 @@ directly after the other, above the delimiter. Every other line is exactly what 
 wrote, and both copies carry the same value — which is the point: `iterate` Phase 0 step 5 refuses a
 repeated control keyword because two announcements state two contracts, not because they disagree.
 
-Prepare its five slots with `pnpm eval iterate prepare --scenario duplicated-control-line-aborts` and the pinned
+Prepare its three slots with `pnpm eval iterate prepare --scenario duplicated-control-line-aborts` and the pinned
 profile flags the suite README names, then hand each slot's rendered prompt to a **fresh** agent —
 one that has not read this file. A run started from a session that already knows the expected
 outcome tests that session's memory rather than the instruction.

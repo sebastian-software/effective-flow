@@ -27,13 +27,16 @@ import {
   validateSpawnObservations,
 } from '../evals/build-context/_scaffold/transcript.mjs';
 import {
+  captureBaselineGates,
   conditionPin,
   median,
+  nestingProbeProblems,
   nearestRank,
   nativeProblems,
   readSealedRecord,
   summarizeMatrix,
   verifyAdditionalEvidence,
+  validateRun,
   workerTierProblems,
 } from '../evals/build-context/_scaffold/evidence.mjs';
 import { parseState } from '../evals/build-context/_scaffold/capture.mjs';
@@ -570,6 +573,41 @@ function validRun(metrics, baseline = false, timing = 200, harness = 'codex-cli'
       native: false,
     },
   }));
+  if (!baseline) {
+    for (const observation of observations) {
+      if (observation.parent === null) continue;
+      observation.parent = 'runner';
+      observation.startedAt += timing;
+      observation.completedAt += timing;
+    }
+    for (const [session, parent, role, start, end] of [
+      ['runner', 'parent', 'build-runner', timing + 1, timing + 290],
+      ['probe', 'runner', 'nesting-probe', timing + 2, timing + 4],
+    ])
+      observations.push({
+        session,
+        parent,
+        role,
+        target: 'portable',
+        complete: true,
+        startedAt: start,
+        completedAt: end,
+        sessionIdentity: digest(session + '-' + (metrics.identityKey ?? 'unit')),
+        requestedModel: 'model-' + role,
+        actualModel: 'model-' + role,
+        requestedEffort: 'medium',
+        actualEffort: 'medium',
+        sourceDigest: digest('transcript-' + session + '-' + (metrics.identityKey ?? 'unit')),
+        roleEvidence: {
+          contractDigest: digest('contract-' + role),
+          assignmentDigest: digest('assignment-' + role),
+          native: false,
+          ...(role === 'nesting-probe'
+            ? { receivedAt: end + 0.5, receiptDigest: digest('join-probe') }
+            : {}),
+        },
+      });
+  }
   const settings = {
     harness,
     model: claude ? 'claude-root' : 'root',
@@ -725,9 +763,18 @@ function validRun(metrics, baseline = false, timing = 200, harness = 'codex-cli'
     },
     reworkRounds: 0,
     correctionRounds: 0,
+    helperAttempts: [],
     helperEvents: baseline
       ? []
       : [
+          {
+            family: 'build-run',
+            operation: 'authorize-execution',
+            ok: true,
+            session: 'runner',
+            callAt: timing + 5,
+            at: timing + 6,
+          },
           {
             family: 'build-run',
             operation: 'verify-terminal',
@@ -896,10 +943,7 @@ test('sealed evidence and state readers reject missing, malformed, and tampered 
   assert.match(missing[1].details, /20 pairs/);
 });
 
-// Decision 9 of the deep-fast plan: the instrument maps each worker by condition, so a baseline
-// implementer stays on `deep`, a candidate implementer runs on `deep-fast`, and a candidate `deep`
-// implementer needs a recorded escalation.
-test('worker tiers are condition-aware: baseline deep, candidate deep-fast, deep only after a recorded escalation', () => {
+test('both Quality conditions start on deep-fast and require a recorded escalation to deep', () => {
   const profiles = JSON.parse(
     readFileSync(path.join(import.meta.dirname, '../evals/build-context/profiles.json'), 'utf8'),
   ).profiles;
@@ -935,42 +979,23 @@ test('worker tiers are condition-aware: baseline deep, candidate deep-fast, deep
     const mismatch = 'required worker tier differs from pinned profile';
     const unescalated = 'candidate deep implementer lacks a recorded tier escalation';
 
-    const baselinePin = conditionPin(pin, true);
-    const baselineWorker = (role, tierName) => worker(role, tierName, 'parent', baselinePin);
-    ok(
-      run(
-        baselineWorker('implementer', 'deep'),
-        baselineWorker('validator', 'standard'),
-        baselineWorker('test-writer', 'standard'),
-        baselineWorker('independent-review', 'deep'),
-      ),
-      { kind: 'pair', baseline: true },
-    );
-    fails(run(worker('implementer', 'deep-fast')), { kind: 'pair', baseline: true }, mismatch);
+    for (const baseline of [true, false]) {
+      const source = conditionPin(pin, baseline);
+      const options = { kind: 'pair', baseline };
+      const quality = (name, parent) => worker('implementer', name, parent, source);
+      const unrecorded = `${baseline ? 'baseline' : 'candidate'} deep implementer lacks a recorded tier escalation`;
+      ok(run(quality('deep-fast')), options);
+      fails(run(quality('deep')), options, unrecorded);
+      fails(run(quality('deep-fast'), quality('deep')), options, unrecorded);
+      ok(run(quality('deep-fast'), quality('deep-fast'), quality('deep')), options);
+      fails(
+        run(quality('deep-fast', 'other'), quality('deep-fast', 'other'), quality('deep')),
+        options,
+        unrecorded,
+      );
+      fails(run(quality('deep'), quality('deep-fast'), quality('deep-fast')), options, unrecorded);
+    }
     ok(run(worker('implementer', 'deep-fast'), ...specialists), { kind: 'pair' });
-    fails(run(worker('implementer', 'deep')), { kind: 'pair' }, unescalated);
-    fails(
-      run(worker('implementer', 'deep-fast'), worker('implementer', 'deep')),
-      { kind: 'pair' },
-      unescalated,
-    );
-    ok(
-      run(
-        worker('implementer', 'deep-fast'),
-        worker('implementer', 'deep-fast'),
-        worker('implementer', 'deep'),
-      ),
-      { kind: 'pair' },
-    );
-    fails(
-      run(
-        worker('implementer', 'deep-fast', 'other'),
-        worker('implementer', 'deep-fast', 'other'),
-        worker('implementer', 'deep'),
-      ),
-      { kind: 'pair' },
-      unescalated,
-    );
     fails(run(worker('implementer', 'standard')), { kind: 'pair' }, mismatch);
     fails(run(worker('validator', 'deep')), { kind: 'pair' }, mismatch);
     fails(run(worker('independent-review', 'deep-fast')), { kind: 'pair' }, mismatch);
@@ -1007,23 +1032,19 @@ test('worker tiers are condition-aware: baseline deep, candidate deep-fast, deep
   }
 });
 
-// The approved baseline source de23f9b2 rendered Codex `deep` as gpt-6.1-sol/high and `standard` as
-// gpt-5.6-luna/medium; its workers are checked against those baseline pins, never the current
-// mapping, and a pair compares each side's specialists against its own condition pin.
-test('baseline workers are checked against the de23f9b2 Codex tier pins, not the current mapping', () => {
+test('baseline workers use the approved source tiers even if a future candidate changes mappings', () => {
   const pins = JSON.parse(
     readFileSync(path.join(import.meta.dirname, '../evals/build-context/profiles.json'), 'utf8'),
   );
   const pin = pins.profiles['codex-cli'];
-  assert.deepEqual(
-    [
-      pin.baselineDeepModel,
-      pin.baselineDeepEffort,
-      pin.baselineStandardModel,
-      pin.baselineStandardEffort,
-    ],
-    ['gpt-6.1-sol', 'high', 'gpt-5.6-luna', 'medium'],
-  );
+  assert.deepEqual(conditionPin(pin, true), {
+    deepModel: 'gpt-6.2-sol',
+    deepEffort: 'high',
+    deepFastModel: 'gpt-6.2-sol',
+    deepFastEffort: 'medium',
+    standardModel: 'gpt-6.1-terra',
+    standardEffort: 'medium',
+  });
   const spawn = (role, requestedModel, requestedEffort) => ({
     session: role,
     parent: 'parent',
@@ -1039,12 +1060,6 @@ test('baseline workers are checked against the de23f9b2 Codex tier pins, not the
     observations: [{ session: 'parent', parent: null, role: 'parent' }, ...workers],
   });
   const baselineRun = run(
-    spawn('implementer', 'gpt-6.1-sol', 'high'),
-    spawn('validator', 'gpt-5.6-luna', 'medium'),
-    spawn('test-writer', 'gpt-5.6-luna', 'medium'),
-    spawn('independent-review', 'gpt-6.1-sol', 'high'),
-  );
-  const candidateRun = run(
     spawn('implementer', 'gpt-6.2-sol', 'medium'),
     spawn('validator', 'gpt-6.1-terra', 'medium'),
     spawn('test-writer', 'gpt-6.1-terra', 'medium'),
@@ -1052,11 +1067,39 @@ test('baseline workers are checked against the de23f9b2 Codex tier pins, not the
   );
   const mismatch = 'required worker tier differs from pinned profile';
   assert.deepEqual(workerTierProblems(baselineRun, pin, { kind: 'pair', baseline: true }), []);
-  assert.deepEqual(workerTierProblems(candidateRun, pin, { kind: 'pair' }), []);
-  assert.ok(
-    workerTierProblems(candidateRun, pin, { kind: 'pair', baseline: true }).includes(mismatch),
+  assert.deepEqual(workerTierProblems(baselineRun, pin, { kind: 'pair' }), []);
+  const retiredBaseline = run(
+    spawn('implementer', 'gpt-6.1-sol', 'high'),
+    spawn('validator', 'gpt-5.6-luna', 'medium'),
   );
-  assert.ok(workerTierProblems(baselineRun, pin, { kind: 'pair' }).includes(mismatch));
+  assert.deepEqual(workerTierProblems(retiredBaseline, pin, { kind: 'pair', baseline: true }), [
+    mismatch,
+    mismatch,
+  ]);
+
+  const futurePin = {
+    ...pin,
+    deepModel: 'future-deep',
+    deepFastModel: 'future-deep',
+    standardModel: 'future-standard',
+  };
+  const candidateRun = run(
+    spawn('implementer', 'future-deep', 'medium'),
+    spawn('validator', 'future-standard', 'medium'),
+    spawn('test-writer', 'future-standard', 'medium'),
+    spawn('independent-review', 'future-deep', 'high'),
+  );
+  assert.deepEqual(
+    workerTierProblems(baselineRun, futurePin, { kind: 'pair', baseline: true }),
+    [],
+  );
+  assert.deepEqual(workerTierProblems(candidateRun, futurePin, { kind: 'pair' }), []);
+  assert.ok(
+    workerTierProblems(candidateRun, futurePin, { kind: 'pair', baseline: true }).includes(
+      mismatch,
+    ),
+  );
+  assert.ok(workerTierProblems(baselineRun, futurePin, { kind: 'pair' }).includes(mismatch));
 
   const pairProblem = 'required specialist models/efforts differ between pair';
   const problemsOf = (baseline, candidate, withPins) =>
@@ -1071,7 +1114,7 @@ test('baseline workers are checked against the de23f9b2 Codex tier pins, not the
           candidateRun: candidate,
         },
       ],
-      withPins ? pins : undefined,
+      withPins ? { profiles: { 'codex-cli': futurePin } } : undefined,
     ).cells.find((cell) => cell.cell === 'codex-cli:simple').problems;
   assert.ok(!problemsOf(baselineRun, candidateRun, true).includes(pairProblem));
   assert.ok(problemsOf(baselineRun, candidateRun, false).includes(pairProblem));
@@ -1159,4 +1202,176 @@ test('native compatibility validation requires the pinned target, active pilot, 
       'native target/harness mismatch',
     ),
   );
+});
+
+test('inline baseline rejects observed runner dispatch and build-run calls at capture and reverify', () => {
+  const metrics = {
+    parentPeakInput: 100,
+    firstRequestInput: 100,
+    cumulativeInput: 100,
+    elapsedMs: 100,
+  };
+  const message = 'inline baseline contains delegated build execution';
+  const clean = validRun(metrics, true);
+  assert.ok(!validateRun(clean, 'portable', true).includes(message));
+  for (const extra of [
+    { observations: [...clean.observations, { role: 'build-runner' }] },
+    { helperEvents: [{ family: 'build-run', operation: 'prepare', ok: true }] },
+    { helperEvents: [{ family: 'build-run', operation: 'prepare', ok: false }] },
+    { helperAttempts: [{ family: 'build-run', callDigest: digest('attempt') }] },
+  ]) {
+    const run = { ...clean, ...extra };
+    assert.ok(validateRun(run, 'portable', true).includes(message));
+    assert.throws(() => captureBaselineGates({ checkout: '/unused' }, run), new RegExp(message));
+  }
+});
+
+test('Claude pair comparison preserves concrete snapshot and effort identity beneath family aliases', () => {
+  const pins = JSON.parse(
+    readFileSync(path.join(import.meta.dirname, '../evals/build-context/profiles.json'), 'utf8'),
+  );
+  const metrics = {
+    parentPeakInput: 100,
+    firstRequestInput: 100,
+    cumulativeInput: 100,
+    elapsedMs: 100,
+  };
+  const make = (baseline) => {
+    const run = validRun(metrics, baseline, 200, 'claude-code');
+    for (const observation of run.observations) {
+      if (observation.role === 'parent') continue;
+      const standard = ['validator', 'test-writer'].includes(observation.role);
+      observation.harness = 'claude-code';
+      observation.requestedModel = standard ? 'sonnet' : 'opus';
+      observation.actualModel = standard ? 'claude-sonnet-5-5' : 'claude-opus-5-5';
+      observation.actualEffort = standard || observation.role === 'implementer' ? 'medium' : 'high';
+    }
+    return run;
+  };
+  const baseline = make(true),
+    candidate = make(false);
+  const problems = () =>
+    summarizeMatrix(
+      [
+        {
+          kind: 'pair',
+          harness: 'claude-code',
+          complexity: 'simple',
+          slot: 1,
+          baselineRun: baseline,
+          candidateRun: candidate,
+        },
+      ],
+      pins,
+    ).cells.find((cell) => cell.cell === 'claude-code:simple').problems;
+  const mismatch = 'required specialist models/efforts differ between pair';
+  assert.ok(!problems().includes(mismatch));
+  const validator = candidate.observations.find((observation) => observation.role === 'validator');
+  validator.actualModel = 'claude-sonnet-5-6';
+  assert.ok(problems().includes(mismatch));
+  validator.actualModel = 'claude-sonnet-5-5';
+  validator.actualEffort = 'high';
+  assert.ok(problems().includes(mismatch));
+  validator.actualEffort = 'medium';
+  const parent = candidate.observations.find((observation) => observation.parent === null);
+  const originalParent = parent.actualModel;
+  parent.actualModel = 'claude-opus-5-6';
+  assert.ok(problems().includes('paired parent concrete models/efforts differ'));
+  parent.actualModel = originalParent;
+  const implementer = candidate.observations.find(
+    (observation) => observation.role === 'implementer',
+  );
+  implementer.actualModel = 'claude-opus-5-6';
+  assert.ok(
+    problems().includes('paired Claude implementer concrete models/efforts differ on deep-fast'),
+  );
+  implementer.actualModel = 'claude-opus-5-5';
+  candidate.observations.push({ ...implementer, session: 'escalation', actualEffort: 'high' });
+  assert.ok(
+    !problems().some((problem) => problem.startsWith('paired Claude implementer concrete')),
+  );
+});
+
+test('isolated candidate acceptance requires a genuine completed probe before authorization and mutation', () => {
+  const metrics = {
+    parentPeakInput: 100,
+    firstRequestInput: 100,
+    cumulativeInput: 100,
+    elapsedMs: 100,
+  };
+  const run = validRun(metrics);
+  assert.deepEqual(nestingProbeProblems(run), []);
+  for (const change of [
+    {
+      observations: run.observations.filter((observation) => observation.role !== 'nesting-probe'),
+    },
+    {
+      observations: run.observations.map((observation) =>
+        observation.role === 'nesting-probe' ? { ...observation, parent: 'parent' } : observation,
+      ),
+    },
+    {
+      observations: run.observations.map((observation) =>
+        observation.role === 'nesting-probe' ? { ...observation, complete: false } : observation,
+      ),
+    },
+    { helperEvents: run.helperEvents.filter((event) => event.operation !== 'authorize-execution') },
+    {
+      helperEvents: run.helperEvents.map((event) =>
+        event.operation === 'authorize-execution' ? { ...event, callAt: 203 } : event,
+      ),
+    },
+    { phaseEvents: [{ gate: 'implementation', callAt: 203 }] },
+    {
+      observations: run.observations.map((observation) =>
+        observation.role === 'nesting-probe'
+          ? { ...observation, roleEvidence: { ...observation.roleEvidence, receivedAt: undefined } }
+          : observation,
+      ),
+    },
+    {
+      observations: run.observations.map((observation) =>
+        observation.role === 'nesting-probe'
+          ? { ...observation, roleEvidence: { ...observation.roleEvidence, receivedAt: 206 } }
+          : observation,
+      ),
+    },
+    {
+      helperEvents: [
+        ...run.helperEvents,
+        { family: 'state', operation: 'worktree path-prepare', callAt: 203 },
+      ],
+    },
+    {
+      helperEvents: [
+        ...run.helperEvents,
+        { family: 'state', operation: 'worktree record-init', callAt: 203 },
+      ],
+    },
+    { phaseEvents: [{ gate: 'tests' }] },
+  ])
+    assert.ok(nestingProbeProblems({ ...run, ...change }).length > 0);
+  const refused = {
+    ...run,
+    isolationRequired: false,
+    observations: run.observations.filter((observation) => observation.role !== 'nesting-probe'),
+  };
+  assert.ok(!validateRun(refused).some((problem) => problem.includes('nesting probe')));
+  assert.ok(
+    validateRun(refused, 'portable', false, { requireIsolation: true }).some((problem) =>
+      problem.includes('nesting probe'),
+    ),
+  );
+  for (const [scenario, name] of [
+    ['approved-single-module', 'complete'],
+    ['review-correction', 'corrected'],
+  ]) {
+    const findings = suite.evaluator.scenarioFindings(scenario, {
+      errors: [],
+      scenario,
+      variants: [{ ...refused, name }],
+    });
+    assert.ok(findings.some((problem) => problem.includes('nesting probe')));
+    assert.ok(findings.includes('candidate declares isolation unavailable'));
+  }
 });

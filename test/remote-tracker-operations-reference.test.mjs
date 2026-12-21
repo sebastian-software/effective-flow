@@ -24,8 +24,12 @@ import {
   LOCAL_WRITE_OPERATIONS,
   MUTATION_OPERATIONS,
   REMOTE_TRACKER_OPERATIONS,
+  buildDecompositionRecords,
+  buildFindingPayload,
   executeOperation,
 } from '../src/scripts/remote-tracker-core.mjs';
+
+import { createProcessRunner } from '../src/scripts/process-runner.mjs';
 
 const FRAGMENT = 'src/shared/remote-tracker-operations.md';
 const SHA = 'a'.repeat(40);
@@ -151,6 +155,18 @@ const FINDING = {
     completionCondition: 'c',
   },
 };
+const FINDING_CONTEXT = {
+  scope: { target: 'forge', host: 'github.com', repository: 'o/r' },
+  viewer: { login: 'runner' },
+  reference: 1,
+  issue: {
+    ...buildFindingPayload(FINDING),
+    number: 1,
+    repository: 'o/r',
+    url: 'https://github.com/o/r/issues/1',
+    author: { login: 'runner' },
+  },
+};
 const CLOSURE = {
   outcome: 'closed',
   reason: 'r',
@@ -160,8 +176,15 @@ const CLOSURE = {
   reachabilityAnchor: 'a',
   date: '2026-01-01',
 };
+const FINDING_RECORD = await executeOperation('finding-marker-build', {
+  ...FINDING_CONTEXT,
+  finding: FINDING,
+});
 const SUPERSEDABLE = `<!-- effective-flow-follow-up-admission:v1 -->\n<!-- effective-flow-follow-up-admission-data:v1 ${JSON.stringify(CLOSURE)} -->`;
 const COMMENT = { body: 'x' };
+const CLARIFICATION = {
+  body: '## Clarification\n\n### Clarified\n\n- A.\n\n### Open questions\n\n- No open questions.',
+};
 const DECOMPOSITION_REPOSITORY = {
   host: 'github.com',
   owner: 'o',
@@ -169,6 +192,28 @@ const DECOMPOSITION_REPOSITORY = {
   slug: 'o/r',
   provider: 'github',
 };
+const DECOMPOSITION_INPUT = {
+  language: 'en',
+  target: 'forge',
+  repository: DECOMPOSITION_REPOSITORY,
+  externalTool: null,
+  parent: 42,
+  records: [
+    {
+      key: 'child-01',
+      title: 'T',
+      workflow: 'Feature',
+      body: '**Recommended workflow:** Feature\n\nDo it.',
+      status: 'approved',
+      issue: null,
+    },
+  ],
+};
+// A decomposition comment holds only the canonical section, so both alternative body members carry
+// it; the shared `body: 'x'` alternative value would be refused.
+const DECOMPOSITION_SECTION = buildDecompositionRecords(
+  structuredClone(DECOMPOSITION_INPUT),
+).section;
 
 // One valid input per operation, values only. Every top-level key path must be documented in the
 // row (checked below), so a fixture cannot silently supply a key the row leaves out.
@@ -195,6 +240,7 @@ const FIXTURES = {
   },
   'issue-update-body': { number: 1, expectedBodyHash: HASH, payload: { body: 'x' } },
   'issue-close': { number: 1 },
+  'issue-close-not-planned': { number: 1 },
   'issue-comment': { number: 1, payload: { body: 'x' } },
   'issue-comment-update': {
     number: 1,
@@ -216,6 +262,7 @@ const FIXTURES = {
   'merge-gate-entry-snapshot': { number: 1, planDir: 'docs/plan', hiddenMode: true },
   'pr-comments-read': { number: 1 },
   'pr-reviews-read': { number: 1 },
+  'pr-approval-evidence-read': { number: 1 },
   'pr-list': {},
   'pr-status-read': { number: 1 },
   'pr-required-policy-read': { number: 1, headSha: SHA, baseRef: 'develop' },
@@ -239,7 +286,16 @@ const FIXTURES = {
   'reference-parse': { reference: 'https://github.com/o/r/issues/1' },
   'signature-parse': { body: '' },
   'finding-build': { finding: FINDING },
+  'finding-marker-build': { ...FINDING_CONTEXT, finding: FINDING },
+  'finding-candidate': FINDING_CONTEXT,
+  'finding-classify': { ...FINDING_CONTEXT, comments: [] },
   'follow-up-admission-build': { receipt: CLOSURE },
+  'follow-up-admission-claim': {
+    ...FINDING_CONTEXT,
+    issue: { ...FINDING_CONTEXT.issue, state: 'open' },
+    comments: [{ id: 1, author: { login: 'runner' }, body: FINDING_RECORD.data.body }],
+    receipt: CLOSURE,
+  },
   'follow-up-admission-parse': { body: '' },
   'follow-up-admission-supersede': {
     body: SUPERSEDABLE,
@@ -251,26 +307,12 @@ const FIXTURES = {
     },
   },
   'epic-build': { epic: { date: '2026-01-01', scope: 's', projectType: 'p' } },
-  'planning-comment-build': { comment: COMMENT },
-  'decomposition-records-build': {
-    decomposition: {
-      language: 'en',
-      target: 'forge',
-      repository: DECOMPOSITION_REPOSITORY,
-      externalTool: null,
-      parent: 42,
-      records: [
-        {
-          key: 'child-01',
-          title: 'T',
-          workflow: 'Feature',
-          body: '**Recommended workflow:** Feature\n\nDo it.',
-          status: 'approved',
-          issue: null,
-        },
-      ],
-    },
+  'clarification-comment-build': { comment: CLARIFICATION },
+  'decomposition-comment-build': {
+    comment: { body: DECOMPOSITION_SECTION },
+    body: DECOMPOSITION_SECTION,
   },
+  'decomposition-records-build': { decomposition: structuredClone(DECOMPOSITION_INPUT) },
   'decomposition-records-parse': { body: '' },
   'decomposition-key-build': { decomposition: { target: 'forge', parent: 1, key: 'k' } },
   'decomposition-key-parse': { body: '', context: { target: 'forge' } },
@@ -281,7 +323,12 @@ const FIXTURES = {
   'apply-comment-build': { comment: COMMENT },
   'pr-comment-build': { comment: COMMENT },
   'pr-review-comment-build': { comment: COMMENT },
-  'finding-deduplicate': { existingIssues: [], findings: [] },
+  'finding-deduplicate': {
+    existingIssues: [],
+    findings: [],
+    scope: FINDING_CONTEXT.scope,
+    viewer: FINDING_CONTEXT.viewer,
+  },
   'label-query-variants': { labels: [] },
   'sf-label-migration-plan': { issues: [] },
   'marker-patch': { body: '<!-- m -->\nold', patch: { marker: 'm', replacement: 'new' } },
@@ -452,7 +499,7 @@ async function call(row, input, { provider = 'github', probe, cwd } = {}) {
   };
   if (explicit && full.repository && provider === 'forgejo') full.repository = { ...FORGEJO };
   const envelope = await executeOperation(row.operation, full, {
-    runner,
+    runner: row.kind === 'local write' ? createProcessRunner() : runner,
     skipProbe: true,
     sleeper: async () => {},
     clock: () => 1_700_000_000_000,
@@ -778,7 +825,9 @@ test('each member of a required alternative group alone passes the GitHub positi
         expected.push(`${row.operation} ${member}`);
         const value = hasPath(base, member)
           ? member.split('.').reduce((node, key) => node[key], base)
-          : ALT_MEMBER_VALUES[member];
+          : row.operation === 'clarification-comment-build'
+            ? CLARIFICATION.body
+            : ALT_MEMBER_VALUES[member];
         if (value === undefined) {
           problems.push(`${row.operation}: no value for alternative member ${member}`);
           continue;
@@ -802,8 +851,10 @@ test('each member of a required alternative group alone passes the GitHub positi
     'issue-label-add payload.label',
     'reference-parse reference',
     'reference-parse references',
-    'planning-comment-build comment.body',
-    'planning-comment-build body',
+    'clarification-comment-build comment.body',
+    'clarification-comment-build body',
+    'decomposition-comment-build comment.body',
+    'decomposition-comment-build body',
     'pr-review-comment-build body',
     'thread-ledger-record threads',
     'thread-ledger-record comments',
@@ -828,7 +879,7 @@ test('the minimal payload of every row passes the GitHub validators', async () =
 
   const root = checkout();
   const beforeEntries = listing(root);
-  const row = rows.find((entry) => entry.kind === 'local write');
+  const row = rows.find((entry) => entry.operation === 'thread-ledger-record');
   const { envelope } = await call(row, FIXTURES[row.operation], { cwd: root });
   assert.equal(envelope.ok, true, describe({ envelope }));
   const written = resolve(root, envelope.data.path);
@@ -847,6 +898,19 @@ test('the minimal payload of every row passes the GitHub validators', async () =
       path === join(root, '.effective-flow');
     assert.ok(inside, `unexpected new entry ${entry}`);
   }
+});
+
+test('the follow-up closure claim writes only below its private runtime-state directory', async () => {
+  const cwd = checkout();
+  const before = listing(cwd);
+  const row = rows.find((entry) => entry.operation === 'follow-up-admission-claim');
+  const { envelope } = await call(row, FIXTURES[row.operation], { cwd });
+  assert.equal(envelope.ok, true, describe({ envelope }));
+  assert.deepEqual(envelope.data, { claimed: true });
+  const added = [...listing(cwd)].filter((entry) => !before.has(entry)).sort();
+  assert.equal(added.length, 3);
+  assert.deepEqual(added.slice(0, 2), ['.effective-flow', '.effective-flow/follow-up-closures']);
+  assert.match(added[2], /^\.effective-flow\/follow-up-closures\/[a-f0-9]{64}\.json$/);
 });
 
 // Invariant: dropping any documented optional key a fixture carries (top-level, `payload.<key>`,

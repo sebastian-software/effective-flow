@@ -1,0 +1,8 @@
+# Exports
+
+## EXP-004: Exports are signed
+
+### Scenario: Signing
+
+WHEN an export is written
+DANN it carries a signature

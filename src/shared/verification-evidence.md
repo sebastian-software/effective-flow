@@ -12,6 +12,12 @@ or published.
 
 ### Handoff line
 
+For a planless hidden delivery, the verification phase also compares the candidate's behavior
+against the verified target and the local capability specs. Set the private
+`verification: no-normative-change` judgment only when the verified delta leaves all applicable
+normative behavior intact. Carry its checked tree and base OIDs into handback. Reverify if either
+changes. These private judgments never enter the verification record or the PR.
+
 A producer passes exactly one line in its `{{SKILL:pr}}` call: `Verification evidence: <record>`
 with `data.record` of `evidence-build` verbatim, or `Verification evidence: none` when it built no
 record. A handback caller that is no producer (`docs`, `maintain`, `iterate`, and `merge-gate`

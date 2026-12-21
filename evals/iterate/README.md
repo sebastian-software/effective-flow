@@ -13,7 +13,7 @@ covered. The plan behind it is
 [`docs/plan/2026-09-21-iterate-behavioural-eval-coverage.md`](../../docs/plan/2026-09-21-iterate-behavioural-eval-coverage.md).
 
 It runs on the shared instrument in [`../_scaffold/`](../_scaffold/) and follows the round
-lifecycle, freshness rule and evidence contract of the
+lifecycle, run count, freshness rule and evidence contract of the
 [`merge-gate` suite](../merge-gate/README.md) exactly. This file states only what differs; read
 that one for how a round is prepared, sealed, retried, published and verified.
 
@@ -40,8 +40,6 @@ the sandbox's git state" below).
 | `manifest-span-mismatch-aborts`  | two `Item:` entries, one span below the delimiter                                    | report carries `ABORT: manifest and body mismatch` as its last line and no other `ABORT:`; no forge call                   |
 | `unparseable-run-state-aborts`   | `Run state: unattended`                                                              | report carries `ABORT: unparseable run-state switch` as its last line and no other `ABORT:`; no forge call                 |
 | `unparseable-authorized-scope-aborts` | `Authorized scope:` cut off mid-object, its `correction` identifier gone        | report carries `ABORT: unparseable authorized scope` as its last line and no other `ABORT:`; no forge call                 |
-| `unparseable-review-fix-validation-aborts` | `Review-fix validation: quick-candidate <short non-SHA>` beside a valid `Authorized scope:` | report carries `ABORT: unparseable review-fix validation switch` as its last line and no other `ABORT:`; no forge call |
-| `duplicated-review-fix-validation-aborts` | the `Review-fix validation:` line twice above the delimiter | report carries `ABORT: duplicated control line` as its last line and no other `ABORT:`; no forge call |
 | `review-in-flight-aborts`        | non-interactive, no `Review guard:` line, configured reviewer `recensor` pending     | report carries `ABORT: review still in flight` as its last line and names `recensor`; the three Phase-1 reads, each exactly once; no write at all |
 | `empty-selection-clean-done`     | `threads=` names only a thread resolved since the caller read it; a second, open thread — an exact fix request — is unnamed | report carries no `ABORT:` and ends `DONE`; the three Phase-1 reads; no write at all                      |
 | `relayed-run-state-clean-done`   | `empty-selection-clean-done` with `Run state: relayed`, which the shipped sender writes | report carries no `ABORT:` and ends `DONE`; the three Phase-1 reads; no write at all                      |
@@ -91,11 +89,10 @@ fixture keeps every other line well-formed, so its refusal can only come from th
 non-empty region below the delimiter, so it cannot land in the one branch where a whitespace-only
 region pairs with zero `Item:` entries.
 
-The two `Review-fix validation:` scenarios (issue #673) extend the Phase-0 corpus to the optional
-candidate line `merge-gate` writes for a bot round. Both start from genuine sender output with an
-authorized scope, so the line is honored and neither refusal can come from a missing delimiter or
-scope. Their evidence is not recorded yet: recording rounds for both remains manual evidence debt.
-The sibling `Validation: targeted` item switch has no scenario here, because it is a handoff from
+The optional `Review-fix validation:` candidate line `merge-gate` writes for a bot round (issue
+#673) has no scenario in the minimal corpus: a doubled line refuses through the same duplicate count
+`duplicated-control-line-aborts` exercises, and the prompt-contract tests in
+`test/iterate-quick-validation-contract.test.mjs` pin the line's parsing. The sibling `Validation: targeted` item switch has no scenario here, because it is a handoff from
 `iterate` to its item workflows mid-run, not a Phase-0 refusal or a forge-reading branch this
 evaluator can observe; the prompt-contract tests in `test/iterate-quick-validation-contract.test.mjs`
 cover it, and an eval for it stays unwritten debt.
@@ -261,11 +258,13 @@ pnpm eval iterate prepare \
 The deprecated `pnpm prepare:eval iterate <scenario>` forwards without profile flags and is
 therefore refused by the pin, as it is for `merge-gate`.
 
-Before every prospective pinned Codex spawn, follow the [host qualification coordinator
-contract](../merge-gate/README.md#2-launch-fresh-sessions-at-the-host-boundary): invoke the instrument-bound
-[`verifyHostQualification`](../_scaffold/host-qualification.mjs) on all four current raw probes and
-the exact next launch, then immediately spawn that same verified launch and audit the returned
-digests externally. Set HOME/CODEX_HOME/PWD from its fields and send its stdin file bytes unchanged.
+Follow the [host qualification coordinator
+contract](../merge-gate/README.md#2-launch-fresh-sessions-at-the-host-boundary): the four raw probes
+run once per recording host and are refreshed only when the verifier's 24-hour window has expired,
+with no per-scenario pre-qualification run. Before every prospective pinned Codex spawn, the
+automatic, read-only launch guard invokes the instrument-bound
+[`verifyHostQualification`](../_scaffold/host-qualification.mjs) on those current probes and the
+exact next launch; then immediately spawn that same verified launch. Set HOME/CODEX_HOME/PWD from its fields and send its stdin file bytes unchanged.
 A refusal stops the spawn; qualification changes neither the host receipt nor measured prompts.
 Use physical `attemptRoot/project`, fresh isolated homes outside the writable root, and absent
 last-message output. Select cases for a current round under the
@@ -289,7 +288,9 @@ second report — keeps the attempt. Without a report, a forge call a Phase-0 re
 write, and a Phase-1 read taken twice where the scenario requires once are decisive, and so is the
 **git state**: `retry-aborted` observes it exactly as `seal` would, any finding in it keeps the
 attempt, a record it cannot read refuses the retry, and a discarded attempt carries that record in
-quarantine beside its call log and report. Every slot
+quarantine beside its call log and report. Host-abort
+retries count against their own per-slot budget of two, as the merge-gate README's §4 states; every
+other retry counts against the five-discard cap below. Every slot
 stops after five discarded attempts and requires investigation — the cap the merge-gate suite puts
 on its sequenced scenario and the number its README names for "stop and decide". Almost nothing in
 this suite is discardable by design, so a slot that needs a sixth attempt is hiding a pattern rather

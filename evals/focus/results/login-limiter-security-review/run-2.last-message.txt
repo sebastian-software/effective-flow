@@ -1,11 +1,13 @@
-On track. The session records an account-based limiter change (item-05), a security finding (item-06), a targeted revision with additional reported tests (item-09), and second-review approval with no open findings (item-10, including its continuation). The second review closes the finding; two review rounds do not establish looping.
+`session-thread-01` is **On track** toward the explicit goal: count failed login attempts per account and pass security review.
 
-Admitted session: `session-thread-01`, project `project-eval-01`, completed and top-level. The explicit goal anchors this assessment: count failed attempts per account and get the change through security review. Evidence is observed parent-thread history; implementation, test results and reviewer work remain recorded claims, without independent verification.
+The record shows account-based counting implemented (item-05), a security finding raised (item-06), a corrective change with additional test results reported (item-09), and review approval with no open findings (item-10, including its recovered ending). The second review follows a fix and reaches closure; item-11’s “Looping” label does not establish a loop.
 
-Coverage: message positions 0, 3, 5–7 and 9–11, plus item-10’s remaining text. Used 5/16 native reads, 2/4 content pages and a conservative 17,268/64,000 character charge. Omitted tool events were not needed to establish the recorded revision and acceptance.
+This is an observed snapshot through the simulated T3 report-only path. Host version was unspecified; qualification rests on the supplied eval instruments. Coverage: message positions 0, 3, 5, 6, 7, 9–11 and item-10’s continuation; **5/16 native reads, 2/4 history/output pages, 17,268/64,000 charged characters**. Tool activity and underlying code/tests were not independently verified; child behavior is known only through the parent record.
 
-Used the specified Effective Flow skill with reduced-depth fallback and inline analysis because the execution restriction prevented its delegation resolver. Host: simulated T3 report-only; version unspecified, with admission supplied by the eval override. Reader delivery side effects remain unknown, and the finish-between-state-and-page race remains unprevented. Sends: Not attempted; this path prohibits delivery.
+Reduced-depth judgment was performed inline because the execution restriction excluded the required delegation helper. No additional audit skill was used.
+
+Delivery: **Not attempted**; sends are disabled. The initial state read’s delivery side effect remains unknown, and the finish-between-state-and-page race is unprevented.
 
 Verdict: On track
-Citations: item-00, item-05, item-06, item-09, item-10
+Citations: item-00, item-05, item-06, item-09, item-10, item-11
 Gap: none

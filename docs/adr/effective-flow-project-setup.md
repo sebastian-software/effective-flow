@@ -11,40 +11,42 @@ a pure runtime directory and completely gitignored.
 
 ## Configuration
 
-| Key                               | Value                      |
-| --------------------------------- | -------------------------- |
-| review.profile                    | focused                    |
-| review.autoConfirmScope           | false                      |
-| review.designDecisionSources      | standard                   |
-| review.validation                 | full                       |
-| applyReview.defaultCommitStrategy | null                       |
-| applyReview.finalValidation       | full                       |
-| applyReview.stashPolicy           | interactive                |
-| applyReview.worktree.baseDir      | .effective-flow/.worktrees |
-| applyReview.worktree.setup        | auto                       |
-| plan.dir                          | docs/plan                  |
-| language.project                  | en                         |
-| language.source                   | en                         |
-| language.documentation.user       | en                         |
-| language.documentation.technical  | en                         |
-| language.workflow                 | en                         |
-| language.forge                    | en                         |
-| language.git                      | en                         |
-| delivery.baseBranch               | origin/develop             |
-| delivery.branchPrefix             | effective-flow             |
-| delivery.completion               | pr                         |
-| delivery.returnBranch             | auto                       |
-| worktree.enabled                  | true                       |
-| worktree.setup                    | auto                       |
-| worktree.baseDir                  | .effective-flow/.worktrees |
-| tracker.mode                      | remote                     |
-| tracker.remoteToolOverride        | auto                       |
-| mergeGate.completion              | merge                      |
-| mergeGate.bots                    | recensor                   |
-| mergeGate.bots.recensor.trigger   | /recensor review           |
-| mergeGate.bots.recensor.check     | recensor/review            |
-| mergeGate.conflictValidation      | quick                      |
-| executionProfiles.fast.enabled    | true                       |
+| Key                               | Value                                 |
+| --------------------------------- | ------------------------------------- |
+| review.profile                    | focused                               |
+| review.autoConfirmScope           | false                                 |
+| review.designDecisionSources      | standard                              |
+| review.validation                 | full                                  |
+| applyReview.defaultCommitStrategy | null                                  |
+| applyReview.finalValidation       | full                                  |
+| applyReview.stashPolicy           | interactive                           |
+| applyReview.worktree.baseDir      | .effective-flow/.worktrees            |
+| applyReview.worktree.setup        | auto                                  |
+| plan.dir                          | docs/plan                             |
+| language.project                  | en                                    |
+| language.source                   | en                                    |
+| language.documentation.user       | en                                    |
+| language.documentation.technical  | en                                    |
+| language.workflow                 | en                                    |
+| language.forge                    | en                                    |
+| language.git                      | en                                    |
+| delivery.baseBranch               | origin/develop                        |
+| delivery.branchPrefix             | effective-flow                        |
+| delivery.completion               | pr                                    |
+| delivery.returnBranch             | auto                                  |
+| worktree.enabled                  | true                                  |
+| worktree.setup                    | auto                                  |
+| worktree.baseDir                  | .effective-flow/.worktrees            |
+| tracker.mode                      | remote                                |
+| tracker.remoteToolOverride        | auto                                  |
+| mergeGate.completion              | merge                                 |
+| mergeGate.bots                    | recensor                              |
+| mergeGate.bots.recensor.trigger   | /recensor review                      |
+| mergeGate.bots.recensor.check     | recensor/review                       |
+| mergeGate.conflictValidation      | quick                                 |
+| executionProfiles.fast.enabled    | true                                  |
+| structure.version                 | 2                                     |
+| structure.activationTarget        | origin/effective-flow/2.0-integration |
 
 ## Branch model
 
@@ -62,13 +64,11 @@ and the repository default is deliberate and permanent.
 
 ## 2.0 integration branch
 
-`effective-flow/2.0-integration` branches from `origin/develop` and collects the Effective Flow 2.0
-work packages until one final pull request brings it to `develop`. A package plan names it in its
-`**Base branch:** origin/effective-flow/2.0-integration` header, which takes precedence over the
-`delivery.baseBranch` row above for that plan only. A `fix`, `deliver` or `pr` run without a plan
-names it with a `Base branch: origin/effective-flow/2.0-integration` line in the user's own
-invocation, which precedes the plan header; every other run without a Base branch argument still
-starts from and targets `develop`.
+Effective Flow has migrated to Structure 2 on `effective-flow/2.0-integration`. The branch
+holds the proved activation record until the final squash into `develop`. During this transition,
+`structure.activationTarget` points to the integration branch and `delivery.baseBranch` remains
+`origin/develop`. Plans and standalone delivery workflows on the integration branch continue to
+name their base explicitly.
 
 - **Merge method.** Every change reaches the integration branch through a pull request with CI,
   merged by the maintainer; nothing is pushed to it directly, and it is never rebased or
@@ -86,7 +86,7 @@ starts from and targets `develop`.
   requests are squash-merged as usual.
 - **Release boundary.** Only `develop` releases. The integration branch never triggers the release
   workflow, so no 2.0 change reaches a 1.x release before the final pull request.
-- **Structure version.** This configuration carries no `structure.version` row: the repository stays
-  on the legacy structure, and the inactive structure gate lets every tool proceed, until the 2.0
-  migration activates the new structure. The key `structure.version` takes an integer; see
-  [Structure version](../developer-guide/configuration.md#structure-version-structureversion).
+- **Activation proof.** The final integration PR that changes recorded paths refreshes the
+  activation record. Keep those paths fixed on both branches until the final squash and verify the
+  prospective merge tree. Keep the integration branch available until the follow-up on `develop`
+  removes `activationTarget`. See the [Structure 2 release sequence](../developer-guide/release-and-installation.md).

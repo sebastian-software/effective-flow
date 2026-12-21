@@ -261,3 +261,25 @@ test('a guard that disappears during acquisition permits one retry', async (t) =
   assert.equal(attempts, 2);
   assert.equal(expectOk(result).events, 2);
 });
+
+test('presence observations survive record reads and render after redispatch', async (t) => {
+  const { cwd, token } = await run(t);
+  const own = { sessionId, token };
+  const event = {
+    type: 'presence',
+    markers: [{ prNumber: 41, possiblyStale: true, ageSeconds: 5000, files: ['src/a.js'] }],
+    malformed: 1,
+  };
+  expectOk(await call(cwd, 'append', { ...own, event }));
+  assert.deepEqual(expectOk(await call(cwd, 'read', own)).events.at(-1), event);
+  const lines = expectOk(await render(cwd, { token })).slots.presence;
+  assert.match(lines.join('\n'), /PR #41.*possibly stale.*src\/a\.js/);
+  assert.match(lines.join('\n'), /malformed/);
+  expectError(
+    await call(cwd, 'append', {
+      ...own,
+      event: { ...event, markers: [{ ...event.markers[0], files: ['bad\nname'] }] },
+    }),
+    'INVALID_INPUT',
+  );
+});

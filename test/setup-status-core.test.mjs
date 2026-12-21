@@ -547,6 +547,10 @@ test('a worktree row names every exposed tool that stops, and deliver only repor
   // apply-review (remote) onto apply, iterate (local) onto iterate alone.
   const base = retiredRow(data, 'worktree.baseBranch');
   assert.deepEqual(
+    base.evaluations.find((entry) => entry.tool === 'foundation'),
+    { tool: 'foundation', mode: null, action: 'stop' },
+  );
+  assert.deepEqual(
     base.evaluations.find((entry) => entry.tool === 'iterate' && entry.mode === 'local'),
     { tool: 'iterate', mode: 'local', action: 'stop' },
   );
@@ -557,6 +561,7 @@ test('a worktree row names every exposed tool that stops, and deliver only repor
     'deliver',
     'docs',
     'fix',
+    'foundation',
     'issue-buddy',
     'iterate',
     'maintain',
@@ -866,6 +871,7 @@ test('shared delivery and plan publication handoffs propagate commit exclusions 
       'plan',
       'plan-issue',
       'concept',
+      'foundation',
       'review',
       'investigate',
       'retro',
@@ -925,9 +931,10 @@ test('shared delivery and plan publication handoffs propagate commit exclusions 
     'worktree.baseBranch',
   );
   assert.ok(base.stop.includes('plan'), 'plan publication runs pr and stops on the retired base');
+  // An issue reference is planned as a local file, so plan never executes plan-issue.
   assert.ok(
-    workflowEdges.some(({ from, to }) => from === 'plan' && to === 'plan-issue'),
-    'explicit issue references execute plan-issue',
+    !workflowEdges.some(({ from, to }) => from === 'plan' && to === 'plan-issue'),
+    'issue references no longer execute plan-issue',
   );
 });
 
@@ -1879,7 +1886,10 @@ function skillInstall(t) {
     'conflict-validation.mjs',
     'tool-name-suggest.mjs',
     'structure-gate.mjs',
+    'flow-upgrade.mjs',
     'overview.mjs',
+    'issue-plan.mjs',
+    'issue-state-sync.mjs',
   ]) {
     write(base, `real/effective-flow/scripts/${name}`, '// helper\n');
   }

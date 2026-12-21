@@ -11,7 +11,7 @@ if (!tool || !scenario || process.argv.length !== 4) {
 }
 
 process.stderr.write(
-  'DEPRECATED: `prepare:eval` now prepares a five-slot round. Use `pnpm eval <tool> prepare --scenario <name>` directly.\n',
+  'DEPRECATED: `prepare:eval` now prepares a three-slot round. Use `pnpm eval <tool> prepare --scenario <name>` directly.\n',
 );
 const result = spawnSync(
   process.execPath,

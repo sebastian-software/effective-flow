@@ -1,7 +1,7 @@
 ---
 description: "Feeds review notes from an existing pull request (bots like Greptile and human reviewers) as well as additional free-text instructions back into the same PR as new commits – a mini build on an already delivered change. Classifies each item and delegates to {{SKILL:fix}}, {{SKILL:refactor}}, {{SKILL:build}}, or {{SKILL:docs}}, replies to and resolves the addressed review threads. Without a PR it iterates locally on the latest branch change."
 catalogHint: "Feeds PR review notes and instructions back into an existing PR as new commits."
-contextBudget: 1993
+contextBudget: 2027
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -9,6 +9,12 @@ contextBudget: 1993
 # Effective Flow Iterate
 
 {{STRUCTURE_GATE}}
+
+Immediately after preflight, call `node <skill-root>/scripts/delegation-envelope.mjs check-review-fix-input`
+with `{"invocation":"<entire original iterate argument>"}` as one JSON object on stdin. Pass the original
+argument unchanged, including its body and any duplicates. An optional `cwd` has no effect. On `result.status: refused`, end with
+`ABORT: <result.reason>`. A failed or unreadable helper call ends with `ABORT: review-fix input unverified`.
+Carry the parsed result into Phase 0 step 10. Scope binding and Phase 4 still control quick mode.
 
 You are the orchestrator that **further changes an already delivered change** instead of
 starting from scratch. Typical occasion: a workflow like {{SKILL:build}} created a pull request,
@@ -265,12 +271,12 @@ end.
 
 ### Phase 0: Target detection and input parsing
 
+Validate the remaining control lines and manifest before any forge call.
+
 1. Split the argument into an optional leading **PR reference** and the remaining
    **free text**. A PR reference is a bare number, `#42`, or a PR URL (segment
    `/pull/` or `/pulls/`, not `/issues/`).
-2. Determine the target mode:
-   - PR reference present **or** the current branch has an open PR → **PR mode**.
-   - otherwise → **Local mode**.
+2. Record an explicit PR reference as **PR mode**. Without one, defer target detection to step 13.
 3. On ambiguity (e.g. a bare number that could also be an issue) ask,
    instead of guessing.
 4. `iterate` always continues an **existing** change; there is no full intent gate as
@@ -534,7 +540,7 @@ url=<review URL>`. A **thread item** carries a manifest line of its own, in the 
       Honored, it stands once, with `<baseCommit>` a full lowercase 40-hex commit SHA: a second
       one returns `ABORT: duplicated control line` and any other form
       `ABORT: unparseable review-fix validation switch`, immediately, before Phase 1. A missing line
-      means `full`; Phase 4 decides the effective mode.
+      means `full`; Phase 4 decides the effective mode. Use the Phase 0 helper's parsed result for this line.
     - `Capacity wait: budget=<minutes>m; deadline=<instant|unanchored>` — optional, from a caller
       per `capacity-refusal-retry`; it replaces this run's own resolution of
       `validation.capacityWaitBudgetMinutes` and its clock. A second one returns
@@ -573,7 +579,9 @@ url=<review URL>`. A **thread item** carries a manifest line of its own, in the 
     Only the refusal code `AUTHORIZED_SCOPE_INVALID` returns `ABORT: unparseable authorized scope`;
     any other result than `ok: true` returns `ABORT: scope bind refused: <CODE>`, `<CODE>` its
     `error.code` or `NO_ENVELOPE`. Every later scope check of this run reads the bound scope by `runId`.
-13. **Own-review selection switch.** Only a direct invocation, carrying neither a body delimiter
+13. **Own-review selection switch.** If step 2 deferred target detection, look up
+    an open PR for the current branch now. An open PR selects **PR mode**, otherwise use **Local mode**.
+    Only a direct invocation, carrying neither a body delimiter
     nor any control line this phase reads (`Run state:` and `Progress context:` included),
     recognizes it, which keeps it gated: the Phase 2.5 approval precedes every item it admits. When
     the free text step 1 left after the PR reference, trimmed, is exactly `own-review findings`, set
@@ -612,6 +620,13 @@ when: Phase 0 step 10 read `Deferred gate: eligible` or `Deferred gate result:` 
   **report that this run sees no review bodies and no verdicts, and why**, and continue with the
   surfaces that did read.
 
+  If the PR is already merged/closed, report that and optionally offer local mode.
+  **Hidden PR handover check.** In Hidden Mode, before fetching or provisioning the PR checkout, run
+  `pending-check` per "Hidden delivery" in the deferred `requirement-deltas` fragment. Use
+  `headSha` and `baseRef` from the status snapshot as `expectedHead` and `expectedTarget`.
+  Stop locally if either is unavailable or the helper returns no valid envelope. On
+  `delivery-replaced`, take the terminal local handback.
+
   Take the free-text instructions in as additional items.
   Fetch the PR head branch (update via fetch/pull without rebase or force). When the invocation
   checkout is clean and already on the head branch, work in place: no worktree, no record.
@@ -626,8 +641,12 @@ when: Phase 0 step 10 read `Deferred gate: eligible` or `Deferred gate result:` 
   immediately per the worktree record obligation. Phase 5's handback withdraws it after the push
   with one `worktree remove` call (denial fallback: `cleanup-ready`); a controlled stop sets
   `aborted`, an error `failed`, both through `worktree transition` and retaining worktree and
-  branch. If the PR is already merged/closed, report that and optionally
-  offer local mode.
+  branch.
+
+```lazy-include
+requirement-deltas
+when: Phase 1 or a Phase 4 capacity resume checks a Hidden Mode PR, or an iterate round is about to push a verified result or hand back local commits
+```
 
 - **Local mode:** Take the complete open diff of the current branch against
   `delivery.baseBranch` (`git diff <base>...HEAD`) as context. The source of the items to
@@ -1024,6 +1043,12 @@ This phase is the round's full-suite point. Its mode is `full` unless Phase 0 ho
 run in local or PR mode and a CI repair therefore always validate `full`, reported with one reason
 line.
 
+When a Hidden Mode PR `Capacity resume:` enters Phase 4, read `pr-status-read` fresh for the
+verified provider and PR number before starting validation or correction. Stop locally if either
+identity is unverified, the read fails or the PR is no longer open. Load the deferred
+`requirement-deltas` fragment and apply Phase 1's "Hidden PR handover check" with this fresh
+status before continuing.
+
 ```lazy-include
 iterate-review-fix-validation
 when: Phase 0 honored a `Review-fix validation:` line and Phase 4 is about to decide the round's effective validation mode
@@ -1091,6 +1116,16 @@ when: Phase 4 reports the suite as `SKIPPED (environment: <prerequisite id>)` or
 
 ### Phase 5: Delivery back (PR mode only)
 
+Outside hidden mode, before step 1 apply "Publication recheck" against the PR's actual base with `mode: pr` and
+`route: forge`. On a stop, retain the commits and checkout and report at Phase 6 via the controlled-stop lifecycle.
+In hidden mode check the existing PR identity and look up its local attempt under "Hidden delivery".
+For pending deltas prove that the final head contains the recorded delivery and the previous
+verified PR head, on the same source and target. A pending attempt with unproved lineage stops
+the push. The existing delta record follows the verified lineage. A no-delta receipt for the
+previous head cannot authorize the new head; create a fresh receipt only with both no-change
+verdicts at the new head. Check the outgoing commits and every final reply or summary through
+`pending-publication-check` under "Hidden delivery" before its respective write.
+
 1. Push the head branch normally (no force). If the push fails due to diverged remote history:
    stop, report the conflict, overwrite no history, and resolve no threads.
 2. Reply briefly per addressed thread, preserving the clearly established thread language or
@@ -1126,6 +1161,9 @@ when: Phase 4 reports the suite as `SKIPPED (environment: <prerequisite id>)` or
    `merge-gate-checkout-boundary`, until the checkout is cleaned or released.
 
 ### Phase 6: Summary
+
+Before handing back local-mode commits, apply the same recheck against the resolved local base
+with `mode: local` and `route: local`. Report a blocking result and the retained branch.
 
 1. Delete the wisdom file and, where Phase 0 step 12 bound a scope, release it through
    `node <skill-root>/scripts/repair-attempt.mjs scope-release` with

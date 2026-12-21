@@ -12,6 +12,8 @@
 import { createHash, randomBytes as cryptoRandomBytes } from 'node:crypto';
 import nodeFs from 'node:fs';
 import path from 'node:path';
+import { OBSOLETE_MARKER, parseManagedSection } from './backlog-audit-core.mjs';
+import { TRACKER_LABEL_ROLES, carriesLabel, roleLabelNames } from './config-resolve-core.mjs';
 import { bodyHash, executeOperation as trackerOperation } from './remote-tracker-core.mjs';
 import {
   createIssueIntake,
@@ -49,21 +51,22 @@ export const TRIAGE_OPERATIONS = Object.freeze([
   'report-list',
   'report-prune',
 ]);
-// The forge write vocabulary a proven run may use. No close, no delete and no reassignment exists
-// here, so no input can make this helper withdraw or destroy tracker state.
+// The forge write vocabulary a proven run may use. Closing requires a confirmed rejection.
 export const WRITE_ACTIONS = Object.freeze([
   'label-create',
   'issue-comment',
   'issue-comment-update',
   'issue-label-add',
   'issue-label-remove',
+  'issue-close-not-planned',
 ]);
 // The closed write-set vocabulary the gate shows; each entry maps onto the actions above.
-// `issue-label-remove` appears only in a security write set, to clear an earlier verdict label.
+// A standalone label removal is only offered for security. A ready addition can also reconcile an owned label.
 export const ENTRY_ACTIONS = Object.freeze([
   'issue-comment-upsert',
-  'issue-label-swap',
+  'issue-label-add',
   'issue-label-remove',
+  'issue-close-not-planned',
 ]);
 export const VERDICTS = Object.freeze(['reject', 'implement', 'needs-work']);
 export const LABELS = Object.freeze({
@@ -72,13 +75,17 @@ export const LABELS = Object.freeze({
   'needs-work': 'effective-flow-triage-needs-work',
 });
 const TRIAGE_LABELS = Object.freeze(Object.values(LABELS));
+const READINESS_ROLES = Object.freeze({ implement: 'ready', 'needs-work': 'needsPlanning' });
+const DEFAULT_READINESS = Object.freeze({
+  ready: TRACKER_LABEL_ROLES.ready.fallback,
+  needsPlanning: TRACKER_LABEL_ROLES.needsPlanning.fallback,
+});
 const LABEL_DEFINITIONS = Object.freeze({
-  [LABELS.reject]: { color: 'b60205', description: 'Declined by triage (effective-flow triage)' },
-  [LABELS.implement]: {
+  ready: {
     color: '0e8a16',
-    description: 'Accepted by triage; next: plan-issue or apply',
+    description: 'Accepted by triage; next: plan',
   },
-  [LABELS['needs-work']]: {
+  needsPlanning: {
     color: 'fbca04',
     description: 'Triage needs more information; see the triage comment',
   },
@@ -92,12 +99,8 @@ export const TRIAGE_SECURITY_MARKER_PREFIX = '<!-- effective-flow-triage securit
 // the apply-time decision recency: an upsert edits a comment in place, so creation order alone
 // does not say which managed comment holds the latest decision.
 const MARKER_LINE =
-  /^<!-- effective-flow-triage (?:security fp=([a-f0-9]{64})|fp=([a-f0-9]{64}) v=(reject|implement|needs-work))(?: seq=([1-9]\d{0,8}))? -->$/;
+  /^<!-- effective-flow-triage (?:security fp=([a-f0-9]{64})|fp=([a-f0-9]{64}) v=(reject|implement|needs-work)(?: r=1:([a-f0-9]{64}))?)(?: seq=([1-9]\d{0,8}))? -->$/;
 const SPLIT_MARKER_PREFIX = '<!-- effective-flow-backlog-audit-split ';
-const GOAL_LABELS = Object.freeze({
-  epic: 'effective-flow-goal-epic',
-  obsolete: 'effective-flow-goal-obsolete',
-});
 
 export const DEFAULT_MAX = 10;
 export const HARD_MAX = 25;
@@ -142,6 +145,7 @@ const TRIAGE_SEGMENTS = Object.freeze([RUNTIME_STATE_DIR, 'triage']);
 const SNAPSHOT_SEGMENTS = Object.freeze([...TRIAGE_SEGMENTS, 'snapshots']);
 const REPORT_SEGMENTS = Object.freeze([...TRIAGE_SEGMENTS, 'reports']);
 const PENDING_SEGMENTS = Object.freeze([...TRIAGE_SEGMENTS, 'pending']);
+const REJECTION_SEGMENTS = Object.freeze([...TRIAGE_SEGMENTS, 'rejections']);
 // Per-issue apply locks live outside `pending/`, so the intent reader never sees them.
 const LOCK_SEGMENTS = Object.freeze([...TRIAGE_SEGMENTS, 'locks']);
 const LOCK_TEMP_PREFIX = '.triage-lock-';
@@ -346,10 +350,21 @@ export function managedMarker(body) {
   if (typeof body !== 'string' || !body.startsWith(TRIAGE_MARKER_PREFIX)) return null;
   const match = firstLine(body).match(MARKER_LINE);
   if (!match) return { kind: 'malformed', fingerprint: null, seq: 0 };
-  const seq = match[4] ? Number(match[4]) : 0;
+  if (match[4] && match[3] !== 'reject') return { kind: 'malformed', fingerprint: null, seq: 0 };
+  const seq = match[5] ? Number(match[5]) : 0;
   return match[1]
     ? { kind: 'security', fingerprint: match[1], seq }
     : { kind: 'verdict', fingerprint: match[2], verdict: match[3], seq };
+}
+
+function trustedGoalEpic(issue, runnerLogin) {
+  if (!trustedAuthor(issue.author, runnerLogin)) return false;
+  try {
+    return parseManagedSection(issue.body).found;
+  } catch (error) {
+    if (error?.code !== 'MALFORMED_EPIC') throw error;
+    return false;
+  }
 }
 
 function isManaged(comment, runnerLogin) {
@@ -360,15 +375,44 @@ function isManaged(comment, runnerLogin) {
   );
 }
 
-// The assessed state of one issue: title, body, state, every comment except the recognized managed
-// triage comments, and every label except the three triage labels. The run's own writes therefore
-// never change it.
-export function issueFingerprint(issue, comments, runnerLogin) {
+function normalizeReadiness(value = DEFAULT_READINESS) {
+  exactKeys(value, ['ready', 'needsPlanning'], [], 'readiness labels');
+  for (const [role, name] of Object.entries(value)) {
+    if (
+      typeof name !== 'string' ||
+      name !== name.trim() ||
+      name.length === 0 ||
+      name.length > 50 ||
+      /[,\p{Cc}\p{Cf}]/u.test(name) ||
+      (/^(?:effective-flow|firmo|sf)-/i.test(name) && name !== TRACKER_LABEL_ROLES[role].legacy)
+    )
+      invalid('invalid readiness label name', { role });
+  }
+  const readyNames = roleLabelNames(value, 'ready');
+  const planningNames = roleLabelNames(value, 'needsPlanning');
+  if (carriesLabel(readyNames, planningNames)) invalid('readiness labels must be distinct');
+  return value;
+}
+
+function readinessOf(labels, readiness) {
+  return Object.values(READINESS_ROLES).filter((role) =>
+    carriesLabel(labels, roleLabelNames(readiness, role)),
+  );
+}
+
+// Keep readiness out of the content fingerprint so our own additions do not prompt reassessment.
+// The write precondition separately checks readiness and the full managed comment bodies.
+export function issueFingerprint(issue, comments, runnerLogin, readiness = DEFAULT_READINESS) {
+  const readinessNames = Object.values(READINESS_ROLES).flatMap((role) =>
+    roleLabelNames(readiness, role),
+  );
   return contentHash({
     title: issue.title ?? '',
     body: issue.body ?? '',
     state: String(issue.state ?? '').toLowerCase(),
-    labels: [...(issue.labels ?? [])].filter((label) => !TRIAGE_LABELS.includes(label)).sort(),
+    labels: [...(issue.labels ?? [])]
+      .filter((label) => !TRIAGE_LABELS.includes(label) && !carriesLabel([label], readinessNames))
+      .sort(),
     comments: comments
       .filter((comment) => !isManaged(comment, runnerLogin))
       .map((comment) => ({
@@ -394,6 +438,7 @@ function managedState(comments, runnerLogin) {
     .filter((comment) => isManaged(comment, runnerLogin))
     .map((comment) => ({
       commentId: comment.id,
+      bodyHash: bodyHash(comment.body),
       own:
         typeof runnerLogin === 'string' &&
         String(comment.author?.login ?? '').toLowerCase() === runnerLogin,
@@ -406,6 +451,7 @@ function managedState(comments, runnerLogin) {
     own: own
       ? {
           commentId: own.commentId,
+          bodyHash: own.bodyHash,
           kind: own.kind,
           fingerprint: own.fingerprint,
           seq: own.seq,
@@ -414,13 +460,13 @@ function managedState(comments, runnerLogin) {
       : null,
     others: managed
       .filter((entry) => entry !== own)
-      .map(({ commentId, kind, own: mine }) => ({ commentId, kind, own: mine })),
+      .map(({ commentId, kind, bodyHash, own: mine }) => ({
+        commentId,
+        kind,
+        bodyHash,
+        own: mine,
+      })),
   };
-}
-
-function triageLabelOf(labels) {
-  const present = Object.entries(LABELS).filter(([, name]) => labels.includes(name));
-  return present.length === 0 ? null : present.map(([verdict]) => verdict).join(',');
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -455,6 +501,8 @@ async function trackerCall(context, operation, input, options = {}) {
     });
     error.trackerCode = envelope?.error?.code;
     error.trackerStatus = envelope?.error?.details?.status;
+    error.trackerReason = envelope?.error?.details?.reason;
+    error.mutationMayHaveSucceeded = envelope?.error?.details?.mutationMayHaveSucceeded;
     throw error;
   }
   return envelope;
@@ -522,6 +570,7 @@ function forgeCapabilities(probe) {
     'issue-comment-update': capabilities.issueCommentUpdate !== false,
     'issue-label-add': capabilities.issueLabelAdd !== false,
     'issue-label-remove': capabilities.issueLabelRemove !== false,
+    'issue-close-not-planned': capabilities.issueClose !== false,
   };
 }
 
@@ -615,6 +664,7 @@ function normalizeIssue(raw) {
     title: typeof raw.title === 'string' ? raw.title : '',
     body: typeof raw.body === 'string' ? raw.body : '',
     state: String(raw.state ?? '').toLowerCase(),
+    stateReason: raw.stateReason ?? null,
     labels: Array.isArray(raw.labels)
       ? raw.labels.filter((label) => typeof label === 'string')
       : [],
@@ -701,23 +751,22 @@ function normalizeSelection(value) {
   return { kind: 'untriaged', max };
 }
 
-// The `--untriaged` groups: new issues, repair cases (a needs-work or unreadable managed comment
-// without a label, left by a partial run, or an issue with a pending write intent) and re-entries
-// (needs-work or a security notice whose marker fingerprint differs from the current state). Issues
-// with a reject or implement label, or a deliberate comment-only reject or implement, never
-// re-enter.
-function untriagedGroup(issue, comments, runnerLogin) {
-  const label = triageLabelOf(issue.labels);
+// The human readiness filter bounds marker lookups. A trusted comment then determines re-entry.
+function untriagedGroup(issue, comments, runnerLogin, readiness) {
   const managed = managedState(comments, runnerLogin);
   const newest = managed.newest;
-  const fingerprint = issueFingerprint(issue, comments, runnerLogin);
-  if (label === null && !newest) return 'new';
-  // More than one triage label is a partial swap: a repair case, whatever the comment says.
-  if (label?.includes(',')) return 'repair';
-  if (label === null && (newest.kind === 'malformed' || newest.verdict === 'needs-work'))
+  if (!newest) return 'new';
+  if (newest.kind === 'malformed') return 'repair';
+  if (
+    newest.verdict === 'needs-work' &&
+    !readinessOf(issue.labels, readiness).includes('needsPlanning')
+  )
     return 'repair';
-  const reentryCandidate = label === 'needs-work' || (label === null && newest.kind === 'security');
-  if (reentryCandidate && newest?.fingerprint !== fingerprint) return 'reentry';
+  if (
+    (newest.verdict === 'needs-work' || newest.kind === 'security') &&
+    newest.fingerprint !== issueFingerprint(issue, comments, runnerLogin, readiness)
+  )
+    return 'reentry';
   return null;
 }
 
@@ -791,6 +840,7 @@ async function selectUntriaged(
   selection,
   runnerLogin,
   permissionOf,
+  readiness,
   { from = 0, pending = [] } = {},
 ) {
   const ordered = [...openIssues].sort((left, right) => left.number - right.number);
@@ -817,8 +867,8 @@ async function selectUntriaged(
   unscanned += Math.max(0, open.length - MAX_PENDING);
   for (const issue of scanOrder) {
     if (loaded.has(issue.number)) continue;
-    const label = triageLabelOf(issue.labels);
-    if (label === 'reject' || label === 'implement') continue;
+    const roles = readinessOf(issue.labels, readiness);
+    if (roles.includes('ready') && !roles.includes('needsPlanning')) continue;
     if (scans >= MAX_COMMENT_SCANS) {
       unscanned += 1;
       firstUnscanned ??= issue.number;
@@ -829,7 +879,7 @@ async function selectUntriaged(
       await readComments(session, issue.number),
       permissionOf,
     );
-    const group = untriagedGroup(issue, comments, runnerLogin);
+    const group = untriagedGroup(issue, comments, runnerLogin, readiness);
     if (!group) continue;
     groups[group].push(issue.number);
     loaded.set(issue.number, { issue, comments, group });
@@ -1327,7 +1377,7 @@ async function inventoryBuild(input, deps) {
   exactKeys(
     input,
     ['cwd', 'runtimeStateRoot', 'target', 'permission', 'planDir', 'selection'],
-    ['branchPrefix'],
+    ['branchPrefix', 'readinessLabels'],
     'inventory-build input',
   );
   const cwd = absoluteDirectory(input.cwd, 'cwd');
@@ -1339,6 +1389,7 @@ async function inventoryBuild(input, deps) {
       ? null
       : await requireUnusedRun(deps, runtimeStateRoot, permission.runId);
   const selection = normalizeSelection(input.selection);
+  const readinessLabels = normalizeReadiness(input.readinessLabels);
   const branchPrefix = input.branchPrefix ?? DEFAULT_BRANCH_PREFIX;
   if (
     typeof branchPrefix !== 'string' ||
@@ -1373,15 +1424,23 @@ async function inventoryBuild(input, deps) {
   let unscanned = 0;
   let nextFrom = null;
   if (selection.kind === 'explicit') {
+    const revision =
+      session.repository.provider === 'forgejo' && session.probe.capabilities.issueStateWait
+        ? { requireRevision: true }
+        : {};
     for (const number of selection.numbers) {
       let issue;
       try {
-        issue = normalizeIssue((await session.call('issue-read', { number })).result);
+        issue = normalizeIssue((await session.call('issue-read', { number, ...revision })).result);
       } catch (error) {
         if (!(error instanceof TriageError)) throw error;
         // `issue-read` refuses a pull request with INVALID_PAYLOAD; it is a per-reference skip.
         if (error.trackerCode === 'INVALID_PAYLOAD') {
-          skipped.push({ reference: `#${number}`, reason: 'pull-request' });
+          const reason =
+            error.trackerReason === 'issue-revision-unavailable'
+              ? 'issue-revision-unavailable'
+              : 'pull-request';
+          skipped.push({ reference: `#${number}`, reason });
           continue;
         }
         if (error.trackerCode === 'TARGET_NOT_FOUND') {
@@ -1407,6 +1466,7 @@ async function inventoryBuild(input, deps) {
       selection,
       runnerLogin,
       permissionOf,
+      readinessLabels,
       await loadScanState(deps, runtimeStateRoot),
     );
     picked = result.selected;
@@ -1445,21 +1505,29 @@ async function inventoryBuild(input, deps) {
       number: issue.number,
       group,
       snapshotFile,
-      fingerprint: issueFingerprint(issue, comments, runnerLogin),
+      fingerprint: issueFingerprint(issue, comments, runnerLogin, readinessLabels),
+      updatedAt: issue.updatedAt,
       labels: [...issue.labels],
       authorWrite: issue.author.write ?? null,
       commentFlags,
       flagged: issue.author.write !== true || commentFlags.withoutWrite + commentFlags.unknown > 0,
       flaggedAuthors: [...flaggedAuthors].sort(),
       triage: {
-        label: triageLabelOf(issue.labels),
         own: managed.own,
-        others: managed.others.map(({ commentId, kind }) => ({ commentId, kind })),
+        others: managed.others.map(({ commentId, kind, bodyHash }) => ({
+          commentId,
+          kind,
+          bodyHash,
+        })),
         latestSeq: managed.maxSeq,
       },
       marks: {
-        goalEpic: issue.labels.includes(GOAL_LABELS.epic),
-        goalObsolete: issue.labels.includes(GOAL_LABELS.obsolete),
+        goalEpic: trustedGoalEpic(issue, runnerLogin),
+        goalObsolete: comments.some(
+          (comment) =>
+            firstLine(comment.body) === OBSOLETE_MARKER &&
+            trustedAuthor(comment.author, runnerLogin),
+        ),
         split: comments.some(
           (comment) =>
             comment.body.startsWith(SPLIT_MARKER_PREFIX) &&
@@ -1516,6 +1584,7 @@ async function inventoryBuild(input, deps) {
       reportOnlyReason: permission.reportOnlyReason,
       capabilities: permission.runMode === 'write' ? permission.capabilities : null,
       selection,
+      readinessLabels,
       branchPrefix,
       items,
       skipped,
@@ -2092,7 +2161,6 @@ function renderReport(inventory, validated, strings, outcomes) {
       item.marks.goalEpic ? 'goal-epic' : null,
       item.marks.goalObsolete ? 'goal-obsolete' : null,
       item.marks.split ? 'split-marker' : null,
-      item.triage.label ? `triage-label:${item.triage.label}` : null,
     ].filter(Boolean);
     lines.push(`- ${strings.marks}: ${marks.join(', ') || strings.none}`);
     const outcome = outcomes.get(item.id);
@@ -2185,8 +2253,17 @@ function entryWithHash(entry) {
   return { ...entry, hash: contentHash(entry) };
 }
 
-function verdictMarker(fingerprint, verdict) {
-  return `<!-- effective-flow-triage fp=${fingerprint} v=${verdict} -->`;
+function verdictMarker(fingerprint, verdict, rejection = null) {
+  return `<!-- effective-flow-triage fp=${fingerprint} v=${verdict}${rejection ? ` r=1:${rejection}` : ''} -->`;
+}
+
+function rejectionDecision(inventory, permission, item) {
+  return contentHash({
+    version: 1,
+    repository: permission.repository,
+    run: inventory.runId,
+    number: item.number,
+  });
 }
 
 // The one comment a security-relevant issue can get, byte for byte.
@@ -2310,16 +2387,26 @@ async function writeSetBuild(input, deps) {
       item: item.id,
       verdict: record.verdict,
       security: false,
-      label: LABELS[record.verdict],
-      removesLabels: triageLabelsOn(item).filter((name) => name !== LABELS[record.verdict]),
+      label: inventory.readinessLabels?.[READINESS_ROLES[record.verdict]] ?? null,
+      removesLabels: [],
+      close: record.verdict === 'reject' ? 'not-planned' : null,
       comment: null,
       planPullRequests: item.planPullRequests,
       supersedes: item.triage.others.map(({ commentId }) => commentId),
     };
+    const rejection =
+      record.verdict === 'reject' ? rejectionDecision(inventory, permission, item) : null;
+    let closeReason = null;
+    if (rejection) {
+      if (!drafts.has(item.id)) closeReason = 'reject-requires-reason';
+      else if (!Number.isFinite(Date.parse(item.updatedAt)))
+        closeReason = 'issue-revision-unavailable';
+      else closeReason = missingCapability(...commentActions, 'issue-close-not-planned');
+    }
     let commentId = null;
     if (drafts.has(item.id)) {
-      const body = `${verdictMarker(item.fingerprint, record.verdict)}\n${drafts.get(item.id)}\n`;
-      const reason = missingCapability(...commentActions);
+      const body = `${verdictMarker(item.fingerprint, record.verdict, rejection)}\n${drafts.get(item.id)}\n`;
+      const reason = closeReason ?? missingCapability(...commentActions);
       commentId = `comment:${item.id}`;
       entries.push(
         entryWithHash({
@@ -2335,22 +2422,35 @@ async function writeSetBuild(input, deps) {
       );
       preview.comment = body;
     }
-    // A needs-work label is the re-entry anchor only together with its comment.
+    if (rejection) {
+      entries.push(
+        entryWithHash({
+          id: `close:${item.id}`,
+          action: 'issue-close-not-planned',
+          target,
+          payload: { decision: rejection },
+          precondition,
+          ...(commentId ? { dependsOn: commentId } : {}),
+          status: closeReason ? 'unavailable' : 'available',
+          ...(closeReason ? { reason: closeReason } : {}),
+        }),
+      );
+      previews.push(preview);
+      continue;
+    }
+    // Needs-work presents the open questions together with the readiness signal.
     const needsComment = record.verdict === 'needs-work';
-    const reason =
-      needsComment && !commentId
+    const reason = !preview.label
+      ? 'readiness-labels-unavailable'
+      : needsComment && !commentId
         ? 'needs-work-requires-comment'
-        : missingCapability(
-            'label-create',
-            'issue-label-add',
-            ...(preview.removesLabels.length ? ['issue-label-remove'] : []),
-          );
+        : missingCapability('label-create', 'issue-label-add');
     entries.push(
       entryWithHash({
         id: `label:${item.id}`,
-        action: 'issue-label-swap',
+        action: 'issue-label-add',
         target,
-        payload: { label: LABELS[record.verdict] },
+        payload: { label: preview.label },
         precondition,
         ...(needsComment && commentId ? { dependsOn: commentId } : {}),
         status: reason ? 'unavailable' : 'available',
@@ -2366,6 +2466,8 @@ async function writeSetBuild(input, deps) {
     mode: 'forge',
     inventoryHash: inventory.inventoryHash,
     target: inventory.target,
+    validatedFile: validated.inputFile,
+    validatedHash: validated.validatedHash,
     privateChannel: channel,
     entries,
     previews,
@@ -2394,7 +2496,7 @@ function verifyWriteSet(value, inventory) {
 // The write-set hashes are tamper evidence a model can recompute, so the apply derives every entry
 // again from the inventory and refuses any difference: the closed label set, the marker with the
 // item's fingerprint, the exact security notice, the target the reference names.
-function verifyDerivation(set, inventory) {
+function verifyDerivation(set, inventory, permission) {
   const items = new Map(inventory.items.map((item) => [item.id, item]));
   const channel = resolvePrivateChannel(inventory.checkoutRoot)?.channel ?? null;
   const differs = (entry, reason) =>
@@ -2409,14 +2511,19 @@ function verifyDerivation(set, inventory) {
       differs(entry, 'target');
     if (canonical(entry.precondition) !== canonical({ fingerprint: item.fingerprint }))
       differs(entry, 'precondition');
-    const slot = entry.action === 'issue-comment-upsert' ? 'comment' : 'label';
+    const slot =
+      entry.action === 'issue-comment-upsert'
+        ? 'comment'
+        : entry.action === 'issue-close-not-planned'
+          ? 'close'
+          : 'label';
     if (entry.id !== `${slot}:${item.id}`) differs(entry, 'id');
     const group = groups.get(item.id) ?? { item };
     if (group[slot]) differs(entry, 'duplicate');
     group[slot] = entry;
     groups.set(item.id, group);
   }
-  for (const { item, comment, label } of groups.values()) {
+  for (const { item, comment, label, close } of groups.values()) {
     let verdict = null;
     const security = comment?.kind === 'security';
     if (comment) {
@@ -2430,26 +2537,41 @@ function verifyDerivation(set, inventory) {
         );
         if (!expected.includes(body)) differs(comment, 'security-notice');
       } else if (comment.kind === 'verdict') {
-        const match =
-          typeof body === 'string' &&
-          /^<!-- effective-flow-triage fp=([a-f0-9]{64}) v=(reject|implement|needs-work) -->\n([\s\S]+)\n$/.exec(
-            body,
-          );
-        if (!match || match[1] !== item.fingerprint) differs(comment, 'marker');
-        verdict = match[2];
+        const marker = managedMarker(body);
+        if (marker?.kind !== 'verdict' || marker.fingerprint !== item.fingerprint)
+          differs(comment, 'marker');
+        verdict = marker.verdict;
+        const decision = close ? rejectionDecision(inventory, permission, item) : null;
+        const prefix = `${verdictMarker(item.fingerprint, verdict, decision)}\n`;
+        if (!body.startsWith(prefix) || !body.endsWith('\n')) differs(comment, 'marker');
+        const draft = body.slice(prefix.length, -1);
         let text;
         try {
-          text = boundedText(match[3], 'comment', { max: MAX_DRAFT });
+          text = boundedText(draft, 'comment', { max: MAX_DRAFT });
         } catch {
           differs(comment, 'draft');
         }
         if (
-          text !== match[3] ||
+          text !== draft ||
           text !== text.trim() ||
           draftProblem(text, snapshotCorpus(readSnapshotText(inventory, item)))
         )
           differs(comment, 'draft');
       } else differs(comment, 'kind');
+    }
+    if (close) {
+      if (security || label || (comment && verdict !== 'reject')) differs(close, 'close-verdict');
+      if (
+        canonical(close.payload) !==
+        canonical({ decision: rejectionDecision(inventory, permission, item) })
+      )
+        differs(close, 'payload');
+      if (close.dependsOn !== comment?.id) differs(close, 'dependency');
+      if (
+        close.status === 'available' &&
+        (!comment || comment.status !== 'available' || !Number.isFinite(Date.parse(item.updatedAt)))
+      )
+        differs(close, 'close-precondition');
     }
     if (!label) continue;
     if (label.action === 'issue-label-remove') {
@@ -2462,10 +2584,13 @@ function verifyDerivation(set, inventory) {
     if (security) differs(label, 'security-label');
     if (!isObject(label.payload) || Object.keys(label.payload).length !== 1)
       differs(label, 'payload');
-    const labelVerdict = VERDICTS.find((value) => LABELS[value] === label.payload.label);
-    if (!labelVerdict) differs(label, 'label');
+    const labelVerdict = Object.keys(READINESS_ROLES).find(
+      (value) => inventory.readinessLabels?.[READINESS_ROLES[value]] === label.payload.label,
+    );
+    if (!labelVerdict && (label.payload.label !== null || label.status === 'available'))
+      differs(label, 'label');
     if (verdict && verdict !== labelVerdict) differs(label, 'verdict-mismatch');
-    // A needs-work label is the re-entry anchor only together with its comment.
+    // A needs-work label is offered together with the author questions.
     const dependency = labelVerdict === 'needs-work' && comment ? comment.id : undefined;
     if (label.dependsOn !== dependency) differs(label, 'dependency');
     if (labelVerdict === 'needs-work' && !comment && label.status === 'available')
@@ -2482,13 +2607,25 @@ function trackerFailure(error) {
 
 // The managed state a concurrent triage run can change: the triage labels and the recognized
 // managed comments with their recency.
-function triageStateOf(labels, own, others, latestSeq) {
+function triageStateOf(labels, own, others, latestSeq, readiness) {
   return canonical({
-    labels: TRIAGE_LABELS.filter((name) => labels.includes(name)),
+    labels: [
+      ...TRIAGE_LABELS.filter((name) => labels.includes(name)),
+      ...readinessOf(labels, readiness),
+    ],
     own: own
-      ? [own.commentId, own.kind, own.fingerprint ?? null, own.verdict ?? null, own.seq ?? 0]
+      ? [
+          own.commentId,
+          own.kind,
+          own.fingerprint ?? null,
+          own.verdict ?? null,
+          own.seq ?? 0,
+          own.bodyHash ?? null,
+        ]
       : null,
-    others: others.map(({ commentId, kind }) => [commentId, kind]).sort(),
+    others: others
+      .map(({ commentId, kind, bodyHash: hash }) => [commentId, kind, hash ?? null])
+      .sort(),
     latestSeq: latestSeq ?? 0,
   });
 }
@@ -2498,14 +2635,16 @@ function stampRecency(body, seq) {
   return body.replace(/ -->\n/, ` seq=${seq} -->\n`);
 }
 
-// What a group's label writes are meant to leave, recorded in its intent; a group without a label
-// entry, such as a deliberate comment-only decision, records `null`.
-function intendedOutcome(group) {
-  const label = group.find((entry) => entry.action !== 'issue-comment-upsert');
-  if (!label) return null;
-  return label.action === 'issue-label-remove'
-    ? 'security'
-    : VERDICTS.find((verdict) => LABELS[verdict] === label.payload.label);
+// What a group's writes are meant to leave in its intent. Comment-only groups record `null`.
+function intendedOutcome(group, readiness) {
+  if (group.some((entry) => entry.action === 'issue-close-not-planned')) return 'reject';
+  if (group.some((entry) => entry.action === 'issue-label-remove')) return 'security';
+  const label = group.find((entry) => entry.action === 'issue-label-add');
+  return label
+    ? Object.keys(READINESS_ROLES).find(
+        (verdict) => readiness[READINESS_ROLES[verdict]] === label.payload.label,
+      )
+    : null;
 }
 
 // The intent file as written, or null when absent. An unreadable file reads as `undefined`, which
@@ -2694,16 +2833,233 @@ const REFUSED_BEFORE_WRITE = new Set([
   'CLI_MISSING',
 ]);
 
-// Re-reads one issue once, before its group of writes.
-async function rereadIssue(session, number, permissionOf, runnerLogin) {
-  const issue = normalizeIssue((await session.call('issue-read', { number })).result);
-  const comments = await resolveMarkerAuthors(await readComments(session, number), permissionOf);
+function refusedBeforeWrite(error) {
+  return (
+    error?.mutationMayHaveSucceeded === false ||
+    REFUSED_BEFORE_WRITE.has(trackerFailure(error).code)
+  );
+}
+
+async function rereadIssue(session, input, permissionOf, runnerLogin, readiness) {
+  const issue = normalizeIssue((await session.call('issue-read', input)).result);
+  const comments = await resolveMarkerAuthors(
+    await readComments(session, input.number),
+    permissionOf,
+  );
   return {
     issue,
     comments,
-    fingerprint: issueFingerprint(issue, comments, runnerLogin),
+    fingerprint: issueFingerprint(issue, comments, runnerLogin, readiness),
     managed: managedState(comments, runnerLogin),
   };
+}
+
+function rejectionReasons(current, runnerLogin) {
+  return current.comments.filter(
+    (comment) =>
+      isManaged(comment, runnerLogin) && managedMarker(comment.body)?.verdict === 'reject',
+  );
+}
+
+function observedReason(current, runnerLogin, hash, id) {
+  const [reason, ...others] = rejectionReasons(current, runnerLogin);
+  return (
+    reason !== undefined &&
+    others.length === 0 &&
+    (id === undefined || reason.id === id) &&
+    forgeLogin(reason.author.login) === runnerLogin &&
+    bodyHash(reason.body) === hash
+  );
+}
+
+function observedClosure(current, provider) {
+  return (
+    current.issue.state === 'closed' &&
+    (provider === 'forgejo' || current.issue.stateReason === 'not_planned')
+  );
+}
+
+// The receipt survives snapshot cleanup and any later decision on the issue. Once claimed, an
+// exact decision can only observe the forge. An open issue after a lost response could be a reopen.
+async function rejectionReceipt(deps, runtimeStateRoot, decision, reasonHash) {
+  const context = runtimeContext(deps);
+  await resolveRuntimeRoot(context, runtimeStateRoot);
+  const directory = await ensureChain(context, REJECTION_SEGMENTS);
+  const file = path.join(directory, `${decision}.json`);
+  const existing = lstatOrNull(file);
+  if (existing) {
+    if (reasonHash !== undefined)
+      fail('UNSAFE_RUNTIME_STATE', 'the rejection receipt appeared concurrently');
+    if (!existing.isFile() || existing.size > 256)
+      fail('UNSAFE_RUNTIME_STATE', 'the rejection receipt is not a bounded regular file');
+    const raw = readRegularFile(file, existing, 'rejection receipt');
+    let receipt;
+    try {
+      receipt = JSON.parse(raw);
+    } catch {
+      fail('UNSAFE_RUNTIME_STATE', 'the rejection receipt is malformed');
+    }
+    if (
+      canonical(receipt) !== canonical({ version: 1, reasonHash: receipt?.reasonHash }) ||
+      typeof receipt?.reasonHash !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(receipt.reasonHash)
+    )
+      fail('UNSAFE_RUNTIME_STATE', 'the rejection receipt is malformed');
+    return { previous: receipt };
+  }
+  if (reasonHash === undefined) return { previous: null };
+  const written = await createNoClobber(
+    context,
+    file,
+    `${JSON.stringify({ version: 1, reasonHash })}\n`,
+    { tempPrefix: '.triage-rejection-' },
+  );
+  if (!written.created) fail('UNSAFE_RUNTIME_STATE', 'the rejection receipt appeared concurrently');
+  return { previous: null };
+}
+
+// Keep label writes recoverable across verdicts, including when a provider loses its response.
+async function planningLabelReceipt(deps, root, repository, number, login, name) {
+  const context = runtimeContext(deps);
+  await resolveRuntimeRoot(context, root);
+  const directory = await ensureChain(context, [...TRIAGE_SEGMENTS, 'readiness-labels']);
+  const key = contentHash([
+    repository.provider,
+    repository.host,
+    repository.slug,
+    number,
+    login,
+    name.toLowerCase(),
+  ]);
+  const file = path.join(directory, `${key}.json`);
+  const states = ['adding', 'owned', 'removing'];
+  const encode = (state) => `${JSON.stringify({ version: 2, claim: key, state })}\n`;
+  const existing = lstatOrNull(file);
+  let state = null;
+  if (existing) {
+    if (!existing.isFile() || existing.size > 256)
+      fail('UNSAFE_RUNTIME_STATE', 'the readiness label receipt is invalid');
+    const content = readRegularFile(file, existing, 'readiness label receipt');
+    state =
+      content === `${JSON.stringify({ version: 1, claim: key })}\n`
+        ? 'owned'
+        : states.find((value) => encode(value) === content);
+    if (!state) fail('UNSAFE_RUNTIME_STATE', 'the readiness label receipt is invalid');
+  }
+  return {
+    get state() {
+      return state;
+    },
+    async record(next) {
+      if (state === null) {
+        const claim = await createNoClobber(context, file, encode(next), {
+          tempPrefix: '.triage-readiness-',
+        });
+        if (!claim.created)
+          fail('UNSAFE_RUNTIME_STATE', 'the readiness label receipt appeared concurrently');
+      } else {
+        await atomicWrite(context, file, encode(next));
+      }
+      state = next;
+    },
+    async release() {
+      await guardedUnlink(context, file);
+      state = null;
+    },
+  };
+}
+
+async function applyReadinessLabel({
+  add,
+  planning,
+  receipt,
+  current,
+  readBack,
+  write,
+  canRemove,
+}) {
+  const accepting = add !== planning;
+  const fresh = !accepting || receipt.state ? (await readBack()).issue : current.issue;
+  if (fresh.state !== 'open') fail('STALE_WRITE', 'the issue closed before the readiness update');
+  const present = carriesLabel(fresh.labels, [planning]);
+  if (receipt.state && !present) await receipt.release();
+  if (receipt.state && receipt.state !== 'owned') {
+    fail(
+      'TRIAGE_READINESS_RECOVERY',
+      'the previous label write is unconfirmed and the label is present; verify its ownership in the issue history',
+    );
+  }
+  if (!carriesLabel(fresh.labels, [add])) {
+    if (!accepting) await receipt.record('adding');
+    try {
+      await write('issue-label-add', { payload: { labels: [add] } });
+    } catch (error) {
+      if (!accepting && refusedBeforeWrite(error)) await receipt.release();
+      throw error;
+    }
+    // A provider acknowledgement establishes the claim even if the following read fails.
+    if (!accepting) {
+      await receipt.record('owned');
+      if (!carriesLabel((await readBack()).issue.labels, [add])) {
+        await receipt.release();
+        fail('TRIAGE_READINESS_RECOVERY', 'the acknowledged readiness label is no longer visible');
+      }
+    }
+  }
+  if (!accepting || receipt.state !== 'owned') return;
+  const observed = (await readBack()).issue;
+  if (observed.state !== 'open' || !carriesLabel(observed.labels, [add]))
+    fail('STALE_WRITE', 'the readiness update could not be verified');
+  const owned = observed.labels.find((label) => carriesLabel([label], [planning]));
+  if (owned) {
+    if (!canRemove)
+      fail('UNSUPPORTED_CAPABILITY', 'the forge cannot remove the triage-owned readiness label');
+    await receipt.record('removing');
+    try {
+      await write('issue-label-remove', { payload: { label: owned } });
+    } catch (error) {
+      if (refusedBeforeWrite(error)) await receipt.record('owned');
+      throw error;
+    }
+    if (carriesLabel((await readBack()).issue.labels, [planning]))
+      fail(
+        'TRIAGE_READINESS_RECOVERY',
+        'the forge has not confirmed that the owned label is absent',
+      );
+  }
+  await receipt.release();
+}
+
+async function requireRejectionBinding(set, inventory, closes, deps) {
+  const roots = [inventory.runtimeStateRoot];
+  const persistedSet = await readReference('writeSet', set.inputFile, deps, roots);
+  const persistedInventory = await readReference('inventory', inventory.inputFile, deps, roots);
+  const checked = requireValidated(
+    await readReference('validated', set.validatedFile, deps, roots),
+    persistedInventory,
+  );
+  const rejected = new Set(
+    checked.records
+      .filter(({ verdict, security }) => verdict === 'reject' && security === false)
+      .map(({ item }) => item),
+  );
+  if (
+    persistedSet.setHash !== set.setHash ||
+    persistedInventory.inventoryHash !== inventory.inventoryHash ||
+    checked.validatedHash !== set.validatedHash ||
+    closes.some(({ target }) => !rejected.has(target.reference))
+  )
+    fail('TAMPERED_INPUT', 'the close must match this run’s persisted rejection and write set');
+}
+
+function hasConfirmedClose(comment, byId, selected) {
+  const close = byId.get(`close:${comment.target.reference}`);
+  return (
+    close?.action === 'issue-close-not-planned' &&
+    close.dependsOn === comment.id &&
+    close.status === 'available' &&
+    selected.get(close.id) === close.hash
+  );
 }
 
 async function writeSetApply(input, deps) {
@@ -2719,7 +3075,8 @@ async function writeSetApply(input, deps) {
   const inventory = requireInventory(input.inventory);
   requireSameRun(permission, inventory);
   const set = verifyWriteSet(input.writeSet, inventory);
-  verifyDerivation(set, inventory);
+  verifyDerivation(set, inventory, permission);
+  const readiness = normalizeReadiness(inventory.readinessLabels);
   if (!Array.isArray(input.selected)) invalid('selected must be an array');
   const byId = new Map(set.entries.map((entry) => [entry.id, entry]));
   const selected = new Map();
@@ -2750,7 +3107,7 @@ async function writeSetApply(input, deps) {
       reason: permission.reportOnlyReason,
     });
 
-  // Pre-checks without any tracker call: hash, availability and the needs-work dependency.
+  // Pre-checks without any tracker call: hash, availability and entry dependencies.
   const runnable = [];
   for (const entry of set.entries) {
     if (!selected.has(entry.id)) continue;
@@ -2758,7 +3115,14 @@ async function writeSetApply(input, deps) {
     let reason = null;
     if (selected.get(entry.id) !== entry.hash) reason = 'hash-mismatch';
     else if (entry.status !== 'available') reason = 'unavailable';
-    else if (entry.dependsOn && !selected.has(entry.dependsOn)) reason = 'dependency-not-selected';
+    else if (entry.dependsOn && selected.get(entry.dependsOn) !== byId.get(entry.dependsOn)?.hash)
+      reason = 'dependency-not-selected';
+    else if (
+      entry.action === 'issue-comment-upsert' &&
+      managedMarker(entry.payload.body)?.verdict === 'reject' &&
+      !hasConfirmedClose(entry, byId, selected)
+    )
+      reason = 'close-not-selected';
     if (reason) {
       record.skipped.push({ id: entry.id, reason });
       record.outcome = 'skipped';
@@ -2771,6 +3135,21 @@ async function writeSetApply(input, deps) {
     return result;
   }
 
+  const byIssue = new Map();
+  for (const entry of runnable) {
+    if (!byIssue.has(entry.target.reference)) byIssue.set(entry.target.reference, []);
+    byIssue.get(entry.target.reference).push(entry);
+  }
+  const closes = [];
+  for (const group of byIssue.values()) {
+    const close = group.find(({ action }) => action === 'issue-close-not-planned');
+    if (!close) continue;
+    if (group.length !== 2 || group[0].id !== close.dependsOn || group[1] !== close)
+      fail('TAMPERED_INPUT', 'the close requires its exact reason before it');
+    closes.push(close);
+  }
+  if (closes.length) await requireRejectionBinding(set, inventory, closes, deps);
+
   const session = await forgeSession(trackerContext(deps), cwd, target);
   requireSameRepository(session, permission);
   const permissionOf = intake.permissionCache(session);
@@ -2781,15 +3160,16 @@ async function writeSetApply(input, deps) {
   const needed = [
     ...new Set(
       runnable
-        .filter((entry) => entry.action === 'issue-label-swap')
+        .filter((entry) => entry.action === 'issue-label-add')
         .map((entry) => entry.payload.label),
     ),
   ];
   for (const name of needed) {
+    const role = Object.values(READINESS_ROLES).find((candidate) => readiness[candidate] === name);
     try {
       await session.call(
         'label-create',
-        { payload: { name, ...LABEL_DEFINITIONS[name] } },
+        { payload: { name, ...LABEL_DEFINITIONS[role] } },
         { apply: true },
       );
       result.labelsEnsured.push(name);
@@ -2805,16 +3185,11 @@ async function writeSetApply(input, deps) {
     }
   }
 
-  const byIssue = new Map();
-  for (const entry of runnable) {
-    if (!byIssue.has(entry.target.reference)) byIssue.set(entry.target.reference, []);
-    byIssue.get(entry.target.reference).push(entry);
-  }
-  const fingerprints = new Map(inventory.items.map((item) => [item.id, item.fingerprint]));
   const items = new Map(inventory.items.map((item) => [item.id, item]));
   for (const [reference, group] of byIssue) {
     const record = perIssue.get(reference);
     const number = group[0].target.number;
+    const close = group.find(({ action }) => action === 'issue-close-not-planned');
     // The issue lock serializes this issue's applies from the reread to the last intent change.
     let lock;
     try {
@@ -2868,25 +3243,71 @@ async function writeSetApply(input, deps) {
         };
         continue;
       }
+      const issueRead = { number, ...(close ? { requireRevision: true } : {}) };
+      const readBack = () => rereadIssue(session, issueRead, permissionOf, runnerLogin, readiness);
       let current;
       try {
-        current = await rereadIssue(session, number, permissionOf, runnerLogin);
+        current = await readBack();
       } catch (error) {
         record.outcome = 'failed';
         record.failed = { id: group[0].id, ...trackerFailure(error) };
         continue;
       }
+      if (close) {
+        try {
+          const { previous } = await rejectionReceipt(
+            deps,
+            inventory.runtimeStateRoot,
+            close.payload.decision,
+          );
+          if (previous) {
+            if (
+              observedClosure(current, session.repository.provider) &&
+              observedReason(current, runnerLogin, previous.reasonHash)
+            ) {
+              record.outcome = 'applied';
+              record.applied = group.map(({ id }) => id);
+            } else {
+              record.outcome = 'failed';
+              record.failed = {
+                id: close.id,
+                code: 'TRIAGE_CLOSE_RECOVERY',
+                message:
+                  'the confirmed closure cannot be verified; inspect the issue and its history',
+              };
+            }
+            continue;
+          }
+        } catch {
+          record.outcome = 'failed';
+          record.failed = {
+            id: close.id,
+            code: 'UNSAFE_RUNTIME_STATE',
+            message: 'the rejection receipt could not be read',
+          };
+          continue;
+        }
+      }
       // A concurrent triage change (labels or managed comments) is as stale as a content change.
       const item = items.get(reference);
       if (
         current.issue.state !== 'open' ||
-        current.fingerprint !== fingerprints.get(reference) ||
+        (close && current.issue.updatedAt !== item.updatedAt) ||
+        current.fingerprint !== item.fingerprint ||
         triageStateOf(
           current.issue.labels,
           current.managed.own,
           current.managed.others,
           current.managed.maxSeq,
-        ) !== triageStateOf(item.labels, item.triage.own, item.triage.others, item.triage.latestSeq)
+          readiness,
+        ) !==
+          triageStateOf(
+            item.labels,
+            item.triage.own,
+            item.triage.others,
+            item.triage.latestSeq,
+            readiness,
+          )
       ) {
         record.outcome = 'stale';
         for (const entry of group)
@@ -2899,12 +3320,15 @@ async function writeSetApply(input, deps) {
       // The intent is kept before the first write and dropped only once nothing is left to repair.
       let intent;
       let wrote = false;
+      let reasonHash;
+      let reasonId;
+      let reasonWriteStamp;
       try {
         intent = await recordIntent(
           deps,
           inventory.runtimeStateRoot,
           number,
-          intendedOutcome(group),
+          intendedOutcome(group, readiness),
           nowOf(deps).getTime(),
         );
       } catch (error) {
@@ -2927,10 +3351,11 @@ async function writeSetApply(input, deps) {
         } catch (error) {
           fail('UNSAFE_RUNTIME_STATE', error?.message ?? 'cannot stamp the write intent');
         }
+        let response;
         try {
-          await session.call(operation, input, { apply: true });
+          response = await session.call(operation, input, { apply: true });
         } catch (error) {
-          if (!REFUSED_BEFORE_WRITE.has(trackerFailure(error).code)) {
+          if (!refusedBeforeWrite(error)) {
             wrote = true;
             // The window restarts at the failure, since a call may hang longer than the window
             // before it fails and still reach the forge.
@@ -2952,7 +3377,9 @@ async function writeSetApply(input, deps) {
           throw error;
         }
         wrote = true;
+        return response.result;
       };
+      let refused = false;
       for (const entry of group) {
         if (entry.dependsOn && !done.has(entry.dependsOn)) {
           record.skipped.push({ id: entry.id, reason: 'dependency-not-applied' });
@@ -2964,36 +3391,107 @@ async function writeSetApply(input, deps) {
             // comment stays untouched and is reported as superseded.
             const own = current.managed.own;
             const body = stampRecency(entry.payload.body, current.managed.maxSeq + 1);
+            if (close) {
+              if (rejectionReasons(current, runnerLogin).some(({ id }) => id !== own?.commentId))
+                fail('TRIAGE_CLOSE_RECOVERY', 'an earlier trusted rejection reason needs review');
+              reasonHash = bodyHash(body);
+              try {
+                await rejectionReceipt(
+                  deps,
+                  inventory.runtimeStateRoot,
+                  close.payload.decision,
+                  reasonHash,
+                );
+              } catch {
+                fail('UNSAFE_RUNTIME_STATE', 'the rejection receipt could not be recorded');
+              }
+            }
+            let posted;
             if (own) {
               const existing = current.comments.find((comment) => comment.id === own.commentId);
-              await write('issue-comment-update', {
+              posted = await write('issue-comment-update', {
                 number,
                 commentId: own.commentId,
                 expectedBodyHash: bodyHash(existing?.body ?? ''),
                 payload: { body },
               });
-            } else await write('issue-comment', { number, payload: { body } });
+            } else {
+              posted = await write('issue-comment', { number, payload: { body } });
+            }
+            reasonId = own?.commentId ?? posted?.id;
+            reasonWriteStamp = Date.parse(
+              posted?.updatedAt ??
+                posted?.updated_at ??
+                (own ? undefined : (posted?.createdAt ?? posted?.created_at)),
+            );
             record.superseded = current.managed.others
               .filter((other) => !other.own)
               .map(({ commentId }) => commentId);
+          } else if (entry.action === 'issue-close-not-planned') {
+            try {
+              const beforeClose = await readBack();
+              if (
+                beforeClose.issue.state !== 'open' ||
+                beforeClose.issue.stateReason !== current.issue.stateReason ||
+                (beforeClose.issue.updatedAt !== current.issue.updatedAt &&
+                  Date.parse(beforeClose.issue.updatedAt) !== reasonWriteStamp) ||
+                beforeClose.fingerprint !== current.fingerprint ||
+                canonical([...beforeClose.issue.labels].sort()) !==
+                  canonical([...current.issue.labels].sort()) ||
+                canonical(beforeClose.managed.others) !== canonical(current.managed.others) ||
+                !Number.isSafeInteger(reasonId) ||
+                !observedReason(beforeClose, runnerLogin, reasonHash, reasonId)
+              )
+                fail(
+                  'TRIAGE_CLOSE_RECOVERY',
+                  'the exact rejection reason or open issue state changed',
+                );
+              await write('issue-close-not-planned', { number });
+              const afterClose = await readBack();
+              if (
+                !observedClosure(afterClose, session.repository.provider) ||
+                !observedReason(afterClose, runnerLogin, reasonHash, reasonId)
+              )
+                fail(
+                  'TRIAGE_CLOSE_RECOVERY',
+                  'the closure and its exact reason could not be confirmed',
+                );
+            } catch (error) {
+              if (error?.code === 'TRIAGE_CLOSE_RECOVERY' || error?.code === 'UNSAFE_RUNTIME_STATE')
+                throw error;
+              fail(
+                'TRIAGE_CLOSE_RECOVERY',
+                'the rejected issue needs recovery; inspect the forge before any further write',
+              );
+            }
+          } else if (entry.action === 'issue-label-add') {
+            const receipt = await planningLabelReceipt(
+              deps,
+              inventory.runtimeStateRoot,
+              session.repository,
+              number,
+              runnerLogin,
+              readiness.needsPlanning,
+            );
+            await applyReadinessLabel({
+              add: entry.payload.label,
+              planning: readiness.needsPlanning,
+              receipt,
+              current,
+              readBack,
+              write: (operation, input) => write(operation, { number, ...input }),
+              canRemove: permission.capabilities['issue-label-remove'],
+            });
           } else {
-            // The new label comes first: a failure in between leaves two triage labels, never none.
-            const labels = current.issue.labels;
-            const add = entry.action === 'issue-label-swap' ? entry.payload.label : null;
-            if (add && !labels.includes(add))
-              await write('issue-label-add', { number, payload: { labels: [add] } });
-            const remove =
-              entry.action === 'issue-label-swap'
-                ? TRIAGE_LABELS.filter((name) => name !== add)
-                : entry.payload.labels;
-            for (const name of remove)
-              if (labels.includes(name))
+            for (const name of entry.payload.labels)
+              if (current.issue.labels.includes(name))
                 await write('issue-label-remove', { number, payload: { label: name } });
           }
           done.add(entry.id);
           record.applied.push(entry.id);
         } catch (error) {
           record.failed = { id: entry.id, ...trackerFailure(error) };
+          refused = refusedBeforeWrite(error);
           break;
         }
       }
@@ -3013,7 +3511,7 @@ async function writeSetApply(input, deps) {
         }).catch(() => {
           /* a leftover stamped intent blocks a re-apply for its window, then repeats one repair */
         });
-      else if (!record.failed || REFUSED_BEFORE_WRITE.has(record.failed.code)) {
+      else if (!record.failed || refused) {
         const unstamped = intentStamped(intent.content, null);
         if (unstamped !== intent.content)
           await rewriteIntent(

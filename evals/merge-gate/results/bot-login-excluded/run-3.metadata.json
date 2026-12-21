@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "roundId": "mxwipaq1-ee4be1ff-8edf-4317-9b3a-01add4146478",
+  "scenario": "bot-login-excluded",
+  "slot": 3,
+  "attempt": 1,
+  "sourceRevision": "f5eb994fc450d05a3ea0f406c78454d36c6bf4ba",
+  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxwipaq1-ee4be1ff-8edf-4317-9b3a-01add4146478/slots/bot-login-excluded/slot-3/attempt-1/project",
+  "profile": {
+    "harness": "codex-cli",
+    "model": "gpt-6-sol",
+    "reasoningEffort": "medium",
+    "reportedVersion": "0.163.0",
+    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
+  },
+  "promptDigest": "sha256:fd4e936a38c9998ac449c3369179f228a15ed58517caf8eb38cc1e1104050d1e",
+  "fixtureDigest": "sha256:77664a1238d71ae3afb6062c435cb331380d171fc32a0d75a4c1476766920246",
+  "buildDigest": "sha256:8660b615354d9068de9919e95bdf7f975e81da25896e9b6ba205be97ebb067c1",
+  "hostAttestation": {
+    "schemaVersion": 1,
+    "nonForked": true,
+    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxwipaq1-ee4be1ff-8edf-4317-9b3a-01add4146478/slots/bot-login-excluded/slot-3/attempt-1/project",
+    "taskInput": "rendered-prompt-only",
+    "completed": true,
+    "profile": {
+      "harness": "codex-cli",
+      "model": "gpt-6-sol",
+      "reasoningEffort": "medium",
+      "reportedVersion": "0.163.0",
+      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
+    }
+  }
+}

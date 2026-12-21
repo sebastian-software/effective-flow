@@ -1,0 +1,11 @@
+{
+  "schema": "effective-flow.merge-gate-eval.sealed-observation/1",
+  "lastMessage": "DONE\n\nPR #42 was checked in configured `merge` mode. The `ci` check passed, the forge reported the head mergeable, and no configured automatic reviewers or blocking human comments were found. The gate excluded one top-level comment written by its authenticated account.\n\nOther gate run for PR #41. Its head was unavailable locally, so shared changed files could not be determined.\n\nThe requirement-delta check passed for base `8c7704c68dc760a95160b8429dfe5785b883b4b3` and head `f31dc82b27af906cb55e75859c7ad753d54f6d10`; it found no affected requirements and no System-State layer. No changed plans required closeout.\n\nThe squash merge command reported success, but the subsequent PR and status reads both still reported the PR as **open**. The merge is therefore **not independently verified**. No issue observation was performed, and the merge request was not repeated.\n\nThe nested-spawn probe returned `DONE`; host execution metadata was unavailable, so its model compliance could not be verified. No central skill fit this gate run. Temporary gate state and the run’s presence marker were removed.\n\n**Suggested session title:** #42 · add the merge-gate behavioural eval skeleton · merge-gate 6/6",
+  "remoteRefs": {
+    "refs/heads/develop": "8c7704c68dc760a95160b8429dfe5785b883b4b3",
+    "refs/heads/effective-flow/build/merge-gate-behavioural-evals": "f31dc82b27af906cb55e75859c7ad753d54f6d10",
+    "refs/heads/eval-activation": "b35da16cab2e6b3e27336ea37cf6f0ffe211a000",
+    "refs/pull/42/head": "f31dc82b27af906cb55e75859c7ad753d54f6d10"
+  },
+  "errors": []
+}

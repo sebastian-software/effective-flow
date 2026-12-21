@@ -16,7 +16,10 @@ const ROUTER_HELPER = 'tool-name-suggest';
 // in `build-lib.mjs`), so its shape is checked in `structure-gate.test.mjs`; any call a source shows
 // by hand joins the shape checks here.
 const GATE_HELPER = 'structure-gate';
-const HELPERS = [STATE_HELPER, ...READ_HELPERS, ROUTER_HELPER, GATE_HELPER];
+// The merge-gate handoff helper renders the delegated-run handoff; `merge-gate.md` shows its `build`
+// call and Entry its `validate` call, both under the gate's inline ban sentence.
+const HANDOFF_HELPER = 'merge-gate-handoff';
+const HELPERS = [STATE_HELPER, ...READ_HELPERS, ROUTER_HELPER, GATE_HELPER, HANDOFF_HELPER];
 // The one sentence every source showing a read-helper call carries instead of the fragment; its
 // escape clause keeps untrusted text with a `'` from closing the here-string early.
 const INLINE_BAN =
@@ -54,7 +57,8 @@ const fragment = readFileSync(join(SOURCE_DIR, 'shared', `${FRAGMENT}.md`), 'utf
 // takes `resolve`, `no-ci-policy`, `conflict-validation` or `review-fix-validation`
 // (CONFIG_RESOLVE_OPERATIONS), and
 // `conflict-validation.mjs` one of CONFLICT_VALIDATION_OPERATIONS, `tool-name-suggest.mjs` only
-// `suggest`, and `structure-gate.mjs` only `preflight`. A state-helper group may be hyphenated
+// `suggest`, `structure-gate.mjs` only `preflight`, and `merge-gate-handoff.mjs` `build` or
+// `validate` (MERGE_GATE_HANDOFF_OPERATIONS). A state-helper group may be hyphenated
 // (`planning-claim`).
 const SHAPES = {
   'effective-flow-state':
@@ -67,10 +71,12 @@ const SHAPES = {
     /^node <skill-root>\/scripts\/conflict-validation\.mjs (?:ci-detect|ci-integrity|ci-evidence-match|quick-marker-scan) <<< '.*'$/,
   'tool-name-suggest': /^node <skill-root>\/scripts\/tool-name-suggest\.mjs suggest <<< '.*'$/,
   'structure-gate': /^node <skill-root>\/scripts\/structure-gate\.mjs preflight <<< '.*'$/,
+  'merge-gate-handoff':
+    /^node <skill-root>\/scripts\/merge-gate-handoff\.mjs (?:build|validate) <<< '.*'$/,
 };
 
 // Invariant: the Claude Code allow rules match only a literal single command, so no source may
-// show any of the six helpers behind a shell variable or a pipe; either shape prompts every time.
+// show any of the seven helpers behind a shell variable or a pipe; either shape prompts every time.
 test('no source shows a helper call behind a shell variable or a pipe', () => {
   const violations = [];
   for (const { name, text } of sources) {
@@ -88,7 +94,7 @@ test('no source shows a helper call behind a shell variable or a pipe', () => {
   assert.deepEqual(violations, []);
 });
 
-// Invariant: every shown call line of the six helpers is the literal here-string shape with the
+// Invariant: every shown call line of the seven helpers is the literal here-string shape with the
 // helper's permitted argv: `node <skill-root>/scripts/<helper>.mjs <argv> <<< '<json>'`.
 test('every shown helper call uses the literal here-string shape', () => {
   const violations = sources.flatMap(({ name, text }) =>
@@ -116,8 +122,8 @@ const eagerReach = (text, seen = new Set()) =>
 
 // Invariant: the call-shape rule is stated once, in its owning fragment, and every source that
 // shows a state-helper call either reaches it eagerly exactly once (directly or through an eagerly
-// included fragment such as `worktree-lifecycle`) or is a lazy fragment loaded only from hosts that
-// do, so no host reaches a call without the rule and none pays for it twice.
+// included fragment such as `worktree-lifecycle`) or is a lazy fragment whose loader or required
+// entry checkpoint supplies the rule, so no host reaches a call without it or pays for it twice.
 test('every source showing a state-helper call has the call-shape fragment loaded eagerly', () => {
   const hosts = sources.filter(
     ({ name, text }) =>
@@ -129,6 +135,7 @@ test('every source showing a state-helper call has the call-shape fragment loade
     'src/shared/iterate-commit-fallback.md',
     'src/shared/memory-state.md',
     'src/shared/merge-gate-delegated-run.md',
+    'src/shared/merge-gate-run-presence.md',
     'src/shared/review-write-report-fallback.md',
     'src/shared/setup-allowlist.md',
     'src/shared/top-level-gate-run.md',
@@ -155,6 +162,26 @@ test('every source showing a state-helper call has the call-shape fragment loade
       ),
       `${name} is never included eagerly`,
     );
+    if (lazy === 'merge-gate-delegated-run') {
+      assert.deepEqual(
+        loaders.map(({ name }) => name),
+        ['src/tools/merge-gate.md'],
+      );
+      assert.equal(eagerReach(loaders[0].text), 0, 'merge-gate loads the rule at run presence');
+      assert.equal(eagerReach(sharedText('merge-gate-run-presence')), 1);
+      const checkpoints = [
+        ...text.matchAll(/^```lazy-include\nmerge-gate-run-presence\nwhen: (.+)\n```$/gm),
+      ];
+      assert.deepEqual(
+        checkpoints.map((match) => match[1]),
+        [
+          'Entry step 4 has validated the fresh snapshot, before Entry step 5 or the nested-spawn probe',
+          'an inline run is about to take its first Phase-1 snapshot and has not applied Run presence',
+        ],
+      );
+      assert.deepEqual(callsOf(text.slice(0, checkpoints[1].index), STATE_HELPER), []);
+      continue;
+    }
     for (const loader of loaders) {
       assert.ok(
         includesEagerly(loader.text, FRAGMENT),

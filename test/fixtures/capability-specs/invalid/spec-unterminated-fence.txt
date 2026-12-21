@@ -1,0 +1,20 @@
+# Imports
+
+## IMP-001: Imports validate their header
+
+An example header follows.
+
+```csv
+id,name,amount
+
+### Scenario: Header check
+
+WHEN an import starts
+THEN its header is validated
+
+## IMP-002: A requirement after the open fence stays visible
+
+### Scenario: Visible
+
+WHEN the file is checked
+THEN this requirement is listed

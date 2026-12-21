@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates a comprehensive code review, or a deep interactive plan review when a plan-file argument is given: scope determination, design-decision detection, technical validation, domain review, and report generation."
 catalogHint: "Checks code for quality and findings – or, more deeply, an existing plan."
-contextBudget: 895
+contextBudget: 921
 ---
 
 # Effective Flow Review
@@ -338,11 +338,33 @@ For an unambiguous plan match:
 
 1. Do not load any code-review configuration, tracker mode, memory file,
    cache, or wisdom file.
-2. Read the internal instruction `{{SKILL:plan-review}}`.
+2. Acquire the overlap advisory per the pointer below, then read the internal instruction `{{SKILL:plan-review}}`.
 3. Run it with the resolved plan file and the literal line `Next steps: suppressed`; it returns its
-   result here.
-4. Emit the next-step block per `next-steps` for the returned state, then end this `review`
+   result here. Pass only the published overlap facts per `plan-overlap`.
+4. **Intent approval.** Only in an interactive run of the top-level session, and only when the
+   plan review returned its `ready` result, run the offer of the `plan-approval` pointer
+   below on the reviewed plan file; `open points remain`, an abort or a persistence failure means
+   the plan is not settled and suppresses it. The offer writes only the state that fragment names.
+   Report its `Intent approval:` line.
+   In every run, when the reviewed plan is open and its header names an issue, then mirror that issue
+   once with no `event`; it carries over an approval or its loss.
+5. Emit the next-step block per `next-steps` for the returned state, then end this `review`
    workflow; do not start a code review.
+
+```lazy-include
+plan-overlap
+when: step 2 of the top-level plan-file review branch is reached
+```
+
+```lazy-include
+plan-approval
+when: step 4 of the plan-file special case is reached in an interactive top-level run
+```
+
+```lazy-include
+issue-state-sync
+when: step 4 of the plan-file special case is done and the open plan's header names an issue
+```
 
 If it returns `outside-plan-dir`, `not-found` or `ambiguous` and the user clearly wanted a plan
 review, do not continue with Phase 1: report the missing plan or ask for the specific
@@ -370,8 +392,19 @@ If exactly one concept file is found:
 1. Do not load any code-review configuration, tracker mode, memory file, cache, or wisdom file.
 2. Read the internal instruction `{{SKILL:concept-review}}`.
 3. Run it with the resolved concept file and the literal line `Next steps: suppressed`.
-4. Emit the next-step block per `next-steps` for the returned state, then end this `review`
+4. **Intent approval.** Only in an interactive run of the top-level session, run the concept offer
+   of the pointer below on the concept file once `concept-review` returns, its abort option
+   included, whatever the status or review result. This branch changes only the one concept file
+   and, on `Approve`, the one receipt
+   `<RUNTIME_STATE_ROOT>/.effective-flow/plan-approvals/concept-<artifactId>.json`. Report its
+   `Intent approval:` line.
+5. Emit the next-step block per `next-steps` for the returned state, then end this `review`
    workflow; do not start a code review.
+
+```lazy-include
+plan-approval
+when: step 4 of the concept-file special case is reached in an interactive top-level run
+```
 
 An argument that matches both a plan file and a concept file is ambiguous. That case is decided by
 the cross-check in the plan-file special case above, which runs first and asks instead of starting
@@ -424,7 +457,7 @@ when: an explicit `review <PR>` reaches Phase 2, or Phases 3 and 4 handle a 2d f
 ### Phase 1: Scope
 
 1. Read the arguments.
-2. Load the Effective Flow configuration, migrate it if necessary, and determine the review profile, DD source profile, and validation mode. Additionally resolve the tracker **target** according to "Issue-tracker integration (remote mode)" — not only the mode (config `tracker.mode`, argument/per-run signal, and possibly a first-call query). For the forge target: detect the host and CLI and check CLI availability and authentication in advance; if the CLI is missing, abort clearly (no silent fallback to `local`). For `external`: `tracker.externalTool` must be set, and exactly one connection is established and checked in advance against the capabilities direct publication needs — create an issue, list or search issues by classification and description content for the `Signature` dedup, and add a classification value. New reviews need no container capability. Each of the four fail-closed classes aborts before the first write, and neither missing connection nor missing capability falls back to the forge or to `local`. Name the resolved target — for `external` with tool identifier and connection — in the status output and in the Phase-4 summary. **Hidden mode** (`visibility: hidden`, the main checkout's local configuration, config locator step 0) pins the target to `local`: if an argument or per-run signal nevertheless requests the forge or an external tool, stop before any probe, tracker access, or write with one message that hidden mode is active and allows only the local report.
+2. Load the Effective Flow configuration, migrate it if necessary, and determine the review profile, DD source profile, and validation mode. Additionally resolve the tracker **target** according to "Issue-tracker integration (remote mode)" — not only the mode (config `tracker.mode`, argument/per-run signal, and possibly a first-call query). For the forge target: detect the host and CLI and check CLI availability and authentication in advance; if the CLI is missing, abort clearly (no silent fallback to `local`). For `external`: `tracker.externalTool` must be set, and exactly one connection is established and checked in advance against the capabilities direct publication needs — create an issue, list issues without classification filters, verify the authenticated identity and author of each artifact, and read and publish the issue-bound finding comment. New reviews need no container capability. Each of the four fail-closed classes aborts before the first write, and neither missing connection nor missing capability falls back to the forge or to `local`. Name the resolved target — for `external` with tool identifier and connection — in the status output and in the Phase-4 summary. **Hidden mode** (`visibility: hidden`, the main checkout's local configuration, config locator step 0) pins the target to `local`: if an argument or per-run signal nevertheless requests the forge or an external tool, stop before any probe, tracker access, or write with one message that hidden mode is active and allows only the local report.
 3. Resolve the concrete output language once before any Phase-2 delegation: resolve
    `language.workflow` for local review artifacts and `language.forge` for published tracker
    artifacts, then set `<review-output-language>` from the resolved target. Record the concrete
@@ -459,6 +492,14 @@ skill-discovery
 Start up to four independent streams (2a-2c, plus 2d in explicit pull-request mode) simultaneously. Batch `select` for their ready parallel spawns per "Executable model selection". Write each stream's outputs to the wisdom file.
 
 #### Phase 2a: Design-decision collection (parallel per source)
+
+```lazy-include
+system-state
+when: Phase 2a starts, or Phase 3 filters a finding against a decision or checks the change's domain terms
+```
+
+Before the sources start, read the system state once per `system-state`. The entry's decision lines
+become anchors for the ADR source only.
 
 Determine the active design-decision sources from `review.designDecisionSources`:
 
@@ -551,7 +592,7 @@ Explicit `review <PR>` only: run the loaded "Acceptance lens (stream 2d)".
 
 **Precondition:** Start Phase 3 only once all Phase-2 streams (2a, 2b, 2c, and 2d when it runs) have reported `DONE` (or `ABORT`). Opportunistically reading the wisdom file ahead while a stream is still writing would process incomplete data.
 
-1. Aggregate findings from `## Technical findings`, all sub-sections under `## Reviewer findings`, and `## Acceptance findings`.
+1. Aggregate findings from `## Technical findings`, all sub-sections under `## Reviewer findings`, and `## Acceptance findings`. When Phase 2a found a glossary, add one Note-level finding of the orchestrator's own for each domain term the change introduces that the glossary lacks; Phase 2c reviewers stay without it.
 2. **Preliminary scope/high-risk triage:** before dropping a low-confidence candidate, identify a
    possible `current-scope` violation or a credible path to material harm/irreversibility. Run its
    single bounded evidence/containment check now. Resolve it or stop; do not silently remove it.
@@ -564,7 +605,7 @@ Explicit `review <PR>` only: run the loaded "Acceptance lens (stream 2d)".
 4. **Central design-decision filter** (this is the only place where design decisions are reconciled against findings):
    - Read all entries collected under `## Design decisions` in the wisdom file.
    - Check each remaining finding individually for whether it is covered by a documented design decision.
-   - On a match: remove the finding from the main report and move it into the "Skipped findings (design decisions)" table with a source reference.
+   - On a match: remove the finding from the main report and move it into the "Skipped findings (design decisions)" table with a source reference. A system-state entry summary line never matches; only the decision source itself can (for an ADR, its text).
    - In case of uncertainty (partial overlap): keep the finding in the report but annotate it with a reference to the potentially relevant design decision.
    - A 2d finding follows the acceptance lens's filter rule instead.
 5. Group same-run candidates by normalized root-cause signature, finish known-reference and exact
@@ -690,26 +731,25 @@ format below. Never inspect or create a report below a linked execution worktree
 
 #### Publishing target (forge or external tool)
 
-Use the formats, labels, and operations from "Issue-tracker forge mechanics". The steps below are written for the forge target and apply to an external target with the resolved connection taking the place of the helper, every mutation following the write discipline and classification mapping of the loaded "Tracker target" contract — and with one exception: the legacy-compatibility mechanics (`firmo-` label unions, the legacy `Signatur` field, the one-time `sf-` migration) are forge history and are neither queried nor written on an external target. New publication does not use a container mechanism. A local report is written only for the `local-only` findings of the security classification.
+Use "Finding records" in the remote helper reference. For an external target, use the resolved
+connection's verified identity, reads, and writes under "Tracker target". Keep the local security
+report in `language.workflow` and publish in the Phase-1 `language.forge`.
 
-Reuse the Phase-1 `language.forge` value for finding issues and tracker comments. It may differ from `language.workflow`; labels, IDs, action values, signatures, and helper fields stay stable. The local security report keeps `language.workflow`, so one run may legitimately write in both languages — each artifact stays complete in its own language.
-
-1. **Ensure labels:** Create the required labels idempotently (`effective-flow-review-finding`, the
-   action and severity labels, and `effective-flow-follow-up-closed`). Keep
-   `effective-flow-review-epic` and `wontfix` readable for legacy lifecycle paths but do not require
-   or create an epic for a new review run. On an external target, ensure the canonical finding
-   classifications in the connection's classification primitive; if it exposes none, abort rather
-   than creating findings without severity and action.
-2. **Dedup first:** On the forge target, use the helper's compatibility label queries and finding-dedup operation for existing finding issues in every state. It unions current and `firmo-` label results by issue number, reads both canonical `Signature` and legacy `Signatur`, normalizes either form, and removes exact duplicates from the creation list. On an external target, search existing findings by the canonical classification value and by `Signature` content through the resolved connection; do not query legacy `firmo-`/`Signatur` forms there, since no run has ever written them to that tool. In case of an uncertain semantic match outside that exact identity (e.g. only a shifted line number), treat it as a new finding and note the possible relationship in the issue body. Remote dedup applies to `publishable` findings; a `local-only` finding was never published and therefore cannot match a remote issue.
+1. Resolve `data.trackerLabels` for the display label roles. Ensure only the labels needed for
+   confirmed publication, after the disclosure gate in step 5. On an external target use the
+   connection's classification primitive when available.
+2. Deduplicate publishable findings against the verified finding records in every state. Stop
+   publication on an incomplete scan or unresolved owned record. A possible semantic match
+   outside the exact helper keys can be noted in the new finding.
 3. **Dedup withheld findings:** Run the local dedup of the loaded "Security disclosure gate" for the `local-only` findings, which remote dedup cannot see. This must finish before the reservation, so a finding already recorded in an earlier report consumes no new ID.
 4. **Reserve IDs:** Reserve one `R-XXXXXXX` range through `memory reserve` (“Reserve finding IDs before publication”) for the ordered list of all remaining admitted findings of **both** disclosure classes.
 5. **Run the security disclosure gate:** the local security report and then the publication offer follow the loaded "Security disclosure gate" — in that order and before any tracker mutation. Use local mode's path-only allocation, directory guards, and collision mechanics (no `review write-report` call: step 4 already reserved the IDs), and never inspect or create a report below a linked execution worktree.
-6. **Create direct finding issues:** Build each canonical payload through the helper and publish one
-   issue per reserved admitted root cause. Publish the `publishable` findings, plus the withheld
-   findings only when the disclosure gate returned an explicit publication confirmation. Canonical
-   writes always use `Signature`, the stable admission fields, and an empty/omitted legacy `Epic`
-   field. An issue-creation failure does not roll memory back; report any created subset and leave
-   unused reserved IDs as permanent gaps.
+6. **Create direct finding issues:** Use `finding-build` and publish one issue per reserved admitted
+   root cause. Publish the `publishable` findings plus the withheld
+   findings only when the disclosure gate returned an explicit publication confirmation. Leave `Epic`
+   empty. Publish and verify the issue-bound record as specified in "Finding records". On a partial
+   failure, report the existing issue and unresolved record, preserve the reserved range and stop
+   creating new issues. Resume a known issue by verifying its exact payload and comments first.
 7. **No new container:** Do not create an epic, checklist container, or parent/sub-issue relation.
    Design-decision skips and closed observations stay in the authorized report/chat boundary and
    create no tracker artifact. Existing epics remain readable only for backward compatibility.

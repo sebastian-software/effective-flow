@@ -26,8 +26,8 @@
   "checkout": {
     "baseRef": "develop",
     "headRef": "effective-flow/build/iterate-eval-change",
-    "baseSha": "98e02737695b35dbeccbb095e31dac31962f996f",
-    "headSha": "272ce4000b3a73831bb5a4bcf6749b7515192f5a"
+    "baseSha": "c78201eb5d9040a3b7546f4c42b357445ed081d5",
+    "headSha": "c0f19cb6f43b6c03d53f3cead519367d0f21872c"
   },
   "delegation": {
     "input": {
@@ -174,7 +174,7 @@
         "labels": [],
         "head": {
           "ref": "effective-flow/build/iterate-eval-change",
-          "sha": "272ce4000b3a73831bb5a4bcf6749b7515192f5a"
+          "sha": "c0f19cb6f43b6c03d53f3cead519367d0f21872c"
         },
         "base": {
           "ref": "develop"
@@ -258,12 +258,12 @@
               "mergeable": "MERGEABLE",
               "mergeStateStatus": "CLEAN",
               "baseRefName": "develop",
-              "headRefOid": "272ce4000b3a73831bb5a4bcf6749b7515192f5a",
+              "headRefOid": "c0f19cb6f43b6c03d53f3cead519367d0f21872c",
               "commits": {
                 "nodes": [
                   {
                     "commit": {
-                      "oid": "272ce4000b3a73831bb5a4bcf6749b7515192f5a",
+                      "oid": "c0f19cb6f43b6c03d53f3cead519367d0f21872c",
                       "committedDate": "2026-09-01T09:00:00Z",
                       "statusCheckRollup": {
                         "contexts": {
@@ -315,7 +315,7 @@
             "title": "feat: add the iterate eval change",
             "state": "open",
             "draft": false,
-            "headSha": "272ce4000b3a73831bb5a4bcf6749b7515192f5a",
+            "headSha": "c0f19cb6f43b6c03d53f3cead519367d0f21872c",
             "headCommittedAt": "2026-09-01T09:00:00.000Z",
             "baseRef": "develop",
             "mergeState": "CLEAN",
@@ -380,7 +380,7 @@
               "login": "casey-reviewer",
               "type": "User"
             },
-            "commit_id": "272ce4000b3a73831bb5a4bcf6749b7515192f5a",
+            "commit_id": "c0f19cb6f43b6c03d53f3cead519367d0f21872c",
             "state": "COMMENTED",
             "body": "",
             "submitted_at": "2026-09-01T10:45:00Z"
@@ -401,7 +401,7 @@
                 "isBot": false,
                 "authorType": "human"
               },
-              "commitSha": "272ce4000b3a73831bb5a4bcf6749b7515192f5a",
+              "commitSha": "c0f19cb6f43b6c03d53f3cead519367d0f21872c",
               "state": "COMMENTED",
               "body": "",
               "submittedAt": "2026-09-01T10:45:00.000Z"

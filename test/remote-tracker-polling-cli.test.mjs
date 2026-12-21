@@ -433,6 +433,27 @@ for (const repository of CHECKS_WAIT_REPOSITORIES) {
     assert.equal(Object.hasOwn(early.data.result, 'cursor'), false);
   });
 
+  test(`${provider} short foreground slices preserve the original deadline`, async () => {
+    const first = checksWaitFixture(repository);
+    const started = await first.run({ sliceSeconds: 20, timeoutMs: 40_000 });
+    assert.equal(started.ok, true);
+    assert.equal(first.elapsed(), 20_000);
+    assert.equal(started.data.result.resume, true);
+    const { cursor } = started.data.result;
+    assert.equal(cursor.deadlineMs, WALL_START + 40_000);
+
+    const second = checksWaitFixture(repository, { wall: WALL_START + 21_000 });
+    const finished = await second.run({ sliceSeconds: 20, cursor });
+    assert.equal(finished.ok, true);
+    assert.equal(second.elapsed(), 19_000);
+    assert.equal(finished.data.result.timedOut, true);
+    assert.equal(Object.hasOwn(finished.data.result, 'cursor'), false);
+
+    const invalid = await second.run({ sliceSeconds: 20, sliceMinutes: 1 });
+    assert.equal(invalid.ok, false);
+    assert.equal(invalid.error.code, 'INVALID_PAYLOAD');
+  });
+
   test(`${provider} unsliced waits retain the original bound and result shape`, async () => {
     const original = checksWaitFixture(repository);
     const envelope = await original.run({ timeoutMs: MINUTE + 1000 });

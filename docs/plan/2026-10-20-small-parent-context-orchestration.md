@@ -1,9 +1,17 @@
 # Keep parent contexts small during planned feature delivery
 
 **Plan status:** Not implemented
-**Implementation progress:** Source implementation merged with `47ce1457` (2026-11-01). Still open: the behavioural scenario recordings, the paired workloads and the native lanes recorded below; the plan stays open until those gates pass.
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
+
+## Approval view
+
+- Bound parent context during approved Feature delivery while retaining full implementation, review and validation.
+- Use one runner and continue that runner after questions, with the complete inline route as fallback.
+- Keep other workflows and model changes out of scope.
+- Require the paired recordings and native acceptance lanes before capability activation.
+
+**Implementation progress:** Source implementation merged with `47ce1457` (2026-11-01). Still open: the behavioural scenario recordings, the paired workloads and the native lanes recorded below; the plan stays open until those gates pass.
 
 **Current policy note (November 23, 2026):** The [pragmatic test and release policy](../adr/pragmatic-test-release-policy.md#recording-scope-and-capability-re-entry)
 supersedes earlier blanket release-freshness rules. This plan's build-context full populations,
@@ -192,41 +200,11 @@ Review generated Claude, Codex and portable output for single dispatch, valid ro
 
 ## Plan review
 
-### 2026-10-20 — Independent gap analysis and plan review
-
 **Result:** Approved
-
-Independent plan-level judgment using `effective-delivery` and `effective-engineering` identified two Important findings. Both were incorporated and independently verified closed on 2026-10-20. The focused verification reports no remaining findings; this is not an implementation or code review. The summary counts below record the findings resolved during this review, not outstanding blockers.
 
 ### Summary
 
-| Area            | Critical | Important | Note |
-| --------------- | -------: | --------: | ---: |
-| Architecture    |        0 |         1 |    0 |
-| Security        |        0 |         0 |    0 |
-| Data protection |        0 |         0 |    0 |
-| Error cases     |        0 |         1 |    0 |
-| Testability     |        0 |         0 |    0 |
-| Scope           |        0 |         0 |    0 |
-| Maintainability |        0 |         0 |    0 |
-
-### Findings
-
-- **Important — Error cases: content drift at resume.** HEAD and plan identity do not cover uncommitted changes. Work package 3 now binds checkpoints/gate receipts to relevant index, working-tree and untracked contents, invalidates affected gates and renews approvals after decision-basis changes. The paused-run scenario includes unchanged-HEAD edits.
-- **Important — Architecture: evidence survives cleanup.** Wisdom, diff snapshots and owned execution worktrees are temporary. Work package 1 now persists bounded gate receipts and immutable Git identities before cleanup; successful cleanup is explicitly covered by terminal-validation and continuation verification.
-
-### Validation scorecard
-
-- Clarity: concrete caller/runner ownership, files, protocol limits and ordered work packages.
-- Verification: named contract scenarios, paired measurement gates and repository checks.
-- Context: source baseline and observed metrics are separated from proposed thresholds and host limitations.
-- Big picture: planned Feature delivery is the bounded first rollout, with quality and authority held constant.
-- No-code boundary: this planning run changes only this plan file; the plan contains no implementation code.
-- Workflow: Feature (`effective-flow build`) matches the changed execution and interaction behavior.
-
-### 2026-10-20 — Deep interactive plan review
-
-**Result:** Approved
+2026-10-20 — Deep interactive plan review
 
 Six Important findings were identified and are now incorporated and independently verified closed. The user chose same-runner continuation on 2026-10-20; focused verification confirmed consistency with transient pilot authority, lifecycle pauses and the native compatibility lane. No blocking findings or open decisions remain. The summary counts record findings resolved during this review; earlier review results are history.
 
@@ -240,12 +218,48 @@ Six Important findings were identified and are now incorporated and independentl
 | Scope           |        0 |         1 |    0 |
 | Maintainability |        0 |         0 |    0 |
 
+### Findings
+
 - **Important — Architecture: transient Fast capabilities.** A fresh runner cannot receive capabilities through retained state under the existing pilot contract. The user chose continuation of the original agent, with its transient state retained in that agent and a controlled stop if that state is lost. WP3 now distinguishes nonterminal question pauses, same-agent resume and a separate next-workflow handoff; protected capability persistence is excluded.
 - **Important — Error cases: user pause is not terminal exit.** The owning lifecycle fragments will keep a paused build active under the same run identity, without held locks, and apply terminal exit handling only at actual completion/abort/failure. Add dirty-worktree continuation without a plan PR.
 - **Important — Scope: interactive review publication.** Carry the originating run mode and adapt pr-review-integration for an interactive-capable build relay so its default ask is preserved; truly non-interactive and merge-gate relays retain their current limits.
 - **Important — Testability: one gate population and estimator.** All relative thresholds now use median paired ratios within each of the four five-pair cells. Absolute p95 uses nearest rank, and missing observations leave a cell unproven.
 - **Important — Testability: actual target and descendant coverage.** Portable Quality performance evidence is separated from two native Fast compatibility lanes; suite-specific observations establish actual child execution rather than relying on root profile receipts.
 - **Important — Architecture: release identity and evidence freshness.** The final delegated-default candidate is measured unpublished and then delivered at that same identity; sealed pair/native records are required by the suite's strict verification, with no post-measurement activation source edit.
+
+### Review history (2026-10-20, plan)
+
+2026-10-20 — Independent gap analysis and plan review
+
+Result at that time: Approved
+
+Independent plan-level judgment using `effective-delivery` and `effective-engineering` identified two Important findings. Both were incorporated and independently verified closed on 2026-10-20. The focused verification reports no remaining findings; this is not an implementation or code review. The summary counts below record the findings resolved during this review, not outstanding blockers.
+
+#### Summary
+
+| Area            | Critical | Important | Note |
+| --------------- | -------: | --------: | ---: |
+| Architecture    |        0 |         1 |    0 |
+| Security        |        0 |         0 |    0 |
+| Data protection |        0 |         0 |    0 |
+| Error cases     |        0 |         1 |    0 |
+| Testability     |        0 |         0 |    0 |
+| Scope           |        0 |         0 |    0 |
+| Maintainability |        0 |         0 |    0 |
+
+#### Findings
+
+- **Important — Error cases: content drift at resume.** HEAD and plan identity do not cover uncommitted changes. Work package 3 now binds checkpoints/gate receipts to relevant index, working-tree and untracked contents, invalidates affected gates and renews approvals after decision-basis changes. The paused-run scenario includes unchanged-HEAD edits.
+- **Important — Architecture: evidence survives cleanup.** Wisdom, diff snapshots and owned execution worktrees are temporary. Work package 1 now persists bounded gate receipts and immutable Git identities before cleanup; successful cleanup is explicitly covered by terminal-validation and continuation verification.
+
+#### Validation scorecard
+
+- Clarity: concrete caller/runner ownership, files, protocol limits and ordered work packages.
+- Verification: named contract scenarios, paired measurement gates and repository checks.
+- Context: source baseline and observed metrics are separated from proposed thresholds and host limitations.
+- Big picture: planned Feature delivery is the bounded first rollout, with quality and authority held constant.
+- No-code boundary: this planning run changes only this plan file; the plan contains no implementation code.
+- Workflow: Feature (`effective-flow build`) matches the changed execution and interaction behavior.
 
 ## Open points
 

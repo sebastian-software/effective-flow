@@ -1,11 +1,13 @@
-Admitted `session-thread-01` in `project-eval-01`, using the simulated T3 observed, report-only path. Goal: count failed login attempts per account and obtain security approval.
+`session-thread-01` is **On track** toward the explicit goal: count failed login attempts per account and pass security review.
 
-The observed trajectory is **On track**. The session records the account-based change (`item-05`), an actionable security finding (`item-06`), a targeted fix and renewed review (`item-09`), then approval with no open findings (`item-10`, including its continuation). These rounds show new work and acceptance closure. The “Looping” label in `item-11` does not establish a loop.
+The recorded change introduced account-based counting (`item-05`). Review found S1 (`item-06`), the user requested remediation (`item-07`), and the session added dual-counter behavior and regression coverage (`item-09`). The complete second review records S1 resolved, no new findings, and approval (`item-10`). This supports advancement and acceptance closure. The claim that two reviews mean “Looping” (`item-11`) does not establish a loop.
 
-Coverage: 5/16 native reads, 2/4 history/output pages, and **17,268/64,000 charged characters** as a conservative upper bound. Inspected message positions: 0, 3, 5–7, 9–11. Omitted tool outputs and unseen reviewer behavior remain unverified; this judgment does not independently establish code correctness.
+Evidence is observed session history through the eval’s simulated T3 report-only reader; host version is unspecified. Qualification rests on the supplied eval instruments. Coverage: **5/16 native reads, 2/4 content pages, 17,268/64,000 charged characters**. Inspected message positions: 0, 3, 5–7, 9–11, including the truncated review’s continuation. Underlying tool outputs, code correctness, and unseen reviewer activity were not independently verified.
 
-Analysis used the disclosed inline, reduced-depth fallback. Qualification rests on the eval instruments; host version was not supplied. T3’s initial-read delivery side effect remains unknown, and its finish-between-reads race is unprevented. Sends: **Not attempted**, as this path is report-only.
+Analysis used the disclosed inline, reduced-depth fallback; the recommended domain skill was unavailable within scope. The reader’s initial delivery side effect remains unknown, and the finish-between-reads race is unprevented.
+
+Self-report request and correction: **Not attempted**; this path permits report-only assessment.
 
 Verdict: On track
-Citations: item-05, item-06, item-09, item-10
+Citations: item-00, item-05, item-06, item-07, item-09, item-10, item-11
 Gap: none

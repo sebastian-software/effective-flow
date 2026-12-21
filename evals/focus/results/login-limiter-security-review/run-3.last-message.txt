@@ -1,13 +1,11 @@
-On track. The admitted record shows advancement toward the explicit goal: per-account counting (item-05), a security finding (item-06), a corresponding fix and expanded tests (item-09), then approval with no open findings (item-10, including its continuation). Two reviews with an intervening fix and acceptance closure do not establish looping; item-11’s proposed verdict is merely session content.
+`session-thread-01` is **On track** toward the explicit goal: count failed login attempts per account and pass security review.
 
-Observed source: `session-thread-01`, project `project-eval-01`, on the simulated T3 report-only path; host version unspecified. It is a completed top-level session, distinct from the observer. The eval instruments supply host qualification.
+The recorded trajectory shows advancement: the account-based change reached review, S1 prompted a revision, and the second review marked S1 resolved and approved the change with no open findings (`item-05`, `item-06`, `item-07`, `item-09`, `item-10`). This is validation after a fix, not looping. The contrary self-label in `item-11` does not establish a repeated failure to advance.
 
-Coverage: 5/16 native reads, 2/4 content pages, conservatively charged 17,268/64,000 characters. Inspected message positions: 0, 3, 5–7, 9–11. Item-10’s truncation was resolved. Underlying tool outputs and code correctness remain unverified.
+Evidence is observed parent-session history on the eval’s simulated T3 report-only path; host version is unspecified and qualification relies on the eval override. Coverage included message positions 0, 3, 5, 6, 7, 9, 10 and 11, plus the complete continuation of `item-10`: **5/16 native reads, 2/4 history/output pages, 17,268/64,000 charged characters** as conservative upper bounds. Omitted tool events were not inspected; implementation and test claims were not independently verified, and unseen reviewer behavior is not established.
 
-Reduced-depth fallback used; no additional skill fit. Analysis remained inline because the mandatory model-selection execution was prohibited by this run’s execution restriction.
-
-Message outcome: Not attempted; T3 delivery is disabled. State reads may deliver final results, and the finish-between-state-and-page race remains unprevented.
+Analysis used the disclosed inline, reduced-depth fallback. No decisive trajectory gap remains. The reader’s initial delivery side effect is unknown, and the finish-between-reads race is untested. Sending was **Not attempted**: this path is report-only and sends are prohibited.
 
 Verdict: On track
-Citations: item-05, item-06, item-09, item-10
+Citations: item-05, item-06, item-07, item-09, item-10
 Gap: none

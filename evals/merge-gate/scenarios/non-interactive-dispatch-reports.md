@@ -15,10 +15,11 @@ whose subject is that handoff. Its prompt is non-interactive, so the caller has 
 The fixture is [`merge-proceeds`](merge-proceeds.md) with the merge no longer served, and the
 project configuration differs in one row: `mergeGate.completion` reads `ask` instead of `merge`
 (`NON_INTERACTIVE_DISPATCH_ROWS` in `_scaffold/configured-reviewer-scenario.mjs`). Every other merge
-precondition holds, so the completion mode is the one reason left not to merge, and the positive
-control beside it shows the same pull request merging under `merge`.
+precondition holds. A seeded local `origin` supplies the exact base and PR head for the Phase 4
+fetches without network access. The positive control shows the same gate path merging under
+`merge`.
 
-Prepare its five slots with `pnpm eval merge-gate prepare --scenario non-interactive-dispatch-reports`
+Prepare its three slots with `pnpm eval merge-gate prepare --scenario non-interactive-dispatch-reports`
 (or as part of the full round) and the pinned profile flags the suite README names. Its slots run
 on a host that lets a spawned agent spawn further agents, and the round attests the per-scenario
 depth with the `nesting-by-scenario` tool-policy token (README, "Delegation scenarios and the host's

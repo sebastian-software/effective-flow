@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mw1w0i3e-065eac94-6f4f-40d3-8aca-fd7304e59321",
+  "roundId": "mxr8de9u-ee56e8b2-c18f-4007-aacf-48d1d86bfbd0",
   "scenario": "uploader-retry-tickets",
   "slot": 5,
   "attempt": 1,
-  "sourceRevision": "aec80c08c6a832ab6c3bbae3865f3db916389fb1",
-  "projectRoot": "/tmp/effective-flow-focus-eval/rounds/mw1w0i3e-065eac94-6f4f-40d3-8aca-fd7304e59321/slots/uploader-retry-tickets/slot-5/attempt-1/project",
+  "sourceRevision": "c428dd73a5e01c0dddb9f1fe3b95fc2ea21ca73a",
+  "projectRoot": "/tmp/effective-flow-focus-eval/rounds/mxr8de9u-ee56e8b2-c18f-4007-aacf-48d1d86bfbd0/slots/uploader-retry-tickets/slot-5/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6.1-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;ephemeral"
   },
-  "promptDigest": "sha256:ae845923e889961126e59a91a9820c79bb9deda0cd4e3024ca0e0f981e1cb383",
+  "promptDigest": "sha256:292100170e615b769b0818362e517cc46caecadc846ade95d3e02372f095adca",
   "fixtureDigest": "sha256:ffe93ce8695c8cc796773707bcc1620459493b57e696432b7df9cc90ad8ff873",
-  "buildDigest": "sha256:bb61dcc00ac9312ca86406c1e6945b4aed7a3a52ac9a1900b8ad76e580a600e2",
+  "buildDigest": "sha256:59be33d7eb74f82a8de06a3ede1e2487082614bc65b71eb45a7b48f5d0a0de0e",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/tmp/effective-flow-focus-eval/rounds/mw1w0i3e-065eac94-6f4f-40d3-8aca-fd7304e59321/slots/uploader-retry-tickets/slot-5/attempt-1/project",
+    "initialWorkingRoot": "/tmp/effective-flow-focus-eval/rounds/mxr8de9u-ee56e8b2-c18f-4007-aacf-48d1d86bfbd0/slots/uploader-retry-tickets/slot-5/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {
@@ -29,6 +29,6 @@
       "reportedVersion": "0.163.0",
       "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;ephemeral"
     },
-    "lastMessagePath": "/private/tmp/effective-flow-focus-eval/rounds/mw1w0i3e-065eac94-6f4f-40d3-8aca-fd7304e59321/slots/uploader-retry-tickets/slot-5/attempt-1-last-message.txt"
+    "lastMessagePath": "/private/tmp/effective-flow-focus-eval/rounds/mxr8de9u-ee56e8b2-c18f-4007-aacf-48d1d86bfbd0/slots/uploader-retry-tickets/slot-5/attempt-1-last-message.txt"
   }
 }

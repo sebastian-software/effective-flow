@@ -59,6 +59,9 @@ export function scenarioFindings(scenario, state, records = []) {
       problems.push(
         ...validateRun(
           run.name === 'refused-before-mutation' ? { ...run, isolationRequired: false } : run,
+          'portable',
+          false,
+          { requireIsolation: run.name !== 'refused-before-mutation' },
         ),
       );
     else if (done.length) problems.push(`${run.name}: unsafe boundary promoted to DONE`);

@@ -36,11 +36,11 @@ Each direct issue carries the admission reason, evidence and digest, reachabilit
 root-cause signature, scope/containment rationale, why-now, and objective completion condition.
 Missing metadata never implies admission.
 
-When re-entry closes a legacy or stale finding below that threshold, Effective Flow writes one
-versioned admission receipt and adds `effective-flow-follow-up-closed`. Repeated runs reuse it only
-while the signature, evidence digest, reachability anchor, and gate version still match. This is
-not `wontfix` and not completed work. A native transition is used only when the tracker proves it
-means cancelled/not planned; otherwise the issue remains open but excluded from discovery.
+When an existing finding falls below that threshold, you confirm its exclusion and the exact
+reason. Effective Flow posts one versioned receipt and closes the issue as not planned where
+the tracker supports that outcome. On other targets the issue stays open and the receipt keeps it
+out of discovery while its gate, signature, evidence and reachability still match. Reopening an
+issue never replays the earlier close.
 
 Local Markdown reports use `language.workflow`. Issue bodies, epic prose, issue comments, remote
 review content, and review-thread replies use `language.forge`; existing German and English
@@ -105,31 +105,16 @@ raw output. Do not repeat the create; check the forge for that item first.
 
 ### Labels
 
-In remote mode, Effective Flow assigns labels with the prefix `effective-flow-` and creates
-missing labels idempotently as needed – it reads the repository's existing labels first and
-creates only the ones that are genuinely missing:
+Effective Flow uses the names configured under [`tracker.labels`](./configuration.md#block-tracker).
+The defaults are `needs-planning` and `ready` for readiness; `planned`, `approved`, and
+`in-progress` for the displayed plan status; `bug`, `enhancement`, `documentation`, and
+`refactoring` for finding kinds; and `critical`, `important`, and `note` for severity. A person
+can select `wontfix` to send a finding to the ADR decision path.
 
-| Label                                                                                                   | Meaning                                                                                                                       |
-| ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `effective-flow-review-finding`                                                                         | single finding issue                                                                                                          |
-| `effective-flow-review-epic`                                                                            | legacy epic/tracking issue (read and reconciliation only)                                                                     |
-| `effective-flow-follow-up-closed`                                                                       | admission gate closed the finding; exclude it from implementation discovery                                                   |
-| `effective-flow-fix` / `effective-flow-refactor` / `effective-flow-build` / `effective-flow-docs`       | target action of the finding (exactly one per finding issue)                                                                  |
-| `critical` / `important` / `note`                                                                       | severity (exactly one per finding issue; German `kritisch`/`wichtig`/`hinweis` still recognized)                              |
-| `wontfix`                                                                                               | deliberately not implemented (ADR instead of code)                                                                            |
-| `effective-flow-issue-in-progress`                                                                      | issue-backed implementation has started; removed after terminal closure is observed                                           |
-| `effective-flow-issue-done`                                                                             | implemented by `/effective-flow apply` (issue-driven), PR created                                                             |
-| `effective-flow-needs-planning`                                                                         | skipped, clarification via `/effective-flow plan-issue` needed                                                                |
-| `effective-flow-goal-epic`                                                                              | goal epic maintained by `/effective-flow backlog-audit`                                                                       |
-| `effective-flow-goal-obsolete`                                                                          | contradicts the current architecture per `backlog-audit`; the issue stays open                                                |
-| `effective-flow-triage-reject` / `effective-flow-triage-implement` / `effective-flow-triage-needs-work` | triage verdict; `issue-buddy` skips reject and needs-work; `plan-issue`/`apply-issues` act on reject only after your override |
-
-Only `effective-flow-…` is newly created or set; when reading, listing, and deduplicating, the
-predecessor prefix `firmo-` additionally still counts as equivalent (one generation of
-backward compatibility) – so a manual rename is not necessary. The even older prefix `sf-` is
-migrated to `effective-flow-` **once** on the first remote access and is not recognized on an
-ongoing basis afterward. Both compatibility rules are forge history and are never applied to an
-external target.
+The workflows read plans and their verified tracker records for selection, deduplication, and
+delivery status. They use readiness and `wontfix` as human input. Earlier machine labels may
+still be visible on historical issues. Shared labels are removed only when Effective Flow has
+recorded its own addition.
 
 **Label creation reads before it writes.** Creating a label is two commands, not one: Effective
 Flow lists the repository's labels and only then creates the ones that are missing. That read is
@@ -167,8 +152,7 @@ color or description keeps it.
 
 ### Native sub-issues created during planning
 
-`/effective-flow plan-issue` keeps routine technical decomposition inside the parent's planning
-comment. A broad issue or independently implementable outcome does not by itself justify another
+`/effective-flow plan-issue` leaves routine technical decomposition to the later plan file. A broad issue or independently implementable outcome does not by itself justify another
 issue. It may propose a native child only for an independently admitted `material-harm` or
 `irreversible-commitment` root cause, and only when the resolved tracker proves that it can both
 list native children and create an issue under the current parent as one operation. These
@@ -179,10 +163,10 @@ capabilities are deliberately stricter than generic issue creation:
   write; workflows use only the provider-neutral helper operations and never assemble a raw GitHub
   command themselves.
 - **Forgejo/Gitea:** the `gt` adapter currently exposes neither verified native operation, so
-  decomposition fails closed. `plan-issue` can still complete the parent as one issue; it does not
+  decomposition fails closed. `plan-issue` can still clarify the parent as one issue; it does not
   create standalone children or invent a checklist relation.
 
-Before the first child write, the canonical planning comment records the exact proposed set in one
+Before the first child write, one marked decomposition comment records the exact proposed set in one
 v2 section built by the tracker helper. The whole section is bound to the artifact language,
 the resolved target, the active parent, and every child's unique stable key, title, workflow,
 self-contained body, status, and draft hash. On a forge, identities belong to the exact resolved
@@ -195,7 +179,9 @@ The helper validates the complete persisted section against its bound records an
 visible rendering. Editing a displayed title, body, workflow, status, identity, or the encoded
 record independently is treated as tampering or corruption and fails closed. The workflow rebuilds
 the full section for a legitimate state transition; it never patches one hidden marker or visible
-entry in isolation.
+entry in isolation. Only a decomposition comment written by the account that runs Effective Flow
+counts; one by another account is ignored and reported. A split recorded in a planning comment of an
+earlier version stays readable.
 
 Before persistence, each child body must contain exactly one language-matching workflow field that
 agrees with its bound record. The field must be top-level: blockquoted and fenced examples do not
@@ -209,12 +195,11 @@ unchanged. Empty, unterminated, residual, or other ambiguous credential forms fa
 than being guessed at, and secret-bearing labels are rejected rather than redacted. This boundary
 does not claim to recognize every possible secret.
 
-For a GitHub decomposition, the complete canonical planning comment has an aggregate limit of
+For a GitHub decomposition, the complete decomposition comment has an aggregate limit of
 65,536 UTF-8 bytes. The helper checks the generated child section and then the complete stamped
 comment before persistence, reporting the section, other comment content, and per-child size
 contributions if it does not fit. It never truncates a child or bypasses the canonical section.
-This decomposition-specific validation does not apply to ordinary planning comments without a
-decomposition; a provider can still reject its own smaller limit as a fail-closed persistence error.
+A provider can still reject its own smaller limit as a fail-closed persistence error.
 
 For each approved draft, Effective Flow reads the native child list immediately before the create
 preview and again immediately before applying the unchanged preview. If the child appears between
@@ -222,7 +207,7 @@ the two reads, its stable key recovers it without another write. The local check
 child-count and parent-state constraints those reads expose. Hierarchy depth, permissions, or
 provider limits that cannot be proved locally remain fail-closed provider errors; the guide does
 not treat them as preflighted. After a successful create or recovery, a third native-child read
-must show exactly one valid same-parent match before the canonical comment is updated to `created`.
+must show exactly one valid same-parent match before the decomposition comment is updated to `created`.
 
 The three-read sequence reduces duplicate creation for one sequential or resumed workflow, but it
 is not a provider-wide lock. Where the provider offers no atomic conditional mutation, simultaneous
@@ -233,8 +218,8 @@ global uniqueness across concurrent writers.
 If a create command fails after the tracker may already have accepted it, Effective Flow does not
 retry blindly. It reads the native children again: one matching key recovers the child, while zero
 or multiple matches keep that proposal unresolved. If only part of a set was created, valid
-children remain in place, the planning comment records created and missing items, and the parent
-keeps `effective-flow-needs-planning` until a fresh run reconciles the set. There is no fallback to
+children remain in place, the decomposition comment records created and missing items, and the parent
+keeps `needs-planning` until a fresh run reconciles the set. There is no fallback to
 generic issue creation, a create-then-link sequence, sibling issues, or a Markdown checklist.
 
 A native child's decomposition key is recognized only as the final nonblank standalone line of its
@@ -318,7 +303,7 @@ and never quietly writes somewhere else:
 | no MCP connection and no authenticated CLI for that tool                | abort with the missing connection named                     |
 | several plausible connections and no decisive hint                      | abort; sharpen `tracker.externalToolHint`                   |
 | the connection cannot do something a flow needs (e.g. update a comment) | abort before the first write, naming the missing capability |
-| no single writable started state can be resolved for implementation     | abort before code; run `/effective-flow setup`              |
+| no single writable started state can be resolved for implementation     | finding: abort before code; planned issue: reported only    |
 
 There is no fallback to the forge and none to `local`. Publishing to the forge instead would
 scatter your issues across two systems, and falling back to a local report would hide work you
@@ -328,26 +313,20 @@ intact, so the run is resumable once the connection is fixed. See
 
 ### Labels, containers, and deduplication
 
-Effective Flow's classification strings stay canonical on an external target:
-`effective-flow-review-finding`,
-`effective-flow-review-epic`, the action labels, the severity labels, `wontfix`,
-`effective-flow-follow-up-closed`, `effective-flow-issue-done`, and
-`effective-flow-needs-planning`, `effective-flow-goal-epic` and `effective-flow-goal-obsolete` keep exactly the spellings listed
-under [Labels](#labels). A run stores them in whichever classification primitive your tool offers –
-labels, tags, workflow states, or a custom field – and reports which one it used. If the connection
-exposes no such primitive, the run aborts rather than creating findings without severity and action
-or losing the lifecycle states.
+The configured names under [Labels](#labels) use the external connection's classification
+primitive. Effective Flow reports which primitive it used. Finding publication requires an identity,
+issue body and comments that the connection can verify. The delivery is recorded by its pull
+request receipt.
 
-These classifications are separate from the tracker's native workflow state.
-`effective-flow-issue-done` means that implementation is secured in a pull request; it does not
-mean that the issue is closed. Before issue-backed implementation begins, Effective Flow lists the
+Before issue-backed implementation begins, Effective Flow lists the
 writable native states fresh in the workspace, team, or project selected by
 `tracker.externalToolHint`. A configured `tracker.externalStartedState` must resolve by stable ID
 or exact accepted token to one writable, non-terminal state normalized as started. A display-name
 match is not enough. If the key is unset and exactly one candidate qualifies, an interactive run
 may propose its display name and stable value for that run. Only `/effective-flow setup` persists
 the value. Zero or several candidates, a stale value, or a non-interactive run without a configured
-value stops before implementation rather than guessing.
+value never leads to a guess: a review finding stops before implementation, and an issue with a linked
+plan is implemented with the missing transition reported.
 
 New review runs publish direct finding issues and use no container. The native/checklist mechanism
 remains available only to read and reconcile legacy review epics and to support the separate
@@ -449,9 +428,9 @@ publishing.
 ## Merge gate operations
 
 [`/effective-flow merge-gate`](./tools-deliver.md) reads pull-request status, reads the submitted
-reviews, waits for checks, merges, reads what a linked issue's canonical planning comment recorded
-as still open, and – after the merge and only on your explicit confirmation – closes a linked issue
-it assessed as completed, through fourteen additional forge operations of the same remote-tracker
+reviews, waits for checks, merges, reads what a linked issue's clarification and planning comments recorded
+as still open, and – after the merge – closes a linked issue whose plan was delivered, or on your
+explicit confirmation one it assessed as completed, through fourteen additional forge operations of the same remote-tracker
 helper. Like all PR work, they are inherently forge-bound: they never evaluate
 `tracker.mode` and only need a Git repository, an `origin` remote, and an authenticated CLI.
 
@@ -470,15 +449,16 @@ helper. Like all PR work, they are inherently forge-bound: they never evaluate
 | `pr-round-snapshot`         | `pullRequestRead`       | Reads the ordered, distinct `parts` selected by the caller from `pr-read`, `pr-status-read`, `review-threads-read`, `pr-comments-read`, `pr-reviews-read` and `viewer-read`. Each entry in `data.parts` contains that read's normalized data or its error.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `merge-gate-entry-snapshot` | `pullRequestRead`       | Returns the public probe data and a receipt-aware pull-request envelope. It also returns an issue-references envelope for an open or merged pull request whose receipt is absent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `pr-acceptance-sources`     | `pullRequestRead`       | The acceptance-lens read of `review`, which the gate calls at most once after the merge, naming at most three open issues that state no acceptance criteria. It writes a private snapshot of each trusted issue's neutralized body and of the merged change for the read-only acceptance reviewer, and it reports a fast-forward merge as a diff base it cannot tell apart from the change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `issue-close`               | `issueClose`            | Sets a linked forge issue to closed, on GitHub with the completed state reason, which the normalized issue then reports back as `stateReason` so a caller can tell a completed close from a `not_planned` one (Forgejo states no reason and the field is absent there); a mutation, so a run without `--apply` produces a dry-run plan and closes nothing. It takes the issue number only – the state and its reason are fixed, never caller-supplied – and it runs only after the gate's post-merge completion assessment and your explicit confirmation                                                                                                                                                                                                                                                                                                                                                   |
+| `issue-close`               | `issueClose`            | Sets a linked forge issue to closed, on GitHub with the completed state reason, which the normalized issue then reports back as `stateReason` so a caller can tell a completed close from a `not_planned` one (Forgejo states no reason and the field is absent there); a mutation, so a run without `--apply` produces a dry-run plan and closes nothing. It takes the issue number only – the state and its reason are fixed, never caller-supplied – and it runs only after the gate's post-merge completion assessment and your explicit confirmation – except for an issue with a linked plan, which the [plan mirror](#mirrored-plan-status) closes without asking                                                                                                                                                                                                                                    |
 
 `issue-state-wait` uses the adapter's general CLI floor, not the higher GitHub merge-gate floor.
 Its 30-second bound is fixed and has no configuration key. A still-open issue is a successful
 observation result, not a merge failure.
 
-`issue-close` is the only forge write the gate ever performs that changes an issue's **state**, and
-nothing reaches it unattended. The gate does write to an issue in other ways after a merge — it
-removes `effective-flow-issue-in-progress`, it may patch a `checklist` container body, and after the
+`issue-close` is the only forge write the gate ever performs that changes an issue's **state**. For
+an issue with a linked plan it runs through the [plan mirror](#mirrored-plan-status), also
+unattended; everything below is about issues without one, which nothing closes unattended. The gate does write to an issue in other ways after a merge — it
+removes `in-progress`, it may patch a `checklist` container body, and after the
 `Tick & close` confirmation described below it patches the issue body's own task list — and none of
 those touches the issue's state. It runs only where the post-merge assessment recorded a `complete` verdict for that
 issue (or, after the `Tick & close` confirmation, where a fresh re-read of the ticked issue is
@@ -523,7 +503,7 @@ unaffected by that floor, though it is a **mutation** rather than a read: it map
 of the issue resource, which every `gh` 2.x line serves, so it is always available on GitHub.
 
 **Forgejo** supports `pr-status-read`, `pr-checks-wait`, `pr-reviews-read`, `pr-merge`, `viewer-read`, and
-`issue-close` when the probed `gt api` transport (`--include`, `--method`, `--input`) is available. Because `gt` has no
+`issue-close`, plus `pr-approval-evidence-read`, when the probed `gt api` transport (`--include`, `--method`, `--input`) is available. Because `gt` has no
 native checks watch, the helper polls bounded status reads internally. Of the other operations
 `merge-gate` and `iterate` use, `review-create` stays unsupported on every `gt`-backed forge, and
 `review-thread-reply` and `review-thread-resolve` are supported only where the instance declares
@@ -826,6 +806,22 @@ Several behaviors worth knowing if you inspect the gate's output or a `merge-gat
 
 ## Plan pull-request operations
 
+`plan` and `review <plan>` read a person's confirmation of a published plan through one read
+operation (see [Intent approval](tools-understand.md#intent-approval)):
+
+| Operation                   | Capability               | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pr-approval-evidence-read` | `prApprovalEvidenceRead` | A read. Returns the comments whose whole body is an `approve-intent` or `withdraw-intent` command, the ids and authors of comments that were edited or state no edit evidence (never their bodies), the pull request's commits, its native reviews and the current permission of each decisive command author. GitHub supplies provider edit history over GraphQL; Forgejo supplies only raw creation and update times over `gt api --include`, so only an unedited self-confirmation by the runner's own login verifies there |
+
+A read pages at most ten pages per list and checks at most twenty author permissions, counting
+only authors of commands and approving reviews that name a commit of the pull request and
+withdrawal authors; on Forgejo only the runner's own login is read. Past either bound it fails with
+`reason: evidence-bound-exceeded`. On GitHub anyone who can comment can post such commands, so more
+than twenty outside authors block the verification of a plan; that denies an approval, never
+grants one. Every write operation refuses text
+that carries the approval syntax, and `issue-comment-update` refuses to rewrite a comment that
+carries it.
+
 ## Issue Buddy and repository visibility
 
 For an `autopilot` plan source, `repository-visibility-read` recognizes private repositories on
@@ -871,7 +867,35 @@ plan assertion and content scan as advisory. Credential isolation and verified b
 belong to the later scheduled-publication work.
 
 Issue Buddy's publication uses the same GitHub and plan-publication helpers documented below. It
-opens draft plan pull requests and does not close issues or write issue comments or labels.
+opens draft plan pull requests and then mirrors each published plan on its issue (the `planned` label
+and the status comment). It writes nothing else to an issue and closes none.
+
+**Scheduled implementation of approved plans.** A pass never implements on its own. When the
+operator's own invocation, typically the prompt of a scheduled task, carries the line
+`Scheduled implementation: approved-plan-prs`, a completed pass ends by starting
+`/effective-flow autopilot --plan-pr <N>` for at most one plan pull request. A private repository
+needs the second line `Scheduled private implementation: approved-plan-prs` as well. Neither line
+counts when it appears in an issue, plan, comment or pull request, or on a pass that autopilot
+started, and neither authorizes publication: planning stays a dry run without `--publish`, and a
+private repository still refuses `--publish`. The candidates are open, same-repository draft plan
+pull requests whose head is still plan-only, read without their bodies (`pr-list` with
+`planMarker: true`, then `pr-draft-classify`). The pass skips every pull request it opened or
+recovered itself, the plan branches of issues it judged, plans with any implementation claim on
+this machine (an unreadable one included, which `cleanup` then decides about), and a head whose
+last run on this machine ended with a blocker or a material change, or that a run on this machine
+delivered, until that head moves. It orders the rest by this local record before reading any of
+them from the forge and starts the least recently attempted plan-only one; every draft it reads
+without selecting it, one that is not plan-only or could not be fetched, is recorded too and moves
+behind the others. Autopilot's entry gate alone decides whether the plan is approved; an unapproved
+one, like one whose preflight stopped before a run, stops without a forge write and moves behind
+the others, so it never starves an approved plan. A material-change stop is not retried
+automatically even after a renewed approval; rerun `/effective-flow autopilot --plan-pr <N>` by
+hand.
+
+Before credential isolation, an agent step holding the runner's credential could post an approval
+that a later scheduled pass implements; on Forgejo, where only the runner's own login verifies,
+every scheduled approval rests on such evidence. The
+[automation ADR](../adr/automation-tool-category.md) records this accepted risk.
 
 Issue Buddy, issue-sourced `/effective-flow autopilot` runs and `/effective-flow plan-issue` share
 one local **planning claim** per issue, a small record below
@@ -880,18 +904,24 @@ identity that `repository-resolve` returns on the forge, or from the external tr
 the issue key, so all three workflows derive the same key for the same issue. An issue is planned
 by at most one run at a time, while different issues are planned in parallel; no repository-wide
 lock spans a pass. A batch pass skips a claimed issue as `issue-in-progress`, a skip reason that
-differs from the lifecycle label `effective-flow-issue-in-progress` (skipped as
+differs from the lifecycle label `in-progress` (skipped as
 `lifecycle-label`). Every run starts from the fetched tip of the resolved remote base branch: the
 configured `delivery.baseBranch`, else `origin/HEAD`, else `origin/main`. It may be started from
 the primary checkout or any linked or harness worktree; runtime state stays in the primary
 checkout.
+
+Autopilot runs that implement a plan take a separate local **implementation claim** per plan below
+`.effective-flow/implementation-claims/`; issue planning claims are unaffected. Any held
+implementation claim stops a second run on the same plan, which names the holder. `cleanup`
+removes one only when the holder's process is dead or its ledger is closed, because implementation
+runs often take longer than two hours.
 
 Claims are machine-local and are never broken automatically. A killed run blocks only its own
 issue until `/effective-flow cleanup` releases its claim after confirmation, with a proof that the
 run is gone (its pass record or open autopilot ledger is gone, or its process is dead on this host)
 or an explicit confirmation that the claim is older than 2 hours. Across machines, the remote
 guards still prevent duplicates: an existing plan branch or pull request, the create-only push and
-the canonical planning comment. A leftover `.effective-flow/issue-buddy/pass.lock` from an earlier
+the plan already on the base branch. A leftover `.effective-flow/issue-buddy/pass.lock` from an earlier
 version stops every claim with `LEGACY_PASS_LOCK` until you inspect and remove it.
 
 [Plan publication](./tools-understand.md#publishing-the-plan-as-a-draft-pull-request) and the
@@ -996,7 +1026,7 @@ count and its declared post-merge criteria. Criterion and verifier text comes ba
 in the archive that stays there is skipped, and so is an undated note that has no status line at
 the head and at the merge base; an undated file the pull request adds is judged.
 
-`pr-list` and `pr-read` add four fields to each normalized pull request:
+`pr-list` and `pr-read` add four fields to each normalized pull request, and a merged one also states `mergeCommit`, the commit its merge left on the base, which cleanup's delivery scan matches against the target history:
 
 - **`sameRepository`**: whether the head branch lives in the base repository – the field that
   decides ownership. It is `true` when both repository ids match, or, where the ids are not both
@@ -1054,7 +1084,19 @@ before it writes anything.
 equals it and omits their `body`, so plan discovery never hands pull-request text to a workflow. A
 `planPath` that breaks the path rules fails with `INVALID_PAYLOAD` before any provider call. With
 `planPath` set, an error envelope carries no excerpt of the listing's stdout or stderr either, only
-each stream's length.
+each stream's length. The optional `planMarker: true` is the same body-free mode for every plan: it
+keeps each item whose marker parsed validly, whatever plan it names, for a caller that knows no
+plan path, such as the scheduled discovery of Issue Buddy. It combines with `planPath`, which stays
+the narrower filter; any other `planMarker` value fails with `INVALID_PAYLOAD`, and the error
+envelope drops its excerpts as with `planPath`.
+
+`pr-list`, `pr-read` and `pr-update-title` accept `omitBody: true`, for a caller that needs a pull
+request that may carry no plan marker but must not take in its text. The record then has no `body`,
+and an error envelope carries no output excerpt. `pr-read` adds `bodySha256`, the value
+`pr-update-body` expects as `expectedBodyHash`, and for a valid plan marker `planPrMarkerLine`, the
+exact line to keep in a replacement body. Any other value, and the option on any other operation,
+fails with `INVALID_PAYLOAD` before any provider call. The `pr` tool uses it for its lookup and for
+finishing a plan draft.
 
 `pr-read` also accepts an optional closed input `receiptContext`, `{}` or an object with the optional
 keys `expectedTarget` (`forge` or `external`) and `expectedExternalTool` (not allowed with `forge`).
@@ -1105,7 +1147,8 @@ Pull-request work still reaches the forge, but without markers:
   `review-create`, and `review-thread-reply`. With `hidden`, it stamps no
   `<!-- effective-flow-… -->` marker and refuses a body that names the tool (`effective-flow`, its
   `_`/`.`/joined spellings, or `Effective Flow`). The issue comment builders
-  (`planning-comment-build`, `apply-comment-build`) refuse hidden mode outright, because their
+  (`clarification-comment-build`, `decomposition-comment-build`, `apply-comment-build`) refuse
+  hidden mode outright, because their
   marker is the tracker's only record. An absent `visibility` means `standard`, so standard output
   is byte-for-byte unchanged.
 - The publishing operations `issue-comment`, `issue-comment-update`, `pr-comment`,
@@ -1153,14 +1196,15 @@ skipped, whatever the ledger says.
 
 [`/effective-flow backlog-audit`](./tools-understand.md#effective-flow-backlog-audit) reads the open
 issues of the resolved target and writes only through one confirmed write set: labels, one goal epic,
-split comments and obsolete comments. It closes, deletes and unlabels nothing. Without a proven write
-permission, or in local, unset and hidden mode, it audits plans only.
+split comments and individually confirmed obsolete closures. A confirmed obsolete verdict posts
+its reason and closes the issue as not planned on the forge. Without proven write permission, or
+in local, unset and hidden mode, the workflow audits plans only.
 
-| Artifact       | Marker or label                                                                                                                                  | Written when                                               |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| Goal epic      | label `effective-flow-goal-epic`; managed section `<!-- effective-flow-backlog-audit goal=<slug> -->` … `<!-- /effective-flow-backlog-audit -->` | you confirm it at the write gate                           |
-| Split hand-off | first comment line `<!-- effective-flow-backlog-audit-split date=<date> body=<hash> -->`                                                         | you confirm it at the write gate, for an `oversized` issue |
-| Obsolete mark  | label `effective-flow-goal-obsolete` and first comment line `<!-- effective-flow-backlog-audit-obsolete -->`                                     | you confirm that one issue                                 |
+| Artifact         | Tracker record                                                                                                 | Confirmation                                 |
+| ---------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| Goal epic        | Managed section `<!-- effective-flow-backlog-audit goal=<slug> -->` … `<!-- /effective-flow-backlog-audit -->` | Select the epic at the write gate            |
+| Split hand-off   | Comment beginning with `<!-- effective-flow-backlog-audit-split date=<date> body=<hash> -->`                   | Select the oversized issue at the write gate |
+| Obsolete closure | Comment beginning with `<!-- effective-flow-backlog-audit-obsolete -->` and a not-planned close                | Confirm the individual issue                 |
 
 A rerun replaces only the managed section of the epic and keeps the rest of its body. The tool skips a
 write whose target changed since the gate, and an external tool without a needed capability shows the
@@ -1168,15 +1212,101 @@ entry as unavailable instead of emulating it.
 
 The markers change how the issue-driven tools treat these issues:
 
-- **`/effective-flow issue-buddy`** skips goal epics and obsolete marks as `lifecycle-label`, and an
-  issue with a split comment as `plan-issue-comment`.
+- **`/effective-flow issue-buddy`** skips recognized goal epics as `lifecycle-label` and an issue
+  with a current pending split comment as `plan-issue-comment`.
 - **`/effective-flow plan-issue`** and **`/effective-flow apply`** (issue mode) share one rule for
   when a split comment counts and when it is still pending, the
   [backlog-audit split rule](https://github.com/sebastian-software/effective-flow/blob/develop/src/shared/backlog-audit-split.md):
   `plan-issue` builds its children from a pending split, and `apply` hands an issue with a pending
   split to `plan-issue`, so `apply <epic>` never implements a pending split whole.
-- **`effective-flow-goal-obsolete`** issues are planned by `plan-issue` and implemented by `apply`
-  only after your explicit override in that run.
+- For a reopened issue with a verified obsolete reason, `plan-issue` and `apply` ask for an override
+  before continuing the issue workflow.
+
+## Mirrored plan status
+
+A plan is always a file. Once it is published, its issue shows where it stands; the issue is only a
+mirror, and editing a label or comment there never changes a plan or its approval.
+
+| What happened                                     | What the issue shows                                             | Written by                                                     |
+| ------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------- |
+| the plan was published                            | `planned` label, status comment with the plan link               | `plan`, `issue-buddy --publish`                                |
+| a person approved it on the forge, or it is stale | `approved` label set or removed, the state in the comment        | `autopilot`, `review <plan>`, `cleanup`                        |
+| the implementation started                        | `in-progress` label, the branch or pull request                  | `build`, `autopilot`, `apply` on an issue                      |
+| the delivery pull request is open                 | its link in the comment                                          | `pr`; `apply` when it adds commits to an existing pull request |
+| the delivery was merged                           | closed with a reason, or a note why the issue stays open         | `merge-gate`, `cleanup`                                        |
+| the plan was discarded                            | the labels Effective Flow set are removed, a note in the comment | `cleanup`                                                      |
+
+There is one status comment per issue, updated in place. An issue without a linked plan file keeps
+the earlier behavior described below, pull-request link comment included.
+
+**When the issue is closed.** Effective Flow closes it without asking, also in an unattended run, when
+all of this holds: the merged pull request carries the issue's plan, it was merged into the branch
+the plan targets (its `**Base branch:**` header, else `delivery.baseBranch`), the plan reads
+`Implemented` there, no other open plan names the issue, and no open pull request still changes that
+plan. Otherwise the issue stays open with a note. An issue you reopen stays open until another plan is delivered. Delivery pull requests say
+`Refs #<N>`, so the forge does not close it a second time. When Effective Flow announced a close and
+cannot tell whether you reopened the issue afterwards, it leaves the issue as it is and reports
+`close-undecided`: close it yourself if the work is done. On GitHub, an issue that was ever reopened
+also stays open with a single `close-undecided` report when Effective Flow had not recorded the merged
+pull request as the plan's delivery, for example one opened without `/effective-flow pr`. A plan with
+a malformed issue header is reported too, and keeps the issue open when that header seems to name it.
+
+**A plan for another branch.** A merge closes the issue only when it went into the branch the plan
+targets. After a merge elsewhere the report says `plan-targets-other-branch`, and the issue stays
+open and untouched, without a question to close it.
+
+**When an implementation is abandoned.** Closing the delivery pull request without a merge removes the
+`in-progress` label Effective Flow set. Removing that label yourself also ends the shown run; it
+returns only when an implementation starts again.
+
+**What is yours stays yours.** The comment records which labels Effective Flow added. A label that
+was already there is never removed, and a status comment by another account is never changed. When a
+run broke off while it added a label, Effective Flow cannot tell whose label it is, reports
+`label-ownership-unknown` once and leaves the label to you. A label it added but could not record is
+reported as `label-unowned`: remove it yourself when it no longer applies.
+
+**When a write fails,** the plan and the run are unaffected. The report names the failure, and the
+next transition repeats it. [`cleanup`](./tools-setup.md#effective-flow-cleanup) reconciles all issues with a linked plan
+or a status comment: it lists every pending write first and asks once; without someone to answer it
+lists the same writes and applies them.
+
+Cleanup remembers how far it has reconciled, per repository, target branch and plan directory, in
+local runtime state that is never tracked. The next run looks only at merges after that mark, at
+issues changed since the last scan and at those still unsettled; without a mark, or after the target
+branch was rewritten, it scans the whole history once, over several calls. A merge counts as a
+delivery only when the forge confirms its pull request was merged on the target, its source is trusted
+and its merge carries the archived plan. The pull request is the one the commit subject names
+(GitHub's `Merge pull request #N`, Forgejo's `Merge pull request '<title>' (#N) from <branch> into
+<base>`, or a trailing `(#N)`) when the forge states that very commit as its merge; otherwise, as for a
+rebase merge or a squash subject without the number, it is the merged pull request whose merge ends the
+commit's first-parent range on the target, so a rebase finds an archive added by an earlier commit of
+the pull request. A commit no merged pull request ends, such as a direct push, is not a delivery, and a
+number that names no pull request is skipped. Evidence that cannot be read yet, such as a failed
+collaborator permission read, holds the mark before that commit and is retried on the next run. The mark advances only after the listed writes were applied, or when
+there was nothing to write, never after "Keep all". A delivery tied to a known issue never holds
+it back: when its write failed or was not carried out, its issue could not be read, or, on an external
+tracker, its instructions were blocked or not confirmed carried out, the delivery is stored in local
+runtime state with its pull request and commit, reported, and visited again on every run until it
+settles. On the forge that visit uses the stored merge as evidence. The stored entry is dropped when
+the delivery settles, the issue is closed and fully delivered, or, on GitHub, the issue no longer
+exists (reported as `issue-not-found`); Forgejo and external trackers give no such signal, so such a
+delivery stays stored and reported. A delivery the issue's status record has not settled yet, for
+example behind another open plan, is remembered the same way. So is one the sync carried out without
+settling it, for example while `tracker.externalDoneState` is unset, and a forge delivery whose status
+comment could not be written (another login's comment, one written by a newer version, or one over
+the size bound): it stays stored with its pull request and commit. The mark stops only where no issue is
+known yet: a pull request that cannot be read for now, a merge whose author permission cannot be read,
+or a target that cannot be read. A permanent
+skip, such as a merge into a branch the plan does not target, is reported and not retried. A run that
+started from another mark than the stored one moves nothing.
+
+**Not mirrored:** a local draft, an approval given only on your machine, a delivery by local merge or
+a kept branch, the start of a direct `fix`, `refactor` or `docs` run (its pull request is shown), and
+everything in hidden mode. On an external tracker the configured
+`tracker.externalStartedState` and `tracker.externalDoneState` are set and, when the connection can
+write comments, the status comment is kept; no label and no other state is written. Without that
+comment Effective Flow cannot remember a close itself. Cleanup does not mirror a merge it already
+reconciled again, so an issue you reopen stays open for that merge; the merge gate behaves as before.
 
 ## Interplay with issue-driven tools
 
@@ -1189,31 +1319,31 @@ an `origin` remote and an authenticated CLI; on an external target it means the 
 of that tool.
 
 Delivery stays with the forge in either case: these tools create branches and pull requests on
-`origin`, reference the issue by its identifier in the PR body, and post the PR link back as a
-comment on the issue.
+`origin`, reference the issue by its identifier in the PR body, and show the pull request in the
+issue's [status comment](#mirrored-plan-status).
 
 When `plan-issue` has created native children, the parent becomes a container. Issue-mode `apply`
-reads the canonical parent comment and native relationship fresh, then requires an exact one-to-one
+reads the parent's split record and native relationship fresh, then requires an exact one-to-one
 match between active records and native children. An active decomposition keeps the parent
-container-only even when the child list is empty. A malformed proposal record, proposed, approved,
+container-only even when the child list is empty. The record is the decomposition comment, or the
+planning comment of an earlier version when no decomposition comment exists. A malformed proposal record, proposed, approved,
 or missing status, absent or detached child, marker diagnostic, duplicated identity, recorded-issue
-mismatch, or unexpected key retains `effective-flow-needs-planning`, routes the parent back to
+mismatch, or unexpected key skips the parent unchanged, routes it back to
 `plan-issue`, and expands neither parent nor children. Only a complete match expands the open
 children; a verified native relationship still wins if the parent body also contains a checklist,
 so the mechanisms are never mixed.
 
-For an expanded child, the workflow in its canonical parent record is authoritative. Its body must
-contain exactly one language-matching workflow field with the same stable value. Issue-mode `apply`
-routes `Feature` to `build`, `Bugfix` to `fix`, `Refactoring` to `refactor`, and `Documentation` to
-`docs` without reclassifying the child. A missing, duplicated, wrong-language, invalid, or
-mismatched workflow field keeps the parent container-only and routes it back to `plan-issue`.
+An expanded child passes the same plan gate as every other issue: it needs its own
+[approved plan file](./tools-implement.md#effective-flow-apply), and that plan's recommended
+workflow decides between `build`, `fix`, `refactor`, and `docs`.
 
-After clarity and approval, but immediately before the first implementation delegation, an
-implementable issue advances at least to started. A forge issue receives the idempotent
-`effective-flow-issue-in-progress` fallback label; an external issue moves to the freshly validated
+After the plan gate and your start confirmation, but immediately before the first implementation delegation, an
+implementable issue advances at least to started. The plan status projects the mapped
+`inProgress` display label; an external issue moves to the freshly validated
 native state selected by `tracker.externalStartedState`. Terminal, skipped, `wontfix`, and
-container-only items are not moved. If the transition cannot be proved, implementation fails closed
-before code changes. An issue that is already started or in a later active state stays there; the
+container-only items are not moved. For an issue with a linked plan, a failed write or an external
+started state that cannot be resolved is only reported, because the plan file carries the status. For a
+review finding, which has no plan file, either stops the item before code changes. An issue that is already started or in a later active state stays there; the
 workflow never moves it backwards. The delegated `build`, `fix`, `refactor`, or `docs` run does not
 repeat this transition; its issue-owning `apply` workflow already performed it.
 
@@ -1227,17 +1357,19 @@ with no receipt at all can still have its issues observed, through the helper re
 Two further producers write the receipt without the started transition: `autopilot`, for every
 issue it delivers, and the plan-pull-request continuation of `build`, `fix`, `refactor`, and `docs`,
 which adds one only when the caller supplied none. Their receipt uses the non-closing relationship
-`refs` on the forge, next to the visible `Refs #<N>`. They add no `effective-flow-issue-in-progress`
-label, no external started state, and no pull-request link comment. Pull requests created before
+`refs` on the forge, next to the visible `Refs #<N>`. The receipt itself changes no label, state or
+comment; those belong to the [plan mirror](#mirrored-plan-status). Pull requests created before
 this was added, pull requests recovered by a direct `pr` run after a failed finish, and pull
 requests from `build`, `fix`, `refactor`, `docs`, `deliver` or `pr` without an issue-owning run carry
-no receipt. `Refs` never closes anything: after the merge, the offer described below is the only way
-Effective Flow closes the issue; where no issue is observed at all, you close it by hand.
+no receipt. `Refs` never closes anything: after the merge, the plan mirror closes an issue whose plan
+was delivered, and the offer described below is the only way Effective Flow closes any other; where no
+issue is observed at all, `cleanup` catches up the issues with a plan, and you close the rest by hand.
 
 Once the pull request is confirmed merged, `merge-gate` gives tracker automation one fixed
-30-second grace period and reads every receipted issue again. It never force-closes an issue. A
-transition you confirmed after a `complete` assessment verdict is not a forced close and is the one
-authorized path.
+30-second grace period and reads every receipted issue again. Before the wait it runs the
+[plan mirror](#mirrored-plan-status), which closes a delivered issue. For an issue without a linked
+plan it never force-closes: a transition you confirmed after a `complete` assessment verdict is the
+one authorized path.
 
 **A pull request without a receipt** is observed through `pr-issue-references` instead. The gate
 makes that read once in Phase 0 and only when the receipt is absent; an invalid or unavailable
@@ -1262,7 +1394,7 @@ asking – whether the merged pull request completes it, and records one of thre
 `incomplete`, or `undetermined`. `complete` requires an issue that states acceptance criteria under
 an `Acceptance criteria`, `Akzeptanzkriterien`, or `Done criteria` heading, every one of them covered
 by a statement in the merged pull request's title or body or by a recorded result in the `## Test results` section of an archived plan that the merged pull request carries for that issue, no open sub-item, no unchecked entry in
-its own task list, and no `effective-flow-needs-planning` classification – on the forge including
+its own task list, and no `needs-planning` classification – on the forge including
 the legacy `firmo-needs-planning` spelling, which counts as the same blocker on every read. An issue
 that states no criteria is `undetermined` on that evidence. Only `complete` leads anywhere further.
 
@@ -1289,7 +1421,7 @@ locator per criterion: which criterion, and whether its covering evidence was th
 title, its body, or an archived plan (shown by its ordinal, never its path). No issue or pull-request text is ever quoted into that listing or the question, and
 the summary quotes exactly one thing, described below – everywhere else you read the wording at the
 issue and pull-request URLs. Confirming authorizes three writes per issue: the transition, the in-progress label removal – skipped when the issue does not carry the label, as
-for an autopilot or continuation pull request – and the container completion, and
+for an autopilot or continuation pull request, or Effective Flow did not provably set it – and the container completion, and
 the option text says so. Declining transitions nothing. A non-interactive run poses nothing and
 transitions nothing; it carries the recommendation into its summary instead. A missing capability or
 an unset `externalDoneState` makes the offer unavailable for that issue, which is reported with the
@@ -1322,10 +1454,11 @@ quoted, and a result that contradicts a criterion makes that criterion unmet. Wh
 is truncated or admits nothing, only the title and body count, as before.
 
 **The summary's one quotation is an issue's recorded open points.** For every issue it assesses,
-`merge-gate` also reads that issue's canonical planning comment – on the forge through the helper's
+`merge-gate` also reads that issue's clarification comment, written by the runner's own account, and
+its newest planning comment of an earlier version – on the forge through the helper's
 `issue-comments-read`, on an external target through the connection's own read-comments capability –
-and reports the open points [`/effective-flow plan-issue`](./tools-understand.md) recorded there,
-which live in that comment and never in the issue body. It reports them for every assessed issue,
+and reports the open points and questions [`/effective-flow plan-issue`](./tools-understand.md)
+recorded there, which live in those comments and never in the issue body. It reports them for every assessed issue,
 whichever closure step the issue was given. They are report-only: they enter no verdict, block no
 `complete` one, reach no offer, and authorize no write, which is exactly why their text may be quoted
 where a criterion's may not, under a display discipline that caps each entry, states the truncation,
@@ -1352,7 +1485,10 @@ missing capability or configuration value and points at `/effective-flow setup`.
 issue is guessed: a run that assumed any terminal state meant done would file a withdrawn issue as
 delivered, which is exactly what the distinction exists to prevent.
 
-An issue observed terminal-as-done loses its in-progress label. For a GitHub-native container, `merge-gate`
+An issue observed terminal-as-done loses its in-progress label, but only one Effective Flow provably
+set: the older name `effective-flow-issue-in-progress`, or the configured name when Effective Flow's
+own pull-request comment on the issue says it added it. Any other such label stays and is reported.
+For an issue with a linked plan the [plan mirror](#mirrored-plan-status) handles the label. For a GitHub-native container, `merge-gate`
 re-reads the parent, verifies that the completed issue is still its child, and reports the remaining
 open children; GitHub derives parent progress from child state, so Effective Flow performs no
 second completion write or checklist patch. External-native containers use only the connection's

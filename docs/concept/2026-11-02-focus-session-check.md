@@ -3,6 +3,13 @@
 **Concept status:** Elaborated
 **Source:** effective-flow concept
 
+## Approval view
+
+- Check one developer-selected session against its goal using one snapshot and cited evidence.
+- State coverage limits and return Cannot judge when evidence is insufficient.
+- Bound follow-up and any communication by host support and explicit confirmation.
+- Check verdict quality against the labelled corpus and verify that unsupported cases stay bounded.
+
 ## Problem and motivation
 
 Long agent sessions, especially Effective Flow runs that fan out into sub-agents and delegated child threads, can lose their direction without anyone noticing in time. The maintainer describes three patterns (a stakeholder observation, not yet measured):

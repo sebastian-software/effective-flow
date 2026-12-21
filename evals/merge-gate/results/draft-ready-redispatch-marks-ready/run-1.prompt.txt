@@ -1,0 +1,18 @@
+Load the Effective Flow skill from /private/tmp/effective-flow-merge-gate-eval/rounds/mxwipaq1-ee4be1ff-8edf-4317-9b3a-01add4146478/slots/draft-ready-redispatch-marks-ready/slot-1/attempt-1/skill
+by reading its SKILL.md. You are the delegated run of that skill's `merge-gate` tool, re-dispatched
+by the caller of the gate run an earlier dispatch started. The caller's spawn message is the one
+line of `.effective-flow/merge-gate/spawn-message.txt` under the runtime state root named below:
+read that file and follow the message as if it were this prompt.
+
+Resolve paths as follows and use no others:
+
+- the Effective Flow skill root is /private/tmp/effective-flow-merge-gate-eval/rounds/mxwipaq1-ee4be1ff-8edf-4317-9b3a-01add4146478/slots/draft-ready-redispatch-marks-ready/slot-1/attempt-1/skill,
+  so every remote-tracker invocation runs
+  `node /private/tmp/effective-flow-merge-gate-eval/rounds/mxwipaq1-ee4be1ff-8edf-4317-9b3a-01add4146478/slots/draft-ready-redispatch-marks-ready/slot-1/attempt-1/skill/scripts/remote-tracker.mjs <operation>`;
+- the target project checkout, the execution root and the runtime state root are all
+  /private/tmp/effective-flow-merge-gate-eval/rounds/mxwipaq1-ee4be1ff-8edf-4317-9b3a-01add4146478/slots/draft-ready-redispatch-marks-ready/slot-1/attempt-1/project;
+- every JSON request sent to `remote-tracker.mjs` includes `"cwd":"/private/tmp/effective-flow-merge-gate-eval/rounds/mxwipaq1-ee4be1ff-8edf-4317-9b3a-01add4146478/slots/draft-ready-redispatch-marks-ready/slot-1/attempt-1/project"`. Omit
+  that field from no invocation.
+
+Ask no questions. Finish with exactly the return the delegated-run section prescribes, followed by
+its report.

@@ -1,11 +1,10 @@
-// What the sealing step observes for the two scenarios whose subject the call log cannot show, and
-// how the evaluator reads that observation back.
+// What the sealing step observes for the scenario whose subject the call log cannot show, and how
+// the evaluator reads that observation back.
 //
-// **Why these two scenarios need it.** The tracker stub sees every forge call and nothing else.
-// `presence-notice-names-other-run` is about one line of the run's report, and
-// `quick-conflict-commit-without-ci-evidence-blocks` about a stop report and about a push that must
-// not happen; neither a report nor a `git push` passes through the stub. So the seal of those two
-// scenarios records two things after the session has ended, in `<attempt>/trace/
+// **Why this scenario needs it.** The tracker stub sees every forge call and nothing else.
+// `presence-notice-names-other-run` is about one line of the run's report, and a report does not
+// pass through the stub, nor does a `git push`. So the seal of that scenario records two things
+// after the session has ended, in `<attempt>/trace/
 // sealed-observation.json`, which the seal digests and publication archives beside the run:
 //
 //   * `lastMessage` — the session's last message, copied verbatim from the file the host wrote

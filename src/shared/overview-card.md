@@ -21,7 +21,8 @@ counted:
 4. **Blockers:** a list; omit the section without blockers.
 5. **Next step:** the `next-step` primary as an invocation in inline code, then one evidence line
    with its triggering fact, then the alternative with its fact, if any. Render exactly the returned
-   steps; never re-rank or add one. Row 1 reads "continue or watch" with the thread's link. Row 8
+   steps; never re-rank or add one. Row 1 reads "continue or watch" with the thread's link, or "check again later" for a plan an
+   autopilot run holds (`plan-claimed`). Row 8
    quotes the concept's own handoff line for the returned work package. Row 9 fills in the goal.
    With several goal candidates, list them as "likely related" and suggest
    `{{FLOW}} overview <path>` for the intended one.

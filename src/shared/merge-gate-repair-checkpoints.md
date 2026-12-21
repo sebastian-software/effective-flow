@@ -2,9 +2,14 @@
 
 Every call is `node <skill-root>/scripts/repair-attempt.mjs <operation>` with one JSON object on
 standard input, `cwd` `RUNTIME_STATE_ROOT` and `base` the pull request's base branch; `state` is
-the stored repair state, absent before the first `record`. After every `record` and `evaluate`,
-store `data.state` with that call's `data.counts`, replacing the previous pair. A run that never
-delegates makes none. Both calls join on one encoding: `reviewer` is the configured login as
+the stored repair state, absent before the first `record`. Include `"checkpointSessionId":"<SESSION_ID>"`
+in every `record` and `evaluate` request. A successful response names `data.checkpointPath`, where
+that command already stored `{state, counts}` together. Build the next request by parsing that saved
+JSON and assigning its full `state` directly, including empty arrays such as `rounds[].reasons`. On
+resume, use the saved checkpoint for this session, or the prior wisdom state if upgrading a run
+that predates the checkpoint file. A missing `checkpointPath` in a successful response or a saved
+checkpoint that cannot be read ends the run under "Repair stop". A run that never delegates makes
+none. Both calls join on one encoding: `reviewer` is the configured login as
 "Matching a configured login" in `merge-gate-configured-reviewer` collapsed it, and a durable key is
 the one string given to `build` as `durableKey` – a thread's forge thread ID, or a body finding's
 review id, written `<review id>#<ordinal>` with the 1-based finding ordinal where the review carries

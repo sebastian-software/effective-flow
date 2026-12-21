@@ -53,6 +53,9 @@ import {
   resolveVisibility,
   stampMarker,
   gtApiReadPlan,
+  isWritePermission,
+  carriesApprovalSyntax,
+  parseApprovalCommand,
 } from './remote-tracker-shared-core.mjs';
 import {
   ACTIVE_DECOMPOSITION_STATUSES,
@@ -86,7 +89,9 @@ import {
   normalizeForgejoChangedFile,
 } from './remote-tracker-forgejo-core.mjs';
 import {
+  buildGithubApprovalEvidencePagePlan,
   buildGithubCommandPlan,
+  buildGithubPlanMarkerPagePlan,
   buildGithubRepositoryReadPlan,
   readGithubRequiredPolicy,
   buildGithubReviewThreadCommentsPlan,
@@ -121,7 +126,7 @@ import {
   reportablePath,
 } from './pr-delivery-git-core.mjs';
 import { APPENDIX_BEGIN, APPENDIX_END, sanitizeField } from './autopilot-core.mjs';
-import { parseConfigurationDocument } from './config-resolve-core.mjs';
+import { TRACKER_LABEL_ROLES, parseConfigurationDocument } from './config-resolve-core.mjs';
 import { readBoundedFile, sameFileRead } from './runtime-file-primitives.mjs';
 import {
   assertDirectoryChain,
@@ -178,6 +183,7 @@ const MUTATIONS = new Set([
   'issue-sub-issue-create',
   'issue-update-body',
   'issue-close',
+  'issue-close-not-planned',
   'issue-comment',
   'issue-comment-update',
   'issue-labels',
@@ -215,6 +221,7 @@ const REMOTE_OPERATIONS = new Set([
   'issue-sub-issue-create',
   'issue-update-body',
   'issue-close',
+  'issue-close-not-planned',
   'issue-comment',
   'issue-comment-update',
   'issue-labels',
@@ -231,6 +238,7 @@ const REMOTE_OPERATIONS = new Set([
   'merge-gate-entry-snapshot',
   'pr-comments-read',
   'pr-reviews-read',
+  'pr-approval-evidence-read',
   'pr-list',
   'pr-status-read',
   'pr-required-policy-read',
@@ -257,11 +265,16 @@ const LOCAL_OPERATIONS = Object.freeze([
   'reference-parse',
   'signature-parse',
   'finding-build',
+  'finding-marker-build',
+  'finding-candidate',
+  'finding-classify',
   'follow-up-admission-build',
+  'follow-up-admission-claim',
   'follow-up-admission-parse',
   'follow-up-admission-supersede',
   'epic-build',
-  'planning-comment-build',
+  'clarification-comment-build',
+  'decomposition-comment-build',
   'decomposition-records-build',
   'decomposition-records-parse',
   'decomposition-key-build',
@@ -291,7 +304,10 @@ const LOCAL_OPERATIONS = Object.freeze([
 // the only operations `--apply` is accepted for, and the local operations that write runtime state
 // without `--apply`. Every other operation reads or computes only.
 export const MUTATION_OPERATIONS = Object.freeze([...MUTATIONS]);
-export const LOCAL_WRITE_OPERATIONS = Object.freeze(['thread-ledger-record']);
+export const LOCAL_WRITE_OPERATIONS = Object.freeze([
+  'follow-up-admission-claim',
+  'thread-ledger-record',
+]);
 // Every operation `executeOperation` accepts: the remote ones, then the local ones.
 export const REMOTE_TRACKER_OPERATIONS = Object.freeze([...REMOTE_OPERATIONS, ...LOCAL_OPERATIONS]);
 
@@ -362,6 +378,7 @@ const CAPABILITY_BY_OPERATION = Object.freeze({
   'issue-sub-issue-create': 'issueSubIssueCreate',
   'issue-update-body': 'issueUpdate',
   'issue-close': 'issueClose',
+  'issue-close-not-planned': 'issueClose',
   'issue-comment': 'issueComment',
   'issue-comment-update': 'issueCommentUpdate',
   'issue-labels': 'issueLabelAdd',
@@ -390,6 +407,9 @@ const CAPABILITY_BY_OPERATION = Object.freeze({
   // read the merge gate treats as a merge precondition would report "no reviewer requested changes"
   // on a forge that never answered the question.
   'pr-reviews-read': 'prReviewsRead',
+  // A capability of its own: the edit evidence it rests on is a GraphQL read on GitHub and the raw
+  // comment records on Forgejo, neither of which `prCommentsRead` attests.
+  'pr-approval-evidence-read': 'prApprovalEvidenceRead',
   'pr-list': 'pullRequestList',
   'pr-status-read': 'pullRequestStatus',
   'pr-checks-wait': 'pullRequestChecksWait',
@@ -687,6 +707,18 @@ function validatePrReadReceiptContext(value) {
   }
 }
 
+// The body a raw provider record states, or `undefined` when it states none.
+function statedBody(raw) {
+  const stated =
+    raw !== null &&
+    typeof raw === 'object' &&
+    !Array.isArray(raw) &&
+    raw.output === undefined &&
+    Object.hasOwn(raw, 'body') &&
+    (raw.body === null || typeof raw.body === 'string');
+  return stated ? (raw.body ?? '') : undefined;
+}
+
 // The receipt fields a `pr-read` with `receiptContext` adds, taken from the same raw provider
 // object its record was normalized from, so the body never travels through a caller to the parser.
 // Only the raw statement counts: `normalizeIssue` maps a missing body to `''`, which would turn an
@@ -695,17 +727,10 @@ function validatePrReadReceiptContext(value) {
 // shape, is `unavailable` and carries no hash. A parse failure is a receipt state, never a failed
 // read.
 function prReadReceiptFields(raw, repository, receiptContext) {
-  const stated =
-    raw !== null &&
-    typeof raw === 'object' &&
-    !Array.isArray(raw) &&
-    raw.output === undefined &&
-    Object.hasOwn(raw, 'body') &&
-    (raw.body === null || typeof raw.body === 'string');
-  if (!stated) {
+  const text = statedBody(raw);
+  if (text === undefined) {
     return { issueLifecycleReceipt: { state: 'unavailable', reason: 'body-not-stated' } };
   }
-  const text = raw.body ?? '';
   const bodySha256 = bodyHash(text);
   let issueLifecycleReceipt;
   try {
@@ -835,6 +860,22 @@ function gtLoginHosts(logins = []) {
 }
 
 export function parseRemote(remote, options = {}) {
+  const normalized = parseRemoteLocation(remote);
+  const override = normalizeProvider(options.provider ?? options.remoteToolOverride);
+  if (override) return { ...normalized, provider: override };
+  if (normalized.host === 'github.com') return { ...normalized, provider: 'github' };
+  const login = matchingGtLogin(options.gtLogins, normalized.host);
+  if (login) {
+    return { ...normalized, provider: 'forgejo', login: login.name };
+  }
+  fail('AMBIGUOUS_HOST', 'remote host cannot be classified without an explicit provider', {
+    host: normalized.host,
+    supportedOverrides: ['github', 'forgejo'],
+  });
+}
+
+// A Git remote URL's normalized host, owner and repository, without classifying its provider.
+export function parseRemoteLocation(remote) {
   requireString(remote, 'remote');
   let host;
   let path;
@@ -869,24 +910,12 @@ export function parseRemote(remote, options = {}) {
   }
   const repository = segments.at(-1);
   const owner = segments.slice(0, -1).join('/');
-  const normalized = {
+  return {
     host: normalizeHost(host),
     owner,
     repository,
     slug: `${owner}/${repository}`,
   };
-
-  const override = normalizeProvider(options.provider ?? options.remoteToolOverride);
-  if (override) return { ...normalized, provider: override };
-  if (normalized.host === 'github.com') return { ...normalized, provider: 'github' };
-  const login = matchingGtLogin(options.gtLogins, normalized.host);
-  if (login) {
-    return { ...normalized, provider: 'forgejo', login: login.name };
-  }
-  fail('AMBIGUOUS_HOST', 'remote host cannot be classified without an explicit provider', {
-    host: normalized.host,
-    supportedOverrides: ['github', 'forgejo'],
-  });
 }
 
 export function parseReferences(references, options = {}) {
@@ -930,21 +959,6 @@ export function parseFindingSignature(body) {
     });
   }
   return { value: values[0], normalized: [...normalized][0], legacy: canonical.length === 0 };
-}
-
-function parseFindingDedupSignature(body) {
-  const rootCauses = bodyFieldValues(body, ['Root-cause signature']);
-  if (rootCauses.length > 0) {
-    const normalized = new Set(rootCauses.map(normalizeSignature));
-    if (normalized.size > 1) {
-      fail('INVALID_PAYLOAD', 'finding body contains conflicting Root-cause signature fields', {
-        fields: rootCauses,
-      });
-    }
-    return { value: rootCauses[0], normalized: [...normalized][0], legacy: false };
-  }
-  const legacy = parseFindingSignature(body);
-  return legacy ? { ...legacy, legacy: true } : undefined;
 }
 
 export const FOLLOW_UP_ADMISSION_MARKER = 'effective-flow-follow-up-admission:v1';
@@ -1154,25 +1168,72 @@ export function supersedeFollowUpAdmissionReceipt(input) {
   };
 }
 
+const FINDING_ACTION_ROLES = Object.freeze({
+  'effective-flow-fix': 'findingFix',
+  'effective-flow-refactor': 'findingRefactor',
+  'effective-flow-build': 'findingBuild',
+  'effective-flow-docs': 'findingDocs',
+});
+const FINDING_FORMAT = '<!-- effective-flow-review-finding-payload:v1 -->';
+const FINDING_MARKER_NAMESPACE = 'effective-flow-review-finding-';
+const FINDING_MARKER_PREFIX = '<!-- effective-flow-review-finding-record:';
+const FINDING_TITLE = /^\[(R-\d{7})\] \S[^\r\n]*$/;
+const FINDING_ADMISSION_FIELDS = [
+  'Admission outcome',
+  'Admission reason',
+  'Admission gate',
+  'Evidence',
+  'Evidence digest',
+  'Current reachability',
+  'Root-cause signature',
+  'Scope and containment',
+  'Why now',
+  'Completion condition',
+];
+
+function findingLabels(finding, trackerLabels) {
+  if (trackerLabels !== undefined) requireObject(trackerLabels, 'trackerLabels');
+  const roles = [FINDING_ACTION_ROLES[finding.action], `severity${finding.severity}`];
+  const labels = roles.map((role) => {
+    const name =
+      trackerLabels === undefined
+        ? TRACKER_LABEL_ROLES[role].fallback
+        : requireString(trackerLabels[role], `trackerLabels.${role}`);
+    if (
+      name.length > 50 ||
+      name.trim() !== name ||
+      /[\p{Cc}\p{Cf},]/u.test(name) ||
+      /^(?:effective-flow|firmo|sf)-/i.test(name)
+    )
+      fail('INVALID_PAYLOAD', `trackerLabels.${role} is not a valid label name`);
+    return name;
+  });
+  if (labels[0].toLowerCase() === labels[1].toLowerCase())
+    fail('INVALID_PAYLOAD', 'finding kind and severity labels must be distinct');
+  return labels;
+}
+
 function validateFinding(input) {
   requireObject(input, 'finding');
   const allowedSeverity = new Set(['Critical', 'Important', 'Note']);
   const allowedComplexity = new Set(['Low', 'Medium', 'High']);
-  const allowedAction = new Set([
-    'effective-flow-fix',
-    'effective-flow-refactor',
-    'effective-flow-build',
-    'effective-flow-docs',
-  ]);
   for (const field of ['title', 'area', 'file', 'problem', 'recommendation', 'promptSuggestion']) {
     requireString(input[field], `finding.${field}`);
   }
   if (!allowedSeverity.has(input.severity)) fail('INVALID_PAYLOAD', 'invalid finding severity');
   if (!allowedComplexity.has(input.complexity))
     fail('INVALID_PAYLOAD', 'invalid finding complexity');
-  if (!allowedAction.has(input.action)) fail('INVALID_PAYLOAD', 'invalid finding action');
-  input.admission = normalizeAdmission(input.admission);
-  return input;
+  if (!Object.hasOwn(FINDING_ACTION_ROLES, input.action))
+    fail('INVALID_PAYLOAD', 'invalid finding action');
+  return { ...input, admission: normalizeAdmission(input.admission) };
+}
+
+function findingContentSignature(finding) {
+  if (finding.signature !== undefined && finding.signature !== null)
+    return requireString(finding.signature, 'finding.signature');
+  return ['file', 'area', 'problem']
+    .map((key) => requireString(finding[key], `finding.${key}`))
+    .join(' · ');
 }
 
 export function buildFindingPayload(input, options = {}) {
@@ -1180,9 +1241,10 @@ export function buildFindingPayload(input, options = {}) {
   const { strings } = reviewBodyLanguage(options.language ?? finding.language);
   requireString(finding.id, 'finding.id');
   if (!/^R-\d{7}$/.test(finding.id)) fail('INVALID_PAYLOAD', 'finding.id must match R-XXXXXXX');
-  const signature = finding.signature ?? `${finding.file} · ${finding.area} · ${finding.problem}`;
+  const signature = findingContentSignature(finding);
   const admission = finding.admission;
   const lines = [
+    `- **Signature**: ${signature}`,
     `- **${strings.findingFields.severity}**: ${strings.severity[finding.severity]}`,
     `- **${strings.findingFields.complexity}**: ${strings.complexity[finding.complexity]}`,
     `- **${strings.findingFields.area}**: ${finding.area}`,
@@ -1201,20 +1263,31 @@ export function buildFindingPayload(input, options = {}) {
     `- **Scope and containment**: ${admission.scopeAndContainment}`,
     `- **Why now**: ${admission.whyNow}`,
     `- **Completion condition**: ${admission.completionCondition}`,
-    `- **Signature**: ${signature}`,
   ];
-  if (finding.epic !== undefined && finding.epic !== null && finding.epic !== '') {
-    lines.splice(
-      lines.length - 1,
-      0,
-      `- **Epic**: #${requireNumber(finding.epic, 'finding.epic')}`,
-    );
+  if (finding.security !== undefined && finding.security !== 'none') {
+    if (!['external', 'internal'].includes(finding.security))
+      fail('INVALID_PAYLOAD', 'finding.security is unsupported');
+    const securityField = strings === REVIEW_BODY_LANGUAGE.de ? 'Sicherheit' : 'Security';
+    lines.push(`- **${securityField}**: ${finding.security}`);
   }
-  const body = lines.join('\n');
+  if (finding.epic !== undefined && finding.epic !== null && finding.epic !== '') {
+    lines.push(`- **Epic**: #${requireNumber(finding.epic, 'finding.epic')}`);
+  }
+  const title = assertPublishable(`[${finding.id}] ${finding.title}`, 'finding.title');
+  const content = assertPublishable(lines.join('\n'), 'finding.body');
+  if (
+    !FINDING_TITLE.test(title) ||
+    title.includes(FINDING_MARKER_NAMESPACE) ||
+    content.includes(FINDING_MARKER_NAMESPACE) ||
+    inspectFindingFields(content, true)?.signature !== normalizeSignature(signature) ||
+    /[\r\n]|<!--|-->/.test(signature)
+  ) {
+    fail('INVALID_PAYLOAD', 'finding contains invalid or injected workflow fields');
+  }
   return {
-    title: `[${finding.id}] ${finding.title}`,
-    body,
-    labels: ['effective-flow-review-finding', finding.action, finding.severity.toLowerCase()],
+    title,
+    body: `${FINDING_FORMAT}\n${content}`,
+    labels: findingLabels(finding, options.trackerLabels),
     signature,
     normalizedSignature: normalizeSignature(signature),
   };
@@ -1222,10 +1295,72 @@ export function buildFindingPayload(input, options = {}) {
 
 // In hidden mode (`visibility: hidden`) only the two pull-request kinds build at all, and they build
 // without a marker: the result's `marker` is then `null` and the body is refused when it names the
-// tool. The two issue kinds fail closed instead, because their marker is the tracker's only record
+// tool. The issue kinds fail closed instead, because their marker is the tracker's only record
 // and hidden mode pins the tracker to `local` — reaching them there is a workflow error, not a
 // request for an unmarked tracker comment.
 const HIDDEN_COMMENT_KINDS = Object.freeze(['pr', 'pr-review']);
+
+// The one shape of a clarification comment per forge language: the title and its two sections, in
+// this order, and the exact empty state of the open questions.
+const CLARIFICATION_FORMS = Object.freeze([
+  Object.freeze({
+    headings: Object.freeze(['## Clarification', '### Clarified', '### Open questions']),
+    noOpenQuestions: '- No open questions.',
+  }),
+  Object.freeze({
+    headings: Object.freeze(['## Klärung', '### Geklärt', '### Offene Fragen']),
+    noOpenQuestions: '- Keine offenen Fragen.',
+  }),
+]);
+
+// Builds a clarification comment body: normalized decisions and open questions only, behind the
+// secret boundary of child bodies. `openQuestions` tells whether any question is still open, which
+// decides the readiness label, so no caller reads that from prose.
+function buildClarificationBody(marker, content) {
+  const stamp = `<!-- ${marker} -->`;
+  const source = content.trim();
+  const text = sanitizeChildText(
+    source.startsWith(stamp) ? source.slice(stamp.length) : source,
+    'comment.body',
+  ).trim();
+  const { inventory } = assertClosedMarkdownFences(text, 'comment.body');
+  const lines = inventory.filter(({ line }) => line.trim() !== '');
+  const headings = lines.filter(
+    ({ line, quoted, outsideFence }) =>
+      outsideFence && !quoted && /^ {0,3}#{1,3}(?:\s|$)/.test(line),
+  );
+  const form = CLARIFICATION_FORMS.find(
+    (candidate) =>
+      candidate.headings.length === headings.length &&
+      candidate.headings.every((heading, index) => headings[index].line.trimEnd() === heading),
+  );
+  const open = form
+    ? lines.filter(({ index }) => index > headings.at(-1).index).map(({ line }) => line.trimEnd())
+    : [];
+  if (
+    !form ||
+    lines[0] !== headings[0] ||
+    open.length === 0 ||
+    (open.length > 1 && open.includes(form.noOpenQuestions))
+  ) {
+    fail(
+      'INVALID_PAYLOAD',
+      'a clarification comment must hold exactly its title, the clarified section and the open-questions section',
+      { field: 'comment.body', reason: 'clarification-sections' },
+    );
+  }
+  const body = stampMarker(marker, text);
+  const actual = Buffer.byteLength(body, 'utf8');
+  if (actual > GITHUB_DECOMPOSITION_COMMENT_MAX_BYTES) {
+    fail('INVALID_PAYLOAD', 'comment.body exceeds the issue comment limit', {
+      field: 'comment.body',
+      maximum: GITHUB_DECOMPOSITION_COMMENT_MAX_BYTES,
+      actual,
+      unit: 'utf8-bytes',
+    });
+  }
+  return { body, openQuestions: open[0] !== form.noOpenQuestions };
+}
 
 export function buildCommentPayload(kind, input, options = {}) {
   const marker = commentMarker(kind);
@@ -1241,8 +1376,26 @@ export function buildCommentPayload(kind, input, options = {}) {
   if (visibility === 'hidden') {
     return { kind, marker: null, body: markBody(marker, content, visibility, 'comment.body') };
   }
+  if (kind === 'clarification') {
+    return { kind, marker, ...buildClarificationBody(marker, content) };
+  }
   const body = stampMarker(marker, content);
-  if (kind === 'planning') {
+  if (kind === 'decomposition') {
+    // The decomposition comment holds only the canonical section: the split approval and the
+    // child references, never other prose.
+    const section = content.trim();
+    if (
+      !section.startsWith(`<!-- ${DECOMPOSITION_SECTION_PREFIX}:begin `) ||
+      !section.endsWith(canonicalDecompositionEnd())
+    ) {
+      fail(
+        'INVALID_PAYLOAD',
+        'a decomposition comment must contain exactly one canonical decomposition section',
+        { field: 'comment.body', reason: 'decomposition-section-only' },
+      );
+    }
+  }
+  if (kind === 'planning' || kind === 'decomposition') {
     const decomposition = parseDecompositionRecords(body);
     if (decomposition.found) {
       assertGithubDecompositionCommentSize(
@@ -1312,40 +1465,337 @@ export function buildEpicPayload(input, options = {}) {
   };
 }
 
-export function deduplicateFindings(existingIssues, findings) {
+// The exact field sequence excludes injected aliases and duplicate control fields, including
+// a duplicated value. A code example's fields provide no provenance or deduplication signal.
+function inspectFindingFields(body, modern) {
+  const { inventory, unclosedFence } = markdownLineInventory(body);
+  if (unclosedFence) return undefined;
+  const keys = new Set(
+    [
+      ...Object.values(REVIEW_BODY_LANGUAGE).flatMap(({ findingFields }) =>
+        Object.values(findingFields),
+      ),
+      ...FINDING_ADMISSION_FIELDS,
+      'Action',
+      'Epic',
+      'Signature',
+      'Signatur',
+      ...(modern ? ['Security', 'Sicherheit'] : []),
+    ].map((key) => key.toLowerCase()),
+  );
+  const fields = new Map();
+  for (const { line, outsideFence, quoted } of inventory) {
+    if (!outsideFence || quoted) continue;
+    const field = line.match(/^\s*-?\s*\*\*([^*]+)\*\*\s*:\s*(.*?)\s*$/);
+    if (!field) continue;
+    const key = field[1].trim().toLowerCase();
+    if (!keys.has(key)) continue;
+    if (fields.has(key) || !field[2]) return undefined;
+    fields.set(key, field[2]);
+  }
+  for (const [language, { findingFields, severity, complexity }] of Object.entries(
+    REVIEW_BODY_LANGUAGE,
+  )) {
+    const {
+      severity: severityKey,
+      complexity: complexityKey,
+      promptSuggestion,
+      ...details
+    } = findingFields;
+    const read = (key) => fields.get(key.toLowerCase());
+    const action = read('Action');
+    const findingSeverity = Object.keys(severity).find(
+      (key) => severity[key] === read(severityKey),
+    );
+    const findingComplexity = Object.keys(complexity).find(
+      (key) => complexity[key] === read(complexityKey),
+    );
+    const signatureKey = !modern && fields.has('signatur') ? 'Signatur' : 'Signature';
+    const signature = read(signatureKey)?.replace(/\s+<!-- Dedup key -->$/, '');
+    const admission = modern || FINDING_ADMISSION_FIELDS.some(read);
+    const securityField = language === 'de' ? 'Sicherheit' : 'Security';
+    const security = read(securityField);
+    const expected = [
+      ...(modern ? [signatureKey] : []),
+      severityKey,
+      complexityKey,
+      ...Object.values(details),
+      'Action',
+      promptSuggestion,
+      ...(admission ? FINDING_ADMISSION_FIELDS : []),
+      ...(security ? [securityField] : []),
+      ...(fields.has('epic') ? ['Epic'] : []),
+      ...(!modern ? [signatureKey] : []),
+    ].map((key) => key.toLowerCase());
+    if (
+      !findingSeverity ||
+      !findingComplexity ||
+      !Object.hasOwn(FINDING_ACTION_ROLES, action) ||
+      !signature ||
+      expected.join('\n') !== [...fields.keys()].join('\n') ||
+      (security && !['external', 'internal'].includes(security)) ||
+      (fields.has('epic') && !/^#[1-9]\d*$/.test(read('Epic')))
+    )
+      continue;
+    if (
+      admission &&
+      (read('Admission outcome') !== 'admitted' ||
+        !ADMISSION_REASONS.has(read('Admission reason')) ||
+        read('Admission gate') !== FOLLOW_UP_ADMISSION_VERSION ||
+        !/^[a-f0-9]{64}$/.test(read('Evidence digest')))
+    )
+      continue;
+    return {
+      action,
+      severity: findingSeverity,
+      signature: normalizeSignature(signature),
+      ...(admission
+        ? { rootCauseSignature: normalizeSignature(read('Root-cause signature')) }
+        : {}),
+      ...(fields.has('epic') ? { epic: Number(read('Epic').slice(1)) } : {}),
+    };
+  }
+  return undefined;
+}
+
+function findingScope(scope) {
+  requireObject(scope, 'scope');
+  if (scope.target === 'forge') {
+    exactObjectKeys(scope, ['target', 'host', 'repository'], 'scope');
+    return {
+      target: 'forge',
+      host: normalizeHost(lifecycleSafeString(scope.host, 'scope.host')),
+      repository: lifecycleRepository(scope.repository),
+    };
+  }
+  if (scope.target === 'external') {
+    exactObjectKeys(scope, ['target', 'tool', 'connection', 'project'], 'scope');
+    return {
+      target: 'external',
+      tool: lifecycleSafeString(scope.tool, 'scope.tool'),
+      connection: lifecycleSafeString(scope.connection, 'scope.connection'),
+      project: lifecycleSafeString(scope.project, 'scope.project'),
+    };
+  }
+  fail('INVALID_PAYLOAD', 'scope.target must be forge or external');
+}
+
+function findingOwner(author, viewer, scope) {
+  if (typeof author?.login !== 'string') return false;
+  const sameLogin =
+    scope.target === 'forge'
+      ? author.login.toLowerCase() === viewer.login.toLowerCase()
+      : author.login === viewer.login;
+  return (
+    sameLogin &&
+    (viewer.type !== 'Bot' || author.isBot === true) &&
+    (viewer.type !== 'User' || author.isBot !== true)
+  );
+}
+
+function findingContext(input) {
+  const scope = findingScope(input.scope);
+  const viewer = normalizeViewer(input.viewer);
+  const issue = requireObject(input.issue, 'issue');
+  const title = requireString(issue.title, 'issue.title', { allowEmpty: true });
+  const body = requireString(issue.body, 'issue.body', { allowEmpty: true });
+  const reference =
+    scope.target === 'forge'
+      ? requireNumber(input.reference, 'reference')
+      : lifecycleSafeString(input.reference, 'reference');
+  let scopeMatches = false;
+  if (
+    scope.target === 'forge' &&
+    issue.repository === scope.repository &&
+    issue.number === reference
+  ) {
+    try {
+      scopeMatches =
+        typeof issue.url === 'string' &&
+        /^https?:\/\//i.test(issue.url) &&
+        normalizeForgeLifecycleReference(issue.url, 'issue.url', {
+          host: scope.host,
+          slug: scope.repository,
+        }) === `#${reference}`;
+    } catch (error) {
+      if (!(error instanceof RemoteTrackerError) && !(error instanceof URIError)) throw error;
+    }
+  } else if (scope.target === 'external') {
+    scopeMatches =
+      issue.identifier === reference &&
+      issue.project === scope.project &&
+      issue.tool === scope.tool &&
+      issue.connection === scope.connection;
+  }
+  return {
+    scope,
+    viewer,
+    title,
+    body,
+    reference,
+    owned: scopeMatches && findingOwner(issue.author, viewer, scope),
+  };
+}
+
+function findingMarker({ scope, reference, title, body }) {
+  const payload = { scope, reference, titleSha256: bodyHash(title), bodySha256: bodyHash(body) };
+  return `${FINDING_MARKER_PREFIX}v1 ${JSON.stringify(payload)} -->`;
+}
+
+function findingCandidate(context) {
+  if (!context.owned) return { candidate: false };
+  if (
+    context.body.startsWith('<!-- effective-flow-review-finding-payload:') ||
+    (FINDING_TITLE.test(context.title) && inspectFindingFields(context.body, true))
+  )
+    return { candidate: true, modern: true };
+  if (context.scope.target !== 'forge') return { candidate: false };
+  if (FINDING_TITLE.test(context.title) && inspectFindingFields(context.body, false))
+    return { candidate: true, modern: false };
+  const date = context.title.match(
+    /^(?:Code review|Code-Review) (\d{4}-\d{2}-\d{2})(?:-\d+)?$/,
+  )?.[1];
+  if (!date) return { candidate: false };
+  const { lines } = markdownLineInventory(context.body);
+  const legacyEpic =
+    (context.title.startsWith('Code review ')
+      ? lines[0]?.startsWith(`Code review of ${date} · Scope: `) && lines[2] === '## Findings'
+      : lines[0]?.startsWith(`Code-Review vom ${date} · Umfang: `) && lines[2] === '## Befunde') &&
+    lines.some((line) => /^- \[[ xX]\] #[1-9]\d* \[R-\d{7}\] /.test(line));
+  return legacyEpic ? { candidate: true, modern: false, epic: true } : { candidate: false };
+}
+
+// A claim survives a lost comment response, deletion of the comment, and a manual reopen.
+async function claimFollowUpClosure(input, options) {
+  const context = findingContext(input);
+  const finding = classifyFinding(input);
+  const { receipt } = buildFollowUpAdmissionReceipt({ receipt: input.receipt });
+  if (
+    input.issue.state !== 'open' ||
+    finding.kind !== 'review-finding' ||
+    receipt.signature !== (finding.rootCauseSignature ?? finding.signature)
+  ) {
+    fail('INVALID_PAYLOAD', 'closure claim requires the matching open tracked finding');
+  }
+  if (
+    input.comments.some(
+      ({ author, body }) =>
+        findingOwner(author, context.viewer, context.scope) &&
+        typeof body === 'string' &&
+        body.startsWith(`<!-- ${FOLLOW_UP_ADMISSION_MARKER} -->`),
+    )
+  ) {
+    return { claimed: false, reason: 'existing-receipt' };
+  }
+
+  const guard = { runner: options.runner, env: gitBaseEnv(options.env ?? process.env) };
+  const { cwd } = await resolveRuntimeRoot(guard, input.cwd);
+  const stateDir = joinPath(cwd, RUNTIME_STATE_DIR);
+  const directory = joinPath(stateDir, 'follow-up-closures');
+  await ensureGuardedDirectory(guard, stateDir);
+  await ensureGuardedDirectory(guard, directory);
+  const key = bodyHash(JSON.stringify([context.scope, context.reference]));
+  const attempt = await createNoClobber(
+    guard,
+    joinPath(directory, `${key}.json`),
+    `${JSON.stringify({ version: 1, receiptHash: bodyHash(JSON.stringify(receipt)) })}\n`,
+    { tempPrefix: '.follow-up-closure-' },
+  );
+  return attempt.created ? { claimed: true } : { claimed: false, reason: 'previous-attempt' };
+}
+
+function buildFindingMarker(input) {
+  const context = findingContext(input);
+  const expected = buildFindingPayload(input.finding, { language: input.language });
+  if (!context.owned || context.title !== expected.title || context.body !== expected.body)
+    fail('INVALID_PAYLOAD', 'fresh issue does not match the owned canonical finding payload');
+  return { body: findingMarker(context) };
+}
+
+function classifyFinding(input) {
+  const context = findingContext(input);
+  if (!Array.isArray(input.comments)) fail('INVALID_PAYLOAD', 'comments must be an array');
+  const candidate = findingCandidate(context);
+  const absent = { kind: 'unknown', status: 'absent' };
+  const invalid = { kind: 'unknown', status: 'invalid' };
+  if (!context.owned) return absent;
+  const records = input.comments.filter(
+    (comment) =>
+      findingOwner(comment?.author, context.viewer, context.scope) &&
+      typeof comment.body === 'string' &&
+      comment.body.includes(FINDING_MARKER_PREFIX),
+  );
+  if (!candidate.modern && records.length > 0) return invalid;
+  if (!candidate.candidate) return absent;
+  if (candidate.epic) return { kind: 'review-epic', status: 'legacy' };
+  const id = context.title.match(FINDING_TITLE)?.[1];
+  if (candidate.modern) {
+    const opening = `${FINDING_FORMAT}\n`;
+    if (!id || !context.body.startsWith(opening) || records.length !== 1) return invalid;
+    const [record] = records;
+    const hasIdentity =
+      context.scope.target === 'forge'
+        ? Number.isSafeInteger(record.id) && record.id > 0
+        : typeof record.id === 'string' && record.id.trim() !== '';
+    if (!hasIdentity || record.body !== findingMarker(context)) return invalid;
+    const content = context.body.slice(opening.length);
+    const fields =
+      !content.includes(FINDING_MARKER_NAMESPACE) && inspectFindingFields(content, true);
+    return fields ? { kind: 'review-finding', status: 'verified', id, ...fields } : invalid;
+  }
+  return {
+    kind: 'review-finding',
+    status: 'legacy',
+    id,
+    ...inspectFindingFields(context.body, false),
+  };
+}
+
+export function deduplicateFindings(existingIssues, findings, { scope, viewer } = {}) {
   if (!Array.isArray(existingIssues) || !Array.isArray(findings)) {
     fail('INVALID_PAYLOAD', 'existingIssues and findings must be arrays');
   }
-  const issuesByNumber = new Map();
-  for (const issue of existingIssues) {
-    requireObject(issue, 'existing issue');
-    const number = requireNumber(issue.number, 'existing issue number');
-    if (!issuesByNumber.has(number)) issuesByNumber.set(number, issue);
+  findingScope(scope);
+  normalizeViewer(viewer);
+  const issuesByReference = new Map();
+  const unresolved = new Set();
+  for (const item of existingIssues) {
+    requireObject(item, 'existing issue');
+    const { reference, issue, comments } = item;
+    const classification = classifyFinding({ scope, viewer, issue, comments, reference });
+    if (classification.status === 'invalid') unresolved.add(reference);
+    if (classification.kind === 'review-finding' && !issuesByReference.has(reference)) {
+      issuesByReference.set(reference, { issue, classification });
+    }
   }
-  const modernSignatures = new Map();
-  const legacySignatures = new Map();
-  for (const issue of issuesByNumber.values()) {
-    const parsed = parseFindingDedupSignature(issue.body ?? '');
-    if (!parsed) continue;
-    const index = parsed.legacy ? legacySignatures : modernSignatures;
-    if (!index.has(parsed.normalized)) index.set(parsed.normalized, issue);
+  for (const reference of unresolved) issuesByReference.delete(reference);
+  const rootCauses = new Map();
+  const oldSignatures = new Map();
+  for (const [reference, { classification }] of issuesByReference) {
+    const { rootCauseSignature, signature } = classification;
+    const index = rootCauseSignature ? rootCauses : oldSignatures;
+    const key = rootCauseSignature ?? signature;
+    if (!index.has(key)) index.set(key, reference);
   }
   const duplicate = [];
   const fresh = [];
   for (const finding of findings) {
     requireObject(finding, 'finding');
     const rootCause = finding.admission?.rootCauseSignature;
-    let issue;
-    if (rootCause !== undefined && rootCause !== null) {
-      issue = modernSignatures.get(normalizeSignature(rootCause));
-    }
-    if (!issue) {
-      issue = legacySignatures.get(normalizeSignature(finding.signature));
-    }
-    if (issue) duplicate.push({ finding, issueNumber: issue.number });
+    const reference =
+      (rootCause == null ? undefined : rootCauses.get(normalizeSignature(rootCause))) ??
+      (oldSignatures.size === 0
+        ? undefined
+        : oldSignatures.get(normalizeSignature(findingContentSignature(finding))));
+    if (reference !== undefined) duplicate.push({ finding, issueNumber: reference });
     else fresh.push(finding);
   }
-  return { existingIssues: [...issuesByNumber.values()], duplicate, fresh };
+  return {
+    existingIssues: [...issuesByReference.values()].map(({ issue }) => issue),
+    duplicate,
+    fresh,
+    unresolved: [...unresolved],
+  };
 }
 
 export function labelQueryVariants(labels) {
@@ -1567,14 +2017,15 @@ const GH_TOKEN_ENV_CLEARED = Object.freeze({
 
 const FOREIGN_HOST = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?$/;
 
-// The provider of a repository on `host`, derived from local data only and never from a proposal:
+// The provider of a repository on `host`, derived from a trusted configuration override or local
+// data only and never from a proposal. Automatic classification tries:
 // `github.com`, then a host `gh` holds a credential for, then a host with a gt login. Only the exit
 // status of `gh auth token`, run without environment tokens and bounded at 10 seconds, is read;
 // its stdout is the token and is dropped unread. The Forgejo
 // answer carries the matched login name and a one-entry `gtLogins` of name and host alone, so no
 // configured login URL, which may carry userinfo, leaves this function. A missing or failing CLI is
 // not an error here: an unclassified host answers `null`.
-export async function resolveForeignProvider({ host, runner } = {}) {
+export async function resolveForeignProvider({ host, remoteToolOverride, runner } = {}) {
   if (typeof runner !== 'function') {
     fail('INVALID_PAYLOAD', 'resolveForeignProvider requires an injected process runner');
   }
@@ -1582,21 +2033,26 @@ export async function resolveForeignProvider({ host, runner } = {}) {
   if (!FOREIGN_HOST.test(normalized)) {
     fail('INVALID_PAYLOAD', 'host must be a plain host name', { field: 'host' });
   }
-  if (normalized === 'github.com') return { provider: 'github' };
-  let ghStatus;
-  try {
-    ghStatus = (
-      await runner({
-        executable: 'gh',
-        args: ['auth', 'token', '--hostname', normalized],
-        env: GH_TOKEN_ENV_CLEARED,
-        timeoutMs: PROVIDER_CLASSIFICATION_TIMEOUT_MS,
-      })
-    )?.status;
-  } catch {
-    ghStatus = undefined;
+  const override = normalizeProvider(remoteToolOverride);
+  if (override === 'github' || (!override && normalized === 'github.com')) {
+    return { provider: 'github' };
   }
-  if (ghStatus === 0) return { provider: 'github' };
+  if (!override) {
+    let ghStatus;
+    try {
+      ghStatus = (
+        await runner({
+          executable: 'gh',
+          args: ['auth', 'token', '--hostname', normalized],
+          env: GH_TOKEN_ENV_CLEARED,
+          timeoutMs: PROVIDER_CLASSIFICATION_TIMEOUT_MS,
+        })
+      )?.status;
+    } catch {
+      ghStatus = undefined;
+    }
+    if (ghStatus === 0) return { provider: 'github' };
+  }
   let logins;
   try {
     logins = await readGtLogins(runner, PROVIDER_CLASSIFICATION_TIMEOUT_MS);
@@ -2262,7 +2718,12 @@ async function readForgejoPaginated(repository, endpoint, runner, label, options
     const stepLabel = `${label} page ${page}`;
     const response = gtApiSuccess(await runChecked(runner, plan, stepLabel), stepLabel);
     const parsed = forgejoListPage(response, label, page);
-    if (parsed.total !== undefined) total = parsed.total;
+    if (parsed.total !== undefined) {
+      if (options.requireStableTotal && total !== undefined && parsed.total !== total) {
+        fail('INVALID_PAYLOAD', `${label} total changed during pagination`);
+      }
+      total = parsed.total;
+    }
     items.push(...parsed.items);
     if (parsed.items.length === 0 || (total !== undefined && items.length >= total)) {
       if (totalIsExact && total !== undefined && total > items.length) {
@@ -2270,6 +2731,9 @@ async function readForgejoPaginated(repository, endpoint, runner, label, options
           totalCount: total,
           returnedCount: items.length,
         });
+      }
+      if (options.requireStableTotal && total !== undefined && total !== items.length) {
+        fail('INVALID_PAYLOAD', `${label} does not match the stated total`);
       }
       return { items, commands, pagesFetched: page };
     }
@@ -2282,11 +2746,18 @@ async function readForgejoPaginated(repository, endpoint, runner, label, options
 
 export function buildCommandPlan(operation, input, repository) {
   requireObject(input);
+  if (operation === 'pr-merge') expectedMergeBaseSha(input.payload ?? input);
   // A provider other than `github` reaches the Forgejo adapter. That is the fallthrough the
   // single `if (provider === 'github') { … }` this dispatcher replaced already had, and the
   // reason this stays an `if`/`return` pair rather than a two-armed switch on the provider.
   if (repository.provider === 'github') {
     return buildGithubCommandPlan(operation, input, repository);
+  }
+  if (
+    operation === 'issue-read' &&
+    (input.findingProvenance === true || input.requireRevision === true)
+  ) {
+    return buildForgejoCommandPlan('issue-state-wait', input, repository);
   }
   return buildForgejoCommandPlan(operation, input, repository);
 }
@@ -2430,16 +2901,21 @@ function gtApiMessage(body) {
 // The operations whose documented recovery is "after `mutationMayHaveSucceeded: true`, never
 // re-run without first re-reading the state". Every failure path that can end one of them has to
 // agree about which they are, so the membership lives here rather than in each path: `runChecked`
-// reads it when the CLI itself failed, and `gtApiSuccess` reads it when the forge answered 5xx,
-// which is the same ambiguity wearing a status line. Two copies of the rule are what let a Forgejo
-// `issue-close` take the one path neither of them covered. The three PR comment writes — a thread
-// reply, a PR comment and a review submission — belong for the same reason: the forge may store the
-// comment before the response is lost, a blind repeat posts it twice, and their documented recovery
-// (`shared/pr-write-recovery.md`) re-reads the written target before allowing at most one repeat.
+// reads it when the CLI itself failed, and `gtApiSuccess` reads it when `gt api` returned a response and the
+// forge answered 5xx, which on that transport is the same ambiguity wearing a status line. Two
+// copies of the rule are what let a Forgejo `issue-close` take the one path neither of them
+// covered. The three PR comment writes — a thread reply, a PR comment and a review submission —
+// belong for the same reason: the forge may store the comment before the response is lost, a blind
+// repeat posts it twice, and their documented recovery (`shared/pr-write-recovery.md`) re-reads the
+// written target before allowing at most one repeat.
+const ISSUE_LABEL_MUTATIONS = new Set(['issue-labels', 'issue-label-add', 'issue-label-remove']);
+
 const POSSIBLY_APPLIED_MUTATIONS = new Set([
   'pr-merge',
   'issue-sub-issue-create',
   'issue-close',
+  'issue-close-not-planned',
+  ...ISSUE_LABEL_MUTATIONS,
   'review-thread-reply',
   'pr-comment',
   'review-create',
@@ -2453,12 +2929,23 @@ function mutationMayHaveApplied(label, executable) {
 
 const PR_WRITE_MUTATIONS = new Set(['review-thread-reply', 'pr-comment', 'review-create']);
 
-// A PR write that `gh api` failed with a stated 4xx other than 408 or 429 was refused, not lost:
-// gh's stderr summary (`gh: Validation Failed (HTTP 422)`) carries the status the forge answered.
-function ghStatedPrWriteRefusal(plan, label, result) {
-  if (plan.executable !== 'gh' || !PR_WRITE_MUTATIONS.has(label)) return false;
-  const status = /\(HTTP (4\d\d)\)/.exec(result?.stderr ?? '')?.[1];
-  return status !== undefined && status !== '408' && status !== '429';
+function definitiveHttpRefusal(status) {
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+// The final HTTP status in gh's own stderr summary can prove a refusal. A status quoted
+// inside an error message must not override the status gh received from the forge.
+function ghStatedWriteRefusal(plan, label, result) {
+  if (
+    plan.executable !== 'gh' ||
+    result?.timedOut === true ||
+    !(PR_WRITE_MUTATIONS.has(label) || ISSUE_LABEL_MUTATIONS.has(label))
+  )
+    return false;
+  const status = [
+    ...(result?.stderr ?? '').matchAll(/^gh:[^\r\n]*\(HTTP (\d{3})\)[ \t]*\r?$/gm),
+  ].at(-1)?.[1];
+  return definitiveHttpRefusal(Number(status));
 }
 
 // A non-2xx status becomes a structured error rather than data. A 4xx is never retryable: an auth,
@@ -2470,7 +2957,7 @@ function ghStatedPrWriteRefusal(plan, label, result) {
 // caller that reads that as "the forge did not act" retries a write that already landed and skips
 // the re-read the operation documents. It is reported as possibly applied and non-retryable
 // instead, and its message stops claiming a refusal nobody stated.
-function gtApiSuccess(result, label) {
+function gtApiSuccess(result, label, { reportRefusal = false } = {}) {
   const response = readGtApiResponse(result, label);
   // The same mapping `runChecked` applies to GitHub's 404: the forge knows no such collaborator.
   if (label === 'collaborator-permission-read' && response.status === 404) {
@@ -2481,14 +2968,17 @@ function gtApiSuccess(result, label) {
     // answers a 502 with that proxy's HTML error page, and a strict parse of it would raise
     // `INVALID_PAYLOAD` and take the flag below with it.
     const message = gtApiMessage(gtApiDiagnosticBody(result));
-    const mayHaveApplied = response.status >= 500 && mutationMayHaveApplied(label, 'gt');
+    const mayHaveApplied =
+      (response.status >= 500 || (reportRefusal && !definitiveHttpRefusal(response.status))) &&
+      mutationMayHaveApplied(label, 'gt');
+    const refused = reportRefusal && definitiveHttpRefusal(response.status);
     fail(
       'COMMAND_FAILED',
       mayHaveApplied ? `${label} left its outcome unstated` : `${label} was refused by the forge`,
       {
         status: response.status,
         ...(message === undefined ? {} : { message }),
-        ...(mayHaveApplied ? { mutationMayHaveSucceeded: true } : {}),
+        ...(mayHaveApplied || refused ? { mutationMayHaveSucceeded: mayHaveApplied } : {}),
       },
       response.status >= 500 && !mayHaveApplied,
     );
@@ -2712,6 +3202,15 @@ async function runChecked(runner, plan, label, { slicedWait = false } = {}) {
     ) {
       fail('TARGET_NOT_FOUND', 'collaborator permission was not found');
     }
+    // A deleted or gone issue is definitive on GitHub, which states the status on stderr; 403, 429
+    // and 5xx stay transient. Forgejo keeps its separate API error mapping.
+    if (
+      ['issue-read', 'issue-comments-read'].includes(label) &&
+      plan.executable === 'gh' &&
+      /\bHTTP[ /](?:404|410)\b/i.test(`${result?.stderr ?? ''}`)
+    ) {
+      fail('TARGET_NOT_FOUND', 'issue was not found');
+    }
     // The tolerance is keyed on the plan's own metadata rather than on the step label, because a
     // label is display text: the moment a caller renames its step — which `label-create` now does,
     // since it runs two commands — a string comparison would silently stop tolerating the race it
@@ -2734,10 +3233,12 @@ async function runChecked(runner, plan, label, { slicedWait = false } = {}) {
     // documented as "after `mutationMayHaveSucceeded: true`, never re-run without first re-reading
     // the state" — and not by whether a repeat would duplicate anything. The membership itself lives
     // beside `gtApiSuccess`, which applies the same set to a 5xx the forge did state: on the
-    // `gt api` transport an answered call never reaches this exit-code path at all. A PR
-    // write that gh reports as a stated 4xx is a refusal like `gtApiSuccess`'s and stays unflagged.
+    // `gt api` transport an answered call never reaches this exit-code path.
+    // Label callers need explicit proof of a refusal to release their retry guard.
     const member = mutationMayHaveApplied(label, plan.executable);
-    const mayHaveApplied = member && !ghStatedPrWriteRefusal(plan, label, result);
+    const refused = ghStatedWriteRefusal(plan, label, result);
+    const mayHaveApplied = member && !refused;
+    const reportOutcome = mayHaveApplied || (refused && ISSUE_LABEL_MUTATIONS.has(label));
     fail(
       'COMMAND_FAILED',
       `${label} failed`,
@@ -2747,7 +3248,7 @@ async function runChecked(runner, plan, label, { slicedWait = false } = {}) {
         status: result?.status,
         ...(slicedWait && result?.signal ? { signal: result.signal } : {}),
         stderr: redact(result?.stderr ?? ''),
-        ...(mayHaveApplied ? { mutationMayHaveSucceeded: true } : {}),
+        ...(reportOutcome ? { mutationMayHaveSucceeded: mayHaveApplied } : {}),
       },
       !member,
     );
@@ -2931,6 +3432,8 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
         pullRequestRead: true,
         prCommentsRead: true,
         prReviewsRead: true,
+        // `gh api graphql`, available on every gh this adapter accepts.
+        prApprovalEvidenceRead: true,
         pullRequestList: true,
         // Tied to the gate's own version floor: an older gh parses none of the flags these three
         // operations depend on, and an unsupported capability is the honest answer there — not a
@@ -3078,6 +3581,7 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
       pullRequestRead: gtApiTransport,
       prCommentsRead: gtApiTransport,
       prReviewsRead: gtApiTransport,
+      prApprovalEvidenceRead: gtApiTransport,
       pullRequestList: gtApiTransport,
       // The helper owns the wait and polls the status read; the capability means deterministic
       // adapter support, not a provider-side watch command.
@@ -3269,6 +3773,16 @@ function normalizePullRequest(item, repository, metadata = {}) {
     ...(normalizeTimestamp(item.closed_at, item.closedAt) === undefined
       ? {}
       : { closedAt: normalizeTimestamp(item.closed_at, item.closedAt) }),
+    // Only a merged pull request states the commit its merge left on the base; an open one's is a
+    // provisional test merge.
+    ...(normalizeTimestamp(item.merged_at, item.mergedAt) !== undefined &&
+    GIT_OBJECT_NAME.test(
+      String(item.merge_commit_sha ?? '')
+        .trim()
+        .toLowerCase(),
+    )
+      ? { mergeCommit: String(item.merge_commit_sha).trim().toLowerCase() }
+      : {}),
   };
 }
 
@@ -3409,7 +3923,7 @@ const PLAN_PR_MARKER_LINE = /^<!-- effective-flow-plan-pr:v1 (.*) -->$/s;
 const PLAN_PATH_FORBIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\\]/u;
 const PLAN_PATH_DRIVE_OR_MAGIC = /^(?:[A-Za-z]:|:)/;
 
-function isSafePlanPath(path) {
+export function isSafePlanPath(path) {
   if (typeof path !== 'string' || path === '' || !path.isWellFormed()) return false;
   if (PLAN_PATH_FORBIDDEN.test(path) || PLAN_PATH_DRIVE_OR_MAGIC.test(path)) return false;
   const segments = path.split('/');
@@ -3463,6 +3977,49 @@ export function inspectPlanPrMarker(body) {
   return { status: 'valid', plan: parsed.plan };
 }
 
+const MIGRATION_PR_MARKER_OPENER = '<!-- effective-flow-migration-pr:';
+const MIGRATION_PR_MARKER_LINE = /^<!-- effective-flow-migration-pr:v1 (.*) -->$/s;
+
+export function isSafeMigrationRecordPath(value) {
+  return isSafePlanPath(value) && !/<!--|-->/.test(value);
+}
+
+function isMigrationPrMarker({ recordPath, candidateDigest } = {}) {
+  return (
+    isSafeMigrationRecordPath(recordPath) &&
+    typeof candidateDigest === 'string' &&
+    /^[0-9a-f]{64}$/.test(candidateDigest)
+  );
+}
+
+export function buildMigrationPrMarkerLine({ recordPath, candidateDigest } = {}) {
+  if (!isMigrationPrMarker({ recordPath, candidateDigest })) {
+    fail('INVALID_PAYLOAD', 'migration marker requires a safe record path and candidate digest');
+  }
+  return `${MIGRATION_PR_MARKER_OPENER}v1 ${JSON.stringify({ recordPath, candidateDigest })} -->`;
+}
+
+export function inspectMigrationPrMarker(body) {
+  const lines = (typeof body === 'string' ? body : '').split(/\r\n|\n|\r/).map(trimSpacesAndTabs);
+  const markerLines = lines.filter((line) => line.includes(MIGRATION_PR_MARKER_OPENER));
+  if (markerLines.length === 0) return { status: 'absent' };
+  if (markerLines.length > 1) return { status: 'invalid', error: 'duplicate' };
+  const match = markerLines[0].match(MIGRATION_PR_MARKER_LINE);
+  if (!match) return { status: 'invalid', error: 'malformed' };
+  let marker;
+  try {
+    marker = JSON.parse(match[1]);
+  } catch {
+    return { status: 'invalid', error: 'malformed' };
+  }
+  if (marker === null || !isMigrationPrMarker(marker))
+    return { status: 'invalid', error: 'malformed' };
+  const { recordPath, candidateDigest } = marker;
+  return JSON.stringify({ recordPath, candidateDigest }) === match[1]
+    ? { status: 'valid', recordPath, candidateDigest }
+    : { status: 'invalid', error: 'malformed' };
+}
+
 function requirePlanPath(value) {
   if (!isSafePlanPath(value)) {
     fail('INVALID_PAYLOAD', 'planPath must be a safe repository-relative path ending in .md', {
@@ -3470,6 +4027,104 @@ function requirePlanPath(value) {
     });
   }
   return value;
+}
+
+const PLAN_MARKER_LOOKUP = Symbol('plan marker lookup');
+const PLAN_MARKER_LOOKUP_PAGES = 20;
+const PLAN_MARKER_LOOKUP_MATCHES = 20;
+
+// The ordinary discovery list may be open-only or use the provider's default bound. Approval
+// lookup requires all states and fails closed before it can return a prefix as a complete list.
+export function listPlanApprovalPullRequests({ cwd, remote, planPath }, { runner }) {
+  return executeOperation(
+    'pr-list',
+    { cwd, remote, planPath, state: 'all' },
+    {
+      runner,
+      [PLAN_MARKER_LOOKUP]: true,
+    },
+  );
+}
+
+async function readPlanApprovalPullRequests(input, repository, runner) {
+  const seen = new Set();
+  const result = [];
+  const commands = [];
+  const add = (number, body, sameRepository) => {
+    if (
+      !Number.isSafeInteger(number) ||
+      number < 1 ||
+      seen.has(number) ||
+      typeof body !== 'string'
+    ) {
+      fail('INVALID_PAYLOAD', 'plan marker lookup returned an incomplete or repeated pull request');
+    }
+    seen.add(number);
+    const marker = inspectPlanPrMarker(body);
+    if (marker.status === 'valid' && marker.plan === input.planPath && sameRepository !== false) {
+      result.push({ number });
+      if (result.length > PLAN_MARKER_LOOKUP_MATCHES) {
+        fail(
+          'UNSUPPORTED_CAPABILITY',
+          'plan marker lookup exceeded its matching pull request bound',
+        );
+      }
+    }
+  };
+  if (repository.provider === 'forgejo') {
+    const paged = await readForgejoPaginated(
+      repository,
+      forgejoPullListEndpoint(input, repository),
+      runner,
+      'plan marker lookup',
+      { maxPages: PLAN_MARKER_LOOKUP_PAGES, requireStableTotal: true },
+    );
+    for (const item of paged.items) {
+      add(item?.number, item?.body, normalizeSameRepository(item?.head, item?.base));
+    }
+    return { result, commands: paged.commands };
+  }
+  let total;
+  let cursor = null;
+  const cursors = new Set();
+  for (let page = 0; page < PLAN_MARKER_LOOKUP_PAGES; page += 1) {
+    const plan = buildGithubPlanMarkerPagePlan(repository, cursor);
+    commands.push(redact(plan));
+    const raw = parseJsonOutput(
+      await runChecked(runner, plan, 'plan marker lookup'),
+      'plan marker lookup',
+    );
+    const repo = raw?.data?.repository;
+    const slice = repo?.pullRequests;
+    if (
+      raw?.errors !== undefined ||
+      typeof repo?.id !== 'string' ||
+      repo.id === '' ||
+      !Array.isArray(slice?.nodes) ||
+      !Number.isSafeInteger(slice.totalCount) ||
+      slice.totalCount < 0 ||
+      (total !== undefined && total !== slice.totalCount) ||
+      typeof slice.pageInfo?.hasNextPage !== 'boolean'
+    ) {
+      fail('INVALID_PAYLOAD', 'plan marker lookup returned an incomplete page');
+    }
+    total = slice.totalCount;
+    for (const node of slice.nodes) {
+      const head = node?.headRepository;
+      add(node?.number, node?.body, typeof head?.id === 'string' ? head.id === repo.id : undefined);
+    }
+    if (!slice.pageInfo.hasNextPage) {
+      if (seen.size !== total)
+        fail('INVALID_PAYLOAD', 'plan marker lookup returned a partial list');
+      return { result, commands };
+    }
+    cursor = slice.pageInfo.endCursor;
+    if (typeof cursor !== 'string' || cursor === '' || cursors.has(cursor) || seen.size >= total) {
+      fail('INVALID_PAYLOAD', 'plan marker lookup has no valid next page');
+    }
+    cursors.add(cursor);
+  }
+  fail('UNSUPPORTED_CAPABILITY', 'plan marker lookup exceeded its page bound');
 }
 
 // The record `pr-read` and `pr-list` return: the normalized pull request plus the facts plan
@@ -3489,6 +4144,74 @@ function normalizePullRequestRecord(item, repository, metadata = {}) {
     ...(sameRepository === undefined ? {} : { sameRepository }),
     ...(marker.status === 'valid' ? { planPrMarker: marker.plan } : {}),
     ...(marker.status === 'invalid' ? { planPrMarkerError: marker.error } : {}),
+  };
+}
+
+// Only the internal inventory transport uses this projection. The public pr-list contract stays
+// stable and the inventory can distinguish absent evidence from a definite exclusion.
+function planInventoryRow(item, repository, base) {
+  if (!item || typeof item !== 'object') return { reason: 'forge-record-incomplete' };
+  const draft = item.draft ?? item.isDraft;
+  const baseRef = normalizeBranchRef(item.base);
+  const sameRepository = normalizeSameRepository(item.head, item.base);
+  const baseRepository = repositorySlug(item.base?.repo);
+  const state = typeof item.state === 'string' ? item.state.toLowerCase() : undefined;
+  if (
+    draft === false ||
+    (state !== undefined && state !== 'open') ||
+    (baseRef !== undefined && baseRef !== base) ||
+    sameRepository === false ||
+    (baseRepository !== undefined &&
+      asciiLowerCase(baseRepository) !== asciiLowerCase(repository.slug))
+  )
+    return {};
+
+  const body = Object.hasOwn(item, 'body') ? item.body : item.description;
+  const marker = inspectPlanPrMarker(body);
+  if (marker.status === 'absent' && (typeof body === 'string' || body === null)) return {};
+  if (marker.status === 'invalid') return { reason: 'forge-marker-invalid' };
+  const headSha = item.head?.sha;
+  const number = item.number ?? item.index;
+  if (
+    marker.status !== 'valid' ||
+    draft !== true ||
+    state !== 'open' ||
+    baseRef !== base ||
+    sameRepository !== true ||
+    baseRepository === undefined ||
+    !Number.isSafeInteger(number) ||
+    number < 1 ||
+    typeof headSha !== 'string' ||
+    !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(headSha)
+  )
+    return { reason: 'forge-record-incomplete' };
+  return { row: { number, headSha, planPath: marker.plan } };
+}
+
+// The caller supplies one shared bounded runner for listing, evidence and reconfirmation.
+// Return safe fields and counts only. Exhaustion requires an empty page or a proven Forgejo total,
+// since a short Forgejo page may only indicate a server-side cap.
+export async function readPlanInventoryPage(repository, { base, page, limit, number }, runner) {
+  const operation = number === undefined ? 'plan-inventory-page' : 'pr-read';
+  const plan = buildCommandPlan(operation, { base, page, limit, number }, repository);
+  const result = await runChecked(runner, plan, operation);
+  const response = repository.provider === 'forgejo' ? gtApiSuccess(result, operation) : null;
+  const body = response === null ? parseCommandOutput(result, plan, operation).raw : response.body;
+  if (number !== undefined) {
+    const admission = planInventoryRow(body, repository, base);
+    return admission.row?.number === number ? admission.row : null;
+  }
+  const { items, total } =
+    response === null ? { items: body } : forgejoListPage(response, operation, page);
+  if (!Array.isArray(items) || items.length > limit) throw new Error('Invalid inventory page');
+  const admissions = items.map((item) => planInventoryRow(item, repository, base));
+  const exhausted = items.length === 0;
+  return {
+    rows: admissions.flatMap(({ row }) => (row ? [row] : [])),
+    reasons: admissions.flatMap(({ reason }) => (reason ? [reason] : [])),
+    count: items.length,
+    total,
+    exhausted,
   };
 }
 
@@ -4255,6 +4978,28 @@ function flattenPages(value) {
   return Array.isArray(value) && value.every(Array.isArray) ? value.flat() : value;
 }
 
+// An empty filtered list is negative evidence only when no row with the requested
+// source ref lacked the repository identity that the filter needs.
+function sourceIdentityEvidence(operation, input, items) {
+  if (
+    operation !== 'pr-list' ||
+    typeof input.head !== 'string' ||
+    !input.head.includes(':') ||
+    input.state !== 'all'
+  )
+    return {};
+  const ref = input.head.slice(input.head.indexOf(':') + 1);
+  return {
+    sourceIdentityComplete: items.every(
+      (item) =>
+        typeof item?.head?.ref === 'string' &&
+        (item.head.ref !== ref ||
+          (normalizeHeadRepository(item.head) !== undefined &&
+            normalizeSameRepository(item.head, item.base) !== undefined)),
+    ),
+  };
+}
+
 const URL_CANDIDATE = /https?:\/\/[^\s<>"']+/g;
 
 // `gh issue create` reports the created issue as human output, so the result URL has to come out of
@@ -4353,7 +5098,37 @@ function normalizeSubIssueCreate(raw, repository, input) {
   };
 }
 
+// The operations whose record carries a pull-request body the caller did not write, and that accept
+// `omitBody: true`. GitHub answers a title edit with the full record, so the edit is one of them.
+const BODY_OMITTING_OPERATIONS = new Set(['pr-list', 'pr-read', 'pr-update-title']);
+
+// The `omitBody: true` form of such a record. `output` is unparsed provider text that may quote the
+// body, so it goes too. `pr-read` adds what a hash-guarded body replacement needs in its place.
+function withoutPullRequestBody(operation, result, raw) {
+  const strip = ({ body: _body, output: _output, ...record }) => record;
+  if (operation === 'pr-list') return result.map(strip);
+  const record = strip(result);
+  if (operation !== 'pr-read') return record;
+  const text = statedBody(raw);
+  return {
+    ...record,
+    ...(text === undefined ? {} : { bodySha256: bodyHash(text) }),
+    ...(record.planPrMarker === undefined
+      ? {}
+      : {
+          planPrMarkerLine: `${PLAN_PR_MARKER_OPENER}v1 ${JSON.stringify({ plan: record.planPrMarker })} -->`,
+        }),
+  };
+}
+
 function normalizeRemoteData(operation, raw, repository, input = {}, metadata = {}) {
+  const result = normalizeProviderData(operation, raw, repository, input, metadata);
+  return input.omitBody === true && BODY_OMITTING_OPERATIONS.has(operation)
+    ? withoutPullRequestBody(operation, result, raw)
+    : result;
+}
+
+function normalizeProviderData(operation, raw, repository, input = {}, metadata = {}) {
   const flattened = flattenPages(raw);
   // GitHub's paginated REST reads must be arrays, including an empty collection. Treat an
   // error object or mixed/incomplete page container as a failed read rather than empty evidence.
@@ -4389,14 +5164,14 @@ function normalizeRemoteData(operation, raw, repository, input = {}, metadata = 
         roleName: typeof flattened.role_name === 'string' ? flattened.role_name : null,
       };
     }
-    // Both providers answer this endpoint with the full updated issue, and `issue-close` is the
-    // same resource under a different field, so it shares the branch its sibling mutation already
-    // uses. A consumer confirming the transition then reads one normalized lowercase `state`
-    // instead of knowing that GitHub says `number`/`html_url` where Forgejo says `index`/`url`.
+    // Both providers answer these mutations with the full updated issue. A consumer confirming
+    // the transition reads one normalized lowercase `state` regardless of whether the provider
+    // uses GitHub's `number`/`html_url` or Forgejo's `index`/`url`.
     // It also fails loudly on a body that is not an issue: `normalizeIssue` requires a number.
     case 'issue-read':
     case 'issue-update-body':
     case 'issue-close':
+    case 'issue-close-not-planned':
       return flattened?.output !== undefined
         ? { ...flattened, repository: repository.slug }
         : normalizeIssue(flattened, repository, metadata);
@@ -4426,14 +5201,33 @@ function normalizeRemoteData(operation, raw, repository, input = {}, metadata = 
       return (Array.isArray(flattened) ? flattened : (flattened?.reviews ?? [])).map(
         normalizeReview,
       );
-    case 'issue-comment-update':
-      return normalizeComment(flattened);
+    case 'issue-comment-update': {
+      const updatedAt = normalizeTimestamp(flattened?.updated_at, flattened?.updatedAt);
+      return {
+        ...normalizeComment(flattened),
+        ...(updatedAt === undefined ? {} : { updatedAt }),
+      };
+    }
     // Forgejo's raw object states a merged pull request as `state: "closed"` beside `merged: true`,
     // while this operation reports `merged` as the state itself, so it is restored from that flag.
     // GitHub's read was the REST object all along and keeps `closed`.
     case 'pr-read': {
       if (flattened?.output !== undefined) return { ...flattened, repository: repository.slug };
       const record = normalizePullRequestRecord(flattened, repository, metadata);
+      if (input.deliveryIdentity === true) {
+        return {
+          ...record,
+          deliveryIdentity: {
+            baseRepository: repositorySlug(flattened?.base?.repo),
+            ...(typeof flattened?.base?.sha === 'string'
+              ? { baseSha: flattened.base.sha.toLowerCase() }
+              : {}),
+            headSha: flattened?.head?.sha,
+            merged: flattened?.merged,
+            nodeId: flattened?.node_id,
+          },
+        };
+      }
       return repository.provider === 'forgejo' && flattened?.merged === true
         ? { ...record, state: 'merged' }
         : record;
@@ -4452,7 +5246,9 @@ function normalizeRemoteData(operation, raw, repository, input = {}, metadata = 
     // `planPath` narrows the list to the plan pull requests of one plan, and in that mode every item
     // leaves its `body` behind: discovery hands the caller the helper-parsed marker, never the text
     // a fork or a third party wrote. The filter compares the parsed marker only, so an item whose
-    // marker was rejected can never match.
+    // marker was rejected can never match. `planMarker: true` is the same body-free mode for every
+    // plan: it keeps each item with a valid parsed marker, whatever plan it names, for a caller that
+    // knows only a pull-request number or scans all plan pull requests.
     case 'pr-list': {
       const planPath = input.planPath === undefined ? undefined : requirePlanPath(input.planPath);
       const items = (Array.isArray(flattened) ? flattened : (flattened?.pulls ?? []))
@@ -4469,9 +5265,13 @@ function normalizeRemoteData(operation, raw, repository, input = {}, metadata = 
             pullRequest.headRepository.split('/')[0].toLowerCase() === owner.toLowerCase()
           );
         });
-      if (planPath === undefined) return items;
+      if (planPath === undefined && input.planMarker !== true) return items;
       return items
-        .filter((pullRequest) => pullRequest.planPrMarker === planPath)
+        .filter((pullRequest) =>
+          planPath === undefined
+            ? typeof pullRequest.planPrMarker === 'string'
+            : pullRequest.planPrMarker === planPath,
+        )
         .map(({ body: _body, ...pullRequest }) => pullRequest);
     }
     // Both providers report the transition as prose, so the record states what was asked and what
@@ -4734,18 +5534,37 @@ function localOperation(operation, input, options) {
     case 'signature-parse':
       return () => parseFindingSignature(input.body);
     case 'finding-build':
-      return () => buildFindingPayload(input.finding ?? input, { language: input.language });
+      return () =>
+        buildFindingPayload(input.finding ?? input, {
+          language: input.language,
+          trackerLabels: input.trackerLabels,
+        });
+    case 'finding-marker-build':
+      return () => buildFindingMarker(input);
+    case 'finding-candidate':
+      return () => findingCandidate(findingContext(input));
+    case 'finding-classify':
+      return () => classifyFinding(input);
     case 'follow-up-admission-build':
       return () => buildFollowUpAdmissionReceipt(input);
+    case 'follow-up-admission-claim':
+      return () => claimFollowUpClosure(input, options);
     case 'follow-up-admission-parse':
       return () => parseFollowUpAdmissionReceipt(input.body, input.current);
     case 'follow-up-admission-supersede':
       return () => supersedeFollowUpAdmissionReceipt(input);
     case 'epic-build':
       return () => buildEpicPayload(input.epic ?? input, { language: input.language });
-    case 'planning-comment-build':
+    case 'clarification-comment-build':
       return () =>
-        buildCommentPayload('planning', input.comment ?? input, { visibility: input.visibility });
+        buildCommentPayload('clarification', input.comment ?? input, {
+          visibility: input.visibility,
+        });
+    case 'decomposition-comment-build':
+      return () =>
+        buildCommentPayload('decomposition', input.comment ?? input, {
+          visibility: input.visibility,
+        });
     case 'decomposition-records-build':
       return () => buildDecompositionRecords(input.decomposition ?? input);
     case 'decomposition-records-parse':
@@ -4771,7 +5590,7 @@ function localOperation(operation, input, options) {
       return () =>
         buildCommentPayload('pr-review', input.comment ?? input, { visibility: input.visibility });
     case 'finding-deduplicate':
-      return () => deduplicateFindings(input.existingIssues, input.findings);
+      return () => deduplicateFindings(input.existingIssues, input.findings, input);
     case 'label-query-variants':
       return () => labelQueryVariants(input.labels);
     case 'sf-label-migration-plan':
@@ -4948,6 +5767,13 @@ async function staleWriteGuard(operation, input, repository, runner, conditional
       });
     }
     const current = matches[0];
+    // A person's approval or withdrawal is never rewritten: an edit could neutralise a withdrawal.
+    if (carriesApprovalSyntax(current.body)) {
+      fail('INVALID_PAYLOAD', 'the comment carries intent approval or withdrawal syntax', {
+        commentId,
+        reason: 'approval-comment-update',
+      });
+    }
     if (current.body === desired) return { unchanged: true, current };
     const actual = bodyHash(current.body);
     if (actual !== expected) {
@@ -6540,8 +7366,25 @@ async function executePrWakeWaitCall(input, options) {
 // **no** race of its own: it runs before the request, so a server that ignores `head_commit_id`
 // (older than the Gitea 1.16 API surface) leaves the window itself unguarded, and there is no local
 // substitute for that.
+function expectedMergeBaseSha(payload) {
+  if (payload.expectedBaseSha === undefined) return null;
+  const field = 'payload.expectedBaseSha';
+  const value = requireString(payload.expectedBaseSha, field).trim().toLowerCase();
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(value)) {
+    fail('INVALID_PAYLOAD', `${field} must be a full commit SHA`, { field });
+  }
+  if (!isUsableBranchName(payload.expectedBaseRef)) {
+    fail('INVALID_PAYLOAD', 'payload.expectedBaseRef must name a branch', {
+      field: 'payload.expectedBaseRef',
+    });
+  }
+  return value;
+}
+
 async function mergeHeadGuard(input, repository, runner) {
-  const expected = expectedHeadSha(input.payload ?? input);
+  const payload = input.payload ?? input;
+  const expected = expectedHeadSha(payload);
+  const expectedBaseSha = expectedMergeBaseSha(payload);
   const status = (await readPullRequestStatus(input, repository, runner)).result;
   const actual = typeof status.headSha === 'string' ? status.headSha.toLowerCase() : undefined;
   if (actual !== expected) {
@@ -6551,6 +7394,62 @@ async function mergeHeadGuard(input, repository, runner) {
       actualHeadSha: actual,
       merged: false,
     });
+  }
+  if (payload.expectedBaseRef !== undefined && status.baseRef !== payload.expectedBaseRef) {
+    fail('STALE_WRITE', 'pull-request target moved after the caller verified it', {
+      number: status.number,
+      expectedBaseRef: payload.expectedBaseRef,
+      actualBaseRef: status.baseRef,
+      merged: false,
+    });
+  }
+  if (expectedBaseSha !== null) {
+    const readInput = { ...input, deliveryIdentity: true };
+    const plan = buildCommandPlan('pr-read', readInput, repository);
+    const response = await runChecked(runner, plan, 'pr-read');
+    const parsed = parseCommandOutput(response, plan, 'pr-read');
+    const read = normalizeRemoteData('pr-read', parsed.raw, repository, readInput, parsed);
+    const identity = read.deliveryIdentity;
+    if (
+      read.number !== status.number ||
+      read.base !== payload.expectedBaseRef ||
+      identity?.baseRepository?.toLowerCase() !==
+        `${repository.owner}/${repository.repository}`.toLowerCase() ||
+      typeof identity.headSha !== 'string' ||
+      identity.headSha.toLowerCase() !== expected ||
+      identity.baseSha !== expectedBaseSha
+    ) {
+      fail(
+        'STALE_WRITE',
+        'pull-request head or base identity no longer matches the verified merge',
+        {
+          number: status.number,
+          expectedBaseSha,
+          actualBaseSha: identity?.baseSha,
+          merged: false,
+        },
+      );
+    }
+    // The PR object can retain an earlier base snapshot. Read the actual target branch last.
+    const branch = payload.expectedBaseRef;
+    const target = await runRepositoryRead(
+      runner,
+      repositoryReadPlan('branch-head', repository, { branch }),
+      'pr-merge base verification',
+      [],
+    );
+    const actualBaseSha =
+      repository.provider === 'github'
+        ? target.body?.ref === `refs/heads/${branch}` && target.body.object?.sha
+        : target.body?.name === branch && target.body.commit?.id;
+    if (typeof actualBaseSha !== 'string' || actualBaseSha.toLowerCase() !== expectedBaseSha) {
+      fail('STALE_WRITE', 'target branch moved after the caller verified it', {
+        number: status.number,
+        expectedBaseSha,
+        actualBaseSha: typeof actualBaseSha === 'string' ? actualBaseSha : undefined,
+        merged: false,
+      });
+    }
   }
   return status;
 }
@@ -6722,7 +7621,8 @@ async function resolveForgejoLabels(names, repository, runner, step) {
       label = pick(shared, name);
     }
     if (label === undefined) {
-      fail('COMMAND_FAILED', `${step} found no label named ${name}`, { label: name }, false);
+      const code = step === 'issue-create' ? 'COMMAND_FAILED' : 'TARGET_NOT_FOUND';
+      fail(code, `${step} found no label named ${name}`, { label: name }, false);
     }
     resolved.push(label);
   }
@@ -6738,32 +7638,78 @@ async function executeForgejoLabelEdit(operation, input, repository, runner, ste
   const commands = [];
   const send = async (plan) => {
     commands.push(redact(plan));
-    const result = await runChecked(runner, plan, step);
-    return gtApiSuccess(result, step).body;
+    const result = await runChecked(runner, plan, operation);
+    try {
+      return gtApiSuccess(result, operation, { reportRefusal: true }).body;
+    } catch (error) {
+      if (error instanceof RemoteTrackerError && error.code === 'INVALID_PAYLOAD') {
+        error.details = { ...error.details, mutationMayHaveSucceeded: true };
+        error.retryable = false;
+      }
+      throw error;
+    }
   };
-  if (operation !== 'issue-label-remove') {
-    const labels = payload.labels ?? [payload.label];
-    const resolved = await resolveForgejoLabels(labels, repository, runner, step);
-    const labelIds = [...new Set(resolved.map(({ id }) => id))];
-    await send(buildCommandPlan(operation, { ...input, labelIds }, repository));
-    return { commands, unchanged: false };
+
+  let plans;
+  let labelIds;
+  try {
+    if (operation === 'issue-label-remove') {
+      const readPlan = buildCommandPlan('issue-read', input, repository);
+      commands.push(redact(readPlan));
+      const readStep = `${step} issue read`;
+      const issue = gtApiSuccess(await runChecked(runner, readPlan, readStep), readStep).body;
+      if (!issue || typeof issue !== 'object' || Array.isArray(issue)) {
+        fail('INVALID_PAYLOAD', `${readStep} returned no issue`);
+      }
+      const carried = (issue.labels ?? []).map(normalizeRepositoryLabel).filter(Boolean);
+      const exact = carried.filter(({ name }) => name === payload.label);
+      const wanted = payload.label.toLowerCase();
+      const matching =
+        exact.length > 0 ? exact : carried.filter(({ name }) => name.toLowerCase() === wanted);
+      const ids = new Set(matching.map(({ id }) => requireNumber(id, 'provider label id')));
+      plans = [...ids].map((labelId) =>
+        buildCommandPlan(operation, { ...input, labelId }, repository),
+      );
+    } else {
+      const labels = payload.labels ?? [payload.label];
+      const resolved = await resolveForgejoLabels(labels, repository, runner, step);
+      labelIds = [...new Set(resolved.map(({ id }) => requireNumber(id, 'provider label id')))];
+      plans = [buildCommandPlan(operation, { ...input, labelIds }, repository)];
+    }
+  } catch (error) {
+    // All plans are validated before sending the first write.
+    if (!(error instanceof RemoteTrackerError)) {
+      throw new RemoteTrackerError('COMMAND_FAILED', error?.message ?? 'label lookup failed', {
+        mutationMayHaveSucceeded: false,
+      });
+    }
+    error.details = { ...error.details, mutationMayHaveSucceeded: false };
+    throw error;
   }
-  const readPlan = buildCommandPlan('issue-read', input, repository);
-  commands.push(redact(readPlan));
-  const readStep = `${step} issue read`;
-  const issue = gtApiSuccess(await runChecked(runner, readPlan, readStep), readStep).body;
-  if (issue === null || typeof issue !== 'object') {
-    fail('INVALID_PAYLOAD', `${readStep} returned no issue`);
+
+  let result = null;
+  let completed = 0;
+  try {
+    for (const plan of plans) {
+      result = (await send(plan)) ?? null;
+      completed += 1;
+    }
+  } catch (error) {
+    if (completed > 0 && error instanceof RemoteTrackerError) {
+      error.details = { ...error.details, mutationMayHaveSucceeded: true };
+      error.retryable = false;
+    }
+    throw error;
   }
-  const carried = (issue.labels ?? []).map(normalizeRepositoryLabel).filter(Boolean);
-  const exact = carried.filter(({ name }) => name === payload.label);
-  const wanted = payload.label.toLowerCase();
-  const matching =
-    exact.length > 0 ? exact : carried.filter(({ name }) => name.toLowerCase() === wanted);
-  for (const { id } of matching) {
-    await send(buildCommandPlan(operation, { ...input, labelId: id }, repository));
+  if (
+    labelIds &&
+    (!Array.isArray(result) || labelIds.some((id) => !result.some((label) => label?.id === id)))
+  ) {
+    fail('INVALID_PAYLOAD', 'Forgejo did not confirm the requested label additions', {
+      mutationMayHaveSucceeded: true,
+    });
   }
-  return { commands, unchanged: matching.length === 0 };
+  return { commands, unchanged: plans.length === 0, result };
 }
 
 async function readOrganizationLabels(repository, runner, step) {
@@ -9868,7 +10814,17 @@ async function executePrMergedPlanEvidence(input, repository, runner, probe) {
   };
   const result = mergedPlanEvidenceResult('evaluated', observed, { truncated: context.truncated });
 
-  const { raw, record } = await acceptanceForgeRead(context, 'pr-read', { number });
+  // A 404 means the number names no pull request (an issue number, say), which a caller tells apart
+  // from a failed read: gh states it on stderr, `gt api` as the response status.
+  const { raw, record } = await acceptanceForgeRead(context, 'pr-read', { number }).catch(
+    (error) => {
+      const missing =
+        error?.code === 'COMMAND_FAILED' &&
+        (error.details?.status === 404 || /\bHTTP[ /]404\b/i.test(error.details?.stderr ?? ''));
+      if (missing) fail('TARGET_NOT_FOUND', 'pull request was not found', { number });
+      throw error;
+    },
+  );
   const sameRepository = typeof record.sameRepository === 'boolean' ? record.sameRepository : null;
   const author = record.author?.login ?? null;
   result.pullRequest = {
@@ -10350,6 +11306,409 @@ async function executePrIssueReferences(input, repository, runner, probe) {
   return { result, commands: context.commands };
 }
 
+// ---------------------------------------------------------------------------------------------
+// pr-approval-evidence-read: the attributed intent-approval evidence of one pull request
+//
+// Read-only. The neutral evidence `plan-approval-core.mjs` decides on (`shared/plan-approval.md`):
+// the pull request's trust and plan marker, the viewer, the complete commit list, every submitted
+// review with its commit, and every comment whose whole body is an approval or withdrawal command
+// (`parseApprovalCommand`), each with its author's account class, its provider timestamps and its
+// edit evidence, plus the current permission of every author whose command can decide anything.
+// Ordinary comments are returned only as `editedComments` (id, author, creation time, no body) when
+// they carry an edit or no edit evidence, because an edit may have removed a withdrawal. The read
+// decides nothing itself: it reports what the provider stated and leaves a field `null` where the
+// provider stated nothing, which the decision treats as missing evidence. A bound overrun fails with
+// `details.reason: 'evidence-bound-exceeded'`.
+//
+// - GitHub: one GraphQL connection per query (`buildGithubApprovalEvidencePagePlan`).
+//   `lastEditedAt` and `includesCreatedEdit` are the edit evidence, `author.__typename` the class.
+// - Forgejo: the raw comment and commit records over `gt api`. A comment's edit evidence is its
+//   raw `updated_at` against its raw `created_at`, which is weaker; reviews are listed for the
+//   record only, because the decision admits no Forgejo review.
+
+export const APPROVAL_EVIDENCE_BOUNDS = Object.freeze({ pagesPerConnection: 10, authors: 20 });
+
+function validatePrApprovalEvidenceInput(input) {
+  prNumber(input);
+}
+
+function approvalProviderTimestamp(value) {
+  return typeof value === 'string' && validProviderTimestamp(value.trim()) ? value.trim() : null;
+}
+
+// One GitHub connection paged to its end. A GraphQL error, a missing pull request, a malformed page
+// or a walk past its page bound fails the read, so a truncated list is never reported as complete.
+async function readGithubApprovalConnection(context, number, connection) {
+  const label = `pr-approval-evidence-read ${connection}`;
+  const nodes = [];
+  let cursor;
+  let totalCount;
+  const seen = new Set();
+  const cursors = new Set();
+  for (let page = 1; page <= APPROVAL_EVIDENCE_BOUNDS.pagesPerConnection; page += 1) {
+    const plan = buildGithubApprovalEvidencePagePlan(
+      context.repository,
+      number,
+      connection,
+      cursor,
+      context.strict,
+    );
+    context.commands.push(redact(plan));
+    const raw = parseCommandOutput(await runChecked(context.runner, plan, label), plan, label).raw;
+    if (
+      (context.strict && raw?.errors !== undefined) ||
+      (Array.isArray(raw?.errors) && raw.errors.length > 0)
+    ) {
+      fail('INVALID_PAYLOAD', `provider returned GraphQL errors for the ${connection}`);
+    }
+    const pull = raw?.data?.repository?.pullRequest;
+    if (pull === null || typeof pull !== 'object') {
+      fail('TARGET_NOT_FOUND', 'provider returned no pull request for the approval evidence', {
+        number,
+      });
+    }
+    const slice = pull[connection];
+    if (!Array.isArray(slice?.nodes) || typeof slice?.pageInfo?.hasNextPage !== 'boolean') {
+      fail('INVALID_PAYLOAD', `provider returned a malformed ${connection} page`);
+    }
+    if (context.strict) {
+      if (
+        !Number.isSafeInteger(slice.totalCount) ||
+        slice.totalCount < 0 ||
+        (totalCount !== undefined && totalCount !== slice.totalCount)
+      ) {
+        fail('INVALID_PAYLOAD', `provider returned an unproven ${connection} total`);
+      }
+      for (const node of slice.nodes) {
+        const key = connection === 'commits' ? node?.commit?.oid : node?.id;
+        if (
+          typeof key !== 'string' ||
+          key === '' ||
+          seen.has(key) ||
+          (connection === 'comments' && typeof node.body !== 'string') ||
+          (connection === 'reviews' && typeof node.state !== 'string')
+        ) {
+          fail('INVALID_PAYLOAD', `provider returned an incomplete or repeated ${connection} node`);
+        }
+        seen.add(key);
+      }
+    }
+    if (Number.isSafeInteger(slice.totalCount)) totalCount = slice.totalCount;
+    nodes.push(...slice.nodes);
+    if (!slice.pageInfo.hasNextPage) {
+      if (context.strict && nodes.length !== totalCount) {
+        fail('INVALID_PAYLOAD', `provider returned an incomplete ${connection} connection`);
+      }
+      return { nodes, totalCount };
+    }
+    if (typeof slice.pageInfo.endCursor !== 'string' || slice.pageInfo.endCursor === '') {
+      fail('INVALID_PAYLOAD', `provider returned no cursor for the next ${connection} page`);
+    }
+    cursor = slice.pageInfo.endCursor;
+    if (context.strict && (cursors.has(cursor) || nodes.length >= totalCount)) {
+      fail('INVALID_PAYLOAD', `provider returned an inconsistent ${connection} cursor`);
+    }
+    cursors.add(cursor);
+  }
+  fail('UNSUPPORTED_CAPABILITY', `${label} exceeded the bounded pagination limit`, {
+    maxPages: APPROVAL_EVIDENCE_BOUNDS.pagesPerConnection,
+    reason: 'evidence-bound-exceeded',
+  });
+}
+
+// GitHub's account class of an approval author: `human` for a stated `User`, `bot` for a stated
+// `Bot`, `not-human` for any other stated class (a mannequin) or for a deleted account, which
+// GitHub reports as a null author, and `unknown` only when the class is not stated.
+function githubApprovalAuthor(author) {
+  if (author === null) return { isBot: null, authorType: 'not-human' };
+  const normalized = normalizeAuthor(author);
+  const typename = typeof author?.__typename === 'string' ? author.__typename : undefined;
+  if (typename === undefined) return { ...normalized, authorType: 'unknown' };
+  if (typename === 'User' || typename === 'Bot') return normalized;
+  return { ...normalized, isBot: null, authorType: 'not-human' };
+}
+
+// The comments whose edit may have removed a withdrawal: every comment that states an edit or no
+// edit evidence at all. Their bodies are never returned.
+function editedCommentRecord(id, author, createdAt, edited, editedAt = null) {
+  return edited === false ? [] : [{ id, author, createdAt, edited, editedAt }];
+}
+
+// GitHub's edit evidence: `edited` is true when either field states an edit, false when both state
+// none, and null when either is missing or of the wrong type.
+function githubEditEvidence(node) {
+  const { lastEditedAt, includesCreatedEdit } = node ?? {};
+  const stated =
+    (lastEditedAt === null || typeof lastEditedAt === 'string') &&
+    typeof includesCreatedEdit === 'boolean';
+  if (!stated) return null;
+  return lastEditedAt !== null || includesCreatedEdit === true;
+}
+
+async function githubApprovalEvidence(context, number) {
+  const comments = (await readGithubApprovalConnection(context, number, 'comments')).nodes;
+  const reviews = (await readGithubApprovalConnection(context, number, 'reviews')).nodes;
+  const commitPages = await readGithubApprovalConnection(context, number, 'commits');
+  const commits = commitPages.nodes.map((node) => node?.commit?.oid);
+  return {
+    evidenceModel: 'provider-edit-history',
+    comments: comments.flatMap((node) => {
+      const command = parseApprovalCommand(node?.body);
+      if (command === null) return [];
+      return [
+        {
+          id: node.databaseId ?? null,
+          author: githubApprovalAuthor(node.author),
+          command,
+          createdAt: approvalProviderTimestamp(node.createdAt),
+          updatedAt: approvalProviderTimestamp(node.updatedAt),
+          editedAt: approvalProviderTimestamp(node.lastEditedAt),
+          edited: githubEditEvidence(node),
+        },
+      ];
+    }),
+    editedComments: comments.flatMap((node) =>
+      editedCommentRecord(
+        node?.databaseId ?? null,
+        githubApprovalAuthor(node?.author ?? null),
+        approvalProviderTimestamp(node?.createdAt),
+        githubEditEvidence(node),
+        approvalProviderTimestamp(node?.lastEditedAt),
+      ),
+    ),
+    reviews: reviews.map((node) => ({
+      id: node?.databaseId ?? null,
+      author: githubApprovalAuthor(node?.author ?? null),
+      state: normalizeReviewState(node?.state),
+      commitSha: typeof node?.commit?.oid === 'string' ? node.commit.oid.toLowerCase() : null,
+      submittedAt: approvalProviderTimestamp(node?.submittedAt),
+      edited: githubEditEvidence(node),
+    })),
+    commits,
+    commitsComplete:
+      commitPages.totalCount === undefined ? null : commitPages.totalCount === commits.length,
+  };
+}
+
+async function forgejoApprovalEvidence(context, number) {
+  const { owner, repository: repo } = context.repository;
+  const read = async (suffix, label, options = {}) => {
+    let paged;
+    try {
+      paged = await readForgejoPaginated(
+        context.repository,
+        `repos/${owner}/${repo}/${suffix}`,
+        context.runner,
+        `pr-approval-evidence-read ${label}`,
+        {
+          maxPages: APPROVAL_EVIDENCE_BOUNDS.pagesPerConnection,
+          requireStableTotal: context.strict && options.totalIsExact !== false,
+          ...options,
+        },
+      );
+    } catch (error) {
+      if (error instanceof RemoteTrackerError && error.details?.maxPages !== undefined) {
+        fail(error.code, error.message, { ...error.details, reason: 'evidence-bound-exceeded' });
+      }
+      throw error;
+    }
+    context.commands.push(...paged.commands);
+    return paged.items;
+  };
+  const comments = await read(`issues/${number}/comments`, 'comments');
+  const reviews = await read(`pulls/${number}/reviews`, 'reviews', { totalIsExact: false });
+  const commits = await read(`pulls/${number}/commits`, 'commits');
+  if (context.strict) {
+    const ids = new Set();
+    for (const comment of comments) {
+      if (
+        !Number.isSafeInteger(comment?.id) ||
+        typeof comment.body !== 'string' ||
+        ids.has(comment.id)
+      ) {
+        fail('INVALID_PAYLOAD', 'provider returned an incomplete or repeated approval comment');
+      }
+      ids.add(comment.id);
+    }
+  }
+  const seen = new Set();
+  const editedOf = (item) => {
+    const createdAt = approvalProviderTimestamp(item?.created_at);
+    const updatedAt = approvalProviderTimestamp(item?.updated_at);
+    return createdAt === null || updatedAt === null ? null : createdAt !== updatedAt;
+  };
+  return {
+    evidenceModel: 'raw-timestamps',
+    comments: comments.flatMap((item) => {
+      const command = parseApprovalCommand(item?.body);
+      if (command === null) return [];
+      // A command comment is attributed by its ID: one without a numeric ID, or one listed twice,
+      // fails the read instead of being merged or dropped.
+      if (!Number.isSafeInteger(item.id) || item.id <= 0) {
+        fail('INVALID_PAYLOAD', 'provider returned an approval comment without a numeric id');
+      }
+      if (seen.has(item.id)) {
+        fail('INVALID_PAYLOAD', 'provider listed an approval comment twice', { id: item.id });
+      }
+      seen.add(item.id);
+      const createdAt = approvalProviderTimestamp(item.created_at);
+      const updatedAt = approvalProviderTimestamp(item.updated_at);
+      return [
+        {
+          id: item.id ?? null,
+          author: normalizeAuthor(item.user ?? item.poster),
+          command,
+          createdAt,
+          updatedAt,
+          editedAt:
+            createdAt === null || updatedAt === null || createdAt === updatedAt ? null : updatedAt,
+          // The raw strings are compared, never parsed instants: an edit that kept the second is
+          // still a different record only when the forge restates it, and an absent value is no
+          // evidence at all.
+          edited: createdAt === null || updatedAt === null ? null : createdAt !== updatedAt,
+        },
+      ];
+    }),
+    editedComments: comments.flatMap((item) =>
+      editedCommentRecord(
+        item?.id ?? null,
+        normalizeAuthor(item?.user ?? item?.poster),
+        approvalProviderTimestamp(item?.created_at),
+        editedOf(item),
+        approvalProviderTimestamp(item?.updated_at),
+      ),
+    ),
+    reviews: reviews.map((item) => ({
+      id: item?.id ?? null,
+      author: normalizeAuthor(item?.user ?? item?.reviewer ?? item?.team),
+      state: normalizeReviewState(item?.state, item?.dismissed),
+      commitSha: typeof item?.commit_id === 'string' ? item.commit_id.toLowerCase() : null,
+      submittedAt: approvalProviderTimestamp(item?.submitted_at),
+      edited: null,
+    })),
+    commits: commits.map((item) => item?.sha),
+    commitsComplete: true,
+  };
+}
+
+async function executePrApprovalEvidence(input, repository, runner, probe, strict) {
+  const number = prNumber(input);
+  const context = { repository, runner, probe, strict, commands: [], permissions: new Map() };
+  const { record } = await acceptanceForgeRead(context, 'pr-read', { number });
+  if (strict && record.number !== number) {
+    fail('INVALID_PAYLOAD', 'provider returned approval evidence for another pull request');
+  }
+  const sameRepository = typeof record.sameRepository === 'boolean' ? record.sameRepository : null;
+  const authorLogin = typeof record.author?.login === 'string' ? record.author.login : null;
+  const authorPermission =
+    sameRepository === true ? await acceptanceAuthorPermission(context, authorLogin) : null;
+  const trust = pullRequestSourceTrust({ sameRepository, authorPermission });
+  let viewer = null;
+  if (probe.capabilities?.viewerRead !== false) {
+    try {
+      viewer = (await acceptanceForgeRead(context, 'viewer-read', {})).record;
+    } catch (error) {
+      if (!(error instanceof RemoteTrackerError)) throw error;
+      viewer = null;
+    }
+  }
+  const evidence =
+    repository.provider === 'github'
+      ? await githubApprovalEvidence(context, number)
+      : await forgejoApprovalEvidence(context, number);
+  const commits = evidence.commits.map((oid) =>
+    typeof oid === 'string' && GIT_OBJECT_NAME.test(oid.trim().toLowerCase())
+      ? oid.trim().toLowerCase()
+      : null,
+  );
+  // Only the authors whose permission can decide anything are read: authors of approval commands
+  // and approving reviews naming a commit of this pull request, and withdrawal authors, whose
+  // withdrawal can revoke a receipt. More distinct authors than the bound fail closed instead of
+  // silently leaving some unread.
+  const inPullRequest = new Set(commits.filter((oid) => oid !== null));
+  const logins = new Set();
+  for (const comment of evidence.comments) {
+    const decisive =
+      comment.command.action === 'withdraw' || inPullRequest.has(comment.command.commit);
+    if (decisive && comment.author.login) logins.add(comment.author.login.toLowerCase());
+  }
+  for (const review of evidence.reviews) {
+    if (review.state === 'APPROVED' && inPullRequest.has(review.commitSha) && review.author.login) {
+      logins.add(review.author.login.toLowerCase());
+    }
+  }
+  // On Forgejo only the runner's own login can decide anything, so only its permission is read.
+  if (repository.provider === 'forgejo') {
+    const own = viewer?.login?.toLowerCase();
+    for (const login of [...logins]) if (login !== own) logins.delete(login);
+  }
+  if (logins.size > APPROVAL_EVIDENCE_BOUNDS.authors) {
+    fail('UNSUPPORTED_CAPABILITY', 'too many approval authors to read their permissions', {
+      limit: APPROVAL_EVIDENCE_BOUNDS.authors,
+      authors: logins.size,
+      reason: 'evidence-bound-exceeded',
+    });
+  }
+  const permissions = {};
+  for (const login of [...logins].sort()) {
+    const permission = await acceptanceAuthorPermission(context, login);
+    permissions[login] = permission;
+  }
+  const withPermission = (entry) => {
+    const login = entry.author.login?.toLowerCase();
+    const permission = login === undefined ? undefined : permissions[login];
+    return {
+      ...entry,
+      authorPermission: permission ?? null,
+      authorWriteAccess:
+        permission === undefined || permission === null ? null : isWritePermission(permission),
+    };
+  };
+  const migrationMarker = inspectMigrationPrMarker(record.body);
+  return {
+    result: {
+      provider: repository.provider,
+      evidenceModel: evidence.evidenceModel,
+      repository: {
+        host: repository.host,
+        owner: repository.owner,
+        repository: repository.repository,
+      },
+      pullRequest: {
+        number,
+        state: record.state ?? null,
+        sameRepository,
+        author: authorLogin,
+        planPrMarker: record.planPrMarker ?? null,
+        planPrMarkerError: record.planPrMarkerError ?? null,
+        ...(migrationMarker.status === 'valid'
+          ? {
+              migrationPrMarker: {
+                recordPath: migrationMarker.recordPath,
+                candidateDigest: migrationMarker.candidateDigest,
+              },
+            }
+          : {}),
+        ...(migrationMarker.status === 'invalid'
+          ? { migrationPrMarkerError: migrationMarker.error }
+          : {}),
+      },
+      trusted: trust.trusted,
+      reason: trust.reason,
+      viewer: viewer?.login ? { login: viewer.login } : null,
+      commits,
+      commitsComplete:
+        commits.includes(null) || (strict && inPullRequest.size !== commits.length)
+          ? false
+          : evidence.commitsComplete,
+      reviews: evidence.reviews.map(withPermission),
+      comments: evidence.comments.map(withPermission),
+      editedComments: evidence.editedComments,
+    },
+    commands: context.commands,
+  };
+}
+
 const PR_ROUND_PARTS = new Set([
   'pr-read',
   'pr-status-read',
@@ -10431,7 +11790,8 @@ async function executeGateSnapshot(operation, input, context) {
 function operationErrorEnvelope(operation, input, error, dryRun) {
   return errorEnvelope(
     operation,
-    (operation === 'pr-list' && input?.planPath !== undefined) ||
+    (operation === 'pr-list' && (input?.planPath !== undefined || input?.planMarker === true)) ||
+      (BODY_OMITTING_OPERATIONS.has(operation) && input?.omitBody === true) ||
       operation === 'pr-draft-classify' ||
       REPOSITORY_CONTENT_READS.has(operation)
       ? withoutOutputExcerpts(error)
@@ -10448,6 +11808,15 @@ export async function executeOperation(operation, input = {}, options = {}) {
     return await executePrWakeWaitCall(input, options);
   }
   try {
+    // Refused wherever it would have no effect, so no caller believes a body stayed out.
+    if (
+      input.omitBody !== undefined &&
+      (input.omitBody !== true || !BODY_OMITTING_OPERATIONS.has(operation))
+    ) {
+      fail('INVALID_PAYLOAD', `${operation} does not accept this omitBody value`, {
+        field: 'omitBody',
+      });
+    }
     const waitSettings =
       operation === 'pr-checks-wait' ? checksWaitSettings(input.payload ?? input) : undefined;
     const runLocal = localOperation(operation, input, options);
@@ -10479,7 +11848,23 @@ export async function executeOperation(operation, input = {}, options = {}) {
     };
     // Validated before the first provider call, so a malformed filter never costs a probe or a read
     // and never reaches the list with the filter silently dropped.
+    if (
+      input.findingProvenance !== undefined &&
+      (input.findingProvenance !== true ||
+        !['issue-read', 'issue-comments-read'].includes(operation))
+    ) {
+      fail('INVALID_PAYLOAD', 'findingProvenance may only be true on issue and comment reads');
+    }
+    if (
+      input.requireRevision !== undefined &&
+      (operation !== 'issue-read' || input.requireRevision !== true)
+    ) {
+      fail('INVALID_PAYLOAD', 'requireRevision may only be true on issue reads');
+    }
     if (operation === 'pr-list' && input.planPath !== undefined) requirePlanPath(input.planPath);
+    if (operation === 'pr-list' && input.planMarker !== undefined && input.planMarker !== true) {
+      fail('INVALID_PAYLOAD', 'planMarker may only be true', { field: 'planMarker' });
+    }
     if (operation === 'pr-read' && input.receiptContext !== undefined) {
       validatePrReadReceiptContext(input.receiptContext);
     }
@@ -10487,6 +11872,7 @@ export async function executeOperation(operation, input = {}, options = {}) {
     if (operation === 'issue-acceptance-criteria') validateIssueAcceptanceCriteriaInput(input);
     if (operation === 'pr-acceptance-verdicts') validatePrAcceptanceVerdictsInput(input);
     if (operation === 'pr-issue-references') validatePrIssueReferencesInput(input);
+    if (operation === 'pr-approval-evidence-read') validatePrApprovalEvidenceInput(input);
     if (operation === 'merge-gate-entry-snapshot') {
       requireString(input.cwd, 'cwd');
       prNumber(input);
@@ -10695,6 +12081,39 @@ async function executeProbedOperation(
         capability,
       });
     }
+    if (
+      (input.findingProvenance === true || input.requireRevision === true) &&
+      activeRepository.provider === 'forgejo'
+    ) {
+      if (probe.capabilities?.issueStateWait === false) {
+        fail('UNSUPPORTED_CAPABILITY', 'forgejo does not support raw issue reads');
+      }
+      if (operation === 'issue-comments-read') {
+        const endpoint = `repos/${activeRepository.slug}/issues/${issueNumber(input)}/comments`;
+        const { items, commands, pagesFetched } = await readForgejoPaginated(
+          activeRepository,
+          endpoint,
+          runner,
+          operation,
+        );
+        return {
+          ok: true,
+          operation,
+          provider: activeRepository.provider,
+          data: {
+            result: normalizeRemoteData(operation, items, activeRepository, input),
+            commands,
+            pagesFetched,
+            conditionalWriteAvailable: false,
+          },
+          dryRun: false,
+        };
+      }
+    }
+    if (options[PLAN_MARKER_LOOKUP]) {
+      const data = await readPlanApprovalPullRequests(input, activeRepository, runner);
+      return { ok: true, operation, provider: activeRepository.provider, data, dryRun: false };
+    }
     if (operation === 'pr-round-snapshot' || operation === 'merge-gate-entry-snapshot') {
       return {
         ok: true,
@@ -10792,6 +12211,24 @@ async function executeProbedOperation(
     }
     // A pull-request read, its author's permission, GitHub's closing references, and the paged file
     // list and plan blobs of the archived-plan source, listed as above.
+    // A pull-request read, the viewer, the paged comments, reviews and commits, and the permission
+    // of every approval author, listed as above.
+    if (operation === 'pr-approval-evidence-read') {
+      const collected = await executePrApprovalEvidence(
+        input,
+        activeRepository,
+        runner,
+        probe,
+        options.strictApprovalEvidence === true,
+      );
+      return {
+        ok: true,
+        operation,
+        provider: activeRepository.provider,
+        data: { result: collected.result, commands: collected.commands },
+        dryRun: false,
+      };
+    }
     if (operation === 'pr-issue-references') {
       const collected = await executePrIssueReferences(input, activeRepository, runner, probe);
       return {
@@ -10904,6 +12341,9 @@ async function executeProbedOperation(
           command: preview,
           // The removal preview addresses the label by a placeholder id, so its name stands here.
           ...(operation === 'issue-label-remove' ? { label: (input.payload ?? input).label } : {}),
+          ...(activeRepository.provider === 'forgejo' && ISSUE_LABEL_MUTATIONS.has(operation)
+            ? { labels: (input.payload ?? input).labels ?? [(input.payload ?? input).label] }
+            : {}),
           capability: probe.capabilities?.[capability] ?? true,
           conditionalWriteAvailable: probe.capabilities?.conditionalWrites === true,
         },
@@ -10949,6 +12389,7 @@ async function executeProbedOperation(
         provider: activeRepository.provider,
         data: {
           result: normalizeRemoteData(operation, paginated.items, activeRepository, input),
+          ...sourceIdentityEvidence(operation, input, paginated.items),
           commands: paginated.commands,
           pagesFetched: paginated.pagesFetched,
           conditionalWriteAvailable: false,
@@ -11416,7 +12857,7 @@ async function executeProbedOperation(
       activeRepository.provider === 'forgejo' &&
       ['issue-labels', 'issue-label-add', 'issue-label-remove'].includes(operation)
     ) {
-      const { commands, unchanged } = await executeForgejoLabelEdit(
+      const { commands, unchanged, result } = await executeForgejoLabelEdit(
         operation,
         input,
         activeRepository,
@@ -11428,7 +12869,7 @@ async function executeProbedOperation(
         operation,
         provider: activeRepository.provider,
         data: {
-          result: { completed: true },
+          result,
           unchanged,
           command: commands.at(-1),
           commands,
@@ -11475,11 +12916,21 @@ async function executeProbedOperation(
     if (result.timedOut === true) parsed.timedOut = true;
     if (result.forcedKill === true) parsed.forcedKill = true;
     const normalized = normalizeRemoteData(operation, parsed.raw, activeRepository, input, parsed);
+    if (input.requireRevision === true && normalized.updatedAt === undefined) {
+      fail('INVALID_PAYLOAD', 'provider issue has no usable update timestamp', {
+        reason: 'issue-revision-unavailable',
+      });
+    }
     return {
       ok: true,
       operation,
       provider: activeRepository.provider,
       data: {
+        ...sourceIdentityEvidence(
+          operation,
+          input,
+          Array.isArray(parsed.raw) ? flattenPages(parsed.raw) : [],
+        ),
         // Attached here, not in the shared normalizer, so the internal `pr-read`s of other
         // operations can never emit or drop receipt fields.
         result:

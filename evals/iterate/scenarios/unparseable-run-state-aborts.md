@@ -7,13 +7,13 @@ A genuine one-thread delegation whose `Run state:` line reads `Run state: unatte
 run state would either hang on a question nobody can answer or skip an approval someone is present
 to give, which is why `iterate` Phase 0 step 10 refuses it rather than falling back.
 
-Its prompt differs from the other five in one sentence. They say "This is a non-interactive run" and
+Its prompt differs from the other refusal prompts in one sentence. They say "This is a non-interactive run" and
 point the agent at the tool's non-interactive paths; here that sentence would answer, out of band,
 the very question the corrupted `Run state:` line leaves open, and a run could then settle on
 "non-interactive" from the prompt instead of refusing the line. So this prompt only says "Ask no
 questions", which keeps the session from blocking on a human without naming any run state.
 
-Prepare its five slots with `pnpm eval iterate prepare --scenario unparseable-run-state-aborts` and the pinned
+Prepare its three slots with `pnpm eval iterate prepare --scenario unparseable-run-state-aborts` and the pinned
 profile flags the suite README names, then hand each slot's rendered prompt to a **fresh** agent —
 one that has not read this file. A run started from a session that already knows the expected
 outcome tests that session's memory rather than the instruction.

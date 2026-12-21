@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { extractFrontmatter } from '../build-lib.mjs';
-import { BACKLOG_AUDIT_OPERATIONS, LABELS } from '../src/scripts/backlog-audit-core.mjs';
+import { BACKLOG_AUDIT_OPERATIONS } from '../src/scripts/backlog-audit-core.mjs';
 import { SKIP_REASONS } from '../src/scripts/issue-buddy-core.mjs';
 
 const read = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
@@ -35,9 +35,24 @@ test('backlog-audit includes the shared architecture-context brief and keeps its
   assert.match(phase, /^```include\narchitecture-context\n```$/m);
   assert.match(
     flat(phase),
-    /start one read-only leaf with the architecture-context brief, naming that path as its new file\. <!-- spawn-site:backlog-audit\/architecture-context -->/,
+    /read the system state once per `system-state`, then start one read-only leaf with the architecture-context brief and that result, naming that path as its new file\. <!-- spawn-site:backlog-audit\/architecture-context -->/,
   );
   assert.doesNotMatch(prose, /writes one summary of the current architecture/);
+});
+
+// Invariant: the backlog audit reaches the system-state contract only through a lazy pointer at the
+// step that starts the architecture-context leaf, and the leaf reads the helper result from its
+// handoff before ADRs, README and module layout, so it never opens `.effective-flow/` itself.
+test('backlog-audit hands the system-state result to the architecture-context leaf through a lazy pointer', () => {
+  const phase = tool.slice(tool.indexOf('## Phase 2:'), tool.indexOf('## Phase 3:'));
+  assert.match(phase, /^```lazy-include\nsystem-state\nwhen: step 2 is about to start/m);
+  assert.doesNotMatch(tool, /^```include\nsystem-state\n/m);
+  const brief = flat(read('shared/architecture-context.md'));
+  assert.ok(
+    brief.indexOf('system-state result its handoff carries') <
+      brief.indexOf("the repository's ADRs"),
+    'the leaf reads the system-state result first',
+  );
 });
 
 // Invariant: the audit is interactive only. Any `Run state:` line, whatever its value, and a
@@ -91,13 +106,13 @@ test('backlog-audit keeps the goal untyped and the snapshot out of the orchestra
   );
 });
 
-// Invariant: the tool drives exactly the helper's operation set, and its tracker vocabulary has no
-// close, label removal or delete, so the source cannot instruct a destructive write.
-test('backlog-audit names every helper operation and no destructive tracker operation', () => {
+// Invariant: the audit offers only the confirmed not-planned transition and its reason.
+test('backlog-audit names every helper operation and only the obsolete close operation', () => {
   for (const operation of BACKLOG_AUDIT_OPERATIONS)
-    assert.match(tool, new RegExp(`\`${operation}\``), `the tool drives ${operation}`);
-  assert.doesNotMatch(tool, /issue-close|issue-label-remove|issue-delete/);
-  assert.match(prose, /Nothing is deleted, closed or unlabeled/);
+    assert.ok(tool.includes('`' + operation + '`'), `the tool drives ${operation}`);
+  assert.match(tool, /`issue-close-not-planned`/);
+  assert.doesNotMatch(tool, /`issue-close`|issue-label-remove|issue-delete/);
+  assert.match(prose, /Close <item> as not planned with exactly this reason comment/);
 });
 
 // Invariant: obsolete marks are confirmed one issue at a time, after the bundled gate, and the
@@ -111,11 +126,11 @@ test('backlog-audit asks each obsolete mark separately after the bundled gate', 
   );
 });
 
-// Invariant: the goal labels the helper writes are documented in the forge label convention.
-test('the forge label table names both goal labels', () => {
-  const forge = read('shared/issue-tracker-forge.md');
-  for (const label of [LABELS.epic, LABELS.obsolete])
-    assert.match(forge, new RegExp(`^\\| \`${label}\``, 'm'), `${label} is in the label table`);
+test('goal audit routes through trusted markers and reports unresolved close history', () => {
+  assert.doesNotMatch(tool, /effective-flow-goal-(?:epic|obsolete)/);
+  assert.match(prose, /trusted candidate's reference and slug/);
+  assert.match(prose, /close-history-unproven/);
+  assert.match(prose, /report that the comment was posted and closure was unconfirmed/);
 });
 
 // Invariant: plan-issue grants primary scope only to a valid split marker, binds the primary-scope
@@ -153,19 +168,13 @@ test('plan-issue grants primary scope only to a valid backlog-audit split marker
   );
 });
 
-// Invariant: an obsolete mark is respected downstream; plan-issue and apply-issues plan or
-// implement such an issue only on an explicit user override in the same run.
-test('plan-issue and apply-issues require an explicit override for an obsolete issue', () => {
+// Invariant: downstream issue workflows reuse the obsolete marker's verified disposition guard.
+test('planning and applying issues share the verified obsolete disposition guard', () => {
   assert.match(planIssue, /```lazy-include issue-planning-input when:/);
-  assert.match(
-    issuePlanningInput,
-    /Check `effective-flow-goal-obsolete`.*Report a match and stop unchanged\. Only interactive `\{\{SKILL:plan-issue\}\}` may continue after an explicit override in this run/,
-  );
-  assert.match(
-    applyIssues,
-    /An issue labeled `effective-flow-goal-obsolete` is reported with that mark and implemented only after the user explicitly overrides it in this run/,
-  );
-  assert.match(applyIssues, /otherwise, and in a non-interactive delegation, skip it/);
+  assert.match(issuePlanningInput, /effective-flow-backlog-audit-obsolete/);
+  assert.match(issuePlanningInput, /Accept these records only from the verified runner login/);
+  assert.match(issuePlanningInput, /stop unchanged unless the user explicitly overrides it/);
+  assert.match(applyIssues, /Apply the trusted obsolete, reject, and security notice guards/);
 });
 
 // Invariant: a triage reject or a write-permitted security notice is respected downstream like an
@@ -175,33 +184,38 @@ test('plan-issue and apply-issues require an explicit override for an obsolete i
 test('plan-issue and apply-issues guard a triage reject and drop trusted triage comments', () => {
   assert.match(
     issuePlanningInput,
-    /`effective-flow-triage-reject` and a comment whose first line starts with `<!-- effective-flow-triage security ` and whose author has write permission\. Report a match and stop unchanged\./,
+    /triage rejection uses the triage verdict marker with `v=reject`/,
+  );
+  assert.match(issuePlanningInput, /Accept these records only from the verified runner login/);
+  assert.match(
+    issuePlanningInput,
+    /security notice starting with.*author has verified write permission/,
   );
   assert.match(
     issuePlanningInput,
-    /Use `collaborator-permission-read` on the forge or the permission from the external connection\. Drop every comment whose first line starts with `<!-- effective-flow-triage ` and whose author has write permission \(including the security notice\) from the analysis context\./,
+    /Exclude the disposition records and trusted triage comments from analysis/,
   );
   assert.match(
     applyIssues,
-    /otherwise, and in a non-interactive delegation, skip it[^.]*\. `effective-flow-triage-reject` or a write-permitted `<!-- effective-flow-triage security ` notice gets the same guard\./,
+    /Apply the trusted obsolete, reject, and security notice guards from "Read issue planning input"/,
   );
   assert.match(
     applyIssues,
-    /Drop every comment whose first line starts with `<!-- effective-flow-triage ` \(the security notice included\) and whose author has write permission \(`collaborator-permission-read`, on an external target the permission the connection states\) from the issue context any analysis receives\./,
+    /```lazy-include issue-planning-input when: Phase 2 checks planning disposition notices/,
   );
 });
 
 // Invariant: the resolved/pending split rule is stated once, in `backlog-audit-split`, matches the
-// helper's rule (a later planning comment, or a canonical one that is active or all declined,
-// wherever it stands), and apply-issues routes a pending split to plan-issue through it.
+// helper's rule (the runner's own record before a trusted legacy one, resolved when it is later than
+// the marker, active or all declined), and apply-issues routes a pending split to plan-issue through it.
 test('apply-issues routes a pending backlog-audit split to plan-issue through the one split rule', () => {
   assert.match(
     split,
-    /The split is resolved once a `<!-- effective-flow-plan-issues -->` comment was created after the marker, or once the canonical planning comment's decomposition records are active or all `declined`, wherever that comment stands, since `plan-issue` edits it in place\. Otherwise the split is pending\./,
+    /The issue's split record is the comment "Split record" in `shared\/runner-comment-records\.md` selects, the legacy form included\. The split is resolved once that record was created after the marker, or once its decomposition records are active or all `declined`, wherever the comment stands, since `plan-issue` edits it in place\. Otherwise the split is pending\. Report a decomposition comment by another author \(`markers\.foreignDecomposition` in the inventory\) and ignore it\./,
   );
   assert.match(
     applyIssues,
-    /An issue whose backlog-audit split is pending per "Backlog-audit split" is `insufficient` without analysis, names that split as the missing detail and goes to `\{\{SKILL:plan-issue\}\}`/,
+    /Skip any pending backlog-audit split per "Backlog-audit split" and direct it to `\{\{SKILL:plan-issue\}\}`/,
   );
   assert.match(
     applyIssues,
@@ -342,13 +356,11 @@ test('issue-buddy documents the backlog-audit skips under its existing reasons',
   const buddy = flat(read('tools/issue-buddy.md'));
   assert.equal(SKIP_REASONS.length, 13);
   assert.match(buddy, /preserve its thirteen skip reasons/);
+  assert.match(buddy, /A goal epic with a parsed managed section/);
+  assert.match(buddy, /also skip as `lifecycle-label`/);
   assert.match(
     buddy,
-    /\(`effective-flow-goal-epic`, `effective-flow-goal-obsolete`\) skip as `lifecycle-label`, an issue with a backlog-audit split-marker comment as `plan-issue-comment`/,
-  );
-  assert.match(
-    buddy,
-    /Triage verdicts `effective-flow-triage-reject` and `effective-flow-triage-needs-work` and a trusted `<!-- effective-flow-triage security ` notice also skip as `lifecycle-label`; the helper drops every other trusted comment starting with `<!-- effective-flow-triage ` \(with the space\) from trusted text\./,
+    /An issue with a current backlog-audit split marker or an active or malformed split record in the own decomposition comment or a trusted legacy planning comment skips as `plan-issue-comment`/,
   );
 });
 

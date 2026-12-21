@@ -39,7 +39,6 @@ test('plan-contract states exactly one review-result line and defines a pass', (
   const { body } = subsection();
   for (const literal of [
     'holds exactly one review-result line, directly below its heading',
-    '`##` in a plan file and `###` in a planning comment',
     'A pass is one run of `plan` (its Phase 6 review or a re-planning) or of `plan-review`, interactive or delegated',
   ])
     assert.ok(body.includes(literal), `missing literal: ${literal}`);
@@ -58,7 +57,7 @@ test('a pass moves prior results into history once and updates the current resul
 test('history subsections have a result-free form in both languages and a fixed position', () => {
   const { body } = subsection();
   for (const literal of [
-    '(`###` in a file, `####` in a comment)',
+    'one level below the section (`###`)',
     '`Review history (<YYYY-MM-DD>, <tool>)`',
     '`Review-Verlauf (<YYYY-MM-DD>, <tool>)`',
     'The heading carries the date and tool of the pass that recorded the moved result, or of the superseding pass when that is unknown.',
@@ -108,17 +107,13 @@ test('plan records re-planning reviews through the contract and never overwrites
   assert.ok(!body.includes('as a **dated subsection**'));
 });
 
-test('plan-issue loads plan-contract when the plan-review section is written', () => {
+// Invariant: plan-issue writes no plan-review section any more (plans live only in files), so it
+// loads neither the plan contract nor the plan-review tool.
+test('plan-issue writes no plan-review section and loads no plan contract', () => {
   const text = read('tools', 'plan-issue.md');
-  const fences = [...text.matchAll(/```lazy-include\n([\s\S]*?)\n```/g)].map(([, inner]) =>
-    inner.split('\n'),
-  );
-  const fence = fences.find(([name]) => name === 'plan-contract');
-  assert.ok(fence, 'plan-issue.md lacks a plan-contract lazy-include');
-  assert.equal(
-    fence[1],
-    "when: the canonical planning comment's compact outcome checkpoint is written or reviewed, or its plan-review section is written",
-  );
+  assert.doesNotMatch(text, /```(?:lazy-)?include\nplan-contract\b/);
+  assert.doesNotMatch(text, /\{\{SKILL:plan-review\}\}/);
+  assert.doesNotMatch(text, /### Plan review/);
 });
 
 // Cuts the span from `startLiteral` through `endLiteral` out of flattened source text, failing when

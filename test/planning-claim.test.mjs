@@ -17,13 +17,20 @@ import {
 import {
   AUTOPILOT_RUN_ID_PATTERN,
   CLAIM_KEYS,
+  IMPLEMENTATION_CLAIM_KEYS,
+  IMPLEMENTATION_TARGET_KEY_PATTERN,
   ISSUE_KEY_PATTERN,
   LEDGER_GRACE_MS,
   OPTIONAL_CLAIM_KEYS,
+  PLAN_KEY_PATTERN,
   STALE_AFTER_MS,
   TARGET_KEY_PATTERN,
   claimLiveness,
+  implementationClaimAcquire,
+  implementationClaimKey,
+  implementationClaimRelease,
   planningClaimKey,
+  readImplementationClaimRecord,
   processStartTime,
   readPlanningClaim,
   sessionOwner,
@@ -129,8 +136,8 @@ test('the planning-claim operations have closed key sets and only prune stays un
       key: ['target', 'issue'],
       acquire: ['cwd', 'target', 'issue', 'workflow', 'runId', 'passId'],
       release: ['cwd', 'target', 'issue', 'claimId'],
-      list: ['cwd', 'target'],
-      prune: ['cwd', 'claims'],
+      list: ['cwd', 'target', 'family'],
+      prune: ['cwd', 'claims', 'family'],
     },
   );
   for (const name of ['key', 'acquire', 'release', 'list']) {
@@ -1018,4 +1025,261 @@ test('prune proves a process dead by pid and recorded start time', async (t) => 
   }
   await acquire(root, {}, { ownerPid: null, ownerPidStartTime: 100 });
   assert.equal(readRecord(root).pidStartTime, null, 'no start time without a pid');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Implementation claims: one per plan, beside the planning claims
+
+const PLAN = 'docs/plan/2026-12-08-continue-approved-plans.md';
+const LOCAL = Object.freeze({ kind: 'local', id: `local:${'d'.repeat(32)}` });
+
+function implementationPath(root, target = FORGE, planPath = PLAN) {
+  return join(root, implementationClaimKey({ target, planPath }).path);
+}
+
+async function acquireImplementation(root, input = {}, extra) {
+  return implementationClaimAcquire(
+    { cwd: root, target: FORGE, planPath: PLAN, runId: RUN, pullRequest: 9, ...input },
+    deps(root, extra),
+  );
+}
+
+function listImplementation(root, extra, input = {}) {
+  return call('list', root, { family: 'implementation', ...input }, extra);
+}
+
+function pruneImplementation(root, claims, extra) {
+  return call('prune', root, { family: 'implementation', claims }, extra);
+}
+
+function observedImplementation(root, target = FORGE, planPath = PLAN) {
+  const { targetKey, planKey } = implementationClaimKey({ target, planPath });
+  const record = JSON.parse(readFileSync(implementationPath(root, target, planPath), 'utf8'));
+  return { targetKey, planKey, acquiredAt: record.acquiredAt };
+}
+
+function writeLedger(root, runId, status) {
+  const directory = join(root, '.effective-flow', 'autopilot', runId);
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, 'run.json'), JSON.stringify({ runId, status }));
+}
+
+// Invariant: the implementation-claim key binds repository and plan path, keeps hidden-mode local
+// repository IDs apart from forge identities, and never shares a directory with planning claims.
+test('implementation-claim keys separate repositories, plan paths and the local repository ID', () => {
+  const key = implementationClaimKey({ target: FORGE, planPath: PLAN });
+  assert.match(key.targetKey, IMPLEMENTATION_TARGET_KEY_PATTERN);
+  assert.match(key.planKey, PLAN_KEY_PATTERN);
+  assert.equal(key.targetKey, planningClaimKey({ target: FORGE, issue: 1 }).targetKey);
+  assert.equal(
+    key.path,
+    `.effective-flow/implementation-claims/${key.targetKey}/${key.planKey}.json`,
+  );
+  const upper = implementationClaimKey({
+    target: { ...FORGE, owner: 'Sebastian-Software', repository: 'Effective-Flow.git' },
+    planPath: PLAN,
+  });
+  assert.equal(upper.planKey, key.planKey);
+  assert.notEqual(
+    implementationClaimKey({ target: FORGE, planPath: 'docs/plan/other.md' }).planKey,
+    key.planKey,
+  );
+  const local = implementationClaimKey({ target: LOCAL, planPath: '.effective-flow/plan/x.md' });
+  assert.match(local.targetKey, /^local-/);
+  assert.doesNotThrow(() =>
+    implementationClaimKey({ target: FORGE, planPath: 'docs/my plans/2026-01-01-x.md' }),
+  );
+  for (const planPath of [
+    '/abs.md',
+    '../x.md',
+    'docs/./x.md',
+    'docs/x.txt',
+    'docs//x.md',
+    'docs/a\tb.md',
+  ]) {
+    assert.throws(() => implementationClaimKey({ target: FORGE, planPath }), planPath);
+  }
+  assert.throws(() => implementationClaimKey({ target: { kind: 'local', id: 'local:xyz' } }));
+  assert.throws(() => implementationClaimKey({ target: EXTERNAL, planPath: PLAN }));
+});
+
+// Invariant: acquire is create-only; any foreign holder, alive or dead, is CLAIMED with its holder
+// and never replaced; release needs the token; the token never leaves the acquiring caller.
+test('implementation-claim acquire is create-only and any foreign holder blocks it', async (t) => {
+  const root = fakeRoot(t);
+  const first = await acquireImplementation(root, {}, { randomToken: () => 'e'.repeat(32) });
+  assert.equal(first.claimId, 'e'.repeat(32));
+  assert.equal(first.pullRequest, 9);
+  const record = JSON.parse(readFileSync(implementationPath(root), 'utf8'));
+  assert.deepEqual(
+    Object.keys(record).sort(),
+    [...IMPLEMENTATION_CLAIM_KEYS, ...OPTIONAL_CLAIM_KEYS].sort(),
+  );
+  assert.equal(record.planPath, PLAN);
+  assert.equal(record.workflow, 'autopilot');
+  for (const alive of [[OWNER_PID], []]) {
+    const held = await acquireImplementation(
+      root,
+      { runId: 'ap-20261120T100000Z-11111111' },
+      { alive },
+    );
+    assert.equal(held.code, 'CLAIMED');
+    assert.equal(held.details.runId, RUN);
+    assert.equal(held.details.pullRequest, 9);
+    assert.equal(held.details.liveness, alive.length > 0 ? 'alive' : 'dead');
+    assert.equal(JSON.stringify(held).includes('e'.repeat(32)), false);
+  }
+  const foreign = await implementationClaimRelease(
+    { cwd: root, target: FORGE, planPath: PLAN, claimId: 'f'.repeat(32) },
+    deps(root),
+  );
+  assert.equal(foreign.code, 'NOT_OWNER');
+  assert.equal(existsSync(implementationPath(root)), true);
+  const released = await implementationClaimRelease(
+    { cwd: root, target: FORGE, planPath: PLAN, claimId: 'e'.repeat(32) },
+    deps(root),
+  );
+  assert.equal(released.released, true);
+  assert.equal(existsSync(implementationPath(root)), false);
+  // Hidden mode keys by the local repository root ID.
+  const hidden = await acquireImplementation(root, {
+    target: LOCAL,
+    planPath: '.effective-flow/plan/x.md',
+    pullRequest: undefined,
+  });
+  assert.equal(hidden.pullRequest, null);
+  assert.equal(
+    (
+      await readImplementationClaimRecord(
+        { cwd: root, target: LOCAL, planPath: '.effective-flow/plan/x.md' },
+        deps(root),
+      )
+    ).state,
+    'valid',
+  );
+});
+
+// Invariant: `list` with family implementation reads only, names holder, liveness and holder
+// ledger without the token, and leaves the planning-claim listing unchanged.
+test('implementation-claim list reports holders without tokens and leaves issue claims apart', async (t) => {
+  const root = fakeRoot(t);
+  await acquire(root);
+  await acquireImplementation(root, {}, { randomToken: () => 'e'.repeat(32) });
+  writeLedger(root, RUN, 'open');
+  const listed = expectOk(await listImplementation(root));
+  assert.equal(listed.family, 'implementation');
+  assert.equal(listed.claims.length, 1);
+  const [entry] = listed.claims;
+  assert.equal(entry.planPath, PLAN);
+  assert.equal(entry.runId, RUN);
+  assert.equal(entry.liveness, 'alive');
+  assert.equal(entry.holderLedger, 'open');
+  assert.equal(entry.confirmStale, false);
+  assert.equal(JSON.stringify(listed).includes('e'.repeat(32)), false);
+  const issues = await list(root);
+  assert.equal(issues.claims.length, 1);
+  assert.equal(issues.claims[0].issueKey, 'issue-693');
+  expectError(await listImplementation(root, undefined, { family: 'x' }), 'INVALID_INPUT');
+});
+
+// Invariant: `confirmStale` treats a live holder as gone only through its ledger: a closed ledger,
+// or a ledger still absent once the claim is older than LEDGER_GRACE_MS; within the grace period an
+// absent ledger may still be in creation, so the claim is refused and kept.
+test('implementation-claim confirmStale accepts a closed or long-absent ledger of a live holder', async (t) => {
+  const root = fakeRoot(t);
+  await acquireImplementation(root);
+  writeLedger(root, RUN, 'closed');
+  const closed = expectOk(
+    await pruneImplementation(root, [{ ...observedImplementation(root), confirmStale: true }]),
+  ).items[0];
+  assert.deepEqual([closed.result, closed.confirmStale], ['removed', true]);
+
+  rmSync(join(root, '.effective-flow', 'autopilot', RUN), { recursive: true, force: true });
+  await acquireImplementation(root);
+  const inGrace = expectOk(
+    await pruneImplementation(root, [{ ...observedImplementation(root), confirmStale: true }]),
+  ).items[0];
+  assert.equal(inGrace.result, 'not-stale');
+  assert.equal(existsSync(implementationPath(root)), true);
+  const absent = expectOk(
+    await pruneImplementation(root, [{ ...observedImplementation(root), confirmStale: true }], {
+      now: NOW + LEDGER_GRACE_MS + 1,
+    }),
+  ).items[0];
+  assert.deepEqual([absent.result, absent.confirmStale], ['removed', true]);
+});
+
+// Invariant: prune removes an implementation claim only under a verified closed holder ledger or
+// a dead process, or `confirmStale` while the holder is proven gone; age alone never suffices, so a
+// live holder with an open ledger is refused however old the claim is.
+test('implementation-claim prune needs a closed ledger, a dead process or a gone holder', async (t) => {
+  const root = fakeRoot(t);
+  await acquireImplementation(root);
+  writeLedger(root, RUN, 'open');
+  const late = NOW + 10 * STALE_AFTER_MS;
+  const refused = expectOk(
+    await pruneImplementation(root, [{ ...observedImplementation(root), confirmStale: true }], {
+      now: late,
+    }),
+  ).items[0];
+  assert.deepEqual([refused.result, refused.reason], ['not-stale', 'process-alive-ledger-open']);
+  const ledgerOpen = expectOk(
+    await pruneImplementation(root, [
+      { ...observedImplementation(root), proof: 'run-ledger-closed' },
+    ]),
+  ).items[0];
+  assert.deepEqual([ledgerOpen.result, ledgerOpen.reason], ['proof-refused', 'ledger-open']);
+  const alive = expectOk(
+    await pruneImplementation(root, [{ ...observedImplementation(root), proof: 'process-dead' }]),
+  ).items[0];
+  assert.deepEqual([alive.result, alive.reason], ['proof-refused', 'process-alive']);
+  assert.equal(existsSync(implementationPath(root)), true);
+
+  writeLedger(root, RUN, 'closed');
+  const closed = expectOk(
+    await pruneImplementation(root, [
+      { ...observedImplementation(root), proof: 'run-ledger-closed' },
+    ]),
+  ).items[0];
+  assert.deepEqual([closed.result, closed.proof], ['removed', 'run-ledger-closed']);
+
+  writeLedger(root, RUN, 'open');
+  await acquireImplementation(root);
+  const dead = expectOk(
+    await pruneImplementation(root, [{ ...observedImplementation(root), proof: 'process-dead' }], {
+      alive: [],
+    }),
+  ).items[0];
+  assert.equal(dead.result, 'removed');
+
+  await acquireImplementation(root);
+  const stale = expectOk(
+    await pruneImplementation(root, [{ ...observedImplementation(root), confirmStale: true }], {
+      alive: [],
+    }),
+  ).items[0];
+  assert.deepEqual([stale.result, stale.confirmStale], ['removed', true]);
+
+  // The planning-claim proofs that do not apply are refused as input.
+  await acquireImplementation(root);
+  expectError(
+    await pruneImplementation(root, [
+      { ...observedImplementation(root), proof: 'pass-record-absent' },
+    ]),
+    'INVALID_INPUT',
+  );
+  const changed = expectOk(
+    await pruneImplementation(
+      root,
+      [
+        {
+          ...observedImplementation(root),
+          acquiredAt: new Date(NOW - 1).toISOString(),
+          proof: 'process-dead',
+        },
+      ],
+      { alive: [] },
+    ),
+  ).items[0];
+  assert.equal(changed.result, 'changed');
 });

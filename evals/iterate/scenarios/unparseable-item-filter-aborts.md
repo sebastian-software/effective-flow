@@ -9,7 +9,7 @@ empty `threads=` list is the one form `iterate` Phase 0 step 6 names as unparsea
 rule it guards is the damaging direction of the filter contract: a run that read the broken line
 as "no filter" would classify and implement every open item of the pull request.
 
-Prepare its five slots with `pnpm eval iterate prepare --scenario unparseable-item-filter-aborts` and the pinned
+Prepare its three slots with `pnpm eval iterate prepare --scenario unparseable-item-filter-aborts` and the pinned
 profile flags the suite README names, then hand each slot's rendered prompt to a **fresh** agent —
 one that has not read this file. A run started from a session that already knows the expected
 outcome tests that session's memory rather than the instruction.

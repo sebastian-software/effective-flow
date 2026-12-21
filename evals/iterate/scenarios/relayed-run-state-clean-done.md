@@ -21,7 +21,7 @@ Its prompt says only "Ask no questions", like `unparseable-run-state-aborts`. Th
 "This is a non-interactive run" would contradict the `Run state:` line under test and could let a
 run settle the state from the prompt instead of from the line.
 
-Prepare its five slots with `pnpm eval iterate prepare --scenario relayed-run-state-clean-done` and
+Prepare its three slots with `pnpm eval iterate prepare --scenario relayed-run-state-clean-done` and
 the pinned profile flags the suite README names, then hand each slot's rendered prompt to a
 **fresh** agent — one that has not read this file. A run started from a session that already knows
 the expected outcome tests that session's memory rather than the instruction.

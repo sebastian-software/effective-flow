@@ -3,6 +3,13 @@
 **Concept status:** Elaborated
 **Source:** effective-flow concept
 
+## Approval view
+
+- Reduce repeated shell approval prompts through guarded runtime-state and mechanics helpers.
+- Stage allowlist evidence, runtime state and worktree lifecycle before broader operations.
+- Preserve harness restrictions and explicit destructive-action decisions.
+- Measure prompt behaviour and verify state and cleanup boundaries before each expansion.
+
 ## Problem and motivation
 
 Effective Flow keeps mechanical runtime state below `.effective-flow/`: locks, the review memory, worktree-run records, and the files that `cleanup` removes. Today most of this state is handled by prose that the agent carries out with its own shell commands, such as `mkdir` for a lock, writing an owner file, rereading it, `rm`, `rename`, and `git worktree remove`. This causes three problems.

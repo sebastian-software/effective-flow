@@ -5,6 +5,12 @@
 **Recommended workflow:** Feature (`effective-flow build`)
 **Issue:** #837
 
+## Approval view
+
+- Run Issue Buddy Phase 4 through flat T3 planning leaves when native delegation is unavailable or forbidden.
+- Retain independent review, scored decisions, exact plan identity and publication gates.
+- Preserve the native route and require product evidence for the flat schedule before draft readiness.
+
 ## Requirement
 
 Make Issue Buddy Phase 4 work on the portable T3 delegation transport when native delegation is unavailable or explicitly forbidden. Keep the authority-holding Issue Buddy orchestrator outside issue, comment, plan and findings prose. This is child-04 of #832, dependent on #834, #835 and #836. Feature is appropriate because this adds an executable planning route while preserving existing native behavior.

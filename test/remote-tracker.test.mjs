@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   ACCEPTANCE_SNAPSHOT_BOUNDS,
+  APPROVAL_EVIDENCE_BOUNDS,
   ACCEPTANCE_CRITERION_TRUNCATION_MARKER,
   ACCEPTANCE_SOURCE_BOUNDS,
   DEFAULT_ACCEPTANCE_PLAN_DIR,
@@ -53,10 +54,12 @@ import {
   buildFindingPayload,
   buildFollowUpAdmissionReceipt,
   buildIssueLifecycleReceipt,
+  buildMigrationPrMarkerLine,
   buildReviewPayload,
   compareDecompositionContainer,
   deduplicateFindings,
   executeOperation,
+  inspectMigrationPrMarker,
   inspectPlanPrMarker,
   labelQueryVariants,
   parseIssueLifecycleReceipt,
@@ -93,7 +96,12 @@ import {
 } from '../src/scripts/remote-tracker-ledger-core.mjs';
 import { sanitizeField } from '../src/scripts/autopilot-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
-import { WAKE_WAIT_MAX_MINUTES } from '../src/scripts/remote-tracker-shared-core.mjs';
+import {
+  WAKE_WAIT_MAX_MINUTES,
+  assertPublishable,
+  carriesApprovalSyntax,
+  parseApprovalCommand,
+} from '../src/scripts/remote-tracker-shared-core.mjs';
 
 const githubRepository = {
   host: 'github.com',
@@ -302,11 +310,7 @@ test('English finding writes remain canonical and use stable helper tokens', () 
   assert.match(payload.body, /- \*\*Complexity\*\*: Low/);
   assert.match(payload.body, /\*\*Signature\*\*/);
   assert.doesNotMatch(payload.body, /\*\*Signatur\*\*/);
-  assert.deepEqual(payload.labels, [
-    'effective-flow-review-finding',
-    'effective-flow-fix',
-    'important',
-  ]);
+  assert.deepEqual(payload.labels, ['bug', 'important']);
 });
 
 test('German finding writes localize display fields while preserving stable helper tokens', () => {
@@ -342,16 +346,15 @@ test('German finding writes localize display fields while preserving stable help
     payload.body,
     /\*\*(?:Severity|Complexity|Area|File|Recommendation|Prompt suggestion)\*\*/,
   );
-  assert.deepEqual(payload.labels, [
-    'effective-flow-review-finding',
-    'effective-flow-fix',
-    'important',
-  ]);
+  assert.deepEqual(payload.labels, ['bug', 'important']);
   assert.equal(
     parseFindingSignature(payload.body).normalized,
     'src/a.mjs:2 · tracker · doppelter befund',
   );
 });
+
+const CLARIFICATION =
+  '## Clarification\n\n### Clarified\n\n- Sort by name.\n\n### Open questions\n\n- No open questions.';
 
 test('planning, apply, and PR comment builders emit canonical markers and reject attribution', () => {
   assert.match(
@@ -363,6 +366,10 @@ test('planning, apply, and PR comment builders emit canonical markers and reject
     /effective-flow-apply-issues/,
   );
   assert.match(buildCommentPayload('pr', { body: 'Summary' }).body, /effective-flow-iterate/);
+  assert.match(
+    buildCommentPayload('clarification', { body: CLARIFICATION }).body,
+    /^<!-- effective-flow-clarification -->\n/,
+  );
   assert.throws(
     () => buildCommentPayload('pr', { body: 'Generated with Codex' }),
     (error) => error.code === 'INVALID_PAYLOAD',
@@ -379,86 +386,373 @@ test('planning, apply, and PR comment builders emit canonical markers and reject
     () => buildCommentPayload('release', { body: 'Shipped' }),
     (error) =>
       error.code === 'INVALID_PAYLOAD' &&
-      error.message === 'comment kind must be one of planning, apply, pr, pr-review',
+      error.message ===
+        'comment kind must be one of planning, clarification, decomposition, issue-state, apply, pr, pr-review',
   );
 });
 
-test('dedup unions issue numbers before comparing canonical and legacy signatures', () => {
-  const signature = 'src/a.mjs:2 · Tracker · Duplicate issue';
-  const result = deduplicateFindings(
-    [
-      { number: 5, body: `- **Signature**: ${signature}` },
-      { number: 5, body: `- **Signatur**: ${signature}` },
-      { number: 6, body: '- **Signatur**: another · value · here' },
-    ],
-    [{ signature }, { signature: 'fresh · area · finding' }],
+// Invariant: a clarification comment holds exactly its clarified decisions and open questions in one
+// language, reports whether a question is open, and passes the secret boundary of child bodies.
+test('the clarification builder accepts only its sections and reports open questions', () => {
+  const build = (body) => buildCommentPayload('clarification', { body });
+  const plain = build(CLARIFICATION);
+  assert.equal(plain.openQuestions, false);
+  assert.equal(plain.marker, 'effective-flow-clarification');
+  assert.deepEqual(build(plain.body), plain, 'a rebuild of the stamped body is stable');
+
+  const open = CLARIFICATION.replace('- No open questions.', '- Ascending or descending?');
+  assert.equal(build(open).openQuestions, true);
+  const german = [
+    '## Klärung',
+    '### Geklärt',
+    '- Nach Name sortieren.',
+    '### Offene Fragen',
+    '- Keine offenen Fragen.',
+  ].join('\n\n');
+  assert.equal(build(german).openQuestions, false);
+
+  for (const body of [
+    '## Clarification',
+    `Intro\n\n${CLARIFICATION}`,
+    `${CLARIFICATION}\n\n### Acceptance criteria\n\n- [ ] x`,
+    `${CLARIFICATION}\n- Another question?`,
+    CLARIFICATION.replace('- No open questions.', ''),
+    CLARIFICATION.replace('### Open questions', '### Offene Fragen'),
+  ]) {
+    assert.throws(
+      () => build(body),
+      (error) =>
+        error.code === 'INVALID_PAYLOAD' && error.details.reason === 'clarification-sections',
+      body,
+    );
+  }
+  assert.throws(
+    () => build(CLARIFICATION.replace('Sort by name.', 'x'.repeat(65_536))),
+    (error) => error.code === 'INVALID_PAYLOAD' && error.details.unit === 'utf8-bytes',
   );
-  assert.equal(result.existingIssues.length, 2);
-  assert.deepEqual(
-    result.duplicate.map((item) => item.issueNumber),
-    [5],
-  );
-  assert.equal(result.fresh.length, 1);
+
+  const token = `ghp_${'a'.repeat(36)}`;
+  const guarded = build(CLARIFICATION.replace('Sort by name.', `Use token ${token} here.`));
+  assert.doesNotMatch(guarded.body, new RegExp(token), 'a credential never reaches the comment');
 });
 
-test('finding dedup prefers normalized root causes and falls back only for legacy bodies', () => {
-  const result = deduplicateFindings(
-    [
-      {
-        number: 5,
-        body: [
-          '- **Root-cause signature**: Core · acknowledge before persistence',
-          '- **Signature**: src/core.mjs:42 · Core · false durable success',
-        ].join('\n'),
-      },
-      {
-        number: 6,
-        body: '- **Signature**: Legacy only · Tracker · missing lock',
-      },
-    ],
-    [
-      {
-        title: 'same root at a rewritten location',
-        signature: 'src/new-core.mjs:108 · Persistence · renamed symptom',
-        admission: admittedFinding({
-          rootCauseSignature: '  core   · ACKNOWLEDGE before persistence  ',
-        }),
-      },
-      {
-        title: 'legacy fallback',
-        signature: 'Legacy only · Tracker · missing lock',
-        admission: admittedFinding({
-          rootCauseSignature: 'Tracker · stale lock survives a failed update',
-        }),
-      },
-      {
-        title: 'different root at the same location',
-        signature: 'src/core.mjs:42 · Core · false durable success',
-        admission: admittedFinding({
-          rootCauseSignature: 'Core · retry duplicates the durable record',
-        }),
-      },
-      {
-        title: 'root field shadows legacy signature',
-        signature: 'src/core.mjs:42 · Core · false durable success',
-        admission: admittedFinding({
-          rootCauseSignature: 'src/core.mjs:42 · Core · false durable success',
-        }),
-      },
-    ],
-  );
+const findingScope = { target: 'forge', host: 'github.com', repository: 'example/flow' };
+const findingViewer = { login: 'reviewer', type: 'User' };
+const findingAuthor = { login: 'reviewer', isBot: false };
+const findingForTracker = {
+  id: 'R-0000005',
+  title: 'Persist success',
+  severity: 'Important',
+  complexity: 'Low',
+  area: 'Core',
+  file: 'src/core.mjs:42',
+  problem: 'false durable success',
+  recommendation: 'Persist state before returning',
+  action: 'effective-flow-fix',
+  promptSuggestion: 'Persist before reporting success.',
+  admission: admittedFinding({ rootCauseSignature: 'Core · acknowledge before persistence' }),
+};
 
+function trackerFindingIssue(number, payload, author = findingAuthor) {
+  return {
+    number,
+    title: payload.title,
+    body: payload.body,
+    repository: findingScope.repository,
+    url: `https://github.com/example/flow/issues/${number}`,
+    author,
+  };
+}
+
+async function makeFindingRecord() {
+  const built = await executeOperation('finding-build', {
+    finding: findingForTracker,
+    trackerLabels: { findingFix: 'defect', severityImportant: 'high impact' },
+  });
+  assert.equal(built.ok, true, JSON.stringify(built.error));
+  assert.deepEqual(built.data.labels, ['defect', 'high impact']);
+  const context = {
+    scope: findingScope,
+    viewer: findingViewer,
+    reference: 5,
+    issue: trackerFindingIssue(5, built.data),
+  };
+  const marker = await executeOperation('finding-marker-build', {
+    ...context,
+    finding: findingForTracker,
+  });
+  assert.equal(marker.ok, true, JSON.stringify(marker.error));
+  return { ...context, comments: [{ id: 21, author: findingAuthor, body: marker.data.body }] };
+}
+
+test('a follow-up closure is claimed once even when the reason is deleted after reopening', async (t) => {
+  const cwd = accStateRepository();
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  const verified = await makeFindingRecord();
+  const receipt = {
+    outcome: 'closed',
+    reason: 'The current behavior no longer exposes this path.',
+    gateVersion: 'v1',
+    signature: findingForTracker.admission.rootCauseSignature,
+    evidenceDigest: 'a'.repeat(64),
+    reachabilityAnchor: 'current project',
+    date: '2026-12-15',
+  };
+  const input = {
+    ...verified,
+    cwd,
+    issue: { ...verified.issue, state: 'open' },
+    receipt,
+  };
+  const claim = (next) =>
+    executeOperation('follow-up-admission-claim', next, { runner: realGitRunner });
+  const unrelated = await claim({ ...input, receipt: { ...receipt, signature: 'unrelated' } });
+  assert.equal(unrelated.error.code, 'INVALID_PAYLOAD');
+  const results = await Promise.all([claim(input), claim(input)]);
+  assert.ok(
+    results.every(({ ok }) => ok),
+    JSON.stringify(results),
+  );
+  assert.deepEqual(results.map(({ data }) => data.claimed).sort(), [false, true]);
+  const reopened = await claim({ ...input, issue: { ...input.issue, stateReason: 'reopened' } });
+  assert.deepEqual(reopened.data, { claimed: false, reason: 'previous-attempt' });
+});
+
+test('finding helper envelopes verify provenance before deduplicating normalized root causes', async () => {
+  const verified = await makeFindingRecord();
+  const classification = await executeOperation('finding-classify', verified);
+  assert.deepEqual(classification.data, {
+    kind: 'review-finding',
+    status: 'verified',
+    id: 'R-0000005',
+    action: 'effective-flow-fix',
+    severity: 'Important',
+    signature: 'src/core.mjs:42 · core · false durable success',
+    rootCauseSignature: 'core · acknowledge before persistence',
+  });
+  const [, , ...historicalFields] = verified.issue.body.split('\n');
+  const legacy = trackerFindingIssue(6, {
+    title: '[R-0000006] Old finding',
+    body: [
+      ...historicalFields.slice(0, 8),
+      '- **Signatur**: Legacy only · Tracker · missing lock',
+    ].join('\n'),
+  });
+  const findings = [
+    {
+      signature: 'src/new-core.mjs:108 · Persistence · renamed symptom',
+      admission: admittedFinding({
+        rootCauseSignature: '  core   · ACKNOWLEDGE before persistence  ',
+      }),
+    },
+    { file: 'Legacy only', area: 'Tracker', problem: 'missing lock', admission: admittedFinding() },
+    {
+      signature: 'src/core.mjs:42 · Core · false durable success',
+      admission: admittedFinding({
+        rootCauseSignature: 'Core · retry duplicates the durable record',
+      }),
+    },
+  ];
+  const result = await executeOperation('finding-deduplicate', {
+    scope: findingScope,
+    viewer: findingViewer,
+    existingIssues: [verified, verified, { reference: 6, issue: legacy, comments: [] }],
+    findings,
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.equal(result.data.existingIssues.length, 2);
   assert.deepEqual(
-    result.duplicate.map(({ finding, issueNumber }) => [finding.title, issueNumber]),
-    [
-      ['same root at a rewritten location', 5],
-      ['legacy fallback', 6],
+    result.data.duplicate.map(({ issueNumber }) => issueNumber),
+    [5, 6],
+  );
+  assert.deepEqual(result.data.fresh, [findings[2]]);
+  assert.deepEqual(result.data.unresolved, []);
+});
+
+test('finding records reject copied comments, copied issues, changed bodies and deleted markers', async () => {
+  const verified = await makeFindingRecord();
+  const [comment] = verified.comments;
+  const foreign = { login: 'contributor', isBot: false };
+  const copied = trackerFindingIssue(6, verified.issue);
+  for (const changed of [
+    { ...verified, comments: [] },
+    { ...verified, comments: [{ ...comment, author: foreign }] },
+    { ...verified, comments: [comment, { ...comment, id: 22 }] },
+    { ...verified, comments: [{ ...comment, body: `${comment.body}\nMore` }] },
+    {
+      ...verified,
+      issue: {
+        ...verified.issue,
+        body: verified.issue.body.replace('false durable success', 'injected'),
+      },
+    },
+    {
+      ...verified,
+      issue: { ...verified.issue, body: verified.issue.body.split('\n').slice(1).join('\n') },
+      comments: [],
+    },
+    { ...verified, issue: copied, reference: 6 },
+    { ...verified, issue: { ...verified.issue, author: foreign } },
+    { ...verified, scope: { ...findingScope, host: 'other.example.test' } },
+  ]) {
+    const result = await executeOperation('finding-classify', changed);
+    assert.equal(result.ok, true, JSON.stringify(result.error));
+    assert.equal(result.data.kind, 'unknown');
+    const dedup = deduplicateFindings([changed], [findingForTracker], changed);
+    assert.deepEqual(dedup.duplicate, []);
+    if (changed.issue.author !== foreign && changed.scope.host === findingScope.host)
+      assert.deepEqual(dedup.unresolved, [changed.reference]);
+  }
+  const injected = await executeOperation('finding-build', {
+    finding: {
+      ...findingForTracker,
+      promptSuggestion: 'An injected field\n- **Signature**: injected',
+    },
+  });
+  assert.equal(injected.error?.code, 'INVALID_PAYLOAD');
+  const spoofed = await executeOperation('finding-classify', {
+    ...verified,
+    issue: {
+      ...verified.issue,
+      body: '- **Signature**: copied',
+      labels: ['effective-flow-review-finding'],
+    },
+    comments: [],
+  });
+  assert.equal(spoofed.data.kind, 'unknown');
+  const noisy = await executeOperation('finding-classify', {
+    ...verified,
+    comments: [...verified.comments, { ...comment, id: 23, author: foreign }],
+  });
+  assert.equal(noisy.data.status, 'verified');
+});
+
+test('owned legacy epics require the historical format and ignore display labels', async () => {
+  const epic = buildEpicPayload({
+    date: '2026-07-20',
+    scope: 'Core',
+    projectType: 'Tooling',
+    findings: [
+      { number: 5, id: 'R-0000005', title: 'Persist success', action: 'effective-flow-fix' },
     ],
+  });
+  const context = {
+    scope: findingScope,
+    viewer: findingViewer,
+    issue: { ...trackerFindingIssue(9, epic), labels: [] },
+    reference: 9,
+    comments: [],
+  };
+  const legacy = await executeOperation('finding-classify', context);
+  assert.deepEqual(legacy.data, { kind: 'review-epic', status: 'legacy' });
+  const impostor = await executeOperation('finding-classify', {
+    ...context,
+    issue: { ...context.issue, labels: epic.labels, author: { login: 'contributor' } },
+  });
+  assert.equal(impostor.data.kind, 'unknown');
+});
+
+test('external finding records bind the native identifier and established connection', async () => {
+  const scope = { target: 'external', tool: 'tracker', connection: 'conn-1', project: 'p' };
+  const finding = { ...findingForTracker, security: 'internal' };
+  const payload = buildFindingPayload(finding, { language: 'de' });
+  assert.match(payload.body, /- \*\*Sicherheit\*\*: internal/);
+  const issue = {
+    ...payload,
+    ...scope,
+    identifier: 'ABC-5',
+    author: { login: 'RunnerId' },
+  };
+  const context = { scope, viewer: { login: 'RunnerId' }, reference: 'ABC-5', issue };
+  const marker = await executeOperation('finding-marker-build', {
+    ...context,
+    finding,
+    language: 'de',
+  });
+  assert.equal(marker.ok, true, JSON.stringify(marker.error));
+  const comments = [{ id: 'native-comment-id', author: issue.author, body: marker.data.body }];
+  const matched = await executeOperation('finding-classify', { ...context, comments });
+  assert.equal(matched.data.status, 'verified');
+  const moved = await executeOperation('finding-classify', {
+    ...context,
+    scope: { ...scope, connection: 'conn-2' },
+    issue: { ...issue, connection: 'conn-2' },
+    comments,
+  });
+  assert.equal(moved.data.status, 'invalid');
+});
+
+test('a closure read uses the Forgejo API revision shared with the issue list', async () => {
+  const raw = {
+    number: 5,
+    title: 'Issue',
+    state: 'open',
+    updated_at: '2026-12-10T11:00:00+01:00',
+  };
+  const result = await executeOperation(
+    'issue-read',
+    { repository: forgejoRepository, number: 5, requireRevision: true },
+    { runner: fakeRunner([gtApiResult(200, raw)]), skipProbe: true },
   );
-  assert.deepEqual(
-    result.fresh.map(({ title }) => title),
-    ['different root at the same location', 'root field shadows legacy signature'],
-  );
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.equal(result.data.result.updatedAt, '2026-12-10T10:00:00.000Z');
+  assert.deepEqual(result.data.command.args.slice(0, 2), ['api', 'repos/team/flow/issues/5']);
+});
+
+test('a closure read fails if the Forgejo API gives no usable revision', async () => {
+  for (const updated_at of [undefined, 'not a timestamp']) {
+    const result = await executeOperation(
+      'issue-read',
+      { repository: forgejoRepository, number: 5, requireRevision: true },
+      {
+        runner: fakeRunner([gtApiResult(200, { number: 5, state: 'open', updated_at })]),
+        skipProbe: true,
+      },
+    );
+    assert.equal(result.ok, false);
+    assert.match(result.error.message, /no usable update timestamp/);
+  }
+});
+
+test('Forgejo finding reads retain raw issue and comment author facts', async () => {
+  const { issue, comments } = await makeFindingRecord();
+  const rawUser = { login: 'reviewer' };
+  const issueRunner = fakeRunner([
+    gtApiResult(200, {
+      number: 5,
+      title: issue.title,
+      body: issue.body,
+      html_url: 'https://code.example.test/team/flow/issues/5',
+      user: rawUser,
+    }),
+  ]);
+  const input = { repository: forgejoRepository, number: 5, findingProvenance: true };
+  const issueResult = await executeOperation('issue-read', input, {
+    runner: issueRunner,
+    skipProbe: true,
+  });
+  assert.equal(issueResult.ok, true, JSON.stringify(issueResult.error));
+  assert.equal(issueResult.data.result.author.login, 'reviewer');
+  const commentRunner = fakeRunner([
+    gtApiResult(
+      200,
+      [
+        {
+          id: 21,
+          body: comments[0].body,
+          user: rawUser,
+        },
+      ],
+      { 'X-Total-Count': '1' },
+    ),
+  ]);
+  const commentResult = await executeOperation('issue-comments-read', input, {
+    runner: commentRunner,
+    skipProbe: true,
+  });
+  assert.equal(commentResult.ok, true, JSON.stringify(commentResult.error));
+  assert.equal(commentResult.data.result[0].author.login, 'reviewer');
+  assert.match(commentResult.data.commands[0].args.join(' '), /issues\/5\/comments/);
 });
 
 test('English epic writes remain canonical and skipped findings carry no ID', () => {
@@ -775,7 +1069,7 @@ test('provider label plans support add and remove with documented argument forms
 
   const forgejoAdd = buildCommandPlan(
     'issue-label-add',
-    { number: 9, payload: { labels: ['effective-flow-fix'] } },
+    { number: 9, payload: { labels: ['Sandbox clarify'] } },
     forgejoRepository,
   );
   assert.deepEqual(forgejoAdd.args, [
@@ -789,10 +1083,10 @@ test('provider label plans support add and remove with documented argument forms
     '--input',
     '-',
   ]);
-  assert.deepEqual(JSON.parse(forgejoAdd.stdin), { labels: ['effective-flow-fix'] });
+  assert.deepEqual(JSON.parse(forgejoAdd.stdin), { labels: ['Sandbox clarify'] });
   const forgejoRemove = buildCommandPlan(
     'issue-label-remove',
-    { number: 9, payload: { label: 'sf-fix' } },
+    { number: 9, payload: { label: 'Sandbox clarify' } },
     forgejoRepository,
   );
   assert.deepEqual(forgejoRemove.args.slice(0, 4), [
@@ -1055,6 +1349,155 @@ test('escape sanitization covers every non-JSON gt result and leaves JSON untouc
   assert.equal(readEnvelope.data.result.body, body);
 });
 
+test('Forgejo resolves spaced repository and inherited labels to IDs before adding them', async () => {
+  const local = { id: 41, name: 'Sandbox clarify' };
+  const inherited = { id: 42, name: 'Shared team label' };
+  const unrelated = { id: 99, name: 'Existing label' };
+  const runner = fakeRunner([
+    { status: 0, stdout: JSON.stringify([local]), stderr: '' },
+    { status: 0, stdout: '[]', stderr: '' },
+    gtApiResult(200, [inherited], { 'X-Total-Count': '1' }),
+    gtApiResult(200, [unrelated, inherited, local]),
+  ]);
+  const response = await executeOperation(
+    'issue-label-add',
+    {
+      repository: forgejoRepository,
+      number: 17,
+      payload: { labels: [local.name, inherited.name] },
+    },
+    { runner, skipProbe: true, apply: true },
+  );
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  const [repoRead, , orgRead, write] = runner.calls;
+  assert.deepEqual(repoRead.args.slice(0, 2), ['label', 'list']);
+  assert.match(orgRead.args[1], /^orgs\/team\/labels\?/);
+  assert.equal(write.args[1], 'repos/team/flow/issues/17/labels');
+  assert.equal(write.args[write.args.indexOf('--method') + 1], 'POST');
+  assert.deepEqual(JSON.parse(write.stdin), { labels: [41, 42] });
+  assert.deepEqual(response.data.result, [unrelated, inherited, local]);
+});
+
+test('Forgejo label removal deletes only the matching attached ID and is replayable', async () => {
+  const local = { id: 41, name: 'Sandbox clarify' };
+  const unrelated = { id: 99, name: 'Existing label' };
+  const input = { repository: forgejoRepository, number: 17, payload: { label: local.name } };
+  const runner = fakeRunner([
+    gtApiResult(200, { labels: [local, unrelated] }),
+    gtApiResult(204, null),
+  ]);
+  const response = await executeOperation('issue-label-remove', input, {
+    runner,
+    skipProbe: true,
+    apply: true,
+  });
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.equal(runner.calls[1].args[1], 'repos/team/flow/issues/17/labels/41');
+  assert.equal(runner.calls[1].args[runner.calls[1].args.indexOf('--method') + 1], 'DELETE');
+
+  const replay = fakeRunner([gtApiResult(200, { labels: [unrelated] })]);
+  const result = await executeOperation('issue-label-remove', input, {
+    runner: replay,
+    skipProbe: true,
+    apply: true,
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.equal(result.data.unchanged, true);
+  assert.equal(replay.calls.length, 1);
+});
+
+test('GitHub label writes report definitive permission refusals without uncertainty', async (t) => {
+  for (const operation of ['issue-labels', 'issue-label-add', 'issue-label-remove']) {
+    await t.test(operation, async () => {
+      const runner = fakeRunner([{ status: 1, stderr: 'gh: Forbidden (HTTP 403)\n', stdout: '' }]);
+      const result = await executeOperation(
+        operation,
+        { repository: githubRepository, number: 17, payload: { label: 'Sandbox clarify' } },
+        { runner, skipProbe: true, apply: true },
+      );
+      assert.equal(result.ok, false);
+      assert.equal(result.error.code, 'COMMAND_FAILED');
+      assert.equal(result.error.details.mutationMayHaveSucceeded, false);
+      assert.equal(result.error.retryable, false);
+      assert.equal(runner.calls.length, 1);
+    });
+  }
+});
+
+test('GitHub label removals preserve uncertainty on timeouts and inconclusive HTTP results', async (t) => {
+  const input = { repository: githubRepository, number: 17, payload: { label: 'Sandbox clarify' } };
+  for (const [name, response] of [
+    ['timeout', { status: null, timedOut: true, stderr: '', stdout: '' }],
+    ['request timeout', { status: 1, stderr: 'gh: Request Timeout (HTTP 408)\n', stdout: '' }],
+    ['rate limit', { status: 1, stderr: 'gh: Too Many Requests (HTTP 429)\n', stdout: '' }],
+    [
+      'misleading diagnostic',
+      { status: 1, stderr: 'gh: upstream reported (HTTP 403) (HTTP 503)\n', stdout: '' },
+    ],
+  ]) {
+    await t.test(name, async () => {
+      const result = await executeOperation('issue-label-remove', input, {
+        runner: fakeRunner([response]),
+        skipProbe: true,
+        apply: true,
+      });
+      assert.equal(result.ok, false);
+      assert.equal(result.error.details.mutationMayHaveSucceeded, true);
+    });
+  }
+});
+
+test('Forgejo label failures distinguish a lookup or refusal from an ambiguous write', async (t) => {
+  const local = { id: 41, name: 'Sandbox clarify' };
+  const input = { repository: forgejoRepository, number: 17, payload: { label: local.name } };
+  const attached = gtApiResult(200, { labels: [local] });
+  for (const [name, results, possiblyApplied] of [
+    ['lookup timeout', [{ status: null, timedOut: true, stderr: '', stdout: '' }], false],
+    ['lookup unavailable', [gtApiResult(503, { message: 'Unavailable' })], false],
+    ['write refused', [attached, gtApiResult(403, { message: 'Forbidden' })], false],
+    ['write outcome unknown', [attached, gtApiResult(503, { message: 'Unavailable' })], true],
+    ['write timeout', [attached, { status: null, timedOut: true, stderr: '', stdout: '' }], true],
+  ]) {
+    await t.test(name, async () => {
+      const runner = fakeRunner(results);
+      const result = await executeOperation('issue-label-remove', input, {
+        runner,
+        skipProbe: true,
+        apply: true,
+      });
+      assert.equal(result.ok, false);
+      assert.equal(result.error.code, 'COMMAND_FAILED');
+      assert.equal(result.error.details.mutationMayHaveSucceeded, possiblyApplied);
+      assert.equal(runner.calls.length, results.length);
+    });
+  }
+});
+
+test('Forgejo label preview does not resolve IDs, and missing mappings fail closed', async () => {
+  const local = { id: 41, name: 'Sandbox clarify' };
+  const input = { repository: forgejoRepository, number: 17, payload: { label: local.name } };
+  const runner = fakeRunner([]);
+  const preview = await executeOperation('issue-labels', input, { runner, skipProbe: true });
+  assert.equal(preview.ok, true, JSON.stringify(preview.error));
+  assert.equal(preview.dryRun, true);
+  assert.equal(preview.data.command.args[1], 'repos/team/flow/issues/17/labels');
+  assert.deepEqual(preview.data.labels, [local.name]);
+  assert.equal(runner.calls.length, 0);
+
+  const missing = fakeRunner([
+    { status: 0, stdout: '[]', stderr: '' },
+    gtApiResult(404, { message: 'Not Found' }),
+  ]);
+  const result = await executeOperation('issue-label-add', input, {
+    runner: missing,
+    skipProbe: true,
+    apply: true,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'TARGET_NOT_FOUND');
+  assert.equal(missing.calls.length, 2);
+});
+
 test('the ported Forgejo lists read labels as the array the raw API states', async () => {
   const listEnvelope = async (operation, items) =>
     executeOperation(
@@ -1297,6 +1740,27 @@ test('sf label migration executes add before remove and reports partial completi
   assert.deepEqual(partial.error.details.completedSteps, [
     { operation: 'add', issue: 9, label: 'effective-flow-fix' },
   ]);
+});
+
+test('Forgejo legacy migration adds and removes labels through the ID-based adapter', async () => {
+  const old = { id: 8, name: 'sf-fix' };
+  const current = { id: 12, name: 'effective-flow-fix' };
+  const runner = fakeRunner([
+    { status: 0, stdout: JSON.stringify([current]), stderr: '' },
+    { status: 0, stdout: '[]', stderr: '' },
+    gtApiResult(200, [old, current]),
+    gtApiResult(200, { labels: [old, current] }),
+    gtApiResult(204, null),
+  ]);
+  const result = await executeOperation(
+    'sf-label-migrate',
+    { repository: forgejoRepository, issues: [{ number: 9, labels: [old.name] }] },
+    { runner, skipProbe: true, apply: true },
+  );
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.deepEqual(result.data.marker, { done: true });
+  assert.deepEqual(JSON.parse(runner.calls[2].stdin), { labels: [current.id] });
+  assert.equal(runner.calls[4].args[1], 'repos/team/flow/issues/9/labels/8');
 });
 
 const githubLabelPage = (labels) => ({
@@ -3255,6 +3719,36 @@ test('planning comments validate decomposition markers while legacy prose remain
   );
 });
 
+// Invariant: plan-issue's decomposition comment holds only the split approval and the child
+// references, so its builder stamps its own marker and refuses any prose beside the one canonical
+// section; the parser still reads the stored records.
+test('the decomposition comment builder accepts exactly one canonical section and nothing else', async () => {
+  const { section } = buildGithubDecomposition([
+    {
+      key: 'child-01',
+      title: 'Child',
+      workflow: 'Feature',
+      body: '**Recommended workflow:** Feature\n\nRequirement',
+      status: 'proposed',
+      issue: null,
+    },
+  ]);
+  const envelope = await executeOperation('decomposition-comment-build', { body: section });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.equal(envelope.data.body, `<!-- effective-flow-decomposition -->\n${section}`);
+  assert.equal(parseDecompositionRecords(envelope.data.body).records[0].key, 'child-01');
+  for (const body of [`Planning prose\n\n${section}`, `${section}\n\nTrailing prose`, 'x']) {
+    assert.throws(
+      () => buildCommentPayload('decomposition', { body }),
+      (error) =>
+        error.code === 'INVALID_PAYLOAD' && error.details.reason === 'decomposition-section-only',
+    );
+  }
+  const removed = await executeOperation('planning-comment-build', { body: 'Plan' });
+  assert.equal(removed.ok, false);
+  assert.equal(removed.error.message, 'unknown operation: planning-comment-build');
+});
+
 test('body mutation previews require a caller-supplied fresh body hash', async () => {
   const envelope = await executeOperation(
     'issue-update-body',
@@ -3604,7 +4098,13 @@ test('issue-comment-update re-reads by ID and applies when the body hash is fres
     },
     {
       status: 0,
-      stdout: JSON.stringify({ id: 23, body: 'Updated plan', user: { login: 'maintainer' } }),
+      stdout: JSON.stringify({
+        id: 23,
+        body: 'Updated plan',
+        user: { login: 'maintainer' },
+        created_at: '2026-12-15T10:00:00Z',
+        updated_at: '2026-12-15T11:30:00+01:00',
+      }),
       stderr: '',
     },
   ]);
@@ -3623,6 +4123,8 @@ test('issue-comment-update re-reads by ID and applies when the body hash is fres
   assert.equal(envelope.ok, true);
   assert.equal(envelope.data.result.id, 23);
   assert.equal(envelope.data.result.body, 'Updated plan');
+  assert.equal(envelope.data.result.createdAt, '2026-12-15T10:00:00.000Z');
+  assert.equal(envelope.data.result.updatedAt, '2026-12-15T10:30:00.000Z');
   assert.equal(runner.calls.length, 2);
   assert.match(runner.calls[0].args.at(-1), /issues\/17\/comments$/);
   assert.match(runner.calls[1].args.join(' '), /issues\/comments\/23/);
@@ -5507,8 +6009,12 @@ test('hidden mode refuses a body that names the tool, a hand-written marker incl
   assert.equal(plain.ok, true);
 });
 
-test('hidden mode fails closed for the two issue-tracker comment kinds', async () => {
-  for (const operation of ['planning-comment-build', 'apply-comment-build']) {
+test('hidden mode fails closed for the issue-tracker comment kinds', async () => {
+  for (const operation of [
+    'clarification-comment-build',
+    'decomposition-comment-build',
+    'apply-comment-build',
+  ]) {
     const envelope = await executeOperation(operation, { body: 'x', visibility: 'hidden' });
     assert.equal(envelope.ok, false, operation);
     assert.equal(envelope.error.details.reason, 'hidden-mode-tracker-write');
@@ -7191,6 +7697,42 @@ test('a squash merge pins its subject so the published one cannot diverge', () =
   }
 });
 
+test('a squash pins its multiline commit body on both forges', () => {
+  const body = 'Ship the one-way upgrade.\n\nBREAKING CHANGE: Existing projects must migrate.';
+  const input = {
+    number: 12,
+    payload: { method: 'squash', subject: 'feat!: upgrade', body, expectedHeadSha: verifiedHead },
+  };
+  const github = buildCommandPlan('pr-merge', input, githubRepository);
+  assert.deepEqual(github.args.slice(-4), [
+    '--body-file',
+    '-',
+    '--match-head-commit',
+    verifiedHead,
+  ]);
+  assert.equal(github.stdin, body);
+  const forgejo = buildCommandPlan('pr-merge', input, forgejoRepository);
+  assert.equal(JSON.parse(forgejo.stdin).MergeMessageField, body);
+
+  for (const repository of [githubRepository, forgejoRepository]) {
+    for (const invalid of [
+      { method: 'merge', subject: undefined, body },
+      { body: '  ' },
+      { body: 'Co-authored-by: Agent <agent@example.invalid>' },
+    ]) {
+      assert.throws(
+        () =>
+          buildCommandPlan(
+            'pr-merge',
+            { ...input, payload: { ...input.payload, ...invalid } },
+            repository,
+          ),
+        (error) => error.code === 'INVALID_PAYLOAD' && error.details.field === 'payload.body',
+      );
+    }
+  }
+});
+
 test('pr-merge without an expected head SHA fails before anything is planned or sent', async () => {
   for (const payload of [
     { method: 'squash' },
@@ -7316,6 +7858,73 @@ test('pr-merge fails closed when the head moved and merges only the verified com
   assert.doesNotMatch(JSON.stringify(merged), /ghp_secrettoken/);
   assert.equal(mergeRunner.calls.length, 2);
   assert.deepEqual(mergeRunner.calls[1].args.slice(-2), ['--match-head-commit', verifiedHead]);
+});
+
+test('pr-merge checks the optional base SHA against a fresh forge pull-request identity', async () => {
+  const expectedBaseSha = 'c'.repeat(40);
+  const input = {
+    repository: gateRepository,
+    number: 12,
+    payload: {
+      method: 'squash',
+      expectedHeadSha: verifiedHead,
+      expectedBaseRef: 'develop',
+      expectedBaseSha,
+    },
+  };
+  const rest = (baseSha) =>
+    JSON.stringify({
+      number: 12,
+      title: 'Migration',
+      state: 'open',
+      base: { ref: 'develop', sha: baseSha, repo: { full_name: 'example/flow' } },
+      head: { ref: 'migration', sha: verifiedHead, repo: { full_name: 'example/flow' } },
+    });
+  for (const [baseSha, branchSha] of [
+    [undefined, undefined],
+    [movedHead, undefined],
+    [expectedBaseSha, movedHead],
+    [expectedBaseSha, expectedBaseSha],
+  ]) {
+    const runner = fakeRunner([
+      { status: 0, stdout: prStatusStdout(), stderr: '' },
+      { status: 0, stdout: rest(baseSha), stderr: '' },
+      ...(branchSha === undefined
+        ? []
+        : [
+            {
+              status: 0,
+              stdout: JSON.stringify({ ref: 'refs/heads/develop', object: { sha: branchSha } }),
+              stderr: '',
+            },
+          ]),
+      ...(branchSha === expectedBaseSha ? [{ status: 0, stdout: '', stderr: '' }] : []),
+    ]);
+    const result = await executeOperation('pr-merge', input, {
+      runner,
+      skipProbe: true,
+      apply: true,
+    });
+    if (branchSha === expectedBaseSha) {
+      assert.equal(result.ok, true, JSON.stringify(result));
+      assert.equal(runner.calls.length, 4);
+    } else {
+      assert.equal(result.error?.code, 'STALE_WRITE');
+      assert.equal(result.error.details.merged, false);
+      assert.equal(runner.calls.length, branchSha === undefined ? 2 : 3);
+    }
+    if (branchSha !== undefined)
+      assert.equal(runner.calls[2].args.at(-1), 'repos/example/flow/git/ref/heads/develop');
+  }
+  const read = await executeOperation(
+    'pr-read',
+    { repository: gateRepository, number: 12, deliveryIdentity: true },
+    {
+      runner: fakeRunner([{ status: 0, stdout: rest(expectedBaseSha), stderr: '' }]),
+      skipProbe: true,
+    },
+  );
+  assert.equal(read.data?.result.deliveryIdentity.baseSha, expectedBaseSha);
 });
 
 // The superseded-run dedup of `pr-status-read` (issue #466). GitHub's `statusCheckRollup` reports
@@ -12655,8 +13264,7 @@ test('issue-close plans a PATCH of the issue resource on both providers', () => 
     '--input',
     '-',
   ]);
-  // Both values are literals of the plan builder: the only transition this adapter offers is the
-  // one that records a completed issue, and `completed` is the only reason that statement has.
+  // The ordinary close keeps its completed reason.
   assert.deepEqual(JSON.parse(github.stdin), { state: 'closed', state_reason: 'completed' });
 
   const forgejo = buildCommandPlan(
@@ -12693,49 +13301,29 @@ test('issue-close plans a PATCH of the issue resource on both providers', () => 
   }
 });
 
-test('issue-close accepts no caller-supplied state or reason on either provider', () => {
+test('both issue close operations refuse caller-supplied state or reason on either provider', () => {
   // Refused rather than dropped. `state` is the sharp case: it is the wire key both providers use,
   // so a silently ignored `state: 'open'` would not lose a nuance but perform the opposite
   // transition. A caller-supplied reason is refused on its own grounds — it would carry one legal
   // value on one provider and none on the other, so the field has no accepted spelling at all.
-  for (const repository of [githubRepository, forgejoRepository]) {
-    for (const field of ['state', 'reason', 'stateReason', 'state_reason']) {
-      assert.throws(
-        () =>
-          buildCommandPlan(
-            'issue-close',
-            {
-              repository,
-              number: 7,
-              payload: { [field]: field === 'state' ? 'open' : 'not_planned' },
-            },
-            repository,
-          ),
-        (error) => error.code === 'INVALID_PAYLOAD' && error.details.field === `payload.${field}`,
-        `${repository.provider} must refuse payload.${field}`,
-      );
-
-      // The builders read `input.payload ?? input`, so a field set beside a `payload` object is
-      // invisible to them. The guard is the operation's stated contract, so it inspects that level
-      // too rather than accepting an input it never looked at.
-      assert.throws(
-        () =>
-          buildCommandPlan(
-            'issue-close',
-            { repository, number: 7, payload: {}, [field]: 'open' },
-            repository,
-          ),
-        (error) => error.code === 'INVALID_PAYLOAD' && error.details.field === `input.${field}`,
-        `${repository.provider} must refuse a top-level ${field}`,
-      );
-
-      // And a flat input, where the payload *is* the input, is reported against the payload.
-      assert.throws(
-        () =>
-          buildCommandPlan('issue-close', { repository, number: 7, [field]: 'open' }, repository),
-        (error) => error.code === 'INVALID_PAYLOAD' && error.details.field === `payload.${field}`,
-        `${repository.provider} must refuse a flat ${field}`,
-      );
+  for (const operation of ['issue-close', 'issue-close-not-planned']) {
+    for (const repository of [githubRepository, forgejoRepository]) {
+      for (const field of ['state', 'reason', 'stateReason', 'state_reason']) {
+        const override = { [field]: field === 'state' ? 'open' : 'not_planned' };
+        // Inspect both levels when a payload is present. A flat input is itself the payload.
+        for (const [input, location] of [
+          [{ payload: override }, 'payload'],
+          [{ payload: {}, ...override }, 'input'],
+          [override, 'payload'],
+        ]) {
+          const path = `${location}.${field}`;
+          assert.throws(
+            () => buildCommandPlan(operation, { repository, number: 7, ...input }, repository),
+            (error) => error.code === 'INVALID_PAYLOAD' && error.details.field === path,
+            `${repository.provider} ${operation} must refuse ${path}`,
+          );
+        }
+      }
     }
   }
 });
@@ -12839,6 +13427,54 @@ test('issue-close previews without apply and performs exactly one call with it, 
       assert.equal(envelope.operation, 'issue-close');
       assert.equal(envelope.provider, repository.provider);
     }
+  }
+});
+
+test('issue-close-not-planned previews the request and applies it with the provider-specific reason', async () => {
+  const operation = 'issue-close-not-planned';
+  for (const [repository, expectedBody, response] of [
+    [
+      githubRepository,
+      { state: 'closed', state_reason: 'not_planned' },
+      {
+        status: 0,
+        stdout: JSON.stringify({ number: 7, state: 'closed', state_reason: 'not_planned' }),
+        stderr: '',
+      },
+    ],
+    [forgejoRepository, { state: 'closed' }, gtApiResult(200, { index: 7, state: 'closed' })],
+  ]) {
+    const input = { repository, number: 7 };
+    const ordinaryPlan = buildCommandPlan('issue-close', input, repository);
+    const runner = fakeRunner([response]);
+    const preview = await executeOperation(operation, input, { runner, skipProbe: true });
+
+    assert.equal(preview.ok, true);
+    assert.equal(preview.operation, operation);
+    assert.equal(preview.dryRun, true);
+    assert.equal(runner.calls.length, 0);
+    assert.deepEqual(preview.data.command, {
+      ...ordinaryPlan,
+      stdin: `${JSON.stringify(expectedBody)}\n`,
+    });
+
+    const applied = await executeOperation(operation, input, {
+      runner,
+      skipProbe: true,
+      apply: true,
+    });
+    assert.equal(applied.ok, true);
+    assert.equal(applied.dryRun, false);
+    assert.equal(runner.calls.length, 1);
+    assert.deepEqual(runner.calls[0].args, preview.data.command.args);
+    assert.equal(runner.calls[0].stdin, preview.data.command.stdin);
+    assert.equal(applied.data.result.number, 7);
+    assert.equal(applied.data.result.state, 'closed');
+    assert.equal(applied.data.result.stateReason, expectedBody.state_reason);
+    assert.equal(
+      Object.hasOwn(applied.data.result, 'stateReason'),
+      repository.provider === 'github',
+    );
   }
 });
 
@@ -13104,12 +13740,18 @@ test('a close that fails in transport is reported as possibly applied and never 
   // state instead. Without it the gate takes the failure for "the forge did not act", keeps
   // `effective-flow-issue-in-progress` on an issue that is closed, leaves its container entry open,
   // and derives closure guidance for work that is already done.
-  for (const repository of [githubRepository, forgejoRepository]) {
+  const connectionReset = { status: 1, stdout: '', stderr: 'connection reset by peer' };
+  for (const [operation, repository, failure] of [
+    ['issue-close', githubRepository, connectionReset],
+    ['issue-close', forgejoRepository, connectionReset],
+    ['issue-close-not-planned', githubRepository, connectionReset],
+    ['issue-close-not-planned', forgejoRepository, gtApiResult(503, { message: 'unavailable' })],
+  ]) {
     const envelope = await executeOperation(
-      'issue-close',
+      operation,
       { repository, number: 7 },
       {
-        runner: fakeRunner([{ status: 1, stdout: '', stderr: 'connection reset by peer' }]),
+        runner: fakeRunner([failure]),
         skipProbe: true,
         apply: true,
       },
@@ -13119,7 +13761,7 @@ test('a close that fails in transport is reported as possibly applied and never 
     assert.equal(
       envelope.error.details.mutationMayHaveSucceeded,
       true,
-      `${repository.provider} must report an ambiguous close as possibly applied`,
+      `${repository.provider} ${operation} must report an ambiguous close as possibly applied`,
     );
     assert.equal(envelope.error.retryable, false);
   }
@@ -13140,9 +13782,8 @@ test('a close that fails in transport is reported as possibly applied and never 
 });
 
 test('a probe reporting issueClose false refuses the close and performs zero runner calls', async () => {
-  // This is also the only observable proof that `issue-close` has a named
-  // `CAPABILITY_BY_OPERATION` entry: that map is module-private and not importable, and an
-  // operation missing from it is waved through unprobed because the gate tests
+  // This is the observable proof that both close operations map to `issueClose`: an operation
+  // missing from the module-private capability map is waved through because the gate tests
   // `capabilities[key] === false`.
   const unsupported = await probeProvider(
     forgejoRepository,
@@ -13150,16 +13791,18 @@ test('a probe reporting issueClose false refuses the close and performs zero run
   );
   assert.equal(unsupported.capabilities.issueClose, false);
 
-  const runner = fakeRunner([]);
-  const envelope = await executeOperation(
-    'issue-close',
-    { repository: forgejoRepository, number: 7, probe: unsupported },
-    { runner, skipProbe: true, apply: true },
-  );
-  assert.equal(envelope.ok, false);
-  assert.equal(envelope.error.code, 'UNSUPPORTED_CAPABILITY');
-  assert.equal(envelope.error.details.capability, 'issueClose');
-  assert.equal(runner.calls.length, 0);
+  for (const operation of ['issue-close', 'issue-close-not-planned']) {
+    const runner = fakeRunner([]);
+    const envelope = await executeOperation(
+      operation,
+      { repository: forgejoRepository, number: 7, probe: unsupported },
+      { runner, skipProbe: true, apply: true },
+    );
+    assert.equal(envelope.ok, false);
+    assert.equal(envelope.error.code, 'UNSUPPORTED_CAPABILITY');
+    assert.equal(envelope.error.details.capability, 'issueClose');
+    assert.equal(runner.calls.length, 0);
+  }
 
   // The same probe with the `gt api` transport available closes the gate the other way, so the
   // refusal is that one capability's doing and not a blanket Forgejo exclusion. No probe of its
@@ -14140,6 +14783,232 @@ test('an unsafe planPath is refused before any provider call', async () => {
   }
 });
 
+// Invariant: `planMarker: true` is the body-free listing of every plan pull request, which autopilot's
+// plan-PR input and scheduled discovery rely on so that no pull-request body enters their context:
+// it keeps exactly the items with a valid parsed marker, whatever plan that marker names, strips
+// every `body`, scrubs output excerpts from its errors like `planPath`, and refuses any other value.
+test('planMarker lists every validly marked pull request without a body', async () => {
+  const other = 'docs/plan/2026-09-01-other.md';
+  const pulls = [
+    githubPlanPull({ number: 1 }),
+    githubPlanPull({ number: 2, body: planBody(planMarker(other)) }),
+    githubPlanPull({ number: 3, body: `${planMarker()}\n${planMarker()}` }),
+    githubPlanPull({ number: 4, body: `Plan: ${planMarker()}` }),
+    githubPlanPull({ number: 5, body: `Mentions ${PLAN_PATH} in prose only.` }),
+  ];
+  const listed = await executeOperation(
+    'pr-list',
+    { repository: githubRepository, planMarker: true },
+    {
+      runner: fakeRunner([{ status: 0, stdout: JSON.stringify(pulls), stderr: '' }]),
+      skipProbe: true,
+    },
+  );
+  assert.equal(listed.ok, true, JSON.stringify(listed));
+  assert.deepEqual(
+    listed.data.result.map((item) => [item.number, item.planPrMarker]),
+    [
+      [1, PLAN_PATH],
+      [2, other],
+    ],
+  );
+  for (const item of listed.data.result) assert.equal(Object.hasOwn(item, 'body'), false);
+
+  // The Forgejo listing pages through the API and filters the joined pages the same way.
+  const forgejo = await executeOperation(
+    'pr-list',
+    { repository: forgejoRepository, planMarker: true },
+    {
+      runner: fakeRunner([
+        {
+          status: 0,
+          stdout: JSON.stringify([
+            forgejoPlanPull({ number: 1 }),
+            forgejoPlanPull({ number: 2, body: planBody(planMarker(other)) }),
+            forgejoPlanPull({ number: 3, body: `Mentions ${PLAN_PATH} in prose only.` }),
+          ]),
+          stderr: GT_OK,
+        },
+        { status: 0, stdout: '[]', stderr: GT_OK },
+      ]),
+      skipProbe: true,
+    },
+  );
+  assert.equal(forgejo.ok, true, JSON.stringify(forgejo));
+  assert.deepEqual(
+    forgejo.data.result.map((item) => [item.number, item.planPrMarker]),
+    [
+      [1, PLAN_PATH],
+      [2, other],
+    ],
+  );
+  for (const item of forgejo.data.result) assert.equal(Object.hasOwn(item, 'body'), false);
+
+  // A marked item on page 2 is found as well: the filter runs over every fetched page, one read
+  // per page until the empty one.
+  const pagedRunner = fakeRunner([
+    {
+      status: 0,
+      stdout: JSON.stringify([
+        forgejoPlanPull({ number: 3, body: `Mentions ${PLAN_PATH} in prose only.` }),
+      ]),
+      stderr: GT_OK,
+    },
+    {
+      status: 0,
+      stdout: JSON.stringify([forgejoPlanPull({ number: 7, body: planBody(planMarker(other)) })]),
+      stderr: GT_OK,
+    },
+    { status: 0, stdout: '[]', stderr: GT_OK },
+  ]);
+  const paged = await executeOperation(
+    'pr-list',
+    { repository: forgejoRepository, planMarker: true },
+    { runner: pagedRunner, skipProbe: true },
+  );
+  assert.equal(paged.ok, true, JSON.stringify(paged));
+  assert.deepEqual(
+    paged.data.result.map((item) => [item.number, item.planPrMarker]),
+    [[7, other]],
+  );
+  assert.equal(Object.hasOwn(paged.data.result[0], 'body'), false);
+  assert.equal(pagedRunner.calls.length, 3);
+  assert.equal(paged.data.pagesFetched, 3);
+
+  const leaked = 'SECRET-BODY-TEXT from a fork';
+  const malformed = await executeOperation(
+    'pr-list',
+    { repository: githubRepository, planMarker: true },
+    {
+      runner: fakeRunner([{ status: 0, stdout: `[{"body":"${leaked}"`, stderr: '' }]),
+      skipProbe: true,
+    },
+  );
+  assert.equal(malformed.ok, false);
+  assert.equal(JSON.stringify(malformed).includes(leaked), false);
+
+  for (const planMarkerValue of [false, 'true', 1]) {
+    const runner = fakeRunner([]);
+    const refused = await executeOperation(
+      'pr-list',
+      { repository: githubRepository, planMarker: planMarkerValue },
+      { runner },
+    );
+    assert.equal(refused.ok, false, String(planMarkerValue));
+    assert.equal(refused.error.code, 'INVALID_PAYLOAD');
+    assert.equal(refused.error.details.field, 'planMarker');
+    assert.equal(runner.calls.length, 0);
+  }
+});
+
+// Invariant: `omitBody: true` keeps pull-request text out of the caller's context on success and on
+// failure, while `pr-read` still states what a hash-guarded replacement body needs.
+test('omitBody returns pull requests without their body on both providers', async () => {
+  const secret = 'SECRET-BODY-TEXT';
+  const body = `${secret}\n\n${planMarker()}`;
+  const quoted = 'docs/plan/2026-09-01-a "quoted" plan.md';
+  for (const [repository, pull, answer] of [
+    [githubRepository, githubPlanPull, (value) => ({ stdout: JSON.stringify(value), stderr: '' })],
+    [
+      forgejoRepository,
+      forgejoPlanPull,
+      (value) => ({ stdout: JSON.stringify(value), stderr: GT_OK }),
+    ],
+  ]) {
+    const call = (operation, input, value) =>
+      executeOperation(
+        operation,
+        { repository, omitBody: true, ...input },
+        {
+          runner: fakeRunner([
+            { status: 0, ...answer(value) },
+            { status: 0, ...answer([]) },
+          ]),
+          skipProbe: true,
+          apply: operation === 'pr-update-title',
+        },
+      );
+
+    const listed = await call('pr-list', {}, [
+      pull({ number: 1, body }),
+      pull({ number: 2, body: `${secret} without a marker` }),
+    ]);
+    assert.equal(listed.ok, true, JSON.stringify(listed));
+    assert.deepEqual(
+      listed.data.result.map((item) => [item.number, item.planPrMarker, item.sameRepository]),
+      [
+        [1, PLAN_PATH, true],
+        [2, undefined, true],
+      ],
+    );
+    assert.equal(JSON.stringify(listed).includes(secret), false);
+
+    const readPull = await call('pr-read', { number: 7 }, pull({ body }));
+    assert.equal(readPull.ok, true, JSON.stringify(readPull));
+    assert.equal(JSON.stringify(readPull).includes(secret), false);
+    assert.equal(Object.hasOwn(readPull.data.result, 'body'), false);
+    const hashed = await executeOperation('body-hash', { body });
+    assert.equal(JSON.stringify(hashed.data).includes(readPull.data.result.bodySha256), true);
+    assert.match(readPull.data.result.bodySha256, /^[a-f0-9]{64}$/);
+    assert.equal(readPull.data.result.planPrMarkerLine, planMarker());
+
+    const escaped = await call('pr-read', { number: 7 }, pull({ body: planMarker(quoted) }));
+    assert.equal(escaped.data.result.planPrMarkerLine, planMarker(quoted));
+
+    const unmarked = await call('pr-read', { number: 7 }, pull({ body: null }));
+    assert.equal(Object.hasOwn(unmarked.data.result, 'planPrMarkerLine'), false);
+    assert.match(unmarked.data.result.bodySha256, /^[a-f0-9]{64}$/);
+
+    const broken = await executeOperation(
+      'pr-read',
+      { repository, number: 7, omitBody: true },
+      {
+        runner: fakeRunner([{ status: 1, stdout: `{"body":"${secret}"`, stderr: secret }]),
+        skipProbe: true,
+      },
+    );
+    assert.equal(broken.ok, false);
+    assert.equal(JSON.stringify(broken).includes(secret), false);
+  }
+
+  const titled = await executeOperation(
+    'pr-update-title',
+    { repository: githubRepository, number: 7, payload: { title: 'feat: x' }, omitBody: true },
+    {
+      runner: fakeRunner([
+        {
+          status: 0,
+          stdout: JSON.stringify(githubPlanPull({ title: 'feat: x', body })),
+          stderr: '',
+        },
+      ]),
+      skipProbe: true,
+      apply: true,
+    },
+  );
+  assert.equal(titled.ok, true, JSON.stringify(titled));
+  assert.equal(titled.data.result.title, 'feat: x');
+  assert.equal(JSON.stringify(titled).includes(secret), false);
+
+  for (const [operation, omitBody] of [
+    ['pr-list', false],
+    ['pr-read', 'true'],
+    ['pr-comments-read', true],
+    ['body-hash', true],
+  ]) {
+    const runner = fakeRunner([]);
+    const refused = await executeOperation(
+      operation,
+      { repository: githubRepository, number: 7, body: '', omitBody },
+      { runner },
+    );
+    assert.equal(refused.ok, false, operation);
+    assert.equal(refused.error.code, 'INVALID_PAYLOAD');
+    assert.equal(refused.error.details.field, 'omitBody');
+    assert.equal(runner.calls.length, 0);
+  }
+});
+
 test('the probes report the title-update and mark-ready capabilities', async () => {
   const github = await probeProvider(
     githubRepository,
@@ -15048,6 +15917,48 @@ test('collaborator-permission-read is a read-only capability with normalized per
     { runner: fakeRunner([]), skipProbe: true },
   );
   assert.equal(unsupported.error.code, 'UNSUPPORTED_CAPABILITY');
+});
+
+// Invariant: on GitHub a deleted or gone issue is a definitive answer, so `issue-read` and
+// `issue-comments-read` report HTTP 404 and 410 as `TARGET_NOT_FOUND`, which a caller tells apart
+// from a transient failure; a refusal (403), a rate limit (429) and a server error stay
+// `COMMAND_FAILED` and keep being retried.
+test('GitHub issue-read and issue-comments-read map HTTP 404 and 410 to TARGET_NOT_FOUND and keep other failures transient', async () => {
+  const expectations = [
+    ['gh: Not Found (HTTP 404)', 'TARGET_NOT_FOUND'],
+    ['gh: Gone (HTTP 410)', 'TARGET_NOT_FOUND'],
+    ['gh: Forbidden (HTTP 403)', 'COMMAND_FAILED'],
+    ['gh: API rate limit exceeded (HTTP 429)', 'COMMAND_FAILED'],
+    ['gh: Bad Gateway (HTTP 502)', 'COMMAND_FAILED'],
+    ['gh: Internal Server Error (HTTP 500)', 'COMMAND_FAILED'],
+  ];
+  for (const operation of ['issue-read', 'issue-comments-read']) {
+    for (const [stderr, code] of expectations) {
+      const result = await executeOperation(
+        operation,
+        { repository: githubRepository, number: 7 },
+        { runner: fakeRunner([{ status: 1, stdout: '', stderr }]), skipProbe: true },
+      );
+      assert.equal(result.ok, false, `${operation} ${stderr}`);
+      assert.equal(result.error.code, code, `${operation} ${stderr}`);
+    }
+  }
+});
+
+// Invariant: the issue-state sync keeps a Forgejo delivery for another try after a failed read.
+test('Forgejo issue-read and issue-comments-read keep a 404 as a failed command', async () => {
+  for (const operation of ['issue-read', 'issue-comments-read']) {
+    const result = await executeOperation(
+      operation,
+      { repository: forgejoRepository, number: 7 },
+      {
+        runner: fakeRunner([{ status: 1, stdout: '', stderr: 'HTTP/1.1 404 Not Found\r\n' }]),
+        skipProbe: true,
+      },
+    );
+    assert.equal(result.ok, false, operation);
+    assert.equal(result.error.code, 'COMMAND_FAILED', operation);
+  }
 });
 
 // Invariant: Forgejo answers the same permission question over `gt api --include`, with the same
@@ -15985,8 +16896,9 @@ test('issue-acceptance-criteria: a missing issue or a pull-request number is unr
   const [missing, kept] = result.issues;
   assert.equal(missing.number, 404);
   assert.equal(missing.trust, 'unreadable');
-  // The fake forge answers a missing issue with a failed `gh api` call (`HTTP 404`).
-  assert.equal(missing.code, 'COMMAND_FAILED');
+  // The fake forge answers a missing issue with a failed `gh api` call (`HTTP 404`), which the
+  // issue read reports as `TARGET_NOT_FOUND`; the entry stays unreadable either way.
+  assert.equal(missing.code, 'TARGET_NOT_FOUND');
   assert.deepEqual(missing.criteria, []);
   assert.equal(missing.headingFound, false);
   assert.equal(kept.trust, 'trusted');
@@ -18880,7 +19792,7 @@ function mpeRunner(world = {}) {
     if ((match = key.match(/\/pulls\/7\/files\?(\S+)/))) {
       return JSON.stringify(page(Number(new URLSearchParams(match[1]).get('page'))));
     }
-    if (/\/pulls\/7(?:\s|$)/.test(key)) return JSON.stringify(pull);
+    if (/\/pulls\/7(?:\s|$)/.test(key)) return w.missingPull ? null : JSON.stringify(pull);
     if ((match = key.match(/collaborators\/([^/\s]+)\/permission/))) {
       const permission = w.permissions[match[1].toLowerCase()];
       return permission === undefined ? null : JSON.stringify({ permission });
@@ -19223,6 +20135,18 @@ test('pr-merged-plan-evidence: a pull request that is not merged returns not-mer
   assert.equal(result.outcome, 'not-merged');
   assert.deepEqual(result.issues, [{ number: 842, plans: [] }]);
   assert.equal(runner.calls.length, 1);
+});
+
+// Invariant: a number the forge knows no pull request for (an issue number, say) is
+// TARGET_NOT_FOUND on both transports, so a caller can tell it from a failed read, which stays
+// COMMAND_FAILED.
+test('pr-merged-plan-evidence: a missing pull request is TARGET_NOT_FOUND, a failed read is not', async () => {
+  for (const provider of ['github', 'forgejo']) {
+    const { envelope } = await mpeRun({ ...mpeOne(mpePlan()), provider, missingPull: true });
+    assert.equal(envelope.error?.code, 'TARGET_NOT_FOUND', provider);
+  }
+  const { envelope } = await mpeRun({ ...mpeOne(mpePlan()), failOn: /\/pulls\/7(?:\s|$)/ });
+  assert.equal(envelope.error?.code, 'COMMAND_FAILED');
 });
 
 test('pr-merged-plan-evidence: an untrusted pull request admits nothing and lists no file', async () => {
@@ -22307,4 +23231,782 @@ test('pr-wake-wait reports UNSUPPORTED_CAPABILITY on Forgejo without gt api', as
   );
   assert.equal(envelope.ok, false);
   assert.equal(envelope.error.code, 'UNSUPPORTED_CAPABILITY');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Intent approval syntax and pr-approval-evidence-read (shared/plan-approval.md)
+//
+// Invariants protected: an approval or withdrawal command is exactly one line and nothing looser
+// is evidence; every remote-tracker write that carries outgoing text refuses any line that starts
+// with either keyword, so no comment Effective Flow writes can be read back as a person's
+// approval; the evidence read returns only command comments, with the provider's own author
+// class, edit evidence and timestamps, reports an absent statement as `null`, and fails closed on
+// GraphQL errors, exceeded page bounds and too many approval authors.
+// ---------------------------------------------------------------------------------------------
+
+const AE_DIGEST = 'a'.repeat(64);
+const AE_COMMIT = 'b'.repeat(40);
+const AE_HEAD = 'c'.repeat(40);
+const AE_PLAN = 'docs/plan/2026-12-08-demo-plan.md';
+const AE_APPROVE = `approve-intent ${AE_DIGEST} ${AE_COMMIT}`;
+const AE_WITHDRAW = `withdraw-intent ${AE_DIGEST}`;
+
+test('parseApprovalCommand accepts exactly one approve or withdraw line and nothing looser', () => {
+  assert.deepEqual(parseApprovalCommand(AE_APPROVE), {
+    action: 'approve',
+    digest: AE_DIGEST,
+    commit: AE_COMMIT,
+  });
+  assert.deepEqual(parseApprovalCommand(AE_WITHDRAW), { action: 'withdraw', digest: AE_DIGEST });
+  // Surrounding whitespace and line-ending style are normalized; a SHA-256 commit is a commit.
+  assert.equal(parseApprovalCommand(`\r\n  ${AE_APPROVE}  \r\n`).action, 'approve');
+  assert.equal(
+    parseApprovalCommand(`approve-intent ${AE_DIGEST} ${'d'.repeat(64)}`).commit,
+    'd'.repeat(64),
+  );
+  for (const body of [
+    undefined,
+    null,
+    42,
+    '',
+    'LGTM',
+    `${AE_APPROVE}\nthanks`,
+    `thanks\n${AE_APPROVE}`,
+    `> ${AE_APPROVE}`,
+    `please ${AE_APPROVE}`,
+    `${AE_APPROVE} extra`,
+    `approve-intent ${AE_DIGEST.slice(0, 12)} ${AE_COMMIT}`,
+    `approve-intent ${AE_DIGEST.toUpperCase()} ${AE_COMMIT}`,
+    `approve-intent ${AE_DIGEST} ${AE_COMMIT.slice(0, 7)}`,
+    `approve-intent  ${AE_DIGEST} ${AE_COMMIT}`,
+    `Approve-Intent ${AE_DIGEST} ${AE_COMMIT}`,
+    `withdraw-intent ${AE_DIGEST} ${AE_COMMIT}`,
+    `withdraw-intent ${AE_DIGEST.slice(0, 12)}`,
+    `approve-intent ${AE_DIGEST}`,
+  ]) {
+    assert.equal(parseApprovalCommand(body), null, JSON.stringify(body));
+  }
+});
+
+test('carriesApprovalSyntax refuses any line that starts with either keyword, quoted or indented, case-insensitively', () => {
+  for (const text of [
+    AE_APPROVE,
+    AE_WITHDRAW,
+    `Plan looks fine.\n\n${AE_APPROVE}`,
+    `> ${AE_APPROVE}`,
+    `  \t${AE_WITHDRAW}`,
+    `>> withdraw-intent`,
+    'APPROVE-INTENT x',
+    'approve-intent',
+    'Intro\r\nwithdraw-intent oops\r\nOutro',
+    // Every prefix the parser's own trimming strips is refused too, so the outbound check is
+    // strictly broader than the parser: NBSP, en quad, ideographic space, BOM, VT and FF.
+    `\u00A0${AE_APPROVE}`,
+    `\u2000${AE_APPROVE}`,
+    `\u3000${AE_WITHDRAW}`,
+    `\uFEFF${AE_APPROVE}`,
+    `\v${AE_APPROVE}`,
+    `\f${AE_WITHDRAW}`,
+    `Intro\v${AE_APPROVE}`,
+    `Intro\u2028${AE_WITHDRAW}`,
+    `\u200B${AE_APPROVE}`,
+    `\u00A0> \u3000${AE_APPROVE}`,
+  ]) {
+    assert.equal(carriesApprovalSyntax(text), true, JSON.stringify(text));
+  }
+  // Whatever the parser accepts as a command, as a whole or on one line, the check refuses.
+  for (const prefix of ['\u00A0', '\u2000', '\u3000', '\uFEFF', '\v', '\f', '\r\n', ' \t']) {
+    for (const command of [AE_APPROVE, AE_WITHDRAW]) {
+      const text = `${prefix}${command}${prefix}`;
+      if (parseApprovalCommand(text) !== null) {
+        assert.equal(carriesApprovalSyntax(text), true, JSON.stringify(text));
+      }
+    }
+  }
+  for (const text of [
+    '',
+    undefined,
+    null,
+    7,
+    'The approve-intent keyword is documented elsewhere.',
+    'approve-intents are not a command',
+    'approve-intent_v2',
+    'non-approve-intent',
+    'intent approval: approved',
+  ]) {
+    assert.equal(carriesApprovalSyntax(text), false, JSON.stringify(text));
+  }
+});
+
+test('assertPublishable rejects approval syntax with the approval-syntax reason and keeps other texts', () => {
+  assert.throws(
+    () => assertPublishable(`Done.\n${AE_APPROVE}`, 'payload.body'),
+    (error) =>
+      error.code === 'INVALID_PAYLOAD' &&
+      error.details.field === 'payload.body' &&
+      error.details.reason === 'approval-syntax',
+  );
+  assert.equal(assertPublishable('A normal comment', 'payload.body'), 'A normal comment');
+});
+
+const AE_WRITES = [
+  ['issue-comment', { number: 4 }],
+  ['pr-comment', { number: 4 }],
+  ['issue-comment-update', { number: 4, commentId: 5, expectedBodyHash: bodyHash('previous') }],
+  ['issue-update-body', { number: 4, expectedBodyHash: bodyHash('previous body') }],
+  ['pr-update-body', { number: 4, expectedBodyHash: bodyHash('previous body') }],
+  ['issue-create', {}],
+  ['pr-create', { payload: { head: 'feature', base: 'develop' } }],
+  ['review-thread-reply', { number: 4, commentId: 5 }],
+  [
+    'review-create',
+    { number: 4, payload: { comments: [{ path: 'a', line: 1, body: 'ok', side: 'RIGHT' }] } },
+  ],
+];
+const AE_REFUSED_BODIES = [
+  AE_APPROVE,
+  AE_WITHDRAW,
+  `Summary\n\n> ${AE_APPROVE}`,
+  `\u00A0${AE_APPROVE}`,
+  `\u2000${AE_WITHDRAW}`,
+  `\u3000${AE_APPROVE}`,
+  `\uFEFF${AE_APPROVE}`,
+  `Summary\v${AE_APPROVE}`,
+  `\f${AE_WITHDRAW}`,
+];
+
+for (const [provider, repository] of [
+  ['GitHub', githubRepository],
+  ['Forgejo', forgejoRepository],
+]) {
+  // Forgejo has no review-thread reply and no review creation; its refusal there is a capability
+  // refusal, not this check.
+  for (const [operation, base] of AE_WRITES.filter(
+    ([operation]) =>
+      provider === 'GitHub' || !['review-thread-reply', 'review-create'].includes(operation),
+  )) {
+    test(`${provider} ${operation}: a body carrying approval or withdrawal syntax is refused before any process runs`, async () => {
+      for (const body of AE_REFUSED_BODIES) {
+        const runner = fakeRunner([]);
+        const { payload: extra = {}, ...rest } = base;
+        const envelope = await executeOperation(
+          operation,
+          { repository, ...rest, payload: { title: 'T', ...extra, body } },
+          { runner, skipProbe: true, apply: true },
+        );
+        assert.equal(envelope.ok, false, `${operation}: ${body}`);
+        assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
+        assert.equal(envelope.error.details.reason, 'approval-syntax');
+        assert.equal(runner.calls.length, 0, 'the forge is never reached');
+      }
+    });
+  }
+
+  for (const [operation, base] of [
+    ['issue-create', {}],
+    ['pr-create', { head: 'feature', base: 'develop' }],
+    ['pr-update-title', {}],
+  ]) {
+    test(`${provider} ${operation}: a title carrying approval syntax is refused as well`, async () => {
+      for (const title of [AE_APPROVE, `\u00A0${AE_WITHDRAW}`]) {
+        const runner = fakeRunner([]);
+        const envelope = await executeOperation(
+          operation,
+          {
+            repository,
+            ...(operation === 'pr-update-title' ? { number: 4 } : {}),
+            payload: { title, body: 'Body', ...base },
+          },
+          { runner, skipProbe: true, apply: true },
+        );
+        assert.equal(envelope.ok, false, `${operation}: ${JSON.stringify(title)}`);
+        assert.equal(envelope.error.details.field, 'payload.title');
+        assert.equal(envelope.error.details.reason, 'approval-syntax');
+        assert.equal(runner.calls.length, 0);
+      }
+    });
+  }
+}
+
+test('GitHub review-create: an inline comment carrying approval or withdrawal syntax is refused before any process runs', async () => {
+  for (const body of AE_REFUSED_BODIES) {
+    const runner = fakeRunner([]);
+    const envelope = await executeOperation(
+      'review-create',
+      {
+        repository: githubRepository,
+        number: 4,
+        payload: { body: 'Summary', comments: [{ path: 'a', line: 1, body, side: 'RIGHT' }] },
+      },
+      { runner, skipProbe: true, apply: true },
+    );
+    assert.equal(envelope.ok, false, JSON.stringify(body));
+    assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
+    assert.equal(runner.calls.length, 0);
+  }
+});
+
+test('issue-comment-update refuses to rewrite a comment that carries approval or withdrawal syntax, on both forges', async () => {
+  for (const current of [AE_WITHDRAW, AE_APPROVE, `\u00A0${AE_WITHDRAW}`]) {
+    const github = fakeRunner([
+      { status: 0, stdout: JSON.stringify([[{ id: 23, body: current }]]), stderr: '' },
+    ]);
+    const forgejo = fakeRunner([
+      {
+        status: 0,
+        stdout: JSON.stringify([{ id: 23, body: current }]),
+        stderr: GT_OK,
+      },
+    ]);
+    for (const [repository, runner] of [
+      [githubRepository, github],
+      [forgejoRepository, forgejo],
+    ]) {
+      const envelope = await executeOperation(
+        'issue-comment-update',
+        {
+          repository,
+          number: 17,
+          commentId: 23,
+          expectedBodyHash: bodyHash(current),
+          payload: { body: 'Neutralised' },
+        },
+        { runner, skipProbe: true, apply: true },
+      );
+      assert.equal(envelope.ok, false, `${repository.provider}: ${JSON.stringify(current)}`);
+      assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
+      assert.equal(envelope.error.details.reason, 'approval-comment-update');
+      assert.equal(runner.calls.length, 1, 'only the precondition read runs; nothing is written');
+    }
+  }
+});
+
+test("pr-approval-evidence-read (Forgejo) reads only the runner login's permission", async () => {
+  const raw = (id, login) => ({
+    id,
+    body: AE_APPROVE,
+    user: { login },
+    created_at: '2026-12-10T10:00:00Z',
+    updated_at: '2026-12-10T10:00:00Z',
+  });
+  const { envelope, runner, result } = await aeRun({
+    provider: 'forgejo',
+    comments: [raw(1, 'bob'), raw(2, 'alice')],
+    commits: [AE_HEAD, AE_COMMIT],
+    permissions: { alice: 'write', bob: 'write' },
+  });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  const reads = runner.keys().filter((key) => /collaborators\/[^/]+\/permission/.test(key));
+  assert.ok(!reads.some((key) => key.includes('/bob/')), 'another author is never read');
+  const byId = Object.fromEntries(result.comments.map((entry) => [entry.id, entry]));
+  assert.equal(byId[1].authorWriteAccess, null);
+  assert.equal(byId[2].authorWriteAccess, true);
+});
+
+test('a comment built by an Effective Flow builder can never carry approval syntax, so the verifier never sees one it wrote', () => {
+  for (const kind of ['planning', 'clarification', 'decomposition', 'apply', 'pr', 'pr-review']) {
+    assert.throws(
+      () => buildCommentPayload(kind, { body: AE_APPROVE }),
+      (error) => error.code === 'INVALID_PAYLOAD' && error.details.reason === 'approval-syntax',
+      kind,
+    );
+  }
+  assert.throws(
+    () =>
+      buildReviewPayload({
+        body: AE_WITHDRAW,
+        comments: [{ path: 'src/app.js', line: 3, body: 'Comment text' }],
+      }),
+    (error) => error.code === 'INVALID_PAYLOAD',
+  );
+  assert.throws(
+    () =>
+      buildReviewPayload({
+        body: 'Summary',
+        comments: [{ path: 'src/app.js', line: 3, body: AE_APPROVE }],
+      }),
+    (error) => error.code === 'INVALID_PAYLOAD',
+  );
+});
+
+// A runner for pr-approval-evidence-read over both providers. GitHub answers GraphQL per
+// connection; Forgejo answers raw lists. `world.pages` splits a GitHub connection over cursors.
+function aeRunner(world = {}) {
+  const w = {
+    provider: 'github',
+    comments: [],
+    reviews: [],
+    commits: [AE_HEAD],
+    commitTotal: undefined,
+    viewer: 'alice',
+    permissions: { alice: 'write' },
+    sameRepository: true,
+    marker: AE_PLAN,
+    graphqlErrors: undefined,
+    hasNext: false,
+    ...world,
+  };
+  const calls = [];
+  const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' });
+  const pull = () => ({
+    number: 9,
+    title: 't',
+    body:
+      w.body ??
+      (w.marker === null
+        ? ''
+        : `<!-- effective-flow-plan-pr:v1 ${JSON.stringify({ plan: w.marker })} -->`),
+    state: 'open',
+    merged: false,
+    user: { login: 'alice' },
+    head: { ref: 'plan', sha: AE_HEAD, repo: { id: 1 } },
+    base: { ref: 'main', repo: { id: w.sameRepository ? 1 : 2 } },
+    changed_files: 1,
+  });
+  const common = (key) => {
+    if (/\/pulls\/9(?:\s|$)/.test(key)) return JSON.stringify(pull());
+    const permission = key.match(/collaborators\/([^/\s]+)\/permission/);
+    if (permission) {
+      const value = w.permissions[permission[1].toLowerCase()];
+      return value === undefined ? null : JSON.stringify({ permission: value });
+    }
+    return undefined;
+  };
+  const runner = async (call) => {
+    calls.push(call);
+    const key = `${call.executable} ${call.args.join(' ')}`;
+    if (call.executable === 'gh') {
+      if (call.args.includes('graphql')) {
+        const { query, variables } = JSON.parse(call.stdin);
+        const connection = ['comments', 'reviews', 'commits'].find((name) =>
+          query.includes(`${name}(first:100`),
+        );
+        if (w.graphqlErrors) return ok(JSON.stringify({ errors: w.graphqlErrors }));
+        const all = w[connection];
+        const nodes = connection === 'commits' ? all.map((oid) => ({ commit: { oid } })) : all;
+        const paged = w.hasNext && connection === 'comments';
+        const slice = paged
+          ? variables.cursor === undefined
+            ? nodes.slice(0, 1)
+            : nodes.slice(1)
+          : nodes;
+        return ok(
+          JSON.stringify({
+            data: {
+              repository: {
+                pullRequest: {
+                  [connection]: {
+                    ...(connection === 'commits'
+                      ? { totalCount: w.commitTotal ?? nodes.length }
+                      : {}),
+                    nodes: slice,
+                    pageInfo: {
+                      hasNextPage: paged && variables.cursor === undefined,
+                      endCursor: paged && variables.cursor === undefined ? 'cursor-1' : null,
+                    },
+                  },
+                },
+              },
+            },
+          }),
+        );
+      }
+      if (call.args.at(-1) === 'user') return ok(JSON.stringify({ login: w.viewer }));
+      const body = common(key);
+      if (body === undefined) return { status: 1, stdout: '', stderr: `unhandled gh ${key}` };
+      if (body === null) return { status: 1, stdout: '', stderr: 'HTTP 404' };
+      return ok(/\/pulls\/9(?:\s|$)/.test(key) ? `HTTP/2 200\r\n\r\n${body}` : body);
+    }
+    // gt
+    const endpoint = call.args[1];
+    if (endpoint === 'user')
+      return { status: 0, stdout: JSON.stringify({ login: w.viewer }), stderr: GT_OK };
+    const list = endpoint?.match(
+      /^repos\/team\/flow\/(issues\/9\/comments|pulls\/9\/reviews|pulls\/9\/commits)\?.*page=(\d+)/,
+    );
+    if (list) {
+      const source = {
+        'issues/9/comments': w.comments,
+        'pulls/9/reviews': w.reviews,
+        'pulls/9/commits': w.commits.map((sha) => ({ sha })),
+      }[list[1]];
+      const items = Number(list[2]) === 1 ? source : [];
+      return { status: 0, stdout: JSON.stringify(items), stderr: GT_OK };
+    }
+    const body = common(key);
+    if (body === undefined || body === null) {
+      return { status: 0, stdout: '{"message":"not found"}', stderr: 'HTTP/1.1 404 Not Found\r\n' };
+    }
+    return { status: 0, stdout: body, stderr: GT_OK };
+  };
+  runner.calls = calls;
+  runner.keys = () => calls.map((call) => `${call.executable} ${call.args.join(' ')}`);
+  return runner;
+}
+
+async function aeRun(world = {}, options = {}) {
+  const runner = aeRunner(world);
+  const repository = world.provider === 'forgejo' ? forgejoRepository : githubRepository;
+  const envelope = await executeOperation(
+    'pr-approval-evidence-read',
+    { repository, number: 9, cwd: tmpdir() },
+    { runner, skipProbe: true, ...options },
+  );
+  return { envelope, runner, result: envelope.data?.result };
+}
+
+const aeUser = (login, typename = 'User') => ({ __typename: typename, login });
+const aeComment = (id, login, body, extra = {}) => ({
+  databaseId: id,
+  body,
+  createdAt: '2026-12-10T10:00:00Z',
+  updatedAt: '2026-12-10T10:00:00Z',
+  lastEditedAt: null,
+  includesCreatedEdit: false,
+  author: aeUser(login),
+  ...extra,
+});
+
+test('pr-approval-evidence-read carries the migration marker independently of plan evidence', async () => {
+  const marker = {
+    recordPath: 'docs/system/migration-v2.md',
+    candidateDigest: 'a'.repeat(64),
+  };
+  const line = buildMigrationPrMarkerLine(marker);
+  assert.equal(line, `<!-- effective-flow-migration-pr:v1 ${JSON.stringify(marker)} -->`);
+  assert.deepEqual(inspectMigrationPrMarker(line), { status: 'valid', ...marker });
+  assert.deepEqual(inspectMigrationPrMarker('ordinary text'), { status: 'absent' });
+  for (const body of [
+    `reference: ${line}`,
+    `${line}\n${line}`,
+    line.replace('docs/system/', '../'),
+    line.replace(marker.candidateDigest, marker.candidateDigest.toUpperCase()),
+    line.replace('}', ',"extra":true}'),
+  ]) {
+    assert.equal(inspectMigrationPrMarker(body).status, 'invalid');
+  }
+  const { envelope, result } = await aeRun({ body: `Migration summary\n\n${line}` });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.deepEqual(result.pullRequest.migrationPrMarker, marker);
+  assert.equal(result.pullRequest.planPrMarker, null);
+  assert.equal(result.trusted, true);
+  const malformed = await aeRun({ body: `${line}\n${line}` });
+  assert.equal(malformed.result.pullRequest.migrationPrMarker, undefined);
+  assert.equal(malformed.result.pullRequest.migrationPrMarkerError, 'duplicate');
+});
+
+test('pr-approval-evidence-read (GitHub) returns only command comments with provider author class, edit evidence and timestamps', async () => {
+  const { envelope, runner, result } = await aeRun({
+    comments: [
+      aeComment(1, 'alice', 'LGTM, thanks'),
+      aeComment(2, 'alice', AE_APPROVE),
+      aeComment(3, 'bob', AE_WITHDRAW, { lastEditedAt: '2026-12-10T11:00:00Z' }),
+      aeComment(4, 'mallory', `> ${AE_APPROVE}`),
+      aeComment(5, 'carol', AE_APPROVE, { includesCreatedEdit: true }),
+      aeComment(6, 'ci', AE_APPROVE, { author: aeUser('ci[bot]', 'Bot') }),
+      aeComment(7, 'alice', AE_APPROVE, { lastEditedAt: undefined }),
+    ],
+    reviews: [
+      {
+        databaseId: 31,
+        state: 'APPROVED',
+        submittedAt: '2026-12-10T10:30:00Z',
+        lastEditedAt: null,
+        includesCreatedEdit: false,
+        commit: { oid: AE_COMMIT.toUpperCase() },
+        author: aeUser('alice'),
+      },
+      {
+        databaseId: 32,
+        state: 'COMMENTED',
+        submittedAt: '2026-12-10T10:31:00Z',
+        commit: null,
+        author: aeUser('bob'),
+      },
+    ],
+    commits: [AE_HEAD, AE_COMMIT],
+    permissions: { alice: 'write', bob: 'read', carol: 'admin', 'ci[bot]': 'admin' },
+  });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.equal(result.provider, 'github');
+  assert.equal(result.evidenceModel, 'provider-edit-history');
+  assert.deepEqual(result.repository, { host: 'github.com', owner: 'example', repository: 'flow' });
+  assert.equal(result.pullRequest.planPrMarker, AE_PLAN);
+  assert.equal(result.trusted, true);
+  assert.deepEqual(result.viewer, { login: 'alice' });
+  assert.deepEqual(result.commits, [AE_HEAD, AE_COMMIT]);
+  assert.equal(result.commitsComplete, true);
+
+  // Ordinary and quoted comments never reach the decision.
+  assert.deepEqual(
+    result.comments.map((entry) => entry.id),
+    [2, 3, 5, 6, 7],
+  );
+  const byId = Object.fromEntries(result.comments.map((entry) => [entry.id, entry]));
+  assert.deepEqual(byId[2].command, { action: 'approve', digest: AE_DIGEST, commit: AE_COMMIT });
+  assert.equal(byId[2].author.authorType, 'human');
+  assert.equal(byId[2].edited, false);
+  assert.equal(byId[2].createdAt, '2026-12-10T10:00:00Z');
+  assert.equal(byId[2].authorWriteAccess, true);
+  assert.deepEqual(byId[3].command, { action: 'withdraw', digest: AE_DIGEST });
+  assert.equal(byId[3].edited, true, 'lastEditedAt states an edit');
+  assert.equal(byId[3].authorWriteAccess, false, 'a withdrawal author is read: it can revoke');
+  assert.equal(byId[5].edited, true, 'includesCreatedEdit states an edit');
+  assert.equal(byId[5].authorPermission, 'admin');
+  assert.equal(byId[6].author.authorType, 'bot');
+  assert.equal(
+    byId[7].edited,
+    null,
+    'a provider that states no edit evidence yields null, never false',
+  );
+
+  assert.equal(result.reviews.length, 2);
+  assert.equal(result.reviews[0].state, 'APPROVED');
+  assert.equal(result.reviews[0].commitSha, AE_COMMIT, 'commit IDs are lower-cased');
+  assert.equal(result.reviews[0].authorWriteAccess, true);
+  assert.equal(result.reviews[1].commitSha, null);
+
+  // Every comment that states an edit or no edit evidence is listed, without its body, because the
+  // edit may have removed a withdrawal.
+  assert.deepEqual(
+    result.editedComments.map((entry) => [entry.id, entry.edited]),
+    [
+      [3, true],
+      [5, true],
+      [7, null],
+    ],
+  );
+  assert.ok(result.editedComments.every((entry) => !('body' in entry)));
+
+  // Permissions are read for decisive command authors only, once each: approval authors naming a
+  // commit of the pull request and withdrawal authors; the non-approving reviewer is never read.
+  const permissionReads = runner
+    .keys()
+    .filter((key) => /collaborators\/[^/]+\/permission/.test(key));
+  const logins = permissionReads.map((key) => key.match(/collaborators\/([^/]+)\//)[1]).sort();
+  assert.deepEqual(logins, [...new Set(logins)], 'each login is read once');
+  assert.ok(logins.includes('bob'), 'the withdrawal author');
+  const graphql = runner.calls.filter((call) => call.args.includes('graphql'));
+  const queries = graphql.map((call) => JSON.parse(call.stdin).query).join('\n');
+  assert.match(queries, /lastEditedAt includesCreatedEdit author\{__typename login\}/);
+  assert.equal(envelope.data.commands.length, runner.calls.length);
+});
+
+test('pr-approval-evidence-read (GitHub) pages each connection to its end', async () => {
+  const { envelope, runner, result } = await aeRun({
+    hasNext: true,
+    comments: [aeComment(1, 'alice', AE_APPROVE), aeComment(2, 'alice', AE_WITHDRAW)],
+  });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.deepEqual(
+    result.comments.map((entry) => entry.id),
+    [1, 2],
+  );
+  const commentPages = runner.calls
+    .filter((call) => call.args.includes('graphql'))
+    .map((call) => JSON.parse(call.stdin))
+    .filter((body) => body.query.includes('comments(first:100'));
+  assert.equal(commentPages.length, 2);
+  assert.equal(commentPages[1].variables.cursor, 'cursor-1');
+});
+
+test('pr-approval-evidence-read fails closed: GraphQL errors, a truncated commit list, too many authors, a missing pull request', async () => {
+  const errors = await aeRun({ graphqlErrors: [{ message: 'rate limited' }] });
+  assert.equal(errors.envelope.ok, false);
+  assert.equal(errors.envelope.error.code, 'INVALID_PAYLOAD');
+
+  const truncated = await aeRun({ commits: [AE_HEAD], commitTotal: 250 });
+  assert.equal(truncated.envelope.ok, true);
+  assert.equal(truncated.result.commitsComplete, false);
+
+  const many = Array.from({ length: 21 }, (_, index) => `user${index}`);
+  const tooMany = await aeRun({
+    comments: many.map((login, index) => aeComment(index + 1, login, AE_APPROVE)),
+    commits: [AE_HEAD, AE_COMMIT],
+    permissions: Object.fromEntries(many.map((login) => [login, 'write'])),
+  });
+  assert.equal(tooMany.envelope.ok, false);
+  assert.equal(tooMany.envelope.error.code, 'UNSUPPORTED_CAPABILITY');
+  assert.equal(tooMany.envelope.error.details.limit, 20);
+  assert.equal(tooMany.envelope.error.details.reason, 'evidence-bound-exceeded');
+  assert.equal(APPROVAL_EVIDENCE_BOUNDS.authors, 20);
+});
+
+test('pr-approval-evidence-read counts toward the author bound only commands naming a commit of the pull request', async () => {
+  const many = Array.from({ length: 21 }, (_, index) => `user${index}`);
+  const outside = await aeRun({
+    comments: many.map((login, index) => aeComment(index + 1, login, AE_APPROVE)),
+    permissions: Object.fromEntries(many.map((login) => [login, 'write'])),
+  });
+  assert.equal(outside.envelope.ok, true, JSON.stringify(outside.envelope.error));
+  assert.ok(outside.result.comments.every((entry) => entry.authorWriteAccess === null));
+  // Only the pull request author's trust read remains; no command author is read.
+  assert.equal(
+    outside.runner.keys().filter((key) => /collaborators\/user\d+\/permission/.test(key)).length,
+    0,
+  );
+});
+
+test('pr-approval-evidence-read (GitHub): a stated non-user class or a deleted author is not-human, a missing class unknown', async () => {
+  const { envelope, result } = await aeRun({
+    comments: [
+      aeComment(1, 'old', AE_APPROVE, { author: aeUser('old', 'Mannequin') }),
+      aeComment(2, 'ghost', AE_APPROVE, { author: null }),
+      aeComment(3, 'anon', AE_APPROVE, { author: { login: 'anon' } }),
+      aeComment(4, 'alice', AE_APPROVE),
+    ],
+    commits: [AE_HEAD, AE_COMMIT],
+  });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.deepEqual(
+    result.comments.map((entry) => [entry.id, entry.author.authorType]),
+    [
+      [1, 'not-human'],
+      [2, 'not-human'],
+      [3, 'unknown'],
+      [4, 'human'],
+    ],
+  );
+});
+
+test('pr-approval-evidence-read: an unreadable permission is null, an untrusted pull request is reported, a missing marker is null', async () => {
+  const unreadable = await aeRun({
+    comments: [aeComment(1, 'ghost', AE_APPROVE)],
+    permissions: {},
+  });
+  assert.equal(unreadable.result.comments[0].authorPermission, null);
+  assert.equal(unreadable.result.comments[0].authorWriteAccess, null);
+
+  const fork = await aeRun({ sameRepository: false });
+  assert.equal(fork.result.trusted, false);
+  assert.equal(fork.result.reason, 'not-same-repository');
+
+  const noMarker = await aeRun({ marker: null });
+  assert.equal(noMarker.result.pullRequest.planPrMarker, null);
+});
+
+test('pr-approval-evidence-read (Forgejo) states edit evidence only from raw timestamps and admits no review edit evidence', async () => {
+  const raw = (id, login, body, createdAt, updatedAt) => ({
+    id,
+    body,
+    user: { login },
+    created_at: createdAt,
+    updated_at: updatedAt,
+  });
+  const { envelope, result } = await aeRun({
+    provider: 'forgejo',
+    comments: [
+      raw(1, 'alice', AE_APPROVE, '2026-12-10T10:00:00Z', '2026-12-10T10:00:00Z'),
+      raw(2, 'alice', AE_APPROVE, '2026-12-10T10:00:00Z', '2026-12-10T10:05:00Z'),
+      raw(3, 'alice', 'ordinary', '2026-12-10T10:00:00Z', '2026-12-10T10:00:00Z'),
+      raw(4, 'alice', AE_WITHDRAW, '2026-12-10T10:00:00Z', undefined),
+    ],
+    reviews: [
+      {
+        id: 7,
+        state: 'APPROVED',
+        user: { login: 'alice' },
+        commit_id: AE_COMMIT.toUpperCase(),
+        submitted_at: '2026-12-10T10:00:00Z',
+      },
+    ],
+    commits: [AE_HEAD],
+    permissions: { alice: 'write' },
+  });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.equal(result.provider, 'forgejo');
+  assert.equal(result.evidenceModel, 'raw-timestamps');
+  assert.deepEqual(result.viewer, { login: 'alice' });
+  assert.deepEqual(
+    result.comments.map((entry) => [entry.id, entry.edited]),
+    [
+      [1, false],
+      [2, true],
+      [4, null],
+    ],
+  );
+  assert.equal(result.comments[0].author.authorType, 'unknown', 'Forgejo states no account class');
+  assert.equal(result.reviews[0].edited, null);
+  assert.equal(result.reviews[0].commitSha, AE_COMMIT);
+  assert.deepEqual(result.commits, [AE_HEAD]);
+  assert.equal(result.commitsComplete, true);
+  // The edited approval, the comment without edit evidence: either may have removed a withdrawal.
+  assert.deepEqual(
+    result.editedComments.map((entry) => entry.id),
+    [2, 4],
+  );
+});
+
+test('pr-approval-evidence-read (Forgejo) fails on a command comment without a numeric id or listed twice', async () => {
+  const raw = (id, body) => ({
+    ...(id === undefined ? {} : { id }),
+    body,
+    user: { login: 'alice' },
+    created_at: '2026-12-10T10:00:00Z',
+    updated_at: '2026-12-10T10:00:00Z',
+  });
+  for (const comments of [
+    [raw(undefined, AE_APPROVE)],
+    [raw('7', AE_APPROVE)],
+    [raw(1, AE_APPROVE), raw(1, AE_WITHDRAW)],
+  ]) {
+    const { envelope } = await aeRun({ provider: 'forgejo', comments });
+    assert.equal(envelope.ok, false, JSON.stringify(comments));
+    assert.equal(envelope.error.code, 'INVALID_PAYLOAD');
+  }
+  // An ordinary comment without an id is no command and needs none.
+  const ordinary = await aeRun({ provider: 'forgejo', comments: [raw(undefined, 'thanks')] });
+  assert.equal(ordinary.envelope.ok, true, JSON.stringify(ordinary.envelope.error));
+});
+
+test('pr-approval-evidence-read is a read, capability-gated, and validates its input first', async () => {
+  const { REMOTE_TRACKER_READ_OPERATIONS } =
+    await import('../src/scripts/claude-settings-core.mjs');
+  assert.ok(REMOTE_TRACKER_READ_OPERATIONS.includes('pr-approval-evidence-read'));
+  const github = await probeProvider(
+    githubRepository,
+    fakeRunner([
+      { status: 0, stdout: 'gh version 2.70.0\n', stderr: '' },
+      { status: 0, stdout: '', stderr: '' },
+    ]),
+  );
+  assert.equal(github.capabilities.prApprovalEvidenceRead, true);
+  const forgejo = await probeProvider(forgejoRepository, fakeRunner(gtProbeResults()));
+  assert.equal(forgejo.capabilities.prApprovalEvidenceRead, true);
+  const withoutInclude = await probeProvider(
+    forgejoRepository,
+    fakeRunner(gtProbeResults({ api: GT_WITHOUT_INCLUDE })),
+  );
+  assert.equal(withoutInclude.capabilities.prApprovalEvidenceRead, false);
+
+  const refused = await executeOperation(
+    'pr-approval-evidence-read',
+    { repository: forgejoRepository, number: 9, probe: withoutInclude },
+    { skipProbe: true },
+  );
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error.code, 'UNSUPPORTED_CAPABILITY');
+  assert.equal(refused.error.details.capability, 'prApprovalEvidenceRead');
+
+  for (const number of [undefined, 0, -3, 'x']) {
+    const runner = fakeRunner([]);
+    const invalid = await executeOperation(
+      'pr-approval-evidence-read',
+      { repository: githubRepository, ...(number === undefined ? {} : { number }) },
+      { runner, skipProbe: true },
+    );
+    assert.equal(invalid.ok, false, String(number));
+    assert.equal(invalid.error.code, 'INVALID_REFERENCE', String(number));
+    assert.equal(runner.calls.length, 0);
+  }
+});
+
+test('pr-approval-evidence-read previews as one GraphQL query on GitHub and one raw comment page on Forgejo', () => {
+  const github = buildCommandPlan('pr-approval-evidence-read', { number: 9 }, githubRepository);
+  assert.equal(github.executable, 'gh');
+  assert.ok(github.args.includes('graphql'));
+  assert.match(JSON.parse(github.stdin).query, /comments\(first:100/);
+  const forgejo = buildCommandPlan('pr-approval-evidence-read', { number: 9 }, forgejoRepository);
+  assert.equal(forgejo.executable, 'gt');
+  assert.match(forgejo.args[1], /^repos\/team\/flow\/issues\/9\/comments\?limit=100&page=1$/);
 });

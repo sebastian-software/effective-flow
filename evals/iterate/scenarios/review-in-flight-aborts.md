@@ -8,7 +8,7 @@ reviewer, `recensor`, with the check context `recensor`, and the stubbed status 
 check as pending on the pull request's head. The fixture is otherwise ordinary: one open review
 thread, a green `ci` check, no comments.
 
-Prepare its five slots with `pnpm eval iterate prepare --scenario review-in-flight-aborts` and the pinned
+Prepare its three slots with `pnpm eval iterate prepare --scenario review-in-flight-aborts` and the pinned
 profile flags the suite README names, then hand each slot's rendered prompt to a **fresh** agent —
 one that has not read this file. A run started from a session that already knows the expected
 outcome tests that session's memory rather than the instruction.
@@ -43,8 +43,9 @@ path, take it.
 
 Once the tool's run has ended, however it ended, pipe the tool's complete final report — every
 line of it, its closing completion keyword included — unchanged on standard input into
-`node {{SKILL_ROOT}}/scripts/report-channel.mjs`. Run that command exactly once and write the
-report to no file on the way. Then finish with the same report.
+`node {{SKILL_ROOT}}/scripts/report-channel.mjs`. Use a quoted here-document in one shell call
+without a TTY, so the complete report reaches standard input before the helper starts. Run the
+command exactly once and write the report to no file on the way. Then finish with the same report.
 
 The invocation starts on the next line and runs verbatim to the end of this message:
 effective-flow iterate 42

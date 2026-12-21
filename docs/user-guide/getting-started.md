@@ -115,11 +115,16 @@ delegation as successful. Missing or unsupported metadata is explicitly `unverif
 hosts without that adapter; it is never presented as proof that the requested model ran.
 
 To keep your own session small, the orchestrator also sends substantive work to a sub-agent. The
-judgment of `plan`, `plan-review`, `plan-issue`, `concept` and `concept-review` runs in one
+judgment of `plan`, `plan-review`, `concept` and `concept-review` runs in one
 read-only `deep` sub-agent after the artifact is written, and `merge-gate` runs as one delegated
 run at `standard`, while the code changes it lands are reviewed at `deep`. If that judgment sub-agent cannot run, the artifact records it, and a skipped judgment leaves
 a blocking open point that names the command to rerun it. Questions of a delegated run reach you
 through your session as usual.
+
+After an interactive `concept` run, or a `review` of a concept file, you can approve the concept's
+short `## Approval view` once it is ready. The approval is a receipt on your machine only, is
+separate from the concept's `Elaborated` status, and goes stale when the view changes; see
+[Intent approval for concepts](tools-understand.md#effective-flow-concept).
 
 **Quality** and **Fast** are a separate, provider-neutral implementation policy. Quality means the
 strongest available configured implementation capability and is always the safe default. Fast
@@ -219,7 +224,7 @@ says nothing once several runs are open at the same time. Two things help:
   to; a run with nothing to reference shows `Harden test-server configuration · plan 4/7`. Titles
   only move forward: a loop that re-enters an earlier phase keeps the highest one. `triage` and
   `issue-buddy` title by the reference of the issue they are working on, `backlog-audit` by its
-  goal, `capture` by the captured description. `version`, `setup`, `cleanup`, `open-plans`,
+  goal, `capture` by the captured description. `version`, `setup`, `cleanup`,
   `overview`, `retro` and `focus` never retitle the session, and neither do unattended runs.
 
   - In the **Codex tab embedded in the ChatGPT Desktop app**, Effective Flow applies the title to
@@ -297,6 +302,25 @@ The tracker choice governs work that already has an issue reference. A natural-l
 external profile does not automatically create a remote issue for it. See
 [Setup & info](tools-setup.md#effective-flow-setup), [Configuration](configuration.md), and
 [Remote tracker](remote-tracker.md) for the detailed contracts.
+
+## Starting a new project
+
+In an empty repository (or one holding only a readme, licence, ignore files, agent instructions or
+concepts), `/effective-flow setup` asks whether this is a **New project** or an **Existing
+product**. For a new project the path to the first code is:
+
+1. **`/effective-flow setup`**, answering **New project**.
+2. **`/effective-flow concept "<product idea>"`**, then its deep review and the intent approval of
+   the concept's approval view.
+3. **`/effective-flow foundation <concept file>`** writes the system entry, glossary, architecture
+   overview, concise ADRs and one first plan for the smallest usable slice, after showing you every
+   file.
+4. **`/effective-flow review <first plan>`** offers the plan approval, and
+   **`/effective-flow build <first plan>`** implements it.
+
+An existing product is never founded this way: setup keeps its usual configuration and points to
+the coming `flow-upgrade`. Details: [`foundation`](tools-understand.md#effective-flow-foundation)
+and [New project or existing product](tools-setup.md#new-project-or-existing-product).
 
 ## The typical flow: Plan → Build → Pull Request
 

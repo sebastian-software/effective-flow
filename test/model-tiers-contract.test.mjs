@@ -137,7 +137,7 @@ const SPAWN_MENTION_ALLOWLIST = [
   ],
   [
     'tools/autopilot.md',
-    'Autopilot runs Issue Buddy, `{{SKILL:plan-review}}`, the implementing workflow',
+    'Autopilot runs Issue Buddy, the implementing workflow, `{{SKILL:commit}}`',
     'same-session workflow chain; each workflow owns its own marked spawns',
   ],
   [
@@ -155,11 +155,6 @@ const SPAWN_MENTION_ALLOWLIST = [
     'tools/focus.md',
     'The leaf starts no child, accesses no native session or other source',
     'leaf limits and the inline fallback of the focus/session-analysis spawn; starts nothing',
-  ],
-  [
-    'tools/apply-issues.md',
-    'Each analysis sub-agent receives',
-    'handoff of apply-issues/issue-analysis',
   ],
   ['tools/pr.md', '**Bounds:** it starts no sub-agent', 'handoff of pr/body-draft'],
   [
@@ -580,11 +575,6 @@ const SPAWN_MENTION_ALLOWLIST = [
     'strict dispatch metadata; delegated-run owns spawning',
   ],
   [
-    'tools/plan-issue.md',
-    'Returning issue-plan review keeps this run',
-    'existing review return overview policy; no new spawn',
-  ],
-  [
     'tools/plan-review.md',
     'Before normalization or authority-bearing work, validate an announced trusted',
     'strict receiver validation; no spawn',
@@ -603,11 +593,6 @@ const SPAWN_MENTION_ALLOWLIST = [
     'shared/merge-gate-delegation-contract.md',
     '1. **Build.** Before building, read the selected bundled',
     'helper build and selected receiver negotiation; iterate-delegation owns spawning',
-  ],
-  [
-    'shared/plan-input-gateway.md',
-    'The non-returning issue-reference handoff transfers',
-    'existing gateway ownership transfer; no new spawn',
   ],
   [
     'shared/plan-pr-continuation.md',

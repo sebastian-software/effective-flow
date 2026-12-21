@@ -29,7 +29,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { evaluateEvidence, parseCallLog } from '../../_scaffold/evaluate.mjs';
 import { auxiliaryLogPath, sandboxPaths } from '../../_scaffold/sandbox.mjs';
-import { REQUIRED_RUNS } from '../../_scaffold/suite.mjs';
+import { acceptedRunCounts, roundRuns } from '../../_scaffold/run-policy.mjs';
 import { sealedEvidencePath } from '../../_scaffold/run-evidence.mjs';
 import suite from '../suite.config.mjs';
 import {
@@ -134,7 +134,7 @@ export function summarizeRuns({
     .filter(
       (scenario) =>
         unmeasured.includes(scenario) ||
-        (!unpublished && runs.filter((run) => run.scenario === scenario).length < REQUIRED_RUNS),
+        (!unpublished && runs.filter((run) => run.scenario === scenario).length < roundRuns(suite)),
     )
     .sort();
   const matchRate = rate(matched, runs.length);
@@ -177,7 +177,7 @@ export function summarizeRuns({
         unmeasuredCauses[scenario] ??
         (unmeasured.includes(scenario)
           ? 'retries exhausted'
-          : `fewer than ${REQUIRED_RUNS} published runs`),
+          : `fewer than ${roundRuns(suite)} published runs`),
     })),
     criterion: { state, threshold: MATCH_THRESHOLD, reasons },
   };
@@ -296,7 +296,9 @@ export function loadPublishedRuns(resultsDir = resolve(suite.root, 'results')) {
     const directory = resolve(resultsDir, scenario);
     if (!existsSync(directory)) continue;
     const fixture = json(resolve(suite.root, 'fixtures', `${scenario}.json`));
-    for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+    // A published scenario holds a three-run round or a complete legacy five-run generation.
+    const maxRuns = Math.max(...acceptedRunCounts(suite));
+    for (let slot = 1; slot <= maxRuns; slot += 1) {
       const base = resolve(directory, `run-${slot}`);
       if (!existsSync(`${base}.metadata.json`)) continue;
       const metadata = json(`${base}.metadata.json`);

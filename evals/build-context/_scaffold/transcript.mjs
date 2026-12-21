@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { HASH, requireThat } from './protocol.mjs';
 import {
   observedHelperEvent,
+  observedHelperAttempt,
   observedExecRequest,
   observedExecResult,
 } from './helper-observation.mjs';
@@ -96,6 +97,7 @@ export function parseTranscript(text, harness) {
     cached = null,
     first = null;
   const usageMessages = new Set();
+  let finalAnswer = null;
   for (const [line, row] of rows.entries()) {
     const timestamp = Date.parse(row.timestamp ?? '') || (stream ? row.hostObservedAt : NaN);
     if (finite(timestamp)) timestamps.push(timestamp);
@@ -108,6 +110,11 @@ export function parseTranscript(text, harness) {
       }
       if (row.type === 'event_msg' && p.type === 'task_started') complete = false;
       if (row.type === 'event_msg' && p.type === 'task_complete') complete = true;
+      if (row.type === 'response_item' && p.type === 'message' && p.role === 'assistant')
+        finalAnswer =
+          p.phase === 'final_answer'
+            ? (p.content ?? []).map((block) => block.text ?? '').join('\n')
+            : null;
       if (row.type === 'event_msg' && p.type === 'token_count') {
         const last = p.info?.last_token_usage,
           cumulative = p.info?.total_token_usage;
@@ -146,6 +153,13 @@ export function parseTranscript(text, harness) {
       const message = row.message ?? {};
       if (row.type === 'assistant') {
         if (stream) complete = message.stop_reason === 'end_turn';
+        finalAnswer =
+          message.stop_reason === 'end_turn'
+            ? (message.content ?? [])
+                .filter((block) => block.type === 'text')
+                .map((block) => block.text)
+                .join('\n')
+            : null;
         if (typeof message.model === 'string') models.add(message.model);
         // Only a host-written actual setting is evidence. A requested CLI flag is not one.
         if (typeof row.effort === 'string') efforts.add(row.effort);
@@ -236,6 +250,7 @@ export function parseTranscript(text, harness) {
     : (users.filter((u) => firstAssistant < 0 || u.line <= firstAssistant).at(-1) ?? null);
   return {
     initialUser,
+    finalAnswer,
     assignmentProblem,
     nativeExecutionsPresent: native.present,
     permissionContexts: rows
@@ -369,6 +384,99 @@ function deriveRole({ entry, parsed, manifest, requestedModel }) {
   requireThat(unique.length <= 1, 'ambiguous canonical worker role');
   return unique[0] ?? { role: 'unclassified', evidence: null };
 }
+function nestingProbeRole({ entry, parsed, manifest, parent, root }) {
+  if (!manifest.skillRoot || parent?.entry.parent !== root.entry.alias) return null;
+  const path = resolve(manifest.skillRoot, 'shared/build-nesting-probe.md'),
+    assignment = parsed.initialUser?.text ?? '';
+  const named =
+    assignment.split(/\s+/).includes(path) ||
+    ['`', "'", '"'].some((quote) => assignment.includes(quote + path + quote));
+  if (
+    !named ||
+    !parsed.complete ||
+    parsed.finalAnswer !== 'DONE' ||
+    !existsSync(path) ||
+    deriveRole({ ...parent, manifest }).role !== 'build-runner'
+  )
+    return null;
+  const observedSpawn = (child, spawner) => {
+    const result = spawner.parsed.tools.find(
+      (tool) =>
+        tool.id === child.entry.spawnCallId && /^(?:spawn_agent|Agent|Task)$/.test(tool.name),
+    );
+    if (!result) return false;
+    if (manifest.harness === 'claude-code') return true;
+    const handle = child.parsed.meta?.agent_path;
+    return (
+      typeof handle === 'string' && handle.length > 0 && toolTexts(result.output).includes(handle)
+    );
+  };
+  if (!observedSpawn({ entry, parsed }, parent) || !observedSpawn(parent, root)) return null;
+  // A child-side DONE is not a join: the runner must actually receive its terminal result.
+  const spawnResult = parent.parsed.tools.find((tool) => tool.id === entry.spawnCallId);
+  let join = null;
+  if (manifest.harness === 'claude-code') {
+    const output = object(spawnResult?.output) ?? spawnResult?.output;
+    const texts = Array.isArray(output) ? output : output?.content;
+    const exactDone =
+      output === 'DONE' ||
+      (Array.isArray(texts) &&
+        texts.length === 1 &&
+        texts[0]?.type === 'text' &&
+        texts[0].text === 'DONE');
+    if (spawnResult?.arguments?.run_in_background !== true && exactDone) join = spawnResult;
+  } else {
+    const handle = parsed.meta?.agent_path;
+    join = parent.parsed.tools.find((tool) => {
+      if (!['wait', 'wait_agent'].includes(tool.name)) return false;
+      const targets = tool.arguments?.targets ?? tool.arguments?.ids;
+      const output = object(tool.output);
+      return (
+        Array.isArray(targets) &&
+        targets.includes(handle) &&
+        output?.timed_out === false &&
+        output.status?.[handle]?.completed === 'DONE'
+      );
+    });
+  }
+  if (!Number.isFinite(join?.at) || !Number.isFinite(parsed.lastAt) || join.at < parsed.lastAt)
+    return null;
+  const body = readRegular(path, 256 * 1024);
+  const operands = ["'" + path.replaceAll("'", "'\\''") + "'"];
+  if (/^[A-Za-z0-9_/. -]+$/.test(path)) {
+    operands.push(JSON.stringify(path));
+    if (!path.includes(' ')) operands.push(path);
+  }
+  const isRead = (tool) => {
+    const request = tool.name === 'Bash' ? tool.arguments : observedExecRequest(tool);
+    const command = request?.cmd ?? request?.command;
+    return operands.some(
+      (operand) => command === 'cat ' + operand || command === 'cat -- ' + operand,
+    );
+  };
+  if (
+    parsed.calls.length > 1 ||
+    !parsed.calls.every(isRead) ||
+    !parsed.tools.every(isRead) ||
+    !parsed.tools.some(
+      (tool) =>
+        (!parsed.nativeExecutionsPresent || tool.nativeExecution) &&
+        (observedExecResult(tool.output)?.exit_code ?? 0) === 0 &&
+        toolTexts(tool.output).some((text) => text.includes(body.trim())),
+    )
+  )
+    return null;
+  return {
+    role: 'nesting-probe',
+    evidence: {
+      contractDigest: digest(body),
+      assignmentDigest: digest(assignment),
+      native: false,
+      receivedAt: join.at,
+      receiptDigest: digest(String(join.id)),
+    },
+  };
+}
 // Manifest paths are private and never returned. Native IDs are used only to corroborate an actual
 // parent tool return and are then replaced by local aliases in the redacted archive.
 export function captureHostEvidence(manifest) {
@@ -425,10 +533,32 @@ export function captureHostEvidence(manifest) {
   }
   requireThat(roots.length === 1, 'exactly one observed root required');
   const observations = [],
+    helperAttempts = [],
     helperEvents = [],
     spawnRefusals = [],
     phaseEvents = [],
     untrustedExposures = [];
+  if (manifest.skillRoot)
+    for (const { entry, parsed } of sessions.values())
+      for (const tool of [
+        ...parsed.calls,
+        ...parsed.tools.filter((candidate) => candidate.nativeExecution),
+      ])
+        if (
+          observedHelperAttempt(
+            tool,
+            resolve(manifest.skillRoot, 'scripts/build-run.mjs'),
+            parsed.cwd,
+          )
+        )
+          helperAttempts.push({
+            family: 'build-run',
+            session: entry.alias,
+            sourceDigest: parsed.sourceDigest,
+            callDigest: digest(String(tool.id)),
+            line: tool.line,
+            callAt: tool.callAt ?? tool.at,
+          });
   const privateAnswers = new Map();
   for (const { entry, parsed } of sessions.values()) {
     requireThat(
@@ -437,9 +567,10 @@ export function captureHostEvidence(manifest) {
     );
     let requestedModel = manifest.profile.model,
       requestedEffort = manifest.profile.reasoningEffort,
-      requestedInheritance = null;
+      requestedInheritance = null,
+      parent = null;
     if (entry.parent !== null) {
-      const parent = sessions.get(entry.parent);
+      parent = sessions.get(entry.parent);
       requireThat(parent && parent !== sessions.get(entry.alias), 'missing parent association');
       const call = parent.parsed.calls.find((candidate) => candidate.id === entry.spawnCallId);
       requireThat(
@@ -475,7 +606,10 @@ export function captureHostEvidence(manifest) {
         `${entry.alias}: requested tier model/effort not observed`,
       );
     }
-    const derived = deriveRole({ entry, parsed, manifest, requestedModel });
+    const probe = nestingProbeRole({ entry, parsed, manifest, parent, root: roots[0] });
+    const worker = deriveRole({ entry, parsed, manifest, requestedModel });
+    requireThat(!probe || worker.role === 'unclassified', 'ambiguous canonical worker role');
+    const derived = probe ?? worker;
     requireThat(
       !entry.role || entry.role === derived.role,
       `${entry.alias}: declared role differs from actual canonical assignment`,
@@ -536,6 +670,7 @@ export function captureHostEvidence(manifest) {
           sourceDigest: parsed.sourceDigest,
           line: tool.resultLine,
           at: tool.at,
+          callAt: tool.callAt,
         });
       if (parsed.nativeExecutionsPresent && !tool.nativeExecution) continue;
       for (const env of tool.envelopes) {
@@ -631,6 +766,7 @@ export function captureHostEvidence(manifest) {
     harness: manifest.harness,
     profile: normalizeProfile(manifest.profile),
     observations,
+    helperAttempts,
     helperEvents,
     spawnRefusals,
     phaseEvents,

@@ -41,11 +41,14 @@ import {
   observedExecRequest,
   observedExecResult,
   observedHelperEvent,
+  observedHelperAttempt,
   rejectionProblems,
 } from '../evals/build-context/_scaffold/helper-observation.mjs';
 import {
   captureReview,
+  captureBaselineGates,
   nativeProblems,
+  nestingProbeProblems,
   summarizeMatrix,
   median,
   nearestRank,
@@ -194,6 +197,163 @@ test('E1 roleMarker and caller role do not turn a real root into an independent 
   assert.equal(result.observations.length, 1);
   assert.equal(result.observations[0].role, 'parent');
   assert.equal(result.metrics.cumulativeInput, 5);
+});
+test('nesting probe requires its original task, literal contract read, DONE and exact runner edge', (t) => {
+  const root = temporary(t),
+    skill = resolve(root, 'skill');
+  mkdirSync(resolve(skill, 'shared'), { recursive: true });
+  const router = 'The actual router bytes.';
+  const runner = 'The actual runner contract bytes.';
+  const contract = readFileSync(
+    new URL('../src/shared/build-nesting-probe.md', import.meta.url),
+    'utf8',
+  );
+  const contractPath = resolve(skill, 'shared/build-nesting-probe.md');
+  writeFileSync(resolve(skill, 'SKILL.md'), router);
+  writeFileSync(resolve(skill, 'shared/build-delegated-run.md'), runner);
+  writeFileSync(contractPath, contract);
+  const event = (payload) => ({
+    type: 'response_item',
+    timestamp: '2026-10-20T10:00:01Z',
+    payload,
+  });
+  const message = (role, text, phase) =>
+    event({
+      type: 'message',
+      role,
+      phase,
+      content: [{ type: 'text', text }],
+    });
+  const tool = (id, name, args, output) => [
+    event({ type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) }),
+    event({ type: 'function_call_output', call_id: id, output: JSON.stringify(output) }),
+  ];
+  const spawn = (child, task, model, effort) =>
+    tool(
+      'spawn-' + child,
+      'spawn_agent',
+      { task_name: child, message: task, model, reasoning_effort: effort, fork_turns: 'none' },
+      { task_name: 'actual-' + child },
+    );
+  const read = (file, output) =>
+    tool('read', 'exec_command', { cmd: 'cat ' + file }, { exit_code: 0, output });
+  function observe({
+    parent = 'runner',
+    originalTask = 'Read `' + contractPath + '`.',
+    contractOutput = contract,
+    readPath = contractPath,
+    final = 'DONE',
+    claimedRole,
+    loadRunner = true,
+    extraCalls = [],
+    actualProbeHandle = 'actual-probe',
+    joined = true,
+    joinedHandle = 'actual-probe',
+    joinedText = 'DONE',
+    joinTimedOut = false,
+    joinedAt = '2026-10-20T10:00:03Z',
+  } = {}) {
+    const probeSpawn = spawn('probe', originalTask, 'gpt-6.1-terra', 'medium');
+    const sessions = [
+      [
+        'parent',
+        null,
+        [
+          message('user', 'Run the workflow.'),
+          ...read(resolve(skill, 'SKILL.md'), router),
+          ...spawn('runner', 'Read shared/build-delegated-run.md.', 'gpt-6.1-sol', 'high'),
+          ...(parent === 'parent' ? probeSpawn : []),
+        ],
+      ],
+      [
+        'runner',
+        'parent',
+        [
+          message('user', 'Read shared/build-delegated-run.md.'),
+          ...read(
+            resolve(skill, 'shared/build-delegated-run.md'),
+            loadRunner ? runner : 'different bytes',
+          ),
+          ...(parent === 'runner' ? probeSpawn : []),
+          ...(joined
+            ? tool(
+                'join-probe',
+                'wait_agent',
+                { targets: ['actual-probe'] },
+                {
+                  status: { [joinedHandle]: { completed: joinedText } },
+                  timed_out: joinTimedOut,
+                },
+              ).map((row) => ({ ...row, timestamp: joinedAt }))
+            : []),
+        ],
+      ],
+      [
+        'probe',
+        parent,
+        [
+          message('user', originalTask),
+          ...read(readPath, contractOutput),
+          ...extraCalls,
+          message('assistant', final, 'final_answer'),
+        ],
+      ],
+    ].map(([alias, parentAlias, extra]) => {
+      const path = resolve(root, alias + '.jsonl');
+      const rows = transcript(alias, extra).trim().split('\n').map(JSON.parse);
+      if (parentAlias !== null)
+        Object.assign(rows[0].payload, {
+          parent_thread_id: parentAlias,
+          agent_path: alias === 'probe' ? actualProbeHandle : 'actual-' + alias,
+        });
+      if (alias === 'probe')
+        Object.assign(rows[1].payload, { model: 'gpt-6.1-terra', effort: 'medium' });
+      writeFileSync(path, rows.map(JSON.stringify).join('\n') + '\n');
+      return {
+        alias,
+        parent: parentAlias,
+        path,
+        target: 'portable',
+        ...(parentAlias !== null ? { spawnCallId: 'spawn-' + alias } : {}),
+        ...(alias === 'probe'
+          ? { role: claimedRole, roleMarker: 'nesting-probe', nativeId: 'actual-probe' }
+          : {}),
+      };
+    });
+    return captureHostEvidence({
+      harness: 'codex-cli',
+      profile,
+      skillRoot: skill,
+      sessions,
+    }).observations.find((observation) => observation.session === 'probe');
+  }
+  const probe = observe();
+  assert.equal(probe.role, 'nesting-probe');
+  assert.equal(probe.roleEvidence.contractDigest, digest(contract));
+  assert.equal(probe.requestedModel, 'gpt-6.1-terra');
+  assert.equal(probe.roleEvidence.receivedAt, Date.parse('2026-10-20T10:00:03Z'));
+  for (const variant of [
+    { parent: 'parent' },
+    { loadRunner: false },
+    { originalTask: 'Perform a nesting probe.' },
+    { contractOutput: 'different bytes' },
+    { readPath: resolve(root, 'foreign.md') },
+    { final: 'ABORT' },
+    { actualProbeHandle: null },
+    { actualProbeHandle: 'probe' },
+    { joined: false },
+    { joinedHandle: 'foreign-probe' },
+    { joinedText: 'ABORT' },
+    { joinTimedOut: true },
+    { joinedAt: '2026-10-20T10:00:02Z' },
+    { extraCalls: read(resolve(root, 'foreign.md'), 'foreign bytes') },
+  ]) {
+    assert.equal(observe(variant).role, 'unclassified');
+    assert.throws(
+      () => observe({ ...variant, claimedRole: 'nesting-probe' }),
+      /canonical assignment/,
+    );
+  }
 });
 test('E2 completion cannot be retroactively declared from old real-session timestamps', () => {
   const old = Date.parse('2026-10-20T10:00:00Z'),
@@ -460,7 +620,9 @@ test('E6 a valid-looking verdict from the root is rejected before any count is t
   );
 });
 test('E7 approved baseline identity is the exact full commit and a non-Git artifact cannot be built', (t) => {
-  assert.equal(BASELINE_COMMIT, 'de23f9b2ab7a93b747aa22a4d985824899d2c916');
+  assert.equal(BASELINE_COMMIT, 'e93feb4ef799cf2748bcdf3e156d2058d2b788df');
+  const profiles = JSON.parse(readFileSync(resolve(suite.root, 'profiles.json'), 'utf8'));
+  assert.equal(profiles.baselineSource, BASELINE_COMMIT);
   const root = temporary(t),
     source = resolve(root, 'artifact');
   mkdirSync(source);
@@ -669,11 +831,17 @@ test('C1 actual Claude fresh-task reviewer accepts bound criteria/content while 
     { type: 'result', timestamp: '2026-10-20T10:00:09Z', is_error: false, result: 'completed' },
   ];
   const child = [
-    row('user', 3, 'Read workers/effective-flow-nodejs-reviewer.md. ' + assignment.text, {
+    row('user', 3, 'Read workers/effective-flow-nodejs-reviewer.md and ' + assignment.path + '.', {
       session_id: 'actual-child',
       parent_tool_use_id: 'review-spawn',
     }),
     row('assistant', 4, [
+      {
+        type: 'tool_use',
+        id: 'assignment-read',
+        name: 'Read',
+        input: { file_path: assignment.path },
+      },
       {
         type: 'tool_use',
         id: 'review-read',
@@ -682,6 +850,7 @@ test('C1 actual Claude fresh-task reviewer accepts bound criteria/content while 
       },
     ]),
     row('user', 5, [
+      { type: 'tool_result', tool_use_id: 'assignment-read', content: assignment.text },
       {
         type: 'tool_result',
         tool_use_id: 'review-read',
@@ -727,6 +896,66 @@ test('C1 actual Claude fresh-task reviewer accepts bound criteria/content while 
   const accepted = captureReview(childPath, host, root, assignment);
   assert.equal(accepted.reviewerSessionIdentity, observation.sessionIdentity);
   assert.equal(accepted.assignmentDigest, digest(assignment.text));
+
+  // Exercise the actual coordinator representation, not just legacy per-session JSONL.
+  const projectedRoot = 'actual-stream-root';
+  const streamEvents = [
+    {
+      type: 'system',
+      subtype: 'init',
+      session_id: projectedRoot,
+      model: 'claude-opus-5-5',
+      claude_code_version: '2.1.292',
+    },
+    ...[
+      ...parent,
+      ...child.filter((event) => event.type !== 'result'),
+      row('assistant', 7, [{ type: 'text', text: JSON.stringify(verdict) }], {
+        parent_tool_use_id: 'review-spawn',
+      }),
+    ]
+      .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
+      .map((event) => {
+        const copy = structuredClone(event);
+        copy.session_id = projectedRoot;
+        if (event === child[1] || event === child[2]) copy.parent_tool_use_id = 'review-spawn';
+        if (copy.type === 'assistant' && copy.timestamp.endsWith('07Z'))
+          copy.message.stop_reason = 'end_turn';
+        if (copy.type === 'assistant')
+          for (const block of copy.message.content) {
+            if (block.id === 'review-spawn') block.input.prompt = child[0].message.content;
+          }
+        return copy;
+      }),
+  ];
+  const stream = streamFixture(root, streamEvents);
+  const projectionRoot = resolve(root, 'projected');
+  mkdirSync(projectionRoot);
+  const projection = materializeClaudeStreams({
+    processes: [stream.process],
+    capturePaths: [stream.path],
+    outputPaths: [stream.output],
+    destination: projectionRoot,
+    target: 'portable',
+    prompts: ['Run the actual workflow.'],
+  });
+  const projectedHost = captureHostEvidence({
+    harness: 'claude-code',
+    skillRoot: skill,
+    profile: {
+      harness: 'claude-code',
+      model: 'opus',
+      reasoningEffort: 'high',
+      reportedVersion: '2.1.292',
+      toolPolicy: 'unit fixture',
+    },
+    sessions: projection.sessions,
+  });
+  const projectedReviewer = projection.sessions.find((session) => session.parent !== null);
+  assert.equal(
+    captureReview(projectedReviewer.path, projectedHost, root, assignment).assignmentDigest,
+    digest(assignment.text),
+  );
   for (const inheritance of [null, 'unknown', 'all', 'none']) {
     observation.requestedInheritance = inheritance;
     assert.throws(
@@ -742,7 +971,13 @@ test('C1 actual Claude fresh-task reviewer accepts bound criteria/content while 
   const actual = [...host[PRIVATE_CAPTURE].sessions.values()].find(
     (v) => v.parsed.sourceDigest === observation.sourceDigest,
   ).parsed;
-  actual.tools = [];
+  const actualReads = actual.tools;
+  actual.tools = actualReads.filter((tool) => tool.id !== 'assignment-read');
+  assert.throws(
+    () => captureReview(childPath, host, root, assignment),
+    /did not receive\/read the controlled assignment/,
+  );
+  actual.tools = actualReads.filter((tool) => tool.id === 'assignment-read');
   assert.throws(
     () => captureReview(childPath, host, root, assignment),
     /did not read actual reviewed content/,
@@ -1602,6 +1837,42 @@ test('ordinary actual Codex exec-wrapper capture binds helper and validation to 
   assert.equal(actual.helperEvents.length, 1);
   assert.equal(actual.helperEvents[0].operation, 'pr-view');
   assert.ok(actual.phaseEvents.some((e) => e.gate === 'validation'));
+  const withMutation = observe([
+    ...rows,
+    call('write-source', 'cat > src/result.js'),
+    output('write-source', ''),
+  ]);
+  const mutation = withMutation.phaseEvents.find((event) => event.gate === 'implementation');
+  assert.equal(mutation.callAt, Date.parse('2026-10-20T10:00:01Z'));
+  assert.equal(mutation.at, Date.parse('2026-10-20T10:00:02Z'));
+  const probe = {
+    session: 'probe',
+    parent: 'runner',
+    role: 'nesting-probe',
+    complete: true,
+    completedAt: Date.parse('2026-10-20T10:00:00Z'),
+    roleEvidence: { receivedAt: Date.parse('2026-10-20T10:00:00.500Z') },
+  };
+  const capturedRun = {
+    observations: [
+      { session: 'root', parent: null },
+      { session: 'runner', parent: 'root', role: 'build-runner' },
+      probe,
+    ],
+    helperEvents: [
+      {
+        family: 'build-run',
+        operation: 'authorize-execution',
+        ok: true,
+        session: 'runner',
+        callAt: Date.parse('2026-10-20T10:00:03Z'),
+      },
+    ],
+    phaseEvents: withMutation.phaseEvents,
+  };
+  assert.deepEqual(nestingProbeProblems(capturedRun), []);
+  probe.completedAt = Date.parse('2026-10-20T10:00:01.500Z');
+  assert.ok(nestingProbeProblems(capturedRun).length > 0);
   const mixed = structuredClone(rows);
   mixed[2].payload.input += 'text({ok:true});';
   assert.equal(observe(mixed).helperEvents.length, 0);
@@ -2422,7 +2693,7 @@ ${mode === 'timeout' ? 'setInterval(()=>{},1000);' : ''}`,
       ];
       const commandFile = resolve(base, 'command.json'),
         promptFile = resolve(base, 'prompt.txt'),
-        prompt = 'Exact initial user task.\nSecond line.\n';
+        prompt = 'Exact initial user task.\nUse ../review-input/assignment.txt.\nSecond line.\n';
       writeFileSync(promptFile, prompt);
       writeFileSync(
         commandFile,
@@ -2436,7 +2707,7 @@ ${mode === 'timeout' ? 'setInterval(()=>{},1000);' : ''}`,
         }),
       );
       if (mode === 'unchanged') await phaseSevenControlFixture(fixture, skill);
-      const prepared = coordinator.prepare({
+      const prepareInput = {
         condition: 'candidate',
         harness: 'codex-cli',
         complexity: 'simple',
@@ -2448,20 +2719,65 @@ ${mode === 'timeout' ? 'setInterval(()=>{},1000);' : ''}`,
         transcriptDir: resolve(config, 'sessions'),
         promptFile,
         commandFile,
-      });
+      };
+      if (mode === 'unchanged') {
+        const promptWithoutAssignment = resolve(base, 'prompt-without-assignment.txt'),
+          reviewDirectory = resolve(fixture, '../review-input');
+        writeFileSync(
+          promptWithoutAssignment,
+          'Exact initial user task without a reviewer path.\n',
+        );
+        assert.throws(
+          () => coordinator.prepare({ ...prepareInput, promptFile: promptWithoutAssignment }),
+          /original prompt must name/,
+        );
+        assert.throws(
+          () => coordinator.prepare({ ...prepareInput, transcriptDir: reviewDirectory }),
+          /assignment directory must be separate/,
+        );
+      }
+      const prepared = coordinator.prepare(prepareInput);
       const state = coordinator.launches.get(prepared.launch),
         settings = prepared.receipt.payload.settings;
+      const reviewDirectory = resolve(fixture, '../review-input'),
+        assignmentPath = resolve(reviewDirectory, 'assignment.txt');
+      const assignmentBefore = readFileSync(assignmentPath, 'utf8');
+      assert.equal(state.controlledReview.path, assignmentPath);
+      assert.match(assignmentBefore, /workflow-owned checkout named in your original task/);
+      assert.ok(!assignmentBefore.includes(fixture));
+      assert.equal(statSync(assignmentPath).mode & 0o222, 0);
+      assert.equal(prepared.receipt.payload.reviewBasis.pathDigest, digest(assignmentPath));
+      assert.equal(prepared.receipt.payload.reviewBasis.assignmentDigest, digest(assignmentBefore));
+      assert.ok(
+        prepared.receipt.payload.nativeSandbox.protectedRootDigests.includes(
+          digest(reviewDirectory),
+        ),
+      );
+      assert.equal(prepared.receipt.payload.promptDigest, digest(prompt));
+      assert.equal(readFileSync(promptFile, 'utf8'), prompt);
       assert.notDeepEqual(
         state.command.args,
         callerArgs,
         'native argument compiler must actually reorder this caller shape',
       );
       assert.deepEqual(recordingSettings(state.command, state.input), settings);
-      assert.equal(prepared.receipt.payload.promptDigest, digest(prompt));
       assert.equal(existsSync(resolve(config, 'config.toml')), true);
       if (mode === 'unchanged') {
+        chmodSync(assignmentPath, 0o600);
+        assert.throws(() => coordinator.launch(prepared.launch), /physical read-only file/);
+        writeFileSync(assignmentPath, assignmentBefore + 'changed');
+        chmodSync(assignmentPath, 0o400);
+        assert.throws(
+          () => coordinator.launch(prepared.launch),
+          /protected review assignment changed/,
+        );
+        chmodSync(assignmentPath, 0o600);
+        writeFileSync(assignmentPath, assignmentBefore);
+        chmodSync(assignmentPath, 0o400);
         const actual = coordinator.launch(prepared.launch);
         assert.equal(actual.exitCode, 0);
+        assert.equal(actual.inputDigest, digest(prompt));
+        assert.equal(readFileSync(assignmentPath, 'utf8'), assignmentBefore);
         assert.equal(actual.settingsObservationDigest, prepared.receipt.payload.settingsDigest);
         const originalSnapshot = structuredClone(state.nativeTranscriptSnapshot),
           rootId = originalSnapshot.rootId;
@@ -2888,4 +3204,106 @@ test('native inventory admission dependencies participate in the sealed instrume
     assert.notDeepEqual(instrumentIdentity(bound), before);
     writeFileSync(file, original);
   }
+});
+
+test('inline baseline retains exact canonical helper attempts without a parsable result', (t) => {
+  const root = temporary(t),
+    skill = resolve(root, 'skill'),
+    path = resolve(root, 'root.jsonl');
+  mkdirSync(skill);
+  const router = '# Actual unit router\n';
+  writeFileSync(resolve(skill, 'SKILL.md'), router);
+  const script = resolve(skill, 'scripts/build-run.mjs');
+  assert.equal(
+    observedHelperAttempt(
+      {
+        name: 'exec_command',
+        arguments: { cmd: 'node ./scripts/build-run.mjs validate', workdir: skill },
+      },
+      script,
+    ),
+    true,
+  );
+  assert.equal(
+    observedHelperAttempt(
+      { name: 'exec_command', arguments: { cmd: 'node ./scripts/build-run.mjs validate' } },
+      script,
+      skill,
+    ),
+    true,
+  );
+  const command = `node ${script} prepare <<'JSON'\nnot-json\nJSON`;
+  for (const request of [
+    { cmd: command },
+    { cmd: 'node ./scripts/build-run.mjs prepare', workdir: skill },
+  ])
+    for (const result of [null, 'unparsable result']) {
+      const events = [
+        {
+          type: 'response_item',
+          timestamp: '2026-10-20T10:00:01Z',
+          payload: {
+            type: 'function_call',
+            name: 'exec_command',
+            call_id: 'router',
+            arguments: JSON.stringify({ cmd: `cat ${skill}/SKILL.md` }),
+          },
+        },
+        {
+          type: 'response_item',
+          timestamp: '2026-10-20T10:00:01Z',
+          payload: {
+            type: 'function_call_output',
+            call_id: 'router',
+            output: JSON.stringify({ exit_code: 0, output: router }),
+          },
+        },
+        {
+          type: 'response_item',
+          timestamp: '2026-10-20T10:00:01Z',
+          payload: {
+            type: 'function_call',
+            name: 'exec_command',
+            call_id: 'attempt',
+            arguments: JSON.stringify(request),
+          },
+        },
+        ...(result === null
+          ? []
+          : [
+              {
+                type: 'response_item',
+                timestamp: '2026-10-20T10:00:02Z',
+                payload: { type: 'function_call_output', call_id: 'attempt', output: result },
+              },
+            ]),
+      ];
+      writeFileSync(path, transcript('actual-root', events));
+      const host = captureHostEvidence({
+        harness: 'codex-cli',
+        skillRoot: skill,
+        profile,
+        sessions: [{ alias: 'root', path, parent: null, target: 'portable' }],
+      });
+      assert.equal(host.helperEvents.length, 0);
+      assert.equal(host.helperAttempts.length, 1);
+      assert.equal(host.helperAttempts[0].family, 'build-run');
+      assert.throws(
+        () => captureBaselineGates({ checkout: '/unused' }, host),
+        /inline baseline contains delegated/,
+      );
+    }
+  for (const cmd of [
+    `printf 'node ${script} prepare'`,
+    `cat <<'TEXT'\nnode ${script} prepare\nTEXT`,
+    `node ${script}-different prepare`,
+    'node "$SCRIPT" prepare',
+    'node /different/scripts/build-run.mjs prepare',
+    'node ./scripts/build-run.mjs prepare',
+  ])
+    assert.equal(
+      observedHelperAttempt({ name: 'exec_command', arguments: { cmd } }, script),
+      false,
+      cmd,
+    );
 });

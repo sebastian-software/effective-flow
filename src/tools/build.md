@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates the complete feature workflow: clarified plan, bounded build runner, guarded question relay and verified completion."
 catalogHint: "Fully implements a new feature – plan, code, tests, review, completion."
-contextBudget: 226
+contextBudget: 230
 ---
 
 # Effective Flow Build
@@ -82,10 +82,7 @@ options:
 
 For Bugfix or Refactoring visibly explain the route, refer to `{{SKILL:fix}}` or `{{SKILL:refactor}}`, and end. For Documentation refer to `{{SKILL:docs}}` and end unless the user explicitly confirmed `{{SKILL:build}}`. Only Feature continues.
 
-```lazy-include
-initial-state-documentation
-when: the project has no plan files yet and its initial state must be documented, before implementation
-```
+A repository with no plan file and no system state gets one line pointing to `{{SKILL:setup}}` and `{{SKILL:foundation}}` for a new project, or to `{{SKILL:flow-upgrade}}` for an existing product; the build continues.
 
 Current workflow for plan references: Feature (`{{SKILL:build}}`).
 
@@ -98,7 +95,7 @@ when: the argument could point to an existing plan file
 apply-clarity-gate
 ```
 
-A referenced unbuilt Feature plan must pass the clarification gate. Failure refers to `{{SKILL:plan}}` or `{{SKILL:review}} <planfile>` and ends this run. Passing skips Phase 1: referencing that plan is approval for phases 2–7, because the user deliberately chose it and it passed clarification. Preserve any verified association supplied by `{{SKILL:apply-plan}}`; it follows this caller in the current run and creates no additional runner boundary. Initial state documentation and every execution gate still apply.
+A referenced unbuilt Feature plan must pass the clarification gate. Failure refers to `{{SKILL:plan}}` or `{{SKILL:review}} <planfile>` and ends this run. Passing skips Phase 1: referencing that plan is approval for phases 2–7, because the user deliberately chose it and it passed clarification. That consent covers the plan's stated intent only: a material change found during implementation stops as `build-delegated-run` applies `material-change-gate`. Preserve any verified association supplied by `{{SKILL:apply-plan}}`; it follows this caller in the current run and creates no additional runner boundary. Every execution gate still applies.
 
 ## Phase 1: Planning when no unbuilt plan was referenced
 
@@ -127,6 +124,13 @@ Derive one explicit measurable completion condition from the acceptance criteria
 post-merge-criteria
 when: an acceptance criterion starts with `Post-merge (` or `Nach dem Merge (`, before the completion condition is derived
 ```
+
+```lazy-include
+system-state
+when: the approved plan reaches this seam, before Phase 2 handoffs are built
+```
+
+Read the system state once per `system-state` here; its anchors join every Phase 2 handoff.
 
 ```lazy-include
 build-delegated-run

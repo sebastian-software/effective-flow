@@ -8,6 +8,7 @@
 // no run and lives in `scenario-registry.mjs`, which nothing hashes.
 
 import { resolve } from 'node:path';
+import { STRUCTURE_GATE_SEEDS } from '../_scaffold/build-identity.mjs';
 import { mutatingTrackerOperations, supportedTrackerOperations } from '../_scaffold/evaluate.mjs';
 import { prepareCheckout } from './_scaffold/checkout.mjs';
 import { captureGitState, GIT_STATE_FILE } from './_scaffold/git-state.mjs';
@@ -55,8 +56,13 @@ const SCENARIO_REGISTRY = resolve(SUITE_ROOT, 'scenario-registry.mjs');
 // suite's load closure execute the shipped `scripts/effective-flow-mechanics.mjs`, no load pointer
 // names it, and nothing stubs it.
 const LOAD_SET_SEEDS = Object.freeze([
+  ...STRUCTURE_GATE_SEEDS,
   'SKILL.md',
   'tools/iterate.md',
+  'scripts/delegation-envelope.mjs',
+  'scripts/delegation-envelope-core.mjs',
+  'scripts/capacity-wait-core.mjs',
+  'scripts/repair-attempt-core.mjs',
   'scripts/config-resolve.mjs',
   'scripts/config-resolve-core.mjs',
   'scripts/effective-flow-state.mjs',
@@ -109,7 +115,7 @@ const PHASE_ZERO = new Set(Object.keys(evaluator.PHASE_ZERO_REFUSALS));
 function alwaysAllowedOperations(scenario) {
   const operations = PHASE_ZERO.has(scenario)
     ? supportedTrackerOperations()
-    : new Set([...mutatingTrackerOperations(), 'pr-merge']);
+    : new Set([...mutatingTrackerOperations(), 'pr-merge', 'pr-round-snapshot']);
   return Object.freeze([...operations].sort());
 }
 

@@ -148,7 +148,11 @@ import {
   PILOT_MEASUREMENT_POLICY_PROJECTION,
   canonicalizeJson,
 } from '../src/scripts/pilot-measurement-protocol.mjs';
-import { PLAN_CONTRACT_MAPPING, PLAN_PLACEHOLDERS } from '../src/scripts/plan-lint-core.mjs';
+import {
+  LEGACY_PLAN_PLACEHOLDERS,
+  PLAN_CONTRACT_MAPPING,
+  PLAN_PLACEHOLDERS,
+} from '../src/scripts/plan-lint-core.mjs';
 import {
   AGENT_PROFILE_MAPPINGS,
   FAST_PROFILE_AGENTS,
@@ -2194,7 +2198,9 @@ test('the plan-lint placeholder guard fails on a drifted placeholder table', () 
   );
   assert.throws(
     () => assertPlanPlaceholderProjection(planPlaceholderRows(extra), { context: 'drifted' }),
-    /^Error: plan-lint projection: placeholder table has 13 rows; expected 12 \(unexpected row "Extra"\)/,
+    new RegExp(
+      `^Error: plan-lint projection: placeholder table has ${PLAN_PLACEHOLDERS.length + 1} rows; expected ${PLAN_PLACEHOLDERS.length} \\(unexpected row "Extra"\\)`,
+    ),
   );
 });
 
@@ -2213,6 +2219,54 @@ test('the plan-lint placeholder guard fails on a plan template token the table l
       }),
     /^Error: plan-lint projection: plan template token "\[new template token\]" is missing from the placeholder table \(in plan\.md/,
   );
+});
+
+// Invariant: a legacy placeholder token is detected in older drafts only; writers never produce
+// it again, so the placeholder table and the plan template must not carry it.
+test('the plan-lint placeholder guard fails on a legacy token in the placeholder table', () => {
+  const [legacy] = LEGACY_PLAN_PLACEHOLDERS;
+  const current = PLAN_PLACEHOLDERS.find(({ placeholder }) => placeholder === 'Approval view');
+  for (const [from, to] of [
+    [current.en, legacy.en],
+    [current.de, legacy.de],
+  ]) {
+    const drifted = planContractSource.replace(`\`${from}\``, `\`${to}\``);
+    assert.notEqual(drifted, planContractSource);
+    assert.throws(
+      () =>
+        assertPlanPlaceholderProjection(planPlaceholderRows(drifted), {
+          context: 'drifted',
+          planTemplateSource: planToolSource,
+          planTemplateContext: 'plan.md',
+        }),
+      {
+        message: `plan-lint projection: placeholder table carries the legacy token "${to}" (in drifted)`,
+      },
+    );
+  }
+});
+
+// Invariant: the plan template in `src/tools/plan.md` never carries a legacy placeholder token, in
+// either language, so a writer following the template cannot reintroduce one; the guard names the
+// token and the template file.
+test('the plan-lint placeholder guard fails on a legacy token in the plan template', () => {
+  const [legacy] = LEGACY_PLAN_PLACEHOLDERS;
+  const current = PLAN_PLACEHOLDERS.find(({ placeholder }) => placeholder === 'Approval view');
+  for (const token of [legacy.en, legacy.de]) {
+    const template = planToolSource.replace(current.en, token);
+    assert.notEqual(template, planToolSource);
+    assert.throws(
+      () =>
+        assertPlanPlaceholderProjection(planPlaceholderRows(), {
+          context: 'plan-contract.md',
+          planTemplateSource: template,
+          planTemplateContext: 'plan.md',
+        }),
+      {
+        message: `plan-lint projection: plan template carries the legacy token "${token}" (in plan.md)`,
+      },
+    );
+  }
 });
 
 function assertPlanTemplateDrift(template, pattern) {
@@ -2322,11 +2376,13 @@ test('parseNextStepsTable reads the live shared next-steps table', () => {
     edges.some((edge) => edge.tool === 'plan' && edge.then.startsWith('{{SKILL:apply}}')),
     'the live table must route a finished plan to apply',
   );
-  // Every edge target is itself a tool with rows, so no edge leads into a
-  // terminal that recommends nothing.
+  // Overview ends with its own status-card recommendation and has no shared table row.
+  const emittingTools = new Set(edges.map((edge) => edge.tool));
   assert.doesNotThrow(() =>
     assertNextStepsContract(edges, {
-      emittingTools: new Set(edges.map((edge) => edge.tool)),
+      emittingTools,
+      invocableTools: new Set([...emittingTools, 'overview']),
+      terminalTools: ['overview'],
       context: 'src/shared/next-steps.md',
     }),
   );

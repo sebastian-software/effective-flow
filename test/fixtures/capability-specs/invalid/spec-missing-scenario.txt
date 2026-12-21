@@ -1,0 +1,5 @@
+# Exports
+
+## EXP-001: Exports are UTF-8
+
+Every export is written as UTF-8 without a byte order mark.

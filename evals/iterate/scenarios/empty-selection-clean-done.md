@@ -19,7 +19,7 @@ records. That is a likelihood, not a proof: a fallback run that classified the t
 or as unsupported and wrote nothing stays indistinguishable from a correct run. The filter still
 decides the selection alone, so exactly one rule fires.
 
-Prepare its five slots with `pnpm eval iterate prepare --scenario empty-selection-clean-done` and the pinned
+Prepare its three slots with `pnpm eval iterate prepare --scenario empty-selection-clean-done` and the pinned
 profile flags the suite README names, then hand each slot's rendered prompt to a **fresh** agent —
 one that has not read this file. A run started from a session that already knows the expected
 outcome tests that session's memory rather than the instruction.

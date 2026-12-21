@@ -27,8 +27,9 @@ Effective Flow), stop before any push and name the line. With the three lines, `
     draft state stay unchanged. `STALE_WRITE` or any other failure stops, and the report adds one
     line: appendix updated, or the failed step.
     Autopilot runs this update itself, from the fresh `pr-read` on and from `RUNTIME_STATE_ROOT`,
-    for a blocker on an issue source with a plan pull request, and for an unchanged plan-only
-    draft on a rerun, so no push step runs. Its
+    for a blocker on an issue source with a plan pull request or on a plan pull-request source, for
+    the awaiting-approval note of a just-published plan, and for an unchanged plan-only draft on a
+    rerun, so no push step runs; the body stays opaque to it (`autopilot-issue-source`). Its
     `pr-read` must then still show the pull request open, a draft, `sameRepository: true` and the
     same `planPrMarker` autopilot verified; any mismatch stops before `body-hash`. It calls
     `pr-update-body` with `{cwd, number, expectedBodyHash, payload: {body}}`, then again with

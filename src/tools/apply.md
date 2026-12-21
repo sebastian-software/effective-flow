@@ -1,7 +1,7 @@
 ---
 description: "Takes any apply source (plan file, review report, tracker issue or review epic), classifies it via the shared apply-source detection and routes to {{SKILL:apply-plan}}, {{SKILL:apply-review}} or {{SKILL:apply-issues}}. Pure routing layer with no implementation of its own."
 catalogHint: "Starts implementation from a finished source (plan, issue or review finding)."
-contextBudget: 564
+contextBudget: 555
 ---
 
 # Effective Flow Apply
@@ -107,14 +107,9 @@ when: the resolved tracker target is `external`
      `**Plan status:** Not implemented`) and report files under the verified absolute
      `<RUNTIME_STATE_ROOT>/.effective-flow/review/` directory.
      If the resolved tracker target is the forge or an external tool (see “Issue-tracker
-     integration (remote mode)”), additionally list direct findings with
-     `effective-flow-review-finding`: open findings without a closure receipt, plus closure-marked
-     findings across tracker states long enough to parse and compare the helper-owned receipt's gate
-     version, normalized signature, evidence digest, and reachability anchor/digest. Suppress a
-     still-current receipt; list a stale one so `apply-review` re-enters admission even if the issue
-     is terminal. Also list legacy review epics (`effective-flow-review-epic`, on the forge including
-     `firmo-review-epic`). Exclude every child of a listed legacy epic from the direct-finding list
-     so no candidate appears twice.
+     integration (remote mode)”), list provenance-verified findings and legacy epics using
+     the Stage B record classifier. Check a runner-authored closure receipt for freshness before
+     dropping terminal findings. Exclude children of a listed legacy epic from the direct list.
      Then ask the user for the specific source. Do not pick heuristically.
    - **`ambiguous`:** name the competing interpretations and ask.
    - **Mixed issue list:** if the passed issue references lead to different

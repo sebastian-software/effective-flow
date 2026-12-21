@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { readdirSync } from 'node:fs';
+import { STRUCTURE_GATE_SEEDS } from '../_scaffold/build-identity.mjs';
 import { supportedTrackerOperations } from '../_scaffold/evaluate.mjs';
 import { SCENARIOS } from './scenario-registry.mjs';
 import { captureState, STATE_FILE } from './_scaffold/capture.mjs';
@@ -31,7 +32,7 @@ const suite = {
   runtimeStateDir: 'build-context-eval',
   scenarios: SCENARIOS,
   scenarioRegistry: resolve(root, 'scenario-registry.mjs'),
-  loadSetSeeds: seeds,
+  loadSetSeeds: [...seeds, ...STRUCTURE_GATE_SEEDS],
   instrumentFiles: [
     resolve(root, 'suite.config.mjs'),
     resolve(root, 'profiles.json'),

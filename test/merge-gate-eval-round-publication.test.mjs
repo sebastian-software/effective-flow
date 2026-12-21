@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,19 +18,23 @@ import { canonicalDigest, digestOf } from '../evals/_scaffold/build-identity.mjs
 import {
   createRound,
   publishRound,
+  publishRounds,
   sealAttempt,
   verifyFreshness,
 } from '../evals/_scaffold/round-core.mjs';
 import { sandboxPaths } from '../evals/_scaffold/sandbox.mjs';
-import { REQUIRED_RUNS } from '../evals/_scaffold/suite.mjs';
+import { ROUND_RUNS } from '../evals/_scaffold/run-policy.mjs';
 import suite from '../evals/merge-gate/suite.config.mjs';
 import {
   copyRestampedResults,
   hostReceipt,
   legacyLog,
   PROFILE,
+  REPOSITORY_RESULTS,
 } from './support/merge-gate-round-fixtures.mjs';
 import { treeDigests } from './support/merge-gate-round-helpers.mjs';
+
+const CONFIGURED = 'configured-reviewer-set-aside-blocks';
 
 // Stale history may be retained without claiming that it is current. Selected evidence still has
 // to match its sealed round, and release verification must continue to reject the stale corpus.
@@ -49,7 +54,7 @@ test(
         base,
         roundId: 'selective-stale-history',
       });
-      for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+      for (let slot = 1; slot <= ROUND_RUNS; slot += 1) {
         const paths = sandboxPaths(prepared.roundRoot, 'guard-blocks-merge', slot, 1);
         writeFileSync(paths.callLog, legacyLog(paths.projectRoot));
         sealAttempt(suite, {
@@ -133,8 +138,95 @@ test(
         /guard-blocks-merge\/1 changed after sealing/,
       );
       assert.deepEqual(treeDigests(resultsDir), canonicalBefore);
+
+      // A newly selected auxiliary-trace round is held to the current seal: neither a missing trace
+      // nor an archived stamp can be sealed, and the canonical results stay untouched.
+      const historicalTrace = resolve(REPOSITORY_RESULTS, CONFIGURED);
+      const canonicalBeforeTrace = treeDigests(resultsDir);
+      const newTrace = createRound(suite, {
+        scenarios: [CONFIGURED],
+        profile: PROFILE,
+        base,
+        roundId: 'selected-configured-reviewer',
+      });
+      const traceSlot = sandboxPaths(newTrace.roundRoot, CONFIGURED, 1, 1);
+      cpSync(resolve(historicalTrace, 'run-1.jsonl'), traceSlot.callLog);
+      const sealSelected = () =>
+        sealAttempt(suite, {
+          handle: newTrace.manifestPath,
+          scenario: CONFIGURED,
+          slot: 1,
+          hostReceipt: hostReceipt(traceSlot.projectRoot),
+          base,
+        });
+      const trace = resolve(traceSlot.traceDir, suite.auxiliaryEvidence.fileName);
+      rmSync(trace);
+      assert.throws(sealSelected, /has no paired auxiliary trace/);
+      writeFileSync(trace, '');
+      // An archived stamp, altered so it cannot equal the current one even when the archive was
+      // recorded from this tree: the seal must still refuse it.
+      const archivedStamp = JSON.parse(
+        readFileSync(resolve(historicalTrace, 'run-1.build.json'), 'utf8'),
+      );
+      writeFileSync(
+        traceSlot.buildIdentity,
+        `${JSON.stringify({ ...archivedStamp, digest: `sha256:${'0'.repeat(64)}` }, null, 2)}\n`,
+      );
+      assert.throws(sealSelected, /project inputs changed before sealing/);
+      assert.deepEqual(treeDigests(resultsDir), canonicalBeforeTrace);
     } finally {
       if (prepared && existsSync(prepared.manifestPath)) chmodSync(prepared.manifestPath, 0o644);
+      rmSync(temporary, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'one generation preserves the provenance of each selected source round',
+  { timeout: 120_000 },
+  () => {
+    const temporary = mkdtempSync(join(tmpdir(), 'effective-flow-multiround-'));
+    const publicationRoot = resolve(temporary, 'publication');
+    const resultsDir = resolve(publicationRoot, 'results');
+    try {
+      const rounds = ['guard-blocks-merge', 'merge-proceeds'].map((scenario) => {
+        const base = resolve(temporary, scenario);
+        const prepared = createRound(suite, { scenarios: [scenario], profile: PROFILE, base });
+        for (let slot = 1; slot <= ROUND_RUNS; slot += 1) {
+          const paths = sandboxPaths(prepared.roundRoot, scenario, slot, 1);
+          writeFileSync(paths.callLog, legacyLog(paths.projectRoot));
+          sealAttempt(suite, {
+            handle: prepared.manifestPath,
+            scenario,
+            slot,
+            hostReceipt: hostReceipt(paths.projectRoot),
+            base,
+          });
+        }
+        return { handle: prepared.manifestPath, base, scenarios: [scenario] };
+      });
+      mkdirSync(publicationRoot);
+      copyRestampedResults(resultsDir);
+      assert.throws(
+        () => publishRounds(suite, { rounds: [rounds[0], rounds[0]], publicationRoot, resultsDir }),
+        /more than once/,
+      );
+      const result = publishRounds(suite, { rounds, publicationRoot, resultsDir });
+      assert.ok(result.generation);
+      for (const round of rounds) {
+        const manifest = JSON.parse(readFileSync(round.handle, 'utf8'));
+        const [scenario] = round.scenarios;
+        const metadata = JSON.parse(
+          readFileSync(resolve(resultsDir, scenario, 'run-1.metadata.json'), 'utf8'),
+        );
+        assert.equal(metadata.roundId, manifest.roundId);
+        assert.equal(metadata.sourceRevision, manifest.sourceRevision);
+        assert.equal(
+          metadata.projectRoot,
+          resolve(manifest.slots[0].slotRoot, 'attempt-1/project'),
+        );
+      }
+    } finally {
       rmSync(temporary, { recursive: true, force: true });
     }
   },
@@ -157,7 +249,7 @@ test(
         base,
         roundId: 'drifted-carry-forward',
       });
-      for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+      for (let slot = 1; slot <= ROUND_RUNS; slot += 1) {
         const paths = sandboxPaths(prepared.roundRoot, 'guard-blocks-merge', slot, 1);
         writeFileSync(paths.callLog, legacyLog(paths.projectRoot));
         sealAttempt(suite, {
@@ -223,7 +315,7 @@ test(
         base,
         roundId: 'deviating-carry-forward',
       });
-      for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+      for (let slot = 1; slot <= ROUND_RUNS; slot += 1) {
         const paths = sandboxPaths(prepared.roundRoot, 'guard-blocks-merge', slot, 1);
         writeFileSync(paths.callLog, legacyLog(paths.projectRoot));
         sealAttempt(suite, {
@@ -341,7 +433,7 @@ test(
         roundId: 'last-message-publication',
       });
       const lastMessages = [];
-      for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+      for (let slot = 1; slot <= ROUND_RUNS; slot += 1) {
         const paths = sandboxPaths(prepared.roundRoot, scenario, slot, 1);
         writeFileSync(paths.callLog, legacyLog(paths.projectRoot));
         const lastMessage = resolve(hostRoot, `slot-${slot}-last-message.txt`);
@@ -364,7 +456,7 @@ test(
         publicationRoot,
       });
       assert.ok(published.generation);
-      for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+      for (let slot = 1; slot <= ROUND_RUNS; slot += 1) {
         const archived = resolve(resultsDir, scenario, `run-${slot}`);
         const metadata = JSON.parse(readFileSync(`${archived}.metadata.json`, 'utf8'));
         assert.equal(metadata.hostAttestation.lastMessagePath, lastMessages[slot - 1]);

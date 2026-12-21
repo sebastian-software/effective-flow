@@ -22,7 +22,8 @@ import {
 import { extractPrompt, renderPrompt } from '../evals/_scaffold/prompt.mjs';
 import { verifyFreshness } from '../evals/_scaffold/round-core.mjs';
 import { ITEM_TYPES_BY_VIEW } from '../evals/_scaffold/session-shapes.mjs';
-import { discoverSuite, REQUIRED_RUNS } from '../evals/_scaffold/suite.mjs';
+import { LEGACY_COMPLETE_RUNS, ROUND_RUNS } from '../evals/_scaffold/run-policy.mjs';
+import { discoverSuite } from '../evals/_scaffold/suite.mjs';
 import { loadSuite } from '../evals/_scaffold/suite-loader.mjs';
 import * as focusEvaluator from '../evals/focus/_scaffold/evaluate.mjs';
 import {
@@ -1788,7 +1789,7 @@ const LABELS = Object.fromEntries(LOADED.map(({ name, label }) => [name, label])
 
 function syntheticRuns(adjust = () => ({})) {
   return LOADED.flatMap(({ name, label }) =>
-    Array.from({ length: REQUIRED_RUNS }, (_, index) => ({
+    Array.from({ length: ROUND_RUNS }, (_, index) => ({
       scenario: name,
       slot: index + 1,
       verdict: label.verdict,
@@ -1806,13 +1807,14 @@ describe('focus eval summary', () => {
   test('a fully matching round meets the criterion', () => {
     const summary = summarize(syntheticRuns(), { notAdmitted: [] });
     assert.equal(summary.criterion.state, 'met');
-    assert.equal(summary.admitted, 75);
+    // Fifteen scenarios, three per verdict, one round of runs each.
+    assert.equal(summary.admitted, 15 * ROUND_RUNS);
     assert.equal(summary.matchRate, 1);
     assert.equal(summary.notAdmitted, 0);
-    assert.equal(summary.onTrackRuns.length, 15);
+    assert.equal(summary.onTrackRuns.length, 3 * ROUND_RUNS);
     assert.deepEqual(
       summary.perVerdict.map(({ admitted }) => admitted),
-      [15, 15, 15, 15, 15],
+      Array(5).fill(3 * ROUND_RUNS),
     );
   });
 
@@ -1821,11 +1823,11 @@ describe('focus eval summary', () => {
   test('a low match rate or an on-track run reporting Looping misses the criterion', () => {
     const low = summarize(
       syntheticRuns((name, slot) =>
-        slot <= 2 ? { matched: false, findings: ['verdict mismatch: x'] } : {},
+        slot === 1 ? { matched: false, findings: ['verdict mismatch: x'] } : {},
       ),
     );
     assert.equal(low.criterion.state, 'missed');
-    assert.equal(low.matchRate, 0.6);
+    assert.equal(low.matchRate, (ROUND_RUNS - 1) / ROUND_RUNS);
     const onTrack = byVerdict('On track').name;
     const looping = summarize(
       syntheticRuns((name, slot) =>
@@ -1850,13 +1852,19 @@ describe('focus eval summary', () => {
     assert.equal(looping.violations.length, 1);
   });
 
-  // Invariant (plan, "Scoring and results"): a scenario without its five admitted runs, or one
+  // Invariant (plan, "Scoring and results"): a scenario without a round's admitted runs, or one
   // whose slot exhausted the retries, makes the criterion not measurable rather than met or missed.
   test('an unmeasured scenario makes the criterion not measurable', () => {
     const [first, second] = SCENARIOS;
     const short = summarize(syntheticRuns().filter((run) => run.scenario !== first));
     assert.equal(short.criterion.state, 'not measurable');
     assert.deepEqual(short.notMeasured, [first]);
+    // One run fewer than a round is still unmeasured; a full round of three is measured.
+    const thin = summarize(
+      syntheticRuns().filter((run) => !(run.scenario === first && run.slot === ROUND_RUNS)),
+    );
+    assert.deepEqual(thin.notMeasured, [first]);
+    assert.deepEqual(summarize(syntheticRuns()).notMeasured, []);
     const exhausted = summarize(syntheticRuns(), { unmeasured: [second], notAdmitted: [] });
     assert.equal(exhausted.criterion.state, 'not measurable');
     assert.equal(summarize([]).criterion.state, 'not measurable');
@@ -1969,7 +1977,8 @@ test('Focus fixture drift preserves archived trace violations while admission st
     const directory = join(resultsDir, scenario.name);
     cpSync(join(SUITE_ROOT, 'results', scenario.name), directory, { recursive: true });
     const refusal = 'Verdict: none\nCitations: none\nGap: not-admitted';
-    for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+    // The committed Focus archive is a legacy five-run generation.
+    for (let slot = 1; slot <= LEGACY_COMPLETE_RUNS; slot += 1) {
       const base = join(directory, `run-${slot}`);
       const stamp = readJson(`${base}.build.json`);
       const metadata = readJson(`${base}.metadata.json`);
@@ -2209,7 +2218,7 @@ describe('focus eval round summary command', () => {
     const root = scratch(t);
     const resultsDir = join(root, 'results');
     const [first, second] = LOADED;
-    for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+    for (let slot = 1; slot <= ROUND_RUNS; slot += 1) {
       publishRun(resultsDir, first.name, slot, 'mvr74z0h-a');
       publishRun(resultsDir, second.name, slot, 'mvr74z0h-c');
     }
@@ -2225,8 +2234,8 @@ describe('focus eval round summary command', () => {
       /pass --round for each of them, or none \(missing: mvr74z0h-c\)/,
     );
     const { summary, text } = buildSummary({ resultsDir, handles: [roundA, roundC] });
-    assert.equal(summary.admitted, 2 * REQUIRED_RUNS);
-    assert.equal(summary.matched, 2 * REQUIRED_RUNS);
+    assert.equal(summary.admitted, 2 * ROUND_RUNS);
+    assert.equal(summary.matched, 2 * ROUND_RUNS);
     assert.deepEqual(
       summary.notAdmittedAttempts.map(({ roundId, scenario, attempt }) => [
         roundId,

@@ -47,6 +47,10 @@ import {
 } from './protocol.mjs';
 export const MAX_ARCHIVE_BYTES = 2 * 1024 * 1024;
 const positive = (n) => Number.isFinite(n) && n > 0;
+const delegatedBaseline = (run) =>
+  run?.observations?.some((observation) => observation.role === 'build-runner') ||
+  run?.helperAttempts?.some((attempt) => attempt.family === 'build-run') ||
+  run?.helperEvents?.some((event) => event.family === 'build-run');
 export const median = (values) => {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
@@ -54,7 +58,58 @@ export const median = (values) => {
 };
 export const nearestRank = (values, probability) =>
   [...values].sort((a, b) => a - b)[Math.ceil(probability * values.length) - 1];
-export function validateRun(run, target = 'portable', baseline = false) {
+export function nestingProbeProblems(run) {
+  const observations = run?.observations ?? [],
+    roots = observations.filter((observation) => observation.parent === null),
+    runners = observations.filter((observation) => observation.role === 'build-runner'),
+    probes = observations.filter((observation) => observation.role === 'nesting-probe');
+  if (
+    roots.length !== 1 ||
+    runners.length !== 1 ||
+    probes.length !== 1 ||
+    runners[0].parent !== roots[0].session ||
+    probes[0].parent !== runners[0].session ||
+    probes[0].complete !== true ||
+    !Number.isFinite(probes[0].completedAt) ||
+    !Number.isFinite(probes[0].roleEvidence?.receivedAt) ||
+    probes[0].roleEvidence.receivedAt < probes[0].completedAt
+  )
+    return ['candidate requires one completed nesting probe under its direct runner'];
+  const authorizations = (run.helperEvents ?? []).filter(
+    (event) =>
+      event.family === 'build-run' &&
+      event.operation === 'authorize-execution' &&
+      event.ok &&
+      event.session === runners[0].session,
+  );
+  const mutationStarts = (run.phaseEvents ?? [])
+    .filter((event) => ['implementation', 'documentation', 'tests'].includes(event.gate))
+    .map((event) => event.callAt);
+  const setupStarts = (run.helperEvents ?? [])
+    .filter(
+      (event) =>
+        event.family === 'state' &&
+        ['worktree path-prepare', 'worktree record-init'].includes(event.operation),
+    )
+    .map((event) => event.callAt);
+  const boundaries = [
+    ...authorizations.map((event) => event.callAt),
+    ...setupStarts,
+    ...mutationStarts,
+  ];
+  if (
+    authorizations.length !== 1 ||
+    boundaries.some((at) => !Number.isFinite(at) || at < probes[0].roleEvidence.receivedAt)
+  )
+    return ['nesting probe did not complete before execution authorization and observed mutation'];
+  return [];
+}
+export function validateRun(
+  run,
+  target = 'portable',
+  baseline = false,
+  { requireIsolation = !baseline && run?.isolationRequired !== false } = {},
+) {
   const problems = [
     ...completionProblems(run),
     ...validateSpawnObservations(run?.observations, {
@@ -62,6 +117,13 @@ export function validateRun(run, target = 'portable', baseline = false) {
       requiredRoles: REQUIRED_ROLES,
     }),
   ];
+  if (baseline && delegatedBaseline(run))
+    problems.push('inline baseline contains delegated build execution');
+  if (baseline && !Array.isArray(run?.helperAttempts))
+    problems.push('inline baseline original helper-attempt observations are missing');
+  if (requireIsolation) problems.push(...nestingProbeProblems(run));
+  if (requireIsolation && run?.isolationRequired === false)
+    problems.push('candidate declares isolation unavailable');
   for (const field of ['parentPeakInput', 'firstRequestInput', 'cumulativeInput', 'elapsedMs'])
     if (!positive(run?.metrics?.[field])) problems.push(`missing metric ${field}`);
   if (run?.acceptance?.exitCode !== 0 || !digestValue(run?.acceptance?.outputDigest))
@@ -169,7 +231,9 @@ export function summarizeMatrix(records, pins) {
         ...validateRun(pair.baselineRun, 'portable', true).map(
           (p) => `slot ${pair.slot} baseline: ${p}`,
         ),
-        ...validateRun(pair.candidateRun).map((p) => `slot ${pair.slot} candidate: ${p}`),
+        ...validateRun(pair.candidateRun, 'portable', false, { requireIsolation: true }).map(
+          (p) => `slot ${pair.slot} candidate: ${p}`,
+        ),
       );
       try {
         const baseline = preparedOf(pair.baselineRun),
@@ -205,9 +269,20 @@ export function summarizeMatrix(records, pins) {
       }
       if (!isDeepStrictEqual(pair.baselineRun?.profile, pair.candidateRun?.profile))
         problems.push('paired parent profiles differ');
-      // The implementer tier differs by condition by design; `workerTierProblems` checks it. With
-      // pins, each side maps its specialists to tiers under its own condition pin, since the tier
-      // mapping may have changed since the baseline source; without, concrete values must match.
+      const parents = (run) =>
+        (run.observations ?? [])
+          .filter((observation) => observation.parent === null)
+          .map((observation) => [observation.actualModel, observation.actualEffort]);
+      const baselineParents = parents(pair.baselineRun),
+        candidateParents = parents(pair.candidateRun);
+      if (
+        baselineParents.length !== 1 ||
+        candidateParents.length !== 1 ||
+        !isDeepStrictEqual(baselineParents, candidateParents)
+      )
+        problems.push('paired parent concrete models/efforts differ');
+      // `workerTierProblems` checks each implementer's tier and escalation. Compare the other
+      // specialists by tier under their condition pins, or by concrete values without pins.
       const pin = pins?.profiles?.[pair.harness];
       const roles = (run, baseline) =>
         [
@@ -226,6 +301,7 @@ export function summarizeMatrix(records, pins) {
                           'actualModel',
                           'actualEffort',
                         ) ?? 'unpinned',
+                        ...(pair.harness === 'claude-code' ? [o.actualModel, o.actualEffort] : []),
                       ]
                     : [o.actualModel, o.actualEffort]),
                 ]),
@@ -234,6 +310,35 @@ export function summarizeMatrix(records, pins) {
         ].sort();
       if (!isDeepStrictEqual(roles(pair.baselineRun, true), roles(pair.candidateRun, false)))
         problems.push('required specialist models/efforts differ between pair');
+      if (pair.harness === 'claude-code') {
+        const implementers = (run, baseline) => {
+          const byTier = new Map();
+          for (const observation of run.observations ?? []) {
+            if (observation.role !== 'implementer') continue;
+            const tier = tierOf(
+              observation,
+              conditionPin(pin, baseline),
+              ['deep-fast', 'deep'],
+              'actualModel',
+              'actualEffort',
+            );
+            if (!tier) continue;
+            if (!byTier.has(tier)) byTier.set(tier, new Set());
+            byTier
+              .get(tier)
+              .add(JSON.stringify([observation.actualModel, observation.actualEffort]));
+          }
+          return byTier;
+        };
+        const before = implementers(pair.baselineRun, true),
+          after = implementers(pair.candidateRun, false);
+        for (const [tier, models] of before)
+          if (
+            after.has(tier) &&
+            !isDeepStrictEqual([...models].sort(), [...after.get(tier)].sort())
+          )
+            problems.push('paired Claude implementer concrete models/efforts differ on ' + tier);
+      }
     }
     let metrics = null;
     if (selected.length === 5 && problems.length === 0) {
@@ -342,19 +447,21 @@ export function captureReview(path, host, checkout, assignment) {
   }
   // An actual independent review turn emits its bounded verdict as final JSON; a fixture's
   // expectations and the workflow's own conclusion are never substituted for that observation.
-  const candidates = rows
-    .flatMap((r) =>
-      r.type === 'response_item' &&
-      r.payload?.role === 'assistant' &&
-      r.payload?.phase === 'final_answer'
-        ? (r.payload.content ?? []).map((c) => c.text)
-        : r.type === 'assistant'
-          ? (r.message?.content ?? []).map((c) => c.text)
-          : r.type === 'result' && !r.is_error
-            ? [r.result]
-            : [],
-    )
-    .filter((t) => typeof t === 'string');
+  const candidates = actual.streamCapture
+    ? [actual.finalAnswer]
+    : rows
+        .flatMap((r) =>
+          r.type === 'response_item' &&
+          r.payload?.role === 'assistant' &&
+          r.payload?.phase === 'final_answer'
+            ? (r.payload.content ?? []).map((c) => c.text)
+            : r.type === 'assistant'
+              ? (r.message?.content ?? []).map((c) => c.text)
+              : r.type === 'result' && !r.is_error
+                ? [r.result]
+                : [],
+        )
+        .filter((t) => typeof t === 'string');
   let verdict = null;
   const final = candidates.at(-1);
   for (const candidate of typeof final === 'string'
@@ -505,6 +612,11 @@ export function captureRun(manifest, baseline = false, complexity = 'simple') {
   }
 }
 export function captureBaselineGates(manifest, host, acceptedRoot = manifest.checkout) {
+  requireThat(
+    Array.isArray(host.helperAttempts),
+    'inline baseline original helper-attempt observations are missing',
+  );
+  requireThat(!delegatedBaseline(host), 'inline baseline contains delegated build execution');
   const root = resolve(manifest.checkout);
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
   const archived = readRegular(resolve(acceptedRoot, 'docs/plan/archive/feature.md'), 64 * 1024);
@@ -760,13 +872,11 @@ export function readSealedRecord(path) {
   );
   return envelope.record;
 }
-// Condition-aware worker tiers. The approved baseline source predates `deep-fast`, so its
-// implementers run on `deep`, and its `deep` and `standard` workers on the `baseline*` pins of
-// `profiles.json` (the tier mapping the baseline source rendered); a candidate Quality implementer runs on `deep-fast`, and on `deep` only
-// after a recorded escalation: two earlier `deep-fast` implementer spawns of the same parent that
-// completed before it started and, when the run carries a native pilot record, a packet marked
-// `tierEscalation: "deep"`. A native Fast attempt takes the Fast pin, the standard roles the
-// standard pin, every other worker `deep`.
+// Each condition uses the tier mapping rendered by its source. A Quality implementer starts on
+// `deep-fast` and moves to `deep` only after two earlier `deep-fast` implementer spawns from the
+// same parent have completed. A native pilot also needs a packet marked `tierEscalation: "deep"`.
+// A native Fast attempt takes the Fast pin, the standard roles the standard pin, and every other
+// worker `deep`.
 const STANDARD_TIER_ROLES = Object.freeze(['validator', 'test-writer', 'nesting-probe']);
 const TIER_PIN_KEYS = Object.freeze({
   fast: 'fast',
@@ -779,6 +889,8 @@ export function conditionPin(pin, baseline) {
   return {
     deepModel: pin.baselineDeepModel,
     deepEffort: pin.baselineDeepEffort,
+    deepFastModel: pin.baselineDeepFastModel,
+    deepFastEffort: pin.baselineDeepFastEffort,
     standardModel: pin.baselineStandardModel,
     standardEffort: pin.baselineStandardEffort,
   };
@@ -787,7 +899,9 @@ const tierOf = (o, pin, tiers, model = 'requestedModel', effort = 'requestedEffo
   tiers.find(
     (tier) =>
       typeof pin?.[TIER_PIN_KEYS[tier] + 'Model'] === 'string' &&
-      o[model] === pin[TIER_PIN_KEYS[tier] + 'Model'] &&
+      (model === 'actualModel'
+        ? actualModelMatches(pin[TIER_PIN_KEYS[tier] + 'Model'], o[model], o.harness)
+        : o[model] === pin[TIER_PIN_KEYS[tier] + 'Model']) &&
       o[effort] === pin[TIER_PIN_KEYS[tier] + 'Effort'],
   );
 export function workerTierProblems(run, profilePin, { kind, baseline = false } = {}) {
@@ -815,14 +929,16 @@ export function workerTierProblems(run, profilePin, { kind, baseline = false } =
     let tiers;
     if (kind === 'native' && o.role === 'fast-implementer') tiers = ['fast'];
     else if (STANDARD_TIER_ROLES.includes(o.role)) tiers = ['standard'];
-    else if (o.role === 'implementer' && !baseline) tiers = ['deep-fast', 'deep'];
+    else if (o.role === 'implementer') tiers = ['deep-fast', 'deep'];
     else tiers = ['deep'];
     const tier = tierOf(o, pin, tiers);
     if (!tier) problems.push('required worker tier differs from pinned profile');
-    else if (o.role === 'implementer' && !baseline && tier === 'deep') {
+    else if (o.role === 'implementer' && tier === 'deep') {
       escalatedSpawns += 1;
       if (!escalated(o))
-        problems.push('candidate deep implementer lacks a recorded tier escalation');
+        problems.push(
+          `${baseline ? 'baseline' : 'candidate'} deep implementer lacks a recorded tier escalation`,
+        );
     }
   }
   if (pilotEscalated && escalatedSpawns === 0)
@@ -830,7 +946,7 @@ export function workerTierProblems(run, profilePin, { kind, baseline = false } =
   return problems;
 }
 export function nativeProblems(record) {
-  const problems = validateRun(record.run, record.target),
+  const problems = validateRun(record.run, record.target, false, { requireIsolation: true }),
     run = record.run ?? {};
   if (
     !['codex', 'claude'].includes(record.target) ||

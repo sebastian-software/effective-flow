@@ -24,14 +24,13 @@ rule into the judgment scope, so the judge applies them even while the skill doe
 guidance. A judgment finding that names a newly required tool also triggers the check. Who checks
 the trigger:
 
-- `plan`, `plan-issue` and `plan-review`: the orchestrator, against the current plan, meaning its
+- `plan` and `plan-review`: the orchestrator, against the current plan, meaning its
   approach, every batch answer and the ladder re-judgment after answers, not only the requirement;
 - Issue Buddy flat planning: the judgment leaf, against the bound plan, applying this fragment
   itself. It marks the finding `new required dependency (only dependency-free options)`, reports it
   with `decisionNeeded: true` and names only dependency-free options, or none.
 
-The gap-step pointer (`plan` Phase 4, `plan-issue` Phase 3 step 1) writes or completes the
-subsection.
+The gap-step pointer (`plan` Phase 4) writes or completes the subsection.
 
 ### Subsection content
 

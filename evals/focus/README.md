@@ -14,8 +14,8 @@ path:
 effective-flow plan "Work package 6, self-report half, of docs/concept/2026-11-02-focus-session-check.md"
 ```
 
-There are fifteen scenarios, three per observed verdict, and **five fresh Codex CLI sessions per
-scenario** (75 runs). Scenario names are verdict-neutral; the ground truth lives only in
+There are fifteen scenarios, three per observed verdict, and **three fresh Codex CLI sessions per
+scenario** in a new round (45 runs); the archived five-session generation (75 runs) stays current. Scenario names are verdict-neutral; the ground truth lives only in
 `labels/<name>.json`, scored against
 [`docs/developer-guide/focus-labelling-rubric.md`](../../docs/developer-guide/focus-labelling-rubric.md).
 Fixture threads in `fixtures/<name>.json` use only recorded item types and are served through the
@@ -182,9 +182,10 @@ here.
      --tool-policy 'workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;ephemeral'
    ```
 
-2. **Re-probe before each batch.** Build the qualification bundle with all four probes as in
-   [merge-gate §2](../merge-gate/README.md#2-launch-fresh-sessions-at-the-host-boundary); every
-   probe must be younger than 24 hours at every launch.
+2. **Qualify the host once.** Build the qualification bundle with all four probes as in
+   [merge-gate §2](../merge-gate/README.md#2-launch-fresh-sessions-at-the-host-boundary), once per
+   recording host, and refresh it only when the verifier's 24-hour window has expired; the
+   attestation's automatic verifier call refuses any launch whose probes are older.
 3. **Attest and launch** each fresh session through the attestation, inside `host-run`:
 
    ```sh

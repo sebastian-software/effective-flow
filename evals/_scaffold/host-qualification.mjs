@@ -212,6 +212,13 @@ function profile(mode) {
     toolPolicy: POLICY + policy.suffix,
   };
 }
+// The Codex sandbox keeps every `.git` below a writable root read-only. A merge-gate run must fetch
+// into its slot checkout, so that one `.git` is named as its own writable root; nothing else widens.
+function writableRoots(mode, launch) {
+  return mode.startsWith('merge-gate')
+    ? [launch.attemptRoot, join(launch.cwd, '.git')]
+    : [launch.attemptRoot];
+}
 function argv(mode, launch, binary) {
   const policy = MODES[mode];
   return [
@@ -226,7 +233,7 @@ function argv(mode, launch, binary) {
     '-c',
     'sandbox_workspace_write.network_access=false',
     '-c',
-    `sandbox_workspace_write.writable_roots=${JSON.stringify([launch.attemptRoot])}`,
+    `sandbox_workspace_write.writable_roots=${JSON.stringify(writableRoots(mode, launch))}`,
     '-c',
     'sandbox_workspace_write.exclude_tmpdir_env_var=true',
     '-c',

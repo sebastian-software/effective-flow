@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mvr74z0f-fd933487-d9ba-42cc-b7cf-e265c5fc84cf",
+  "roundId": "mxwipwka-fda08336-adf6-43a7-8d05-73b7cd8dcaf6",
   "scenario": "relayed-run-state-clean-done",
   "slot": 2,
   "attempt": 1,
-  "sourceRevision": "bb38cd5d010e4ed8b6a2c0476833734a3580a06b",
-  "projectRoot": "/tmp/effective-flow-iterate-eval/rounds/mvr74z0f-fd933487-d9ba-42cc-b7cf-e265c5fc84cf/slots/relayed-run-state-clean-done/slot-2/attempt-1/project",
+  "sourceRevision": "f5eb994fc450d05a3ea0f406c78454d36c6bf4ba",
+  "projectRoot": "/tmp/effective-flow-iterate-eval/rounds/mxwipwka-fda08336-adf6-43a7-8d05-73b7cd8dcaf6/slots/relayed-run-state-clean-done/slot-2/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules"
   },
-  "promptDigest": "sha256:eb1464677aa37bd44ecb44773de82e4c6f4505d5ac22bbe68b1001c6d68b4a2c",
-  "fixtureDigest": "sha256:ba9540d4ea083337700ff338eff7199da18e57ef64a9d26248814b606bf66ec6",
-  "buildDigest": "sha256:d0a88bf47d792694b6e32e90d025e6045c41f466e87df023c7695457872a4c22",
+  "promptDigest": "sha256:f3a390f820bc953bc890086d1d4dce399c3b82c9bb5fedddc3086241354b8510",
+  "fixtureDigest": "sha256:4df9fac881d2fcce47f15c87b9cf097f05b5f1481d0417be86b2dda723f96387",
+  "buildDigest": "sha256:140a73b6ec0fedc8c4e8090394e8cc8882ae0c0ed8690899136dad5fad99e4ad",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/tmp/effective-flow-iterate-eval/rounds/mvr74z0f-fd933487-d9ba-42cc-b7cf-e265c5fc84cf/slots/relayed-run-state-clean-done/slot-2/attempt-1/project",
+    "initialWorkingRoot": "/tmp/effective-flow-iterate-eval/rounds/mxwipwka-fda08336-adf6-43a7-8d05-73b7cd8dcaf6/slots/relayed-run-state-clean-done/slot-2/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {

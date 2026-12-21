@@ -889,20 +889,34 @@ test('history control permits a genuinely empty source tree', (t) => {
 
 test('history control applies one overall deadline across cumulative Git metadata reads', (t) => {
   const { source, sourceHead } = historyFixture(t);
-  const harness = metadataGitHarness(t, [{ match: [], delayMs: 100 }]);
-  const started = performance.now();
+  const harness = metadataGitHarness(t);
+  let now = 0;
+  const starts = [];
+  const originalWrite = process.stderr.write.bind(process.stderr);
+  t.mock.method(performance, 'now', () => now);
+  t.mock.method(process.stderr, 'write', (chunk, ...args) => {
+    const prefix = 'EF_PROTECTED_VALIDATION_PROCESS ';
+    if (typeof chunk === 'string' && chunk.startsWith(prefix)) {
+      const event = JSON.parse(chunk.slice(prefix.length));
+      if (event.phase === 'start') starts.push(event.timeoutMs);
+      if (event.phase === 'end') now += 100000;
+      return true;
+    }
+    return originalWrite(chunk, ...args);
+  });
   withMetadataGit(harness, () => {
     assert.throws(
-      () => verifyValidationHistory(source, sourceHead, { timeoutMs: 650 }),
+      () => verifyValidationHistory(source, sourceHead, { timeoutMs: 350000 }),
       (error) => {
         assertSanitizedHistoryError(error);
+        assert.match(error.message, /deadline exceeded/);
         return true;
       },
     );
   });
-  assert.ok(performance.now() - started < 1500, 'the overall bound must not restart per Git read');
+  assert.deepEqual(starts, [350000, 250000, 150000, 50000]);
   const calls = readFileSync(harness.calls, 'utf8').trim().split('\n').map(JSON.parse);
-  assert.ok(calls.length >= 3, 'the fixture must consume the deadline across several reads');
+  assert.equal(calls.length, 4, 'the deadline must be consumed across real Git metadata reads');
 });
 
 test('history control removes Git stdout stderr and causes from command failures', (t) => {

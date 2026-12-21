@@ -590,11 +590,7 @@ the delegated run or the caller runs the gate inline. The other single-consumer 
 fragments are now lazily included from inside it, at their own decision points, so none of them
 reaches the caller's core.
 
-`judgment-draft-snapshot` holds the issue-mode draft snapshot of the judgment handoff in
-`central-reasoning-delegation`, so `plan`, `concept` and `concept-review`, which judge only local
-files, no longer pay for it; `plan-issue` and `plan-review` load it in issue mode. The snapshot appends
-the issue body and comments, minus the canonical planning comment, as a separately quoted
-third-party section and lives until the step's last attempt ends. `judgment-inline-fallback`
+`judgment-inline-fallback`
 holds the inline, skip and reduced-scope records (EN/DE) and their location and lifetime for that
 handoff and for the `investigate` skeptic step (`investigate/skeptic`). Both load it when their
 spawn is unavailable, declined, aborted or escalated past Retry 1; the handoff also loads it when
@@ -1005,8 +1001,13 @@ The build aborts with an error message if any of these guards is violated:
   `PLAN_PLACEHOLDERS` the same way, then checks it against the English template in `plan.md`
   Phase 3: that phase holds exactly one ` ```markdown ` fence, every bracketed template token
   is in the table and every table token is in the template, and the template's `**Result:**`
-  value equals the table's review-result value. Every failure message starts with
-  `plan-lint projection:`.
+  value equals the table's review-result value. Placeholder tokens that an earlier template carried,
+  such as the approval-view placeholder before it named glossary changes, move to the separate frozen
+  `LEGACY_PLAN_PLACEHOLDERS` list in `plan-lint-core.mjs`. That list stays outside the one-to-one
+  table projection and feeds the same bracket-placeholder detection as `PLAN_PLACEHOLDERS`, so
+  `classifyPlanText` and `publicationMetadataFromText` still reject an unfilled legacy token in an
+  older draft; `assertPlanPlaceholderProjection` fails on a legacy token in the placeholder table or
+  in the template. Every failure message starts with `plan-lint projection:`.
 - **Next-steps contract guard:** The pure `parseNextStepsTable`/`assertNextStepsContract` pair
   validates the marker-delimited edge table in `src/shared/next-steps.md`: exactly one start and
   end marker, the fixed `Tool | Condition | Then | Or` headers, a valid separator row, at most two
@@ -1208,7 +1209,12 @@ runtime-state helper's family (including `effective-flow-state-command-run-core.
 the `t3-pr-watch-qualification.json` record it reads), the remote
 tracker's family, the pilot measurement family, the
 protected-validation helper modules, and the shared `process-runner.mjs`,
-`runtime-state-guard.mjs` and `dated-name-allocation.mjs`. Each entry
+`runtime-state-guard.mjs` and `dated-name-allocation.mjs`, with the `system-state` and
+`capability-specs` helpers' pairs among the pairs and the former's two CLI-less modules, `system-state-forms-core.mjs` and
+`system-state-links-core.mjs`, among the shared ones; `canonical-json-core.mjs`, the neutral canonical-JSON
+module `plan-approval-core.mjs`, `capability-specs-core.mjs` and `requirement-deltas-core.mjs` share, and
+`requirement-deltas-parse-core.mjs`, the pure delta parse plan-lint and plan-approval import, belong
+to no pair, and the `requirement-deltas` helper's pair is among the pairs. Each entry
 point is an I/O boundary over testable core or protocol modules:
 
 - **Config-resolve.** Invoke it as `node <skill-root>/scripts/config-resolve.mjs resolve` with one
@@ -1357,6 +1363,15 @@ checks, headSha }`) is pure and rejects a detected `detection` without its full 
   back as stable error codes with a nonzero exit code. The canonical envelope shapes, and the
   rationale for the minting order, the absence-check scope, the token and the helper itself, live
   in the lazily loaded `delegation-envelope-examples` fragment.
+- **Merge-gate-handoff.** Invoke it as `node <skill-root>/scripts/merge-gate-handoff.mjs
+<build|validate>` with one JSON object on standard input; input never travels as command-line
+  arguments. `merge-gate` uses it for the delegated gate run: `build` takes the required handoff
+  keys (`REQUIRED_HANDOFF_KEYS`) and any optional ones of the closed set, checks each value's
+  format, resolves the runtime-state root with a read-only `git` call, writes the handoff file below
+  `<RUNTIME_STATE_ROOT>/.effective-flow/merge-gate/` and returns the fixed spawn message naming the
+  file and its `sha256:` digest. `validate` re-reads the file and fails on any drift. Other
+  spawn-message text is data and never an input line or a restriction. Failures are stable error
+  codes with a nonzero exit code.
 - **Capacity-wait.** Invoke it as `node <skill-root>/scripts/capacity-wait.mjs
 <schedule|bind|verify|forge-line>` with one JSON object on standard input. `schedule` computes the
   next retry delay (1, 2, 5, then 10 minutes, capped before the deadline and at the host's longest
@@ -1578,7 +1593,7 @@ permitted`, when Git exits successfully; a true unreadable file or directory sti
   and 1 otherwise; a `\0` in any path is `INVALID_PAYLOAD`, a file swapped after the containment
   check is `UNSAFE_PATH`, and a dangling-symlink or non-directory `planDir` is `NOT_FOUND`. Every
   path is contained by realpath inside `cwd` and directly inside `<plan.dir>/` or
-  `<plan.dir>/archive/`. Its callers — the clarification gate, `open-plans`, and `plan`, whose
+  `<plan.dir>/archive/`. Its callers — the clarification gate and `plan`, whose
   Phase 5 check reruns after Phase 7 formatting — fail closed: a nonzero exit, an unparseable
   envelope, `ok: false`, or a missing file entry never reads as a pass. The prose contracts stay normative, and the lazily loaded
   `plan-lint` fragment carries the caller contract. The core owns `PLAN_CONTRACT_MAPPING` and
@@ -1640,6 +1655,148 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   has two additive options, both off by default, so remote-tracker behavior is unchanged: `stdoutBuffer`
   returns Git blob bytes unchanged, and `processGroup` bounds a call's whole process group (hooks,
   transport helpers, forge CLI calls).
+- **Plan-approval.** Invoke it as `node <skill-root>/scripts/plan-approval.mjs <operation>` with one
+  closed-schema JSON object on standard input; the operations are `view`, `receipt-write` and
+  `verify`. The pair `plan-approval.mjs` and `plan-approval-core.mjs` follows the ordinary CLI/core
+  pattern, and both files are in `RUNTIME_SCRIPT_FILES`. `view` extracts the single
+  `## Approval view` (`approval-view-missing`, `approval-view-ambiguous` for more than one,
+  `approval-view-over-budget` past 40 lines), normalizes it and returns the canonical text and
+  digest. `receipt-write` stores the interactive receipt below `RUNTIME_STATE_ROOT`; it fails with
+  `RECEIPT_WRITE_FORBIDDEN` (`reason: receipt-write-forbidden`) unless the call states an
+  interactive top-level run, with `APPROVAL_NOT_OFFERABLE` for a blocked view and with
+  `DIGEST_MISMATCH` for a digest that is not the current one. `verify` returns the shared decision
+  from the receipt and, with a pull request, from the forge evidence of the remote-tracker's
+  `pr-approval-evidence-read`, which the core reads through `remote-tracker-core.mjs`; it never
+  queries the forge itself and reuses the trusted path checks of `plan-lint-core.mjs`. The optional
+  `commit` input of `verify` (refused in hidden mode, `COMMIT_NOT_FOUND` for a commit absent from
+  the repository) reads the approval view from `<commit>:<file>` instead of the working tree; it is
+  the pre-delivery call of `autopilot`'s intent gates. The
+  remote-tracker write path rejects the approval syntax with `INVALID_PAYLOAD`
+  (`reason: approval-syntax`). The decision contract and the evidence model are in the
+  [human intent approval ADR](../adr/human-intent-approval.md); the caller contract is
+  `src/shared/plan-approval.md`, loaded lazily by `plan` Phase 7 and the plan-file branch of
+  `review`. A `kind: concept` call binds the local repository ID even with a remote, and its `verify`
+  refuses `pullRequest` with `INVALID_INPUT`; its offer sites and read contract are the "Concept
+  approval" section of that fragment, loaded lazily by `concept` Phase 6 and the concept branch of
+  `review`. `publish` of `plan-publication.mjs` reports the plan's `approvalDigest`.
+- **Issue plan.** Invoke it as `node <skill-root>/scripts/issue-plan.mjs <operation>` with one
+  closed-schema JSON object on standard input (`cwd`, `planDir`, `baseBranch`, `references`,
+  optional `runtimeRoot`); the operations are `lookup` and `gate`. Both fetch the target branch, and
+  the branch a linked plan's `**Base branch:**` header names, and only read; `plan.base` states the
+  branch each plan targets. `lookup` finds the open plan whose header names each issue, on the target first, then
+  in the open same-repository plan pull requests. `gate` adds `verify` of the plan-approval core and
+  returns `route: true` or one skip reason. A failed Git or forge read is `blocked` with its
+  blocker, never an empty result. The core exports the pure `lookupOutcome` and `gateDecision`, and
+  `readPlanInventory` with `linkedPlans` for consumers that need every linked plan, whatever its
+  status. The caller contract is `src/shared/issue-plan-gate.md`, used by `apply-issues` and
+  autopilot's issue source.
+- **Issue state sync.** Invoke it as `node <skill-root>/scripts/issue-state-sync.mjs <discover|plan|apply|advance>`
+  with one closed-schema JSON object on standard input (`cwd`, `planDir`, `baseBranch`, `entries`,
+  optional `runtimeRoot`). `plan` only reads and returns the ordered writes that mirror each issue's
+  published plans; `apply` reads again and performs them. `discover` takes no `entries` and lists the
+  issues a reconciliation visits, grouped by the branch their plans target, read-only; a truncated
+  result continues at its opaque `cursor` and `deliveryCursor`. It reads the merges after a mark kept
+  per repository, target branch and plan directory in runtime state under
+  `.effective-flow/issue-state-sync/` by `issue-state-sync-mark-core.mjs`, and reports a failed read
+  of one candidate as `failures` instead of blocking; a failure tied to a known issue holds no
+  mark, while `hold` is kept for a failure before any issue is known. `advance` moves that mark
+  after cleanup applied what discovery found, only while the stored mark is still the `from` that
+  discovery started from. It derives the stored delivery entries (pure `storedEntries`: a delivery
+  with its pull request and commit, kept until it settles, its issue is closed and fully
+  delivered, or GitHub reports it `TARGET_NOT_FOUND`, surfaced as the `issue-not-found` skip; a
+  carried-out but unsettled one keeps its event on an external tracker or beside a `writable: false`
+  result, else its issue alone stays) from
+  the per-entry `results` and the discovered `deliveries` it is given, beside the caller's `hold`
+  and `unsettled`; it writes runtime state only and is never allow-listed.
+  `issue-state-sync-core.mjs` is the pure
+  projection (record, labels, closing, rendering, write order), `issue-state-sync-forge-core.mjs`
+  gathers its facts and runs the writes through the remote-tracker core,
+  `issue-state-sync-discover-core.mjs` is `discover`, and `issue-state-sync-session-core.mjs` holds the
+  configuration and reads both share. It verifies approvals with
+  the plan-approval core's module-only `forgeOnly` option, so a local receipt never reaches an
+  issue. Failed forge reads and writes are reported per issue; only an invalid input or an unusable
+  configuration fails the call. The caller contract is `src/shared/issue-state-sync.md`; its
+  transition table names the one writer of each event, and every caller loads it lazily. Rationale:
+  [plans only in files](../adr/file-only-plans-issue-state-sync.md).
+- **System-state.** The reading layer is the compact description of a project's domain language and
+  architecture that `plan`, `review`, `build`, `triage`, `backlog-audit` and `plan-review` read at
+  orientation. `src/shared/system-state.md` is its single owning contract and is reached only
+  through `lazy-include` pointers; it holds the layout (`<system.dir>/index.md`, `glossary.md` and
+  `architecture.md`, with ADRs staying in place as one-line summaries in the entry), the file forms,
+  the line budgets, the trust rule, the read order, the hidden-mode handoff and the fallback, so none
+  of them is repeated here. The architecture overview is a file of this layer, not the `overview`
+  tool. Invoke the helper as `node <skill-root>/scripts/system-state.mjs <operation>` with one JSON
+  object on standard input; the pair `system-state.mjs` and `system-state-core.mjs` follows the
+  ordinary CLI/core pattern. The core delegates the Markdown helpers and form rules to
+  `system-state-forms-core.mjs` and link resolution to `system-state-links-core.mjs`, two modules
+  without a CLI of their own; all four files are in `RUNTIME_SCRIPT_FILES`. `read` is one composite
+  call: it resolves `system.dir` (default `docs/system`, applied in the core because the
+  configuration resolver applies no defaults; `.effective-flow/system` forced in hidden mode, where
+  reads go through the runtime-state guard against `RUNTIME_STATE_ROOT`), reads the entry, resolves
+  its links, and returns the sections named in `sections`; with `oid` it reads the configuration row
+  (through `locateConfigurationAtCommit` of `config-resolve-core.mjs`, the resolver's base locator),
+  the files and the link targets at that commit. `check` returns the same per-file records plus
+  comparable `failures[]` keys, with `baseOid` for the base comparison the documentation sync
+  verdicts use. `check` resolves the links of every line, also past the budget, while `read` stays
+  budget-limited. The call status is `unsafe-path` (with reason `config-unprovable` when an `oid`
+  read cannot prove the configuration's location) or `config-error`; each file gets one of
+  `unsafe-path`, `unreadable`, `absent`, `over-budget` or `ok`. Content always comes back in a
+  quoted-data envelope whose fixed preamble covers every field carrying layer text, never as bare
+  text, with hidden `root: system` paths relative to the hidden system directory and hidden
+  `root: adr` paths relative to the hidden ADR directory, named by the envelope's `adrDir`, and a
+  non-`ok` status, a truncation or a dropped link leads to targeted discovery, never to a stop.
+  Standard-mode layer files are read through their own `O_NOFOLLOW` descriptor with a byte cap;
+  for the hidden Markdown reads, `readRuntimeInputFile` in `runtime-state-guard.mjs` gained a `format` option
+  (`json` by default, `text` for the decoded text) and a `maxBytes` option checked against the
+  opened file (default `MAX_INPUT_BYTES`; the layer passes its byte cap), so its JSON callers are
+  unchanged. The numeric line budgets
+  are the `LINE_BUDGETS` constants in `system-state-core.mjs`, stated in
+  `src/shared/system-state.md` and kept in step by the contract test.
+- **Capability specs.** Small spec files below `<system.dir>/specs/` carry high-value normative
+  behavior with stable, language-neutral requirement IDs; their location, file form, marker table
+  and ID syntax are the "Capability specs" section of `src/shared/system-state.md`, and the budgets,
+  codes and canonical form are `src/shared/capability-specs.md`, which that section reaches through
+  a `lazy-include` pointer so orientation reads never load it. Invoke the
+  helper as `node <skill-root>/scripts/capability-specs.mjs <check|canonical>` with one JSON object
+  `{cwd, tool, mode?, oid?}` on standard input; the pair
+  `capability-specs.mjs` and `capability-specs-core.mjs` imports the layout resolution
+  (`resolveSystemLayout`), the guarded per-file reads (`readWorkingFile`, `readCommitFile`,
+  `readHiddenFile`) and the commit reader's tree listing from `system-state-core.mjs`, the fence
+  scan from `system-state-forms-core.mjs`, and `canonicalJson` from `plan-approval-core.mjs`, so it
+  copies none of them. `check` returns per spec file `status` (`unsafe-path`, `unreadable`,
+  `invalid`, `over-budget`, `ok`), `lineCount`, `requirements`, `retired` and `diagnostics[]`, the
+  repository-wide `diagnostics[]`, `valid`, and `failures[]` keyed by `[path, code, subject]`, never
+  by line number. The closed codes are `spec-unsafe-path`, `spec-unreadable`, `spec-over-budget`,
+  `spec-invalid-header`, `spec-invalid-id`, `spec-duplicate-id`, `spec-retired-id-reused`,
+  `spec-missing-scenario`, `spec-missing-when`, `spec-missing-then`, `spec-mixed-markers` and
+  `spec-unterminated-fence`. `canonical` covers every requirement of the effective spec set: per
+  well-formed requirement the `capability-requirement/v1` record and its SHA-256 `hash`, which
+  package 8's delta preconditions import as `canonicalRecord` and `requirementHash`, and every other
+  one in `withheld[]`. The golden hashes of `test/fixtures/capability-specs/` pin the serialization,
+  including the oxfmt round trip of an emphasis-bearing spec. An example: `check` on a set where two
+  files define `BILL-001` returns `valid: false` and one failure per file with key
+  `["docs/system/specs/<file>.md","spec-duplicate-id","BILL-001"]`.
+- **Requirement deltas.** A plan's `## Requirement deltas` section (German `## Anforderungsdeltas`)
+  states every normative change to the capability specs; its section form, the operations `add`,
+  `modify`, `remove` and `rename`, the failure codes and the sync-gate verdicts are the single
+  contract `src/shared/requirement-deltas.md`, reached through `lazy-include` pointers from
+  `plan`, `plan-review`, `plan-approval`, `plan-archival`, `documentation-sync-contract` and merge
+  and publication workflows; the
+  operations, their inputs and outputs are stated there, not here. Module layering:
+  `requirement-deltas-parse-core.mjs` holds the pure half (parse, payload, failure codes,
+  preconditions) and is the only delta module `plan-lint-core.mjs` and `plan-approval-core.mjs`
+  import; the pair `requirement-deltas.mjs` and `requirement-deltas-core.mjs` adds the target reads,
+  the writes and the spec-set comparison, importing plan-lint and plan-approval statically.
+  `requirement-deltas-merge-core.mjs` implements the pinned merge-time comparison and approval
+  checks; the [merge decision](../adr/merging-requirement-deltas-in-the-delivery-branch.md)
+  explains its delivery boundaries. `requirement-deltas-hidden-core.mjs` owns the private
+  pending records and replay journal for hidden deliveries. `requirement-deltas-delivery-core.mjs`
+  supplies fresh delivery evidence and invokes the guarded delivery operations.
+  `requirement-deltas-forge-squash-core.mjs` qualifies and verifies GitHub squash delivery, and
+  `requirement-deltas-forge-attempt-core.mjs` holds the PR-scoped attempt and verdict across sessions. The
+  `plan-approval.mjs` entry injects the core's precheck into `view`. `canonical-json-core.mjs` is
+  the serialization `plan-approval-core.mjs` and `capability-specs-core.mjs` share. The runtime
+  modules are in `RUNTIME_SCRIPT_FILES` and pinned by the distribution smoke suite.
 - **Verification evidence.** Invoke it as `node <skill-root>/scripts/verification-evidence.mjs <operation>`
   with one closed-schema JSON object on standard input; the operation is the only argument, and an
   unknown one is rejected before stdin is read. The operations are `evidence-build`,
@@ -1751,7 +1908,11 @@ key`, `planning-claim acquire`, `planning-claim release` and `planning-claim lis
   (`effective-flow-state-planning-claim-core.mjs`) keeps one claim per issue being planned below
   `.effective-flow/planning-claims/`: `acquire` creates it no-clobber and returns its `claimId`,
   `release` removes it only with that `claimId`, `list` only reads, and `prune`, the cleanup path,
-  removes another run's claim only under a verified orphan proof or confirmed staleness.
+  removes another run's claim only under a verified orphan proof or confirmed staleness. Its
+  optional `family` input on `list` and `prune` (default `issue`) selects `implementation`, the
+  per-plan claims of approved-plan `autopilot` runs below `.effective-flow/implementation-claims/`,
+  whose prune proofs are `run-ledger-closed` and `process-dead`, since implementation runs outlast
+  the two-hour staleness age.
   `lock break`, `worktree remove`, `cleanup apply`, `presence prune` and `planning-claim prune` are
   destructive and
   `harness allow-rules` writes the settings file that holds the rules; none is ever
@@ -1952,7 +2113,8 @@ migrate-directory` performs the whole `.effective-flow/` directory migration: a 
   they validate 1–10 option scores and classify them (lead > 3 silent, 1–3 documented, 0 tie;
   distinct tie re-scores; floor 2; cap 20) and parse a plan's "Decided by score" machine block.
   `run-init`, `decision-record`, `blocker-record`, `fit-record`, `plan-reviewed`, `delivery-record`,
-  `delivery-confirm`, `base-move-record`, `delivery-base-record`, `pr-appendix` and `run-close` write the run ledger under `.effective-flow/autopilot/<run-id>/` of the primary checkout through the
+  `delivery-confirm`, `base-move-record`, `base-move-carry`, `comments-dropped-record`, `delivery-base-record`, `pr-appendix`,
+  `implementation-claim-acquire`, `intent-gate`, `awaiting-approval-record` and `run-close` write the run ledger under `.effective-flow/autopilot/<run-id>/` of the primary checkout through the
   runtime-state guard, and `consent-check` reads it for Issue Buddy's per-run private publication;
   it grants only for a ledger whose recorded visibility is `private`. `run-check` (reads only)
   confirms an open ledger as `{runId, status: "open", source}` and otherwise fails with
@@ -2000,7 +2162,37 @@ migrate-directory` performs the whole `.effective-flow/` directory migration: a 
   `retained-plan-copy` with `planCopies`; an open run, an open pull request,
   `unavailable` (forge not readable) and a foreign entry keep it. It acts on a pull-request state
   only when the entry's `pullRequest` equals the ledger's (otherwise `pull-request-mismatch`), and
-  retains a closed ledger whose outcome and pull request disagree as `ledger-invalid`. The calling contract is
+  retains a closed ledger whose outcome and pull request disagree as `ledger-invalid`.
+  Approved-plan implementation (work package 2) adds a `plan-pr` source
+  (`{repository, pullRequest, headBranch, creationOid, planPath}`), whose `run-init` reads the plan
+  at `creationOid` and stores its `planSha256`, and a per-plan **implementation claim** below
+  `.effective-flow/implementation-claims/` (the `implementation` family of the `planning-claim`
+  group). `run-init` of a plan pull-request source, or of a plan source naming a `repository`,
+  takes it; `implementation-claim-acquire` takes it for the plan-on-base path of an issue run; a
+  held claim is `IMPLEMENTATION_CLAIMED` with its holder, before any write, and `run-close`
+  releases it for every outcome. `intent-gate` (`entry`, `pre-delivery`) runs `plan-approval
+verify` itself on the plan the ledger records (entry: a plan pull request at its creation OID, else the required `checkout`; pre-delivery: `file`, the plan path or its archive path), so no decision passes through the agent, and turns its result into a continue or a gate stop (`GATE_STOP_KINDS`: `intent-not-approved`,
+  `moved-head`, `material-change`, `implementation-claimed`); a gate stop withholds the appendix,
+  writes nothing to the forge and limits `run-close` to `no-pull-request` or, on a plan
+  pull-request source, `plan-pull-request-unchanged`. `awaiting-approval-record` plus the
+  `plan-awaiting-approval` outcome close a direct issue run whose published plan awaits approval,
+  and `base-move-carry` carries the plan publication's unresolved base move and dropped-comment
+  count from the verified classification appendix onto a `plan-pr` ledger (`comments-dropped-record`
+  takes an issue source's count only). On a gated run (a `plan-pr` source or a held implementation
+  claim) `pr-appendix` withholds a blocker-free appendix before the entry approval and records a
+  moved head as the `moved-head` gate stop, `intent-gate` binds its `verify` result to the
+  plan and, at pre-delivery on a forge repository, to `deliveryHeadOid`, and `delivery-confirm` and
+  a `pull-request` close need the pre-delivery continue. `run-close` of a `plan-pr` source also
+  writes the per-repository attempt record `.effective-flow/autopilot-attempts/<hash>.json` under
+  an exclusive lock (newest last, per pull request only its last written head, skip entries evicted
+  last), a delivered run's pushed head included as `delivered`, and `attempt-record` writes a `preflight-stop` entry for a plan-PR preflight or
+  `run-init` that stopped before any run or a failed scheduled-walk step, or a `not-plan-only` entry
+  for a walked draft that was not plan-only, never replacing a skip result of the same head;
+  `attempt-order` reads it to order scheduled discovery least recently attempted first, to skip a
+  head whose last run ended with a non-gate blocker or a material change or that a run delivered,
+  and, given each
+  candidate's `planPath`, to skip a plan with any implementation claim. It is a local ordering
+  hint, never evidence. The calling contract is
   [`scored-decisions`](../../src/shared/scored-decisions.md); its leaves are the spawn sites
   `scored-decisions/score` and `scored-decisions/tie-rescore`. The tool
   [`autopilot`](../../src/tools/autopilot.md) chains Issue Buddy, `plan-review`, the routed
@@ -2011,8 +2203,16 @@ migrate-directory` performs the whole `.effective-flow/` directory migration: a 
   `autopilot-delivery-conflict` (the one delivery-conflict attempt under merge-gate's resolution
   contract, with the spawn sites `autopilot-delivery-conflict/resolver`, `/verification` and
   `/review`), `autopilot-hidden-mode` (plan-source-only hidden runs with a local-only decision
-  record, a local blocker close and a deferred plan archival) and `autopilot-blockers`, which may emit the scored control lines because only an Automation tool
-  reaches them. A receiving tool honours the lines only after the `run-check` of
+  record, a local blocker close and a deferred plan archival), `autopilot-intent-gates` (the entry
+  and pre-delivery calls of `intent-gate`) and `autopilot-blockers`,
+  which may emit the scored control lines because only an Automation tool
+  reaches them. Two fragments sit outside autopilot: `material-change-gate`, lazily included by
+  `build-delegated-run`, which has every implementer report one `Material change:` line and stops
+  `build` before an unnamed interface, third-party data transfer or user-visible behavior change
+  (`fix` and `refactor`, under scored decision mode, stop only before a new third-party data
+  transfer), and
+  `issue-buddy-scheduled-implementation`, the lazy tail of `issue-buddy` that starts
+  `autopilot --plan-pr <N>` under the operator's `Scheduled implementation:` lines. A receiving tool honours the lines only after the `run-check` of
   `scored-decisions` "Recognition".
 
 Unit tests exercise remote-tracker parsing, payloads, provider plans, redaction, capabilities,
@@ -2116,7 +2316,7 @@ and directive syntax").
   quality gate while recording isolation unavailable.
 - **Mode-gated blocks are lazy** – needed only when the branch is reached: `language-rules`,
   `project-routing`, `commit-message-rules`, `doc-categories`, `plan-contract`,
-  `initial-state-documentation`, `review-state`, `review-report-format`, `config-migration`,
+  `review-state`, `review-report-format`, `config-migration`,
   `config-migration-edge-cases`, `worktree-integration`, `worktree-lifecycle`, `worktree-conflict-stop`, `harness-branch-reuse`, `issue-tracker`, `issue-tracker-forge`,
   `issue-lifecycle-receipt`, `retro-session-timing`,
   `review-report-backlinks`, `unresolved-review-report`, `plan-numbering`,
@@ -2125,10 +2325,10 @@ and directive syntax").
   `merge-gate-checkout-boundary`, `merge-gate-conflict-resolution`, `merge-gate-issue-observation`,
   `merge-gate-issue-tick-offer`, `merge-gate-issue-references`, `merge-gate-issue-judgment`,
   `merge-gate-check-list-waiver`, `merge-gate-provider-settled-threads`,
-  `merge-gate-delegation-contract`, `merge-gate-delegated-run`, `merge-gate-plan-closeout`, `merge-gate-review-fix-validation`, `iterate-review-fix-validation`, `merge-gate-repair-report`, `delegated-scope-return`, `judgment-draft-snapshot`, `judgment-inline-fallback`, `subagent-progress`, `review-bot-state`, `review-bot-state-observation`,
+  `merge-gate-delegation-contract`, `merge-gate-delegated-run`, `merge-gate-plan-closeout`, `merge-gate-review-fix-validation`, `iterate-review-fix-validation`, `merge-gate-repair-report`, `delegated-scope-return`, `judgment-inline-fallback`, `subagent-progress`, `review-bot-state`, `review-bot-state-observation`,
   `delegation-envelope-examples`, `diff-baseline`, `review-depth`, `planning-batch`, `source-upstream-sync`, `setup-profiles`,
   `setup-hidden-mode`, `setup-guided-core-switches`, `setup-advanced-settings`,
-  `setup-targeted-change`, `setup-status`, `setup-rename-probe`, `adr-convention`, `plan-publication`,
+  `setup-targeted-change`, `setup-status`, `setup-rename-probe`, `setup-new-project`, `adr-convention`, `plan-publication`,
   `plan-pr-continuation`, `outcome-continuation`, `standard-workflow-fit`, `new-required-dependency`, `post-merge-criteria`, `focus-follow-up`, `verification-evidence`,
   `full-suite-limits` (in workflow sources; eager in its executing workers, see above),
   `build-failure-attribution`, `validation-case-order` (pointed to by `code-validator`, `test-writer` and the
@@ -2271,6 +2471,9 @@ and directive syntax").
   defer the whole fragment behind their own first configuration read. `worktree-lifecycle`,
   `adr-convention` and `review-bot-state` follow the same pattern with one lazy host each:
   `apply-issues`, `apply-review` and `iterate`.
+
+  `tracker-label-roles` is eager in its two lazily loaded hosts, `issue-tracker-forge` and
+  `issue-post-merge-observation`, and deliberately not in `config-migration`, which every tool loads.
 
   `remote-helper-contract` is eager in both `issue-tracker-forge` and `pr-review-comments`. A lazy
   pointer beside the first PR helper invocation proved nondeterministic: a run could invoke the
@@ -2752,3 +2955,24 @@ model-selection site inventory. Global source marker/row reconciliation still ch
 Native projections retain their original site order, helper set, manifest and bytes; the flat owner,
 its helpers and its site rows never ship there. Portable native delegation keeps the existing nested
 plan-run path; only the already-fixed `t3-delegate` route selects the flat entry.
+
+## Structure 2 migration integration
+
+`src/tools/flow-upgrade.md` owns the migration orchestration; its lazy delivery and tracker
+fragments reuse the existing approval, merge and tracker contracts. The runtime helper modules
+under `src/scripts/flow-upgrade*` own inventory, candidate and record checks, activation, ledger
+and reconciliation mechanics. Register each shipped runtime file in `RUNTIME_SCRIPT_FILES`; edit
+source rather than generated `dist/`. The [user guide](../user-guide/flow-upgrade.md) describes
+the operator path.
+
+The gate's activation-record provider reads the target through read-only Git plumbing without
+lazy fetch. It verifies the recorded blobs and candidate digest at the target or at the first-parent
+commit introducing the record. A missing ref or shallow history can make evidence unavailable.
+The visible write prechecks all prior digests; hidden writes use a lock and journal, with the
+completion record written last. Migration approval binds the final candidate and individual
+decisions; pre-merge freshness verifies the prospective tree. The record is cooperative evidence,
+not a security boundary. See the source contracts for limits and failure handling.
+
+Package 11 acceptance, pilots and release are separate from implementation: do not infer their
+completion from the presence of these files. The planned gate switch is the final implementation
+change; the release sequence is in [release and installation](release-and-installation.md#structure-2-release-sequence).

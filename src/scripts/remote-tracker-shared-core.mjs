@@ -45,7 +45,50 @@ export function assertPublishable(text, field) {
   if (/Generated with (?:Claude Code|Codex)|claude\.ai\/code|Co-Authored-By:/i.test(value)) {
     fail('INVALID_PAYLOAD', `${field} contains prohibited generation attribution`, { field });
   }
+  if (carriesApprovalSyntax(value)) {
+    fail('INVALID_PAYLOAD', `${field} carries intent approval or withdrawal syntax`, {
+      field,
+      reason: 'approval-syntax',
+    });
+  }
   return value;
+}
+
+// The human intent-approval syntax (`shared/plan-approval.md`). A person confirms a published plan
+// on its pull request with a comment whose whole body is one line,
+// `approve-intent <digest> <commit>`, and withdraws it with `withdraw-intent <digest>`. Only that
+// exact single-line body is evidence (`parseApprovalCommand`), while the outbound check
+// (`carriesApprovalSyntax`) is strictly broader: it refuses text that parses as a command as a
+// whole or on any line, and any line that starts with either keyword in any case after any run of
+// Unicode whitespace, zero-width characters or quote markers, so no text Effective Flow writes to a
+// forge can ever be read back as a person's approval.
+export const APPROVAL_COMMAND_KEYWORDS = Object.freeze(['approve-intent', 'withdraw-intent']);
+const APPROVAL_SYNTAX_LINE =
+  /^[\s>\u00AD\u180E\u200B-\u200F\u2060-\u2064\uFEFF]*(?:approve|withdraw)-intent(?![\p{L}\p{N}_-])/iu;
+const ANY_LINE_BREAK = /\r\n?|[\n\v\f\u0085\u2028\u2029]/;
+const APPROVE_COMMAND = /^approve-intent ([0-9a-f]{64}) ((?:[0-9a-f]{40}|[0-9a-f]{64}))$/;
+const WITHDRAW_COMMAND = /^withdraw-intent ([0-9a-f]{64})$/;
+
+export function carriesApprovalSyntax(text) {
+  if (typeof text !== 'string') return false;
+  if (parseApprovalCommand(text) !== null) return true;
+  return text
+    .split(ANY_LINE_BREAK)
+    .some((line) => parseApprovalCommand(line) !== null || APPROVAL_SYNTAX_LINE.test(line));
+}
+
+// The approval command a comment body states, or null. The body must be exactly one command line
+// after line-ending normalization and trimming of surrounding whitespace; anything else, a second
+// line, a quote prefix, upper-case hex or a short digest included, is no command.
+export function parseApprovalCommand(body) {
+  if (typeof body !== 'string') return null;
+  const text = body.replace(/\r\n?/g, '\n').trim();
+  if (text.includes('\n')) return null;
+  const approve = text.match(APPROVE_COMMAND);
+  if (approve) return { action: 'approve', digest: approve[1], commit: approve[2] };
+  const withdraw = text.match(WITHDRAW_COMMAND);
+  if (withdraw) return { action: 'withdraw', digest: withdraw[1] };
+  return null;
 }
 
 export function requireObject(value, label = 'input') {
@@ -286,8 +329,13 @@ export function parseReference(reference, options = {}) {
   return { kind, number: Number(match[4]), repository };
 }
 
+// `planning` is the legacy planning-comment marker: no operation writes it any more, and it stays
+// for the legacy readers and their fixtures.
 const COMMENT_MARKERS = Object.freeze({
   planning: 'effective-flow-plan-issues',
+  clarification: 'effective-flow-clarification',
+  decomposition: 'effective-flow-decomposition',
+  'issue-state': 'effective-flow-issue-state',
   apply: 'effective-flow-apply-issues',
   pr: 'effective-flow-iterate',
   'pr-review': 'effective-flow-pr-review',
@@ -499,15 +547,20 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 // caller asks for the required-checks-only criterion; the default watches every check.
 // Forgejo polling shares these settings.
 export function checksWaitSettings(payload) {
+  const { sliceMinutes, sliceSeconds } = payload;
+  if (sliceMinutes !== undefined && sliceSeconds !== undefined) {
+    fail('INVALID_PAYLOAD', 'payload.sliceMinutes and payload.sliceSeconds are mutually exclusive');
+  }
+  const sliceField = sliceSeconds === undefined ? 'sliceMinutes' : 'sliceSeconds';
+  const sliceUnitMs = sliceSeconds === undefined ? 60_000 : 1000;
+  const slice = payload[sliceField];
   const sliceMs =
-    payload.sliceMinutes === undefined
-      ? undefined
-      : payloadInteger(payload.sliceMinutes, 'payload.sliceMinutes') * 60_000;
+    slice === undefined ? undefined : payloadInteger(slice, `payload.${sliceField}`) * sliceUnitMs;
   const cursor =
     payload.cursor === undefined ? undefined : requireObject(payload.cursor, 'payload.cursor');
   if (cursor !== undefined) {
     if (sliceMs === undefined) {
-      fail('INVALID_PAYLOAD', 'payload.cursor requires payload.sliceMinutes');
+      fail('INVALID_PAYLOAD', 'payload.cursor requires a check wait slice');
     }
     if (
       !Number.isSafeInteger(cursor.deadlineMs) ||
@@ -724,6 +777,19 @@ export function mergeSubject(payload, method) {
     });
   }
   return publishableText(payload.subject, 'payload.subject');
+}
+
+export function mergeBody(input, payload, method) {
+  if (payload.body === undefined || payload.body === null) return undefined;
+  const field = 'payload.body';
+  if (method !== 'squash') {
+    fail('INVALID_PAYLOAD', `${field} applies only to a squash merge`, { field, method });
+  }
+  const body = publishedText(payload.body, field, publishingVisibility(input, payload));
+  if (body.trim() === '' || body.includes('\0')) {
+    fail('INVALID_PAYLOAD', `${field} must contain commit text without NUL`, { field });
+  }
+  return body;
 }
 
 // The expected head SHA is the merge guard, so it is validated as a full object name rather than as

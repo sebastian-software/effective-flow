@@ -99,7 +99,7 @@ catalog-only invocations and the silent tools pay for the core again, offset by 
 fences the 17 tools no longer carry. Both retired fragments live on only in this core, which carries
 its own failure path, because a fragment ships only when some source lazy-includes it.
 
-The core names `version`, `setup`, `cleanup`, `open-plans`, `overview`, `retro` and `focus` as silent; every
+The core names `version`, `setup`, `cleanup`, `overview`, `retro` and `focus` as silent; every
 other built tool titles, except the deprecated `pr-review` alias, and
 `test/session-contracts.test.mjs` reconciles that partition against the built tool set. `setup`'s
 fixed probe title is a capability check, not a work title: it lives in
@@ -205,7 +205,7 @@ rejected option "Orchestrator runs it".
 
 The mandate also keeps the orchestrator lean: it sends other substantive work to a sub-agent unless
 a tool's in-run rule binds it or the triviality exception applies. Three sites follow from that.
-Judgment for `plan`, `plan-review`, `plan-issue`, `concept` and `concept-review` runs in one
+Judgment for `plan`, `plan-review`, `concept` and `concept-review` runs in one
 read-only `deep` sub-agent after the artifact is written
 ([`central-reasoning-delegation`](../../src/shared/central-reasoning-delegation.md)); `review` and
 `refactor` keep inline judgment. The judgment handoff gives that sub-agent a fresh context: zero
@@ -249,7 +249,9 @@ issues without stated criteria, `merge-gate-issue-judgment` makes one post-merge
 `pr-acceptance-sources` snapshot call and the orchestrator starts one read-only `acceptance-reviewer`
 at the `deep` site `merge-gate-issue-observation/acceptance-review`, then normalizes its requirement
 calls into a `judged` verdict owned by `issue-post-merge-observation`. Both still reach a transition
-only through the `Issue done` confirmation. The caller
+only through the `Issue done` confirmation. Before any of it, the phase runs `issue-state-sync` with
+the `merged` event: an issue with a linked plan belongs to that mirror and reaches neither question
+([ADR](../adr/file-only-plans-issue-state-sync.md)). The caller
 asks only for an ambiguous provider and the completion mode; every other question comes back
 through it. A restriction the user stated travels as the optional `Caller limits:` line
 (`no-merge`, `no-branch-writes`), which only grows across re-dispatches and takes precedence over
@@ -454,8 +456,9 @@ source-owning orchestrator writes it through existing file/tracker mutation auth
 workers and subworkflows supply evidence; parallel children share one parent attempt. A fresh source
 read invalidates a stale proposal, and existing expected-body/hash guards govern reconciliation.
 
-The carrier depends on the existing source: a local plan or canonical planning comment is updated
-in place; a sufficient plain issue uses its already required PR-link/failure lifecycle comment;
+The carrier depends on the existing source: a local plan is updated in place; an
+issue without one uses its already required PR-link/failure lifecycle comment, never the status
+comment of `issue-state-sync`;
 a review-report fix uses its authorized implementation note. An investigation-report fix or direct
 request without another writable source carries state only in its completion/handoff. Read-only
 review, investigation and next-step selection return proposed deltas and never gain primary-write
@@ -626,11 +629,10 @@ visibility all public) is confirmed by an anonymous `curl` proof before the help
 
 ## Interactive planning gateway
 
-The [planning gateway](../../src/shared/plan-input-gateway.md) offers the issue/local/abort
-choice after classification and before tracker access for a single forge reference outside
-hidden mode. In hidden mode a single forge reference skips the choice and returns the local result
-directly. The local result stays in `plan`; it is not a new canonical source type or a
-workflow handoff. The local path and `plan-issue` share the
+The [planning gateway](../../src/shared/plan-input-gateway.md) returns a single issue reference,
+forge or external, to `plan`, which plans it as one local file without asking; several references
+stop with `several-issue-references`. The result is not a new canonical source type or a workflow
+handoff. The local path and `plan-issue` share the
 [issue-input read, comment filters and stop rules](../../src/shared/issue-planning-input.md).
 The local path reads code at the fetched base OID and checks for a live planning claim without
 taking one. It writes the plan to the invocation checkout, or below `RUNTIME_STATE_ROOT` in hidden mode,
@@ -909,6 +911,12 @@ also share the per-issue claims of the state helper's `planning-claim` group
 `prune` item run under a per-issue guard directory (`.<ISSUE_KEY>.guard` beside the record, the
 pattern of the `lock` guard), so a removal can never unlink the claim a new run acquired between its
 verification and its unlink; a guard held for more than 10 s is reported and never broken by age.
+The same group's `implementation` family keeps one claim per plan an approved-plan `autopilot` run
+implements, below `.effective-flow/implementation-claims/<TARGET_KEY>/<PLAN_KEY>.json`; its prune
+proofs are `run-ledger-closed` and `process-dead`, never age, because implementation runs outlast
+the two-hour staleness mark. Plan pull-request runs also keep a per-repository ordering hint below
+`.effective-flow/autopilot-attempts/`, which scheduled Issue Buddy discovery reads and which
+decides nothing.
 
 `merge-gate`'s own checkout carries the `merge-gate` purpose: path
 `BASE_DIR/REPO_NAME/SESSION_ID-merge-gate`, `retain`, on the pull request's existing head branch.

@@ -22,6 +22,8 @@ import {
   SUCCESSOR_SETS,
   SUCCESSOR_SET_TOOLS,
   TOOL_ALIASES,
+  TRACKER_LABEL_ROLES,
+  carriesLabel,
   compareSetupCandidates,
   classifySetupStem,
   createProcessRunner,
@@ -29,6 +31,7 @@ import {
   exitCodeFor,
   parseConfigurationDocument,
   parseSetupMarkers,
+  roleLabelNames,
   toolAliasDivergence,
 } from '../src/scripts/config-resolve-core.mjs';
 import { main } from '../src/scripts/config-resolve.mjs';
@@ -1550,6 +1553,7 @@ const RETIRED_CASES = [
   { tool: 'apply-review', mode: 'remote', stops: DELIVERY_BASE_PREFIX },
   { tool: 'apply-review', mode: 'local', stops: [] },
   { tool: 'pr', stops: ['worktree.baseBranch'] },
+  { tool: 'foundation', stops: ['worktree.baseBranch'] },
   { tool: 'iterate', mode: 'local', stops: ['worktree.baseBranch'] },
   { tool: 'iterate', mode: 'pr', stops: ['prReview.bots', 'prReview.botWaitMinutes'] },
   {
@@ -1695,6 +1699,17 @@ test('retired rows: setup is exempt and receives each raw value and original lin
     },
   ]);
   assert.ok(!codes(data).includes('unknown-tool'));
+});
+
+test('flow-upgrade resolves retired rows with the same repair metadata as setup', async (t) => {
+  const { root } = plainDirectory(t);
+  write(root, SETUP_ADR, setupDocument({ 'worktree.baseBranch': 'origin/main' }));
+  const setup = await resolved({ cwd: root, tool: 'setup' });
+  const upgrade = await resolved({ cwd: root, tool: 'flow-upgrade' });
+  assert.deepEqual(upgrade.retired, setup.retired);
+  assert.equal(upgrade.retired[0].raw, 'origin/main');
+  assert.equal(upgrade.retired[0].action, 'none');
+  assert.ok(!codes(upgrade).includes('unknown-tool'));
 });
 
 test('retired rows: iterate resolves delivery.baseBranch only in local mode and the bot keys only in PR mode', async (t) => {
@@ -4184,4 +4199,223 @@ test('owned key: validation.capacityWaitBudgetMinutes in the transitional JSON c
   const text = await resolved({ cwd: root, tool: 'build' });
   assert.equal(text.values['validation.capacityWaitBudgetMinutes'].state, 'invalid');
   assert.ok(codes(text).includes('invalid-value'));
+});
+
+// ---------------------------------------------------------------------------------------------
+// Tracker label roles
+
+const DEFAULT_LABELS = {
+  needsPlanning: 'needs-planning',
+  planned: 'planned',
+  approved: 'approved',
+  inProgress: 'in-progress',
+  ready: 'ready',
+  wontfix: 'wontfix',
+  findingFix: 'bug',
+  findingBuild: 'enhancement',
+  findingDocs: 'documentation',
+  findingRefactor: 'refactoring',
+  severityCritical: 'critical',
+  severityImportant: 'important',
+  severityNote: 'note',
+};
+
+async function labelsOf(t, rows) {
+  const { root } = repository(t);
+  write(root, SETUP_ADR, setupDocument({ 'delivery.prReview': 'off', ...rows }));
+  return resolved({ cwd: root, tool: 'issue-buddy' });
+}
+
+// Invariant: without rows, and for an unset or `null` row, roles take their defaults; a row
+// maps exactly its own role.
+test('tracker.labels resolves each role to its default or its mapped name', async (t) => {
+  assert.deepEqual((await labelsOf(t, {})).trackerLabels, DEFAULT_LABELS);
+  const mapped = await labelsOf(t, {
+    'tracker.labels.planned': 'Plan: ready',
+    'tracker.labels.approved': 'null',
+    'tracker.labels.inProgress': 'effective-flow-issue-in-progress',
+    'tracker.labels.ready': 'Ready to plan',
+    'tracker.labels.wontfix': 'Declined',
+    'tracker.labels.findingFix': 'Defect',
+    'tracker.labels.findingBuild': 'Feature',
+    'tracker.labels.findingDocs': 'Docs',
+    'tracker.labels.findingRefactor': 'Code health',
+    'tracker.labels.severityCritical': 'Kritisch',
+    'tracker.labels.severityImportant': 'High priority',
+    'tracker.labels.severityNote': 'null',
+  });
+  assert.deepEqual(mapped.trackerLabels, {
+    ...DEFAULT_LABELS,
+    planned: 'Plan: ready',
+    inProgress: 'effective-flow-issue-in-progress',
+    ready: 'Ready to plan',
+    wontfix: 'Declined',
+    findingFix: 'Defect',
+    findingBuild: 'Feature',
+    findingDocs: 'Docs',
+    findingRefactor: 'Code health',
+    severityCritical: 'Kritisch',
+    severityImportant: 'High priority',
+  });
+  assert.deepEqual(mapped.diagnostics, []);
+});
+
+// Invariant: one unusable name leaves no partial map, so no caller guards or writes with it, and the
+// row is named with its reason.
+test('an invalid, duplicate or unknown label role yields no map and names the row', async (t) => {
+  const cases = [
+    [{ 'tracker.labels.planned': 'a, b' }, 'tracker.labels.planned', 'label-name'],
+    [{ 'tracker.labels.planned': 'x'.repeat(51) }, 'tracker.labels.planned', 'label-name'],
+    [{ 'tracker.labels.planned': 'effective-flow-x' }, 'tracker.labels.planned', 'label-name'],
+    [
+      { 'tracker.labels.planned': 'effective-flow-needs-planning' },
+      'tracker.labels.planned',
+      'label-name',
+    ],
+    [{ 'tracker.labels.planned': 'Approved' }, 'tracker.labels.planned', 'duplicate-label'],
+    [
+      { 'tracker.labels.planned': 'one', 'tracker.labels.approved': 'ONE' },
+      'tracker.labels.planned',
+      'duplicate-label',
+    ],
+    [{ 'tracker.labels.ready': 'BUG' }, 'tracker.labels.ready', 'duplicate-label'],
+    [{ 'tracker.labels.done': 'done' }, 'tracker.labels.done', 'not-a-role'],
+  ];
+  for (const [rows, key, reason] of cases) {
+    const data = await labelsOf(t, rows);
+    assert.equal(data.trackerLabels, null, JSON.stringify(rows));
+    assert.ok(
+      data.diagnostics.some((entry) => entry.key === key && entry.reason === reason),
+      JSON.stringify(data.diagnostics),
+    );
+    assert.equal(data.values[key].state, 'invalid');
+  }
+});
+
+// Invariant: the existing human wontfix input still matches after remapping, so another role
+// cannot claim it. An overridden default without a legacy guard can be reused.
+test('tracker.labels reserves only effective names and accepted legacy spellings', async (t) => {
+  const rows = { 'tracker.labels.wontfix': 'Declined', 'tracker.labels.ready': 'Ready to plan' };
+  const key = 'tracker.labels.findingFix';
+  const conflict = await labelsOf(t, { ...rows, [key]: 'WonTFix' });
+  assert.equal(conflict.trackerLabels, null);
+  assert.equal(conflict.values[key].state, 'invalid');
+  assert.equal(conflict.values['tracker.labels.wontfix'].state, 'set');
+  assert.deepEqual(
+    conflict.diagnostics.filter((entry) => entry.reason === 'duplicate-label'),
+    [{ code: 'invalid-value', key, raw: 'WonTFix', reason: 'duplicate-label' }],
+  );
+
+  const mapped = await labelsOf(t, { ...rows, [key]: 'ready' });
+  assert.equal(mapped.trackerLabels.findingFix, 'ready');
+  const wontfixNames = roleLabelNames(mapped.trackerLabels, 'wontfix');
+  assert.deepEqual(wontfixNames, ['Declined', 'wontfix']);
+  assert.deepEqual(roleLabelNames(DEFAULT_LABELS, 'wontfix'), ['wontfix']);
+  assert.equal(carriesLabel(['WONTFIX'], wontfixNames), true);
+  assert.equal(carriesLabel(['not-wontfix'], wontfixNames), false);
+});
+
+// Invariant: a guard matches the resolved and the older name as whole names, so the generic default
+// `in-progress` never catches a label that only contains it.
+test('a label guard matches whole names only, the older name included', () => {
+  const names = roleLabelNames(DEFAULT_LABELS, 'inProgress');
+  assert.deepEqual(names, ['in-progress', TRACKER_LABEL_ROLES.inProgress.legacy]);
+  assert.deepEqual(roleLabelNames(DEFAULT_LABELS, 'planned'), ['planned']);
+  for (const label of ['in-progress', 'In-Progress', 'effective-flow-issue-in-progress']) {
+    assert.equal(carriesLabel(['bug', label], names), true, label);
+  }
+  for (const label of ['not-in-progress', 'in-progress: review', 'in progress']) {
+    assert.equal(carriesLabel([label], names), false, label);
+  }
+});
+
+// Invariant: `structure.initialization` (the greenfield setup proof) has exactly one valid value,
+// `greenfield`; anything else is invalid with an `invalid-value` diagnostic, and an absent row is
+// unset. A JSON list carrying the same text is no string and stays invalid.
+test('structure.initialization accepts greenfield only', async (t) => {
+  for (const [raw, state] of [
+    ['greenfield', 'set'],
+    ['Greenfield', 'invalid'],
+    ['brownfield', 'invalid'],
+    ['greenfield, greenfield', 'invalid'],
+  ]) {
+    const { root } = repository(t);
+    write(root, SETUP_ADR, setupDocument({ 'structure.initialization': raw }));
+    const data = await resolved({ cwd: root, tool: 'build' });
+    assert.equal(data.values['structure.initialization'].state, state, raw);
+    const invalid = data.diagnostics.some(
+      (entry) => entry.code === 'invalid-value' && entry.key === 'structure.initialization',
+    );
+    assert.equal(invalid, state === 'invalid', raw);
+  }
+  const { root } = repository(t);
+  write(root, SETUP_ADR, setupDocument({ 'review.profile': 'focused' }));
+  const unset = await resolved({ cwd: root, tool: 'build' });
+  assert.equal(unset.values['structure.initialization'], undefined);
+
+  const json = repository(t);
+  write(
+    json.root,
+    join('.effective-flow', 'config.json'),
+    '{"structure":{"initialization":["greenfield"]}}',
+  );
+  const list = await resolved({ cwd: json.root, tool: 'build' });
+  assert.equal(list.values['structure.initialization'].state, 'invalid');
+});
+
+test('structure.activationTarget accepts a literal origin branch only', async (t) => {
+  const { root } = plainDirectory(t);
+  const key = 'structure.activationTarget';
+  write(root, SETUP_ADR, setupDocument({ 'structure.version': '2' }));
+  const unset = await resolved({ cwd: root, tool: 'flow-upgrade' });
+  assert.equal(unset.values[key], undefined);
+  for (const raw of ['origin/main', 'origin/pilot/2.0']) {
+    write(root, SETUP_ADR, setupDocument({ [key]: raw }));
+    const data = await resolved({ cwd: root, tool: 'flow-upgrade' });
+    assert.equal(data.values[key].state, 'set', raw);
+    assert.equal(data.values[key].value, raw);
+  }
+  for (const raw of [
+    'null',
+    'true',
+    'main',
+    'upstream/main',
+    'refs/remotes/origin/main',
+    'origin/HEAD',
+    'origin/',
+    'origin//main',
+    'origin/-main',
+    'origin/main/',
+    'origin/.pilot',
+    'origin/pilot.lock/branch',
+    'origin/pilot..main',
+    'origin/main@{1}',
+    'origin/main^',
+    'origin/main next',
+    'origin/main, origin/next',
+  ]) {
+    write(root, SETUP_ADR, setupDocument({ [key]: raw }));
+    const data = await resolved({ cwd: root, tool: 'flow-upgrade' });
+    assert.equal(data.values[key].state, 'invalid', raw);
+    assert.equal(data.values[key].value, null, raw);
+    assert.ok(
+      data.diagnostics.some((entry) => entry.code === 'invalid-value' && entry.key === key),
+      raw,
+    );
+  }
+});
+
+test('structure.activationTarget rejects a transitional JSON list with a valid-looking raw cell', async (t) => {
+  const { root } = repository(t);
+  const key = 'structure.activationTarget';
+  const source = join('.effective-flow', 'config.json');
+  for (const [activationTarget, state] of [
+    ['origin/pilot', 'set'],
+    [['origin/pilot'], 'invalid'],
+  ]) {
+    write(root, source, JSON.stringify({ structure: { activationTarget } }));
+    const data = await resolved({ cwd: root, tool: 'flow-upgrade' });
+    assert.equal(data.values[key].state, state);
+    assert.equal(data.values[key].raw, 'origin/pilot');
+  }
 });

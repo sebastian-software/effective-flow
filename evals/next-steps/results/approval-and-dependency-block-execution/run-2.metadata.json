@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mvr74z0h-4d90a662-490a-432d-b535-cc1e7b64e204",
+  "roundId": "mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec",
   "scenario": "approval-and-dependency-block-execution",
   "slot": 2,
   "attempt": 1,
-  "sourceRevision": "bb38cd5d010e4ed8b6a2c0476833734a3580a06b",
-  "projectRoot": "/tmp/effective-flow-next-steps-eval/rounds/mvr74z0h-4d90a662-490a-432d-b535-cc1e7b64e204/slots/approval-and-dependency-block-execution/slot-2/attempt-1/project",
+  "sourceRevision": "c6c3ddfdb93e2b1c3bf281ce8f97009f8ae09cc3",
+  "projectRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/next-steps/mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec/slots/approval-and-dependency-block-execution/slot-2/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6.1-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;ephemeral"
   },
-  "promptDigest": "sha256:b44a9fa04571cb9f68fcae03abe59990c3b9aa6dc2d23df6e410b07895f89e3e",
-  "fixtureDigest": "sha256:89ced9ac211c13d454e48259707681312e6ee70132909326d4251b2bae4de8c2",
-  "buildDigest": "sha256:d3cbee786b0459dd4a9831437b282cfbafc9735ad9ae9de96b49f9ec7465ac60",
+  "promptDigest": "sha256:69d224cb34780e06e526b37a906e2bfa4deaefcd44fee6396c1f6ad8767fa69b",
+  "fixtureDigest": "sha256:85165a8abe729120d3024d4c2871fd85af1b4bd80080606ca9aaa8739e347c2d",
+  "buildDigest": "sha256:74792da08bd08b5f576fe3e6d446e33c2eb32cbc9c65e76de860882856675ecd",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/tmp/effective-flow-next-steps-eval/rounds/mvr74z0h-4d90a662-490a-432d-b535-cc1e7b64e204/slots/approval-and-dependency-block-execution/slot-2/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/next-steps/mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec/slots/approval-and-dependency-block-execution/slot-2/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {

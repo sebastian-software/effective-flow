@@ -10,7 +10,9 @@ serves as that mode's delivery event.
 in the tool source, not inside another fragment: `{{SKILL:build}}`, `{{SKILL:fix}}`, `{{SKILL:docs}}`
 and `{{SKILL:refactor}}` are the workflows that keep a plan file, and each names this fragment in its
 own deferred-include fence, with a load trigger covering both the handback delivery point and
-in-place execution. `{{SKILL:iterate}}`, `{{SKILL:maintain}}` and `{{SKILL:merge-gate}}` keep no plan
+in-place execution. `{{SKILL:apply-issues}}` names it as well: it implements published plans through
+those workflows with a caller-owned commit, so it archives the plan before that commit, in the shape
+in-place with delivery. `{{SKILL:iterate}}`, `{{SKILL:maintain}}` and `{{SKILL:merge-gate}}` keep no plan
 file and carry no pointer. The reason is reachability, not rendering: a pointer placed inside
 "Handback and completion action" would sit in the region that in-place execution without delivery is
 told to skip, and that is the one mode which archives unconditionally today.
@@ -50,6 +52,18 @@ configuration:
 - optionally, the delivery branch's creation OID, when the run recorded one. It refines one report
   line and decides nothing. An absent creation OID is not an error and never blocks: three of the
   delivery shapes record none, and a cosmetic detail may not decide whether a plan is archived.
+
+### Requirement deltas
+
+```lazy-include
+requirement-deltas
+when: the hidden arm reached its pre-archive capture or a standard-mode plan has a requirement-delta section
+```
+
+When a standard-mode plan carries `## Requirement deltas` (German `## Anforderungsdeltas`), read
+`shared/requirement-deltas.md`, "Archival", and run its `apply` before the state action of States
+A, C and D; it states the inputs and the report line. Like every archival stop in standard mode,
+a delta failure never aborts the handback.
 
 ### Detection
 
@@ -207,8 +221,8 @@ Applies to States A, C, and D. The archived-basis arm runs none of it.
 
 The plan file was authored in its source checkout and its copy stays there after the take-over. That
 redundant copy is what makes a later `git merge` or checkout refuse over an untracked working-tree
-file — Git refuses even when the content is byte-identical — and what leaves a phantom top-level plan
-that `{{SKILL:open-plans}}` reports as open. Remove it, under all of these preconditions, in order:
+file — Git refuses even when the content is byte-identical — and what leaves a phantom open plan
+in the top-level directory. Remove it, under all of these preconditions, in order:
 
 1. The take-over is staged in `EXECUTION_ROOT`, or — in State D — `A` is confirmed tracked.
 2. The path resolves inside `SOURCE_ROOT` as an absolute handle **and is untracked there**,
@@ -263,6 +277,15 @@ main checkout and the plan was never tracked, so there is nothing to take over a
 copy is the **only** copy. Every operation runs in `RUNTIME_STATE_ROOT`, passed explicitly, whatever
 the delivery shape — worktree, in-place with delivery, and in-place without delivery alike:
 
+After the path and collision checks and before marking or moving the plan, run `pending-record`
+under "Hidden delivery" with `cwd: RUNTIME_STATE_ROOT`, the resolved `artifactDir`, the original
+relative plan path as `file` and this workflow as `tool`, even when the approved plan has no
+deltas. Retain the returned key with the handback. Capture failure blocks the hidden delivery.
+The deferred Autopilot caller instead carries the record it created before publication.
+For uncommitted in-place work, before marking the plan also attach the owned change endpoints
+and verified current parent under "Hidden delivery". Run that candidate call in `EXECUTION_ROOT`
+without staging. Stop the handback if its complete implementation paths cannot be verified.
+
 1. If the basis already lies under `<plan.dir>/archive/`, take the archived-basis result and change
    nothing. Otherwise derive `P` and `A` exactly as under "Detection", as absolute paths under
    `RUNTIME_STATE_ROOT`.
@@ -286,6 +309,8 @@ the delivery shape — worktree, in-place with delivery, and in-place without de
 The hidden arm stages nothing, takes nothing into `EXECUTION_ROOT`, adds no plan state to the
 handback commit, and runs **no** main-checkout cleanup: removing the only copy would lose the plan.
 Its report line names the archive path in the main checkout, or the stop with both paths.
+For uncommitted in-place work, also give the key and attempt ID in the local report for later
+commit verification and replay.
 
 ### Report vocabulary
 
@@ -299,4 +324,5 @@ Exactly one archival line per run, in one of five shapes (the hidden arm reports
 - stopped because the plan is tracked at both top level and in the archive, with both paths.
 
 A second line reports the cleanup: the removed path with its digest, "nothing to clean up", or the
-precondition that prevented removal.
+precondition that prevented removal. A plan with requirement deltas adds the third line
+`shared/requirement-deltas.md`, "Archival", names.

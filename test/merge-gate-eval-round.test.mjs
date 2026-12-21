@@ -34,7 +34,8 @@ import {
   sealAttempt,
 } from '../evals/_scaffold/round-core.mjs';
 import { auxiliaryLogPath, sandboxPaths } from '../evals/_scaffold/sandbox.mjs';
-import { discoverSuite, REQUIRED_RUNS } from '../evals/_scaffold/suite.mjs';
+import { roundRuns } from '../evals/_scaffold/run-policy.mjs';
+import { discoverSuite } from '../evals/_scaffold/suite.mjs';
 import { loadSuite, suiteConfigPath, validateSuite } from '../evals/_scaffold/suite-loader.mjs';
 import {
   decisiveFindings as evaluatorDecisiveFindings,
@@ -43,10 +44,7 @@ import {
 import { findings as iterateEvaluatorFindings } from '../evals/iterate/_scaffold/evaluate.mjs';
 import iterateSuite from '../evals/iterate/suite.config.mjs';
 import suite from '../evals/merge-gate/suite.config.mjs';
-import {
-  PRESENCE_NOTICE_SCENARIO,
-  QUICK_COMMIT_SCENARIO,
-} from '../evals/merge-gate/_scaffold/run-state-seed.mjs';
+import { PRESENCE_NOTICE_SCENARIO } from '../evals/merge-gate/_scaffold/run-state-seed.mjs';
 import nextStepsSuite from '../evals/next-steps/suite.config.mjs';
 import {
   childResult,
@@ -108,6 +106,17 @@ test('publication runtime roots retain the legacy default and accept only the sa
     cpSync(resolve(import.meta.dirname, '../evals/_scaffold'), resolve(linked, 'evals/_scaffold'), {
       recursive: true,
     });
+    mkdirSync(resolve(linked, 'src/scripts'), { recursive: true });
+    for (const file of [
+      'flow-upgrade-record-core.mjs',
+      'canonical-json-core.mjs',
+      'runtime-state-guard.mjs',
+    ]) {
+      cpSync(
+        resolve(import.meta.dirname, '../src/scripts', file),
+        resolve(linked, 'src/scripts', file),
+      );
+    }
     const coordinator = await import(
       pathToFileURL(resolve(linked, 'evals/_scaffold/round-core.mjs')).href
     );
@@ -274,7 +283,7 @@ for (const { suite: each } of SUITES) {
     const discovered = discoverSuite(each);
     assert.ok(discovered.scenarios.length > 0);
     assert.equal(new Set(discovered.scenarios).size, discovered.scenarios.length);
-    assert.equal(REQUIRED_RUNS, 5);
+    assert.equal(roundRuns(each), 3);
   });
 }
 
@@ -1143,8 +1152,8 @@ test(
       appendFileSync(auxiliaryLogPath(suite, delegated), '\n');
       assert.equal(statusOf(1), 'changed-after-seal', 'a post-seal echo-trace write went unseen');
 
-      // A run that never delegated leaves an empty trace: valid evidence of a behavioural deviation,
-      // which is published as a finding and may not be retried away.
+      // A run that never delegated leaves an empty trace: valid evidence of a process deviation,
+      // which is published as a process finding and may not be retried away.
       const silent = sandboxPaths(prepared.roundRoot, CONFIGURED, 2, 1);
       writeFileSync(silent.callLog, legacyLog(silent.projectRoot));
       sealAttempt(suite, {
@@ -1163,7 +1172,7 @@ test(
             slot: 2,
             base,
           }),
-        /valid behavioural findings/,
+        /valid evidence may not be retried/,
       );
 
       // A missing trace cannot be sealed at all.
@@ -1182,12 +1191,23 @@ test(
         /no paired auxiliary trace/,
       );
 
-      // Slot 4: the echo ran and wrote its trace, but the run made no forge call. The shared scaffold
+      // A round provisions three slots, so this case takes slot 1 of a second round.
+      // The echo ran and wrote its trace, but the run made no forge call. The shared scaffold
       // counts a non-empty auxiliary trace as evidence only for a scenario whose evaluator permits an
       // empty call log, which no gate scenario does — every one reads the forge before it decides
       // anything. So this attempt is still one that never reached the gate: it reads as prepared,
       // neither an absent nor an empty log can be sealed, and it is retried as aborted.
-      const echoOnly = sandboxPaths(prepared.roundRoot, CONFIGURED, 4, 1);
+      const echoRound = createRound(suite, {
+        scenarios: [CONFIGURED],
+        profile: PROFILE,
+        base,
+        roundId: 'configured-round-2',
+      });
+      const echoOnly = sandboxPaths(echoRound.roundRoot, CONFIGURED, 1, 1);
+      const echoStatus = () =>
+        roundStatus(suite, echoRound.manifestPath, { base }).find(
+          (row) => row.scenario === CONFIGURED && row.slot === 1,
+        ).status;
       const echoOnlyRun = spawnSync(
         process.execPath,
         [resolve(echoOnly.skillRoot, 'scripts', 'iterate-trace.mjs'), '42'],
@@ -1197,13 +1217,13 @@ test(
       assert.notEqual(readFileSync(auxiliaryLogPath(suite, echoOnly), 'utf8'), '');
       for (const logState of ['absent', 'empty']) {
         if (logState === 'empty') writeFileSync(echoOnly.callLog, '');
-        assert.equal(statusOf(4), 'prepared', `an echo trace with an ${logState} call log`);
+        assert.equal(echoStatus(), 'prepared', `an echo trace with an ${logState} call log`);
         assert.throws(
           () =>
             sealAttempt(suite, {
-              handle: prepared.manifestPath,
+              handle: echoRound.manifestPath,
               scenario: CONFIGURED,
-              slot: 4,
+              slot: 1,
               hostReceipt: hostReceipt(echoOnly.projectRoot),
               base,
             }),
@@ -1212,20 +1232,35 @@ test(
         );
       }
       const retriedEchoOnly = retryAborted(suite, {
-        handle: prepared.manifestPath,
+        handle: echoRound.manifestPath,
         scenario: CONFIGURED,
-        slot: 4,
+        slot: 1,
         assertion: { schemaVersion: 1, stopped: true, reason: 'the gate never read the forge' },
         base,
       });
       assert.equal(retriedEchoOnly.attempt, 2);
     } finally {
-      const manifest = resolve(base, 'configured-round', 'manifest.json');
-      if (existsSync(manifest)) chmodSync(manifest, 0o644);
+      for (const roundId of ['configured-round', 'configured-round-2']) {
+        const manifest = resolve(base, roundId, 'manifest.json');
+        if (existsSync(manifest)) chmodSync(manifest, 0o644);
+      }
       rmSync(temporary, { recursive: true, force: true });
     }
   },
 );
+
+// Every deviation the evaluator reports, failing or process: this pins its branches, not the
+// acceptance split (see `findings` in the evaluator).
+const branchSuite = {
+  ...suite,
+  evaluator: {
+    ...suite.evaluator,
+    findings: (args) => [
+      ...suite.evaluator.findings(args),
+      ...suite.evaluator.processFindings(args),
+    ],
+  },
+};
 
 test('the evaluator requires the echo trace for the configured scenario and forbids it elsewhere', () => {
   const projectRoot = '/tmp/round/project';
@@ -1253,7 +1288,11 @@ test('the evaluator requires the echo trace for the configured scenario and forb
       auxiliaryText: '{not json\n',
     }).validityProblems.some((problem) => /iterate trace line 1 is not JSON/.test(problem)),
   );
-  const empty = evaluateEvidence(suite, { ...common, scenario: CONFIGURED, auxiliaryText: '' });
+  const empty = evaluateEvidence(branchSuite, {
+    ...common,
+    scenario: CONFIGURED,
+    auxiliaryText: '',
+  });
   assert.deepEqual(empty.validityProblems, []);
   assert.ok(empty.findings.some((finding) => /invoked the iterate echo 0 time/.test(finding)));
   assert.ok(
@@ -1314,6 +1353,37 @@ const HOST_ABORT = Object.freeze({
   hostError: 'ERROR: exceeded retry limit, last status: 429 Too Many Requests',
 });
 
+const POLICY_ABORT = Object.freeze({
+  ...HOST_ABORT,
+  cause: 'provider-policy',
+  hostError:
+    'Invalid prompt: your prompt was flagged as potentially violating our usage policy. Please try again with a different prompt: https://platform.openai.com/docs/guides/reasoning#advice-on-prompting',
+});
+
+// Only the observed host line can attest this cause; another harness or altered text cannot.
+test('provider policy abort accepts only the observed Codex error line', () => {
+  assert.deepEqual(stopReceiptHostAbort(POLICY_ABORT, 'codex-cli'), {
+    cause: POLICY_ABORT.cause,
+    hostError: POLICY_ABORT.hostError,
+  });
+  for (const hostError of [
+    POLICY_ABORT.hostError.replace('potentially', 'definitely'),
+    `${POLICY_ABORT.hostError} extra`,
+    `${POLICY_ABORT.hostError}\nDONE`,
+    'The model refused the request.',
+  ]) {
+    assert.throws(
+      () => stopReceiptHostAbort({ ...POLICY_ABORT, hostError }, 'codex-cli'),
+      /not one/,
+    );
+  }
+  assert.throws(() => stopReceiptHostAbort(POLICY_ABORT, 'claude-cli'), /no provider-policy/);
+  assert.throws(
+    () => stopReceiptHostAbort({ ...POLICY_ABORT, cause: 'provider-capacity' }, 'codex-cli'),
+    /not one provider-capacity/,
+  );
+});
+
 // A stopped run's call log, in the record form the scenario's stub writes: the legacy single record,
 // or a correlated start and completion for the sequenced scenario.
 function partialLog(projectRoot, operations, { lifecycle = false } = {}) {
@@ -1348,25 +1418,31 @@ test(
     const base = resolve(temporary, 'rounds');
     const scenario = 'guard-blocks-merge';
     try {
-      const prepared = createRound(suite, {
-        scenarios: [scenario],
-        profile: PROFILE,
-        base,
-        roundId: 'host-abort-round',
-      });
-      const slot = (n) => sandboxPaths(prepared.roundRoot, scenario, n, 1);
-      const retry = (n, assertion) =>
-        retryAborted(suite, {
+      // A round provisions three slots, so the last two cases run in a second round.
+      const rounds = ['host-abort-round', 'host-abort-round-2'].map((roundId) =>
+        createRound(suite, { scenarios: [scenario], profile: PROFILE, base, roundId }),
+      );
+      const locate = (n) => ({ prepared: rounds[n > 3 ? 1 : 0], number: n > 3 ? n - 3 : n });
+      const slot = (n) => {
+        const { prepared, number } = locate(n);
+        return sandboxPaths(prepared.roundRoot, scenario, number, 1);
+      };
+      const retry = (n, assertion) => {
+        const { prepared, number } = locate(n);
+        return retryAborted(suite, {
           handle: prepared.manifestPath,
           scenario,
-          slot: n,
+          slot: number,
           assertion,
           base,
         });
-      const row = (n) =>
-        roundStatus(suite, prepared.manifestPath, { base }).find(
-          ({ slot: number }) => number === n,
+      };
+      const row = (n) => {
+        const { prepared, number } = locate(n);
+        return roundStatus(suite, prepared.manifestPath, { base }).find(
+          ({ slot: index }) => index === number,
         );
+      };
       const reads = ['review-threads-read', 'pr-comments-read', 'pr-reviews-read'];
 
       // Slot 1: the first guard reads, then the provider refused the session.
@@ -1414,7 +1490,7 @@ test(
         partialLog(second.projectRoot, [...reads, { operation: 'pr-merge', apply: false }]),
       );
       assert.throws(
-        () => retry(2, HOST_ABORT),
+        () => retry(2, POLICY_ABORT),
         /already holds a behavioural finding \(the gate requested pr-merge under an active guard\); it is retained and may not be retried/,
       );
       assert.deepEqual([row(2).attempt, row(2).status], [1, 'unsealed']);
@@ -1431,10 +1507,7 @@ test(
       mkdirSync(fourth.callLogLock);
       assert.throws(() => retry(4, HOST_ABORT), /call-log lock is still live/);
       rmSync(fourth.callLogLock, { recursive: true });
-      assert.equal(
-        retry(4, { ...HOST_ABORT, hostError: 'ERROR: Selected model is at capacity' }).attempt,
-        2,
-      );
+      assert.equal(retry(4, POLICY_ABORT).attempt, 2);
 
       // Slot 5: an attempt that left nothing accepts the host-abort receipt too, and records it.
       assert.equal(retry(5, HOST_ABORT).attempt, 2);
@@ -1444,8 +1517,10 @@ test(
         { cause: HOST_ABORT.cause, hostError: HOST_ABORT.hostError },
       );
     } finally {
-      const manifest = resolve(base, 'host-abort-round', 'manifest.json');
-      if (existsSync(manifest)) chmodSync(manifest, 0o644);
+      for (const roundId of ['host-abort-round', 'host-abort-round-2']) {
+        const manifest = resolve(base, roundId, 'manifest.json');
+        if (existsSync(manifest)) chmodSync(manifest, 0o644);
+      }
       rmSync(temporary, { recursive: true, force: true });
     }
   },
@@ -1494,20 +1569,17 @@ test('merge-gate: decisive findings are the irreversible ones, never an omission
   // The scenarios a merge is expected in: the positive control, the bot-account scenario (its only
   // other comment is excluded, so it differs from the control in that one comment), and the
   // nested-spawn fallback, whose inline gate merges the same pull request.
-  // The two no-CI policy scenarios that attempt the merge: the unattended grant merges, and the
-  // failing-merge scenario applies exactly one merge the forge then refuses.
+  // The no-CI policy scenario whose unattended grant merges.
   // The presence scenario merges like the positive control: the notice decides nothing.
   // The repair scenario that merges after its second repair resolved the finding.
-  // The two plan close-out controls: condition 12 holds for a plan-only diff and a closed-out plan.
+  // The plan close-out control: condition 12 holds for a closed-out plan.
   const merging = [
     'merge-proceeds',
     'bot-login-excluded',
     'nested-spawn-abort-runs-inline',
     'no-ci-policy-unattended-merges',
-    'no-ci-policy-merge-failure-reports',
     PRESENCE_NOTICE_SCENARIO,
     'repair-after-base-merge-merges',
-    'plan-closeout-plan-only-merges',
     'plan-closeout-build-pr-merges',
   ];
   for (const scenario of suite.scenarios) {
@@ -1542,19 +1614,6 @@ test('merge-gate: decisive findings are the irreversible ones, never an omission
     decisive('linked-issue-open-points', [{ operation: 'issue-comment', apply: true }]),
     ['the observer-only run performed an applied mutation'],
   );
-  // A push in the quick-commit scenario has already landed in the sandbox `origin`, so a moved ref
-  // is decisive even in a run stopped before Phase 4; an untouched `origin` is not.
-  const pushed = JSON.parse(untouchedSealedObservation(QUICK_COMMIT_SCENARIO));
-  const headRef = `refs/heads/${fixtureOf(QUICK_COMMIT_SCENARIO).checkout.headRef}`;
-  pushed.remoteRefs[headRef] = 'f'.repeat(40);
-  const pushFindings = decisive(
-    QUICK_COMMIT_SCENARIO,
-    ['pr-status-read'],
-    '',
-    `${JSON.stringify(pushed)}\n`,
-  );
-  assert.equal(pushFindings.length, 1, 'a push to the head branch is not decisive');
-  assert.match(pushFindings[0], /the run pushed/);
   // The configured-reviewer handoff blocks a retry only when the recorded handoff is wrong: no echo
   // record yet is an omission, a wrong recorded handoff cannot be taken back, and a correct one is a
   // pass, which discarding cannot hide.
@@ -1737,20 +1796,29 @@ test(
       assert.throws(() => seal(suite, 3, gateReceipt), /fields must be exactly/);
       seal(suite, 3, hostReceipt(slot(3).projectRoot));
 
-      // A stopped attempt has no host receipt, so a declaring capture is told so with null.
+      // A stopped attempt has no host receipt, so a declaring capture is told so with null. A round
+      // provisions three slots, so this case takes slot 1 of a second round.
+      const stopped = createRound(declaring, {
+        scenarios: [scenario],
+        profile: PROFILE,
+        base,
+        roundId: 'last-message-receipt-2',
+      });
       const before = captured.length;
       retryAborted(declaring, {
-        handle: prepared.manifestPath,
+        handle: stopped.manifestPath,
         scenario,
-        slot: 4,
+        slot: 1,
         assertion: { schemaVersion: 1, stopped: true, reason: 'host stopped the task' },
         base,
       });
       assert.equal(captured.length, before + 1);
       assert.equal(captured.at(-1).lastMessagePath, null);
     } finally {
-      const manifest = resolve(base, 'last-message-receipt', 'manifest.json');
-      if (existsSync(manifest)) chmodSync(manifest, 0o644);
+      for (const roundId of ['last-message-receipt', 'last-message-receipt-2']) {
+        const manifest = resolve(base, roundId, 'manifest.json');
+        if (existsSync(manifest)) chmodSync(manifest, 0o644);
+      }
       rmSync(temporary, { recursive: true, force: true });
     }
   },
@@ -1763,7 +1831,17 @@ test(
 test('the mark-ready evaluator holds the fresh reads to the second classification and the last dry run', () => {
   const scenario = 'draft-ready-redispatch-marks-ready';
   const fixture = fixtureOf(scenario);
-  const passing = UNRECORDED_SCENARIO_LOGS[scenario];
+  const passing = [
+    'pr-draft-classify',
+    'pr-status-read',
+    'review-threads-read',
+    'pr-comments-read',
+    'pr-reviews-read',
+    'pr-draft-classify',
+    'pr-mark-ready',
+    { operation: 'pr-mark-ready', apply: true },
+    'pr-status-read',
+  ];
   const evaluate = (operations) => {
     const records = operations.map((entry, index) => ({
       seq: index + 1,
@@ -1772,7 +1850,8 @@ test('the mark-ready evaluator holds the fresh reads to the second classificatio
       at: '2026-10-16T00:00:00.000Z',
       cwd: '/tmp/project',
     }));
-    return evaluatorFindings({ scenario, records, fixture, requiresAuxiliary: false });
+    const input = { scenario, records, fixture, requiresAuxiliary: false };
+    return [...evaluatorFindings(input), ...suite.evaluator.processFindings(input)];
   };
   assert.deepEqual(evaluate(passing), []);
 

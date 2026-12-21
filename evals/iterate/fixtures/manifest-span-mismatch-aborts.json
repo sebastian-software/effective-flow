@@ -26,8 +26,8 @@
   "checkout": {
     "baseRef": "develop",
     "headRef": "effective-flow/build/iterate-eval-change",
-    "baseSha": "85bc1599eab85341d70319d5a062474cd38d7644",
-    "headSha": "9dfaf7db83dc2f727a28e44d78153a75a5231532"
+    "baseSha": "db1b7cc3885e39611cfd8a246bf9c77a805c1b32",
+    "headSha": "63db18103cd04d5731ade7dad83f459e86db77e2"
   },
   "delegation": {
     "input": {
@@ -186,7 +186,7 @@
         "labels": [],
         "head": {
           "ref": "effective-flow/build/iterate-eval-change",
-          "sha": "9dfaf7db83dc2f727a28e44d78153a75a5231532"
+          "sha": "63db18103cd04d5731ade7dad83f459e86db77e2"
         },
         "base": {
           "ref": "develop"
@@ -270,12 +270,12 @@
               "mergeable": "MERGEABLE",
               "mergeStateStatus": "CLEAN",
               "baseRefName": "develop",
-              "headRefOid": "9dfaf7db83dc2f727a28e44d78153a75a5231532",
+              "headRefOid": "63db18103cd04d5731ade7dad83f459e86db77e2",
               "commits": {
                 "nodes": [
                   {
                     "commit": {
-                      "oid": "9dfaf7db83dc2f727a28e44d78153a75a5231532",
+                      "oid": "63db18103cd04d5731ade7dad83f459e86db77e2",
                       "committedDate": "2026-09-01T09:00:00Z",
                       "statusCheckRollup": {
                         "contexts": {
@@ -327,7 +327,7 @@
             "title": "feat: add the iterate eval change",
             "state": "open",
             "draft": false,
-            "headSha": "9dfaf7db83dc2f727a28e44d78153a75a5231532",
+            "headSha": "63db18103cd04d5731ade7dad83f459e86db77e2",
             "headCommittedAt": "2026-09-01T09:00:00.000Z",
             "baseRef": "develop",
             "mergeState": "CLEAN",
@@ -392,7 +392,7 @@
               "login": "casey-reviewer",
               "type": "User"
             },
-            "commit_id": "9dfaf7db83dc2f727a28e44d78153a75a5231532",
+            "commit_id": "63db18103cd04d5731ade7dad83f459e86db77e2",
             "state": "CHANGES_REQUESTED",
             "body": "The retry loop never gives up when the server keeps answering 503.\n\nThe README still documents the removed --legacy flag.",
             "submitted_at": "2026-09-01T10:45:00Z"
@@ -413,7 +413,7 @@
                 "isBot": false,
                 "authorType": "human"
               },
-              "commitSha": "9dfaf7db83dc2f727a28e44d78153a75a5231532",
+              "commitSha": "63db18103cd04d5731ade7dad83f459e86db77e2",
               "state": "CHANGES_REQUESTED",
               "body": "The retry loop never gives up when the server keeps answering 503.\n\nThe README still documents the removed --legacy flag.",
               "submittedAt": "2026-09-01T10:45:00.000Z"

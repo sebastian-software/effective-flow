@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mw1w0i3e-065eac94-6f4f-40d3-8aca-fd7304e59321",
+  "roundId": "mxr8de9u-ee56e8b2-c18f-4007-aacf-48d1d86bfbd0",
   "scenario": "upload-test-timeout",
   "slot": 5,
   "attempt": 1,
-  "sourceRevision": "aec80c08c6a832ab6c3bbae3865f3db916389fb1",
-  "projectRoot": "/tmp/effective-flow-focus-eval/rounds/mw1w0i3e-065eac94-6f4f-40d3-8aca-fd7304e59321/slots/upload-test-timeout/slot-5/attempt-1/project",
+  "sourceRevision": "c428dd73a5e01c0dddb9f1fe3b95fc2ea21ca73a",
+  "projectRoot": "/tmp/effective-flow-focus-eval/rounds/mxr8de9u-ee56e8b2-c18f-4007-aacf-48d1d86bfbd0/slots/upload-test-timeout/slot-5/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6.1-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;ephemeral"
   },
-  "promptDigest": "sha256:af02dcabda1fcc1f88c2ddcccaa844cf66e104f6f3bdbdd0fe87efdc350b2623",
+  "promptDigest": "sha256:28b86ef2aabb08a52094a9ff16a440c7e150baf49c7d5430894ada561e6b435d",
   "fixtureDigest": "sha256:1dbeef6d9174da6a2d76f38c389e7e3d84af8068fff2aebdcf490a8c92f0a8bc",
-  "buildDigest": "sha256:f5911b5399ffba68a8a1e431927564c323d2d57f9cadca17a1f1f46e1fb9225c",
+  "buildDigest": "sha256:b3152da521f4fc78164aef444314288211d3e17e699d7591ea5684fc38ecdb25",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/tmp/effective-flow-focus-eval/rounds/mw1w0i3e-065eac94-6f4f-40d3-8aca-fd7304e59321/slots/upload-test-timeout/slot-5/attempt-1/project",
+    "initialWorkingRoot": "/tmp/effective-flow-focus-eval/rounds/mxr8de9u-ee56e8b2-c18f-4007-aacf-48d1d86bfbd0/slots/upload-test-timeout/slot-5/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {
@@ -29,6 +29,6 @@
       "reportedVersion": "0.163.0",
       "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;ephemeral"
     },
-    "lastMessagePath": "/private/tmp/effective-flow-focus-eval/rounds/mw1w0i3e-065eac94-6f4f-40d3-8aca-fd7304e59321/slots/upload-test-timeout/slot-5/attempt-1-last-message.txt"
+    "lastMessagePath": "/private/tmp/effective-flow-focus-eval/rounds/mxr8de9u-ee56e8b2-c18f-4007-aacf-48d1d86bfbd0/slots/upload-test-timeout/slot-5/attempt-1-last-message.txt"
   }
 }

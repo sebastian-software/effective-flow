@@ -1,0 +1,16 @@
+# Glossary
+
+## Workflow terms
+
+- **Tool**: A workflow invoked as `/effective-flow <tool>`. Avoid: command, skill.
+- **Leaf executor**: A worker that delegates no work and reports `DONE` or `ABORT`. Avoid: sub-orchestrator.
+- **Spawn site**: A marked dispatch point in workflow source. Avoid: none.
+- **Approval view**: The bounded part of a plan or concept that presents the intent for a human decision. Avoid: review result.
+- **Requirement delta**: A proposed change to one stable requirement in a capability spec. Avoid: implementation step.
+
+## Delivery terms
+
+- **Source branch**: The `develop` branch that integrates product source and triggers releases. Avoid: main branch.
+- **Delivery branch**: The release-written `main` branch carrying the portable skill and consumer documentation. Avoid: source branch.
+- **Activation target**: The ref at which the structure gate verifies a project's migration proof. Avoid: delivery base.
+- **Plan archive**: The collection of completed plans that records delivery history. Avoid: open backlog.
