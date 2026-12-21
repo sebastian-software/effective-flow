@@ -532,6 +532,10 @@ test('a restamp transferred to the default branch retains its original PR after 
   assert.equal((await run('reconcile', { mode: 'preview' })).status, 'complete');
   git(cwd, 'update-ref', '-d', 'refs/remotes/origin/pilot');
   assert.equal((await run('reconcile', { mode: 'preview' })).status, 'complete');
+  const refreshed = await run('restamp', { tracker: 'none' });
+  assert.equal(refreshed.status, 'restamp');
+  assert.equal(refreshed.delivery.target, 'origin/main');
+  assert.equal(refreshed.targetRef, 'refs/remotes/origin/main');
   await writeFile(path.join(cwd, setupPath), setup('| structure.version | 2 |\n'));
   git(cwd, 'add', setupPath);
   git(cwd, 'commit', '-qm', 'Remove activation target after transfer');

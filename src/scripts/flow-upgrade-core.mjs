@@ -555,9 +555,25 @@ function updateRestampInventory(inventory, recorded) {
   };
 }
 
+// A restamp proved on the configured base after its activation target was deleted delivers
+// to that base: the proof, not the stale activation target, names the live target.
+function restampTarget(selected, state) {
+  const provedRef = state.proof?.targetRef;
+  if (
+    state.status !== 'restamp' ||
+    !selected.target ||
+    !provedRef ||
+    provedRef === routeRef(selected.route, selected.target) ||
+    provedRef !== routeRef(selected.route, selected.baseTarget)
+  )
+    return selected;
+  return { ...selected, target: selected.baseTarget };
+}
+
 async function inventoryOperation(context, input, deps, restamp = false) {
-  const selected = delivery(context, input);
-  const state = await migrationState(context, selected, restamp);
+  const requested = delivery(context, input);
+  const state = await migrationState(context, requested, restamp);
+  const selected = restampTarget(requested, state);
   if (!['fresh', 'restamp'].includes(state.status)) return { ...state, delivery: selected };
   const targetRef = selected.target && routeRef(selected.route, selected.target);
   const baseCommit = targetRef && (await readRef(context, targetRef));
