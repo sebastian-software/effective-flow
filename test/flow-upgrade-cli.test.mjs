@@ -3,8 +3,10 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
+import { canonicalJson } from '../src/scripts/canonical-json-core.mjs';
 import { main } from '../src/scripts/flow-upgrade.mjs';
 import { approvalDigest } from '../src/scripts/plan-approval-core.mjs';
 
@@ -254,4 +256,83 @@ test('ledger records only reverified evidence and stops on inventory drift', asy
   assert.equal(data(await cli('ledger-resume', ledger)).next, 'candidate');
   await write('README.md', '# Changed source\n');
   assert.equal(data(await cli('ledger-resume', ledger)).status, 'stale');
+});
+
+test('a fresh CLI process revalidates a pilot-sized candidate from the ledger', async (t) => {
+  const { cwd, git, write } = await fixture(t);
+  await write('.gitignore', '/.effective-flow/\n');
+  const scan = data(await cli('inventory', { cwd, tracker: 'none' }));
+  const ledger = { cwd, runtimeRoot: cwd, runId: '1'.repeat(64) };
+  const record = (phase, evidence) =>
+    cli('ledger-record', { ...ledger, checkpoint: { phase, evidence } });
+  assert.equal(
+    data(
+      await record('inventory', {
+        cwd,
+        tracker: 'none',
+        inventoryDigest: scan.inventory.inventoryDigest,
+      }),
+    ).status,
+    'recorded',
+  );
+  const request = candidate(cwd, scan.inventory);
+  for (let index = 1; index <= 14; index++) {
+    request.proposals.push({
+      path: `docs/system/component-${index}.md`,
+      content:
+        `# Component ${index}\n\n` +
+        'Each component records its inputs, outputs, and retry behavior.\n\n'.repeat(530),
+      action: 'write',
+      expectedDigest: 'absent',
+    });
+  }
+  const staged = data(await cli('stage', request));
+  const stage = { ...request, candidateDigest: staged.candidateDigest };
+  const evidence = { stage };
+  assert.equal(stage.proposals.length, 18);
+  assert.ok(Buffer.byteLength(canonicalJson({ phase: 'candidate', evidence })) > 477_251);
+  assert.equal(data(await record('candidate', evidence)).status, 'recorded');
+
+  function runInFreshProcess(helper, operation, input) {
+    const script = fileURLToPath(new URL(`../src/scripts/${helper}.mjs`, import.meta.url));
+    const output = execFileSync(process.execPath, [script, operation], {
+      input: JSON.stringify(input),
+      encoding: 'utf8',
+      maxBuffer: 2 * 1024 * 1024,
+    });
+    return data(JSON.parse(output));
+  }
+  const resume = () =>
+    runInFreshProcess('flow-upgrade', 'ledger-resume', { cwd, runtimeRoot: cwd });
+  const resumed = resume();
+  assert.equal(resumed.status, 'verified');
+  assert.equal(resumed.runId, ledger.runId);
+  assert.equal(resumed.last.phase, 'candidate');
+  assert.equal(resumed.next, 'confirmation');
+  assert.deepEqual(resumed.stage, stage);
+
+  runInFreshProcess('plan-approval', 'receipt-write', {
+    ...staged.approval,
+    cwd,
+    confirmedDigest: approvalDigest(staged.approval),
+    invocation: 'top-level',
+    runState: 'interactive',
+  });
+  assert.equal(data(await record('confirmation', evidence)).status, 'recorded');
+  const confirmed = resume();
+  assert.equal(confirmed.status, 'verified');
+  assert.equal(confirmed.last.phase, 'confirmation');
+  assert.equal(confirmed.next, 'delivery');
+
+  await write('README.md', '# Inventory changed after recording the candidate\n');
+  assert.equal(resume().status, 'stale');
+  assert.equal(git('status', '--porcelain'), '?? .gitignore\n?? README.md');
+
+  const candidateFile = path.join(
+    cwd,
+    '.effective-flow/flow-upgrade',
+    `run-${ledger.runId}-candidate.json`,
+  );
+  await fs.truncate(candidateFile, 16 * 1024 * 1024 + 1);
+  assert.equal((await cli('ledger-resume', ledger)).error.code, 'LEDGER_INVALID');
 });

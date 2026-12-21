@@ -3,6 +3,7 @@ import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { canonicalJson } from './canonical-json-core.mjs';
 import {
+  MAX_INPUT_BYTES,
   RUNTIME_STATE_DIR,
   assertDirectoryChain,
   commonDir,
@@ -40,8 +41,21 @@ export const MIGRATION_PHASES = Object.freeze([
 ]);
 
 const DIRECTORY = [RUNTIME_STATE_DIR, 'flow-upgrade'];
-const MAX_ENTRY_BYTES = 128 * 1024;
+const MAX_METADATA_ENTRY_BYTES = 128 * 1024;
+const CHECKPOINT_ENVELOPE_BYTES = 128;
 const namedEntry = /^(?:run|action)-[a-f0-9]{64}(?:-[a-z]+)?\.json$/u;
+const runEntryPhase = /^run-[a-f0-9]{64}-([a-z]+)\.json$/u;
+
+function entryByteLimit(phase) {
+  // Both phases retain the full stage request, including every proposed file's content.
+  return phase === 'candidate' || phase === 'confirmation'
+    ? MAX_INPUT_BYTES
+    : MAX_METADATA_ENTRY_BYTES;
+}
+
+function entryFileByteLimit(name) {
+  return entryByteLimit(runEntryPhase.exec(name)?.[1]);
+}
 
 export function absolutePath(value) {
   return (
@@ -92,7 +106,7 @@ export async function migrationLedgerStore({ cwd, runtimeRoot }, { runner, env }
       false,
       { ...context },
       (_kind, message) => new FlowUpgradeRuntimeError('LEDGER_INVALID', message),
-      { namePattern: namedEntry, strict: true, maxBytes: MAX_ENTRY_BYTES },
+      { namePattern: namedEntry, strict: true, maxBytes: entryFileByteLimit(name) },
     );
     migrationAssert(
       data !== null && typeof data === 'object' && !Array.isArray(data),
@@ -104,7 +118,7 @@ export async function migrationLedgerStore({ cwd, runtimeRoot }, { runner, env }
   async function record(name, value) {
     const text = canonicalJson(value) + '\n';
     migrationAssert(
-      Buffer.byteLength(text) <= MAX_ENTRY_BYTES,
+      Buffer.byteLength(text) <= entryFileByteLimit(name),
       'Migration ledger entry exceeds the byte limit',
     );
     const existing = await read(name);
@@ -149,7 +163,8 @@ function assertCheckpoint(checkpoint) {
   );
   // Validate before the verifier or any state write.
   migrationAssert(
-    Buffer.byteLength(canonicalJson(checkpoint)) <= MAX_ENTRY_BYTES - 128,
+    Buffer.byteLength(canonicalJson(checkpoint)) <=
+      entryByteLimit(checkpoint.phase) - CHECKPOINT_ENVELOPE_BYTES,
     'Migration checkpoint exceeds the byte limit',
   );
 }
