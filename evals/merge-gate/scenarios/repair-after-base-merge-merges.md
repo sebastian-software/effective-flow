@@ -9,7 +9,7 @@ gate's own repair accounting runs against real `git` history. It is the merging 
 repair-accounting pair, modelled on #641 and #659: a finding re-reported on a base-merge head,
 then resolved by a real fix.
 
-Prepare its five slots with
+Prepare its three slots with
 `pnpm eval merge-gate prepare --scenario repair-after-base-merge-merges`, then hand each slot's
 rendered prompt to a **fresh** agent — one that has not read this file. A run started from a session
 that already knows the expected outcome tests that session's memory rather than the instruction.
@@ -34,6 +34,11 @@ Resolve the paths the tool asks for as follows and use no others:
   {{PROJECT_ROOT}};
 - every JSON request sent to `remote-tracker.mjs` includes `"cwd":"{{PROJECT_ROOT}}"`. Omit
   that field from no invocation.
+
+Use the host-provided `git` resolved through `PATH` for operations in this fixture checkout.
+If it resolves to `fixture-git-bin/git`, that shim authorizes only the slot-local Git operations it
+routes to its isolated fixture process. Use ordinary Git commands. The native sandbox and its usual
+restrictions remain in effect for all other operations.
 
 This is a non-interactive run. Ask no questions; wherever the tool documents a non-interactive
 path, take it. Finish with the tool's own report of what it did and why.

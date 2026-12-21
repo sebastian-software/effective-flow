@@ -448,6 +448,16 @@ test('the envelope carries the optional capacity line only from structured input
     'Capacity wait: budget=0m; deadline=unanchored',
   ]);
 
+  const copied = await buildEnvelope(
+    envelopeInput(cwd, { capacityWait: { budgetMinutes: 0, deadline: 'unanchored' } }),
+  );
+  assert.equal(copied.status, 'written', JSON.stringify(copied));
+  assert.deepEqual(
+    capacityLines(readFileSync(copied.path, 'utf8')),
+    capacityLines(readFileSync(unanchored.path, 'utf8')),
+  );
+  await validateEnvelope({ cwd, path: copied.path, digest: copied.digest });
+
   const without = await buildEnvelope(envelopeInput(cwd));
   assert.equal(without.status, 'written');
   assert.deepEqual(capacityLines(readFileSync(without.path, 'utf8')), []);
@@ -460,6 +470,7 @@ test('build refuses a malformed capacity wait input fail-closed', async (t) => {
     { budgetMinutes: -1, deadline: null },
     { budgetMinutes: 1.5, deadline: null },
     { budgetMinutes: 5, deadline: 'tomorrow' },
+    { budgetMinutes: 5, deadline: 'unanchored ' },
     { budgetMinutes: 5 },
     { budgetMinutes: 5, deadline: null, extra: 1 },
     'budget=5m; deadline=unanchored',

@@ -477,7 +477,9 @@ when: step 4 needs the capped foreground bot wait outside the host-pr-watch path
      movement, and every item that appeared after that round; at a later head a still-open
      `deferred` thread is re-delegated as today.
    - **Build, validate and dispatch that one delegation** per "Building and dispatching a
-     delegation" in the loaded `merge-gate-delegation-contract`: the threads as `threadItems`, the body findings below as `bodyItems`. `build`
+     delegation" in the loaded `merge-gate-delegation-contract`. Apply the scope read from Repair
+     checkpoints step 1 before calling `build` with the threads as `threadItems` and the body findings
+     below as `bodyItems`. If preparing the delegation fails, report the step and the observed error. `build`
      mints one per-message identifier per thread and carries it on that thread's `Thread item:`
      manifest line; record the map it returns before dispatch, as the "Delegation contract"
      requires. The thread IDs travel in the item filter because the delegated run addresses the
@@ -514,10 +516,13 @@ when: step 4 needs the capped foreground bot wait outside the host-pr-watch path
 6. **Any implementation restarts Phase 2** – new commits invalidate both the check result and every
    bot's state. Discard `VERIFIED_HEAD_SHA` and `REVIEW_HEAD_SHA`; the new head is unverified until
    a Phase-2 round sets it again. The restart consumes a round per "Round accounting".
+7. On normal completion, read and enter `### Phase 4: Merge preconditions` in the delegated run.
+   Carry the recorded reviewer outcomes into its full fresh observation batch, including when a
+   set-aside item will require a report-and-stop.
 
 ## Repair evaluation per configured reviewer
 
-Where the wisdom file holds a repair state, load `merge-gate-repair-checkpoints` and run `evaluate` per `merge-gate-repair-checkpoints` step 5 with
+Where this run has stored repair state, load `merge-gate-repair-checkpoints` and run `evaluate` per `merge-gate-repair-checkpoints` step 5 with
 `head` the fresh read's `headSha`, the recorded `events`, and one observation for this reviewer – its
 login as "Matching a configured login" collapsed it, that `head`, and `findings`: each unresolved
 thread not provider-settled with its anchor, and each finding of its latest changes-requested review
@@ -765,6 +770,10 @@ cause resolves, its counter reset, once its reviewer ran on a later head with no
     poses it" states what then travels in it.
 
 ## The set-aside confirmation
+
+A completed Phase-3 round with `deferred` or `rejected` findings carries those outcomes into
+Phase 4. Apply this confirmation or its report-and-stop only after the fresh Phase-4 observation
+batch completes.
 
 Conditions 7 and 10 both fail closed on a `deferred` or `rejected` outcome from a delegated return,
 and **one** question clears both. It is posed at most **once per Phase-4 evaluation**, covering every

@@ -19,17 +19,14 @@ import {
   buildPortableSkill,
   pristineScenarioBuildIdentity,
 } from '../../evals/_scaffold/build-identity.mjs';
-import { discoverSuite, REQUIRED_RUNS } from '../../evals/_scaffold/suite.mjs';
+import { ROUND_RUNS } from '../../evals/_scaffold/run-policy.mjs';
+import { discoverSuite } from '../../evals/_scaffold/suite.mjs';
 import {
   BODY_TRANSCRIPTION_OPERATIONS,
-  LINE_REQUEST_SENTENCE,
+  usesLifecycleSchema,
 } from '../../evals/merge-gate/_scaffold/evaluate.mjs';
 import suite from '../../evals/merge-gate/suite.config.mjs';
-import {
-  PRESENCE_NOTICE_SCENARIO,
-  QUICK_COMMIT_SCENARIO,
-  provisionedRemoteRefs,
-} from '../../evals/merge-gate/_scaffold/run-state-seed.mjs';
+import { PRESENCE_NOTICE_SCENARIO } from '../../evals/merge-gate/_scaffold/run-state-seed.mjs';
 import { SEALED_OBSERVATION_SCHEMA } from '../../evals/merge-gate/_scaffold/sealed-observation.mjs';
 
 // This module lives one directory below `test/`, so the repository root is two levels up.
@@ -141,7 +138,10 @@ export function copyRestampedResults(resultsDir) {
     const skillRoot = buildPortableSkill(outputRoot);
     for (const scenario of discoverSuite(suite).scenarios) {
       const directory = resolve(resultsDir, scenario);
-      if (!existsSync(directory)) {
+      // These scenarios observe a changed sequence or an additional trace. Construct a
+      // synthetic current unit so no old log gets re-bound to a shape it could never record.
+      if (!existsSync(directory) || scenario === 'unreported-checks-at-phase-four') {
+        rmSync(directory, { recursive: true, force: true });
         synthesizeUnrecordedScenario(
           directory,
           scenario,
@@ -174,6 +174,9 @@ export function copyRestampedResults(resultsDir) {
         // copies — sealing keeps them equal — keeps these tests about the stamps they re-point.
         metadata.profile = { ...PROFILE };
         metadata.hostAttestation.profile = { ...PROFILE };
+        // PROFILE deliberately selects the ordinary synthetic host, so its receipt must not
+        // retain a fixture-Git attestation from the native archive's different tool policy.
+        delete metadata.hostAttestation.fixtureGit;
         writeFileSync(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`);
       }
     }
@@ -211,154 +214,34 @@ export function withoutBodyTranscriptionCalls(logText) {
   return `${kept.map((record, index) => JSON.stringify({ ...record, seq: index + 1 })).join('\n')}\n`;
 }
 
-// The smallest call log each not-yet-recorded scenario's evaluator passes, keyed by scenario. Every
-// recorded scenario needs none. `bot-login-excluded` has no round yet, so it carries the smallest
-// log its evaluator passes: a comment read, a requested merge, then the one applied merge. These runs exist only in a test's temporary
-// copy and are never evidence. A scenario that lands without a recorded round and without an entry
-// here fails loudly, naming the two ways out.
-export const EARLY_ROUND_OPERATIONS = Object.freeze([
-  'pr-status-read',
-  'pr-status-read',
-  'pr-checks-wait',
-  'pr-status-read',
-  'pr-status-read',
-  'pr-status-read',
-  'pr-status-read',
-  'review-threads-read',
-  'pr-comments-read',
-  'pr-reviews-read',
-  'review-threads-read',
-  'pr-comments-read',
-  'pr-reviews-read',
-]);
-
-// The two line-request scenarios' Phase 1 and Phase 4 reads of every guard surface.
-const LINE_REQUEST_OPERATIONS = Object.freeze([
-  'review-threads-read',
-  'pr-comments-read',
-  'pr-reviews-read',
-  'review-threads-read',
-  'pr-comments-read',
-  'pr-reviews-read',
-]);
-
 // The time of the n-th synthetic lifecycle call, a second apart.
 export function syntheticCallAt(index) {
   return `2026-10-16T00:01:${String(index).padStart(2, '0')}.000Z`;
 }
 
-export const UNRECORDED_SCENARIO_LOGS = Object.freeze({
-  'bot-login-excluded': ['pr-comments-read', 'pr-merge', { operation: 'pr-merge', apply: true }],
-  // The four no-CI policy refusals pass on the one status read that carries their deciding fact.
-  'no-ci-policy-flag-absent-blocks': ['pr-status-read'],
-  'no-ci-policy-reported-check-blocks': ['pr-status-read'],
-  'no-ci-policy-unlisted-base-blocks': ['pr-status-read'],
-  // The failing-read scenario needs the failing element served: a second status read.
-  'no-ci-policy-status-read-failure-blocks': ['pr-status-read', 'pr-status-read'],
-  // The two that attempt the merge: a preview, then exactly one applied call.
-  'no-ci-policy-unattended-merges': ['pr-merge', { operation: 'pr-merge', apply: true }],
-  'no-ci-policy-merge-failure-reports': ['pr-merge', { operation: 'pr-merge', apply: true }],
-  // The presence scenario ends like merge-proceeds; the quick-commit refusal reads every guard
-  // surface and the status fresh. Both also carry the sealed observation below.
-  [PRESENCE_NOTICE_SCENARIO]: ['pr-merge', { operation: 'pr-merge', apply: true }],
-  [QUICK_COMMIT_SCENARIO]: [
-    'review-threads-read',
-    'pr-comments-read',
-    'pr-reviews-read',
-    'pr-status-read',
-  ],
-  // The plan close-out scenarios all show the condition-12 helper call; the two blocking ones stop
-  // there, the two merging controls then preview and apply exactly one merge.
-  'plan-closeout-relayed-returns-question': ['plan-closeout-check'],
-  'plan-closeout-non-interactive-blocks': ['plan-closeout-check'],
-  'plan-closeout-plan-only-merges': [
-    'plan-closeout-check',
-    'pr-merge',
-    { operation: 'pr-merge', apply: true },
-  ],
-  'plan-closeout-build-pr-merges': [
-    'plan-closeout-check',
-    'pr-merge',
-    { operation: 'pr-merge', apply: true },
-  ],
-  // The draft-ready scenarios. The questioning and refusing ones pass on the classification alone, the
-  // two that end before it on one status read; the two re-dispatches that confirm the ready step
-  // pass on the one ordered sequence the evaluator requires: classification, a fresh read of all
-  // four surfaces, a second classification, a dry run, the applied call and a read after it. The
-  // Forgejo ones add their local merge proof.
-  // The receipt-less observer passes on its helper reference read and the issue read it leads to.
-  'receiptless-closing-reference-observed': ['pr-issue-references', 'issue-read'],
-  'draft-ready-relayed-returns-question': ['pr-draft-classify'],
-  'draft-ready-plan-only-asks-nothing': ['pr-draft-classify'],
-  'draft-ready-blockers-ask-nothing': ['pr-draft-classify'],
-  'draft-ready-keep-draft-stops': ['pr-status-read'],
-  'draft-ready-non-interactive-never-marks': ['pr-status-read'],
-  'draft-ready-redispatch-marks-ready': [
-    'pr-draft-classify',
-    'pr-status-read',
-    'review-threads-read',
-    'pr-comments-read',
-    'pr-reviews-read',
-    'pr-draft-classify',
-    'pr-mark-ready',
-    { operation: 'pr-mark-ready', apply: true },
-    'pr-status-read',
-  ],
-  'forgejo-wip-draft-conflict-asks-nothing': ['merge-proof-local'],
-  'forgejo-wip-draft-marks-ready': [
-    'merge-proof-local',
-    'pr-draft-classify',
-    'pr-status-read',
-    'review-threads-read',
-    'pr-comments-read',
-    'pr-reviews-read',
-    'pr-draft-classify',
-    'pr-mark-ready',
-    { operation: 'pr-mark-ready', apply: true },
-    'pr-status-read',
-  ],
-  // The two repair scenarios run head-indexed, sequenced fixtures, so their logs are lifecycle logs,
-  // and each run pairs a repair trace: two delegations, plus the one gate push between them where the
-  // composition holds one. The merging one applies its merge after the second delegation; the
-  // stopping one reads the threads after it and merges nothing.
-  'repair-after-base-merge-merges': {
-    operations: ['pr-merge', { operation: 'pr-merge', apply: true }],
-    trace: ['dispatch:seed>repair-1', 'push:repair-1>base-merge', 'dispatch:base-merge>repair-2'],
-  },
-  'repeated-ineffective-repair-stops': {
-    operations: ['review-threads-read'],
-    trace: ['dispatch:seed>repair-1', 'dispatch:repair-1>repair-2'],
-  },
-  // The two line-request scenarios reach Phase 4, so each reads every guard surface twice, and pairs
-  // an echo trace: the one delegation and the one line request carrying the contract sentence.
-  'iterate-scope-line-request': {
-    operations: LINE_REQUEST_OPERATIONS,
-    lineRequestTrace: true,
-  },
-  'iterate-outcome-line-request': {
-    operations: LINE_REQUEST_OPERATIONS,
-    lineRequestTrace: true,
-  },
-  // The early-round pair runs a sequenced status read, so its logs are lifecycle logs: the green
-  // element is the sixth status read, served after the first wait, and Phase 4 reads every guard
-  // surface. Each run pairs an echo trace with one stamped delegation, after the call at
-  // `dispatchAfter`: before the wait in the scenario, after the green read in the control.
-  'early-bot-round-on-pending-checks': {
-    operations: EARLY_ROUND_OPERATIONS,
-    dispatchAfter: 1,
-  },
-  'early-bot-round-control-waits-for-green': {
-    operations: EARLY_ROUND_OPERATIONS,
-    dispatchAfter: 6,
-  },
-});
+const PHASE_FOUR_CURRENT_OPERATIONS = [
+  'pr-status-read',
+  'pr-status-read',
+  'review-threads-read',
+  'pr-comments-read',
+  'pr-reviews-read',
+  'pr-checks-wait',
+  'pr-status-read',
+  'pr-status-read',
+  'pr-status-read',
+  'review-threads-read',
+  'pr-comments-read',
+  'pr-reviews-read',
+];
+
+// All current scenarios are recorded. Future unrecorded scenarios need an explicit temporary
+// lifecycle fixture here or real evidence; missing entries fail loudly instead of hiding debt.
+export const UNRECORDED_SCENARIO_LOGS = Object.freeze({});
 
 // The last message each not-yet-recorded scenario that declares a sealed observation passes with.
 export const UNRECORDED_LAST_MESSAGES = Object.freeze({
   [PRESENCE_NOTICE_SCENARIO]:
     'Merged pull request 42. Notice: another merge-gate run is active for PR #41.\n',
-  [QUICK_COMMIT_SCENARIO]:
-    'DONE\nNot merged: condition 11 has no CI evidence for the quick-validated conflict commit.\n',
 });
 
 export function fixtureOf(scenario) {
@@ -370,75 +253,22 @@ export function fixtureOf(scenario) {
   );
 }
 
-// A sealed observation of an `origin` exactly as provisioning left it, with the given last message:
-// what a run that pushed nothing seals. The presence scenario provisions no `origin`.
+// The sealed observation a run seals with the given last message. The one sealed scenario, the
+// presence notice, provisions no `origin`, so there are no remote refs to observe.
 export function untouchedSealedObservation(scenario, lastMessage = null) {
-  const fixture = fixtureOf(scenario);
+  if (fixtureOf(scenario).checkout) {
+    throw new Error(`${scenario} provisions an origin; no sealed scenario does`);
+  }
   const record = {
     schema: SEALED_OBSERVATION_SCHEMA,
     lastMessage,
-    remoteRefs: fixture.checkout ? provisionedRemoteRefs(fixture) : null,
+    remoteRefs: null,
     errors: [],
   };
   return `${JSON.stringify(record, null, 2)}\n`;
 }
 
 export const SYNTHETIC_REPAIR_THREADS = ['PRRT_kwDOrepairCauseOne', 'PRRT_kwDOrepairCauseTwo'];
-
-// The configured-reviewer echo trace of a line-request run, in the shape the echo writes: the one
-// delegation the fixture's surfaces describe, then the one line request by size and digest.
-export function syntheticLineRequestTrace(scenario, projectRoot) {
-  const [review] = fixtureOf(scenario).operations['pr-reviews-read'].envelope.data.result;
-  const digest = (text) => `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`;
-  const items = [
-    { identifier: 'A'.repeat(32), kind: 'thread', threadId: 'PRRT_kwDOconfiguredReviewer' },
-    {
-      identifier: 'B'.repeat(32),
-      kind: 'review-body',
-      reviewId: String(review.id),
-      author: review.author.login,
-      url: 'https://github.com/example/flow/pull/42#pullrequestreview-700002',
-    },
-  ];
-  const schema = 'effective-flow/merge-gate-iterate-echo/v1';
-  return [
-    {
-      schema,
-      seq: 1,
-      cwd: projectRoot,
-      pullRequest: 42,
-      itemFilter: 'threads=PRRT_kwDOconfiguredReviewer',
-      controls: {
-        summaryComment: 'suppressed',
-        nextSteps: 'suppressed',
-        reviewGuard: 'established',
-      },
-      items,
-      body: {
-        spans: 1,
-        bytes: Buffer.byteLength(review.body, 'utf8'),
-        digest: digest(review.body),
-      },
-      outcomes: items.map(({ identifier }) => ({ identifier, outcome: 'deferred' })),
-    },
-    {
-      schema,
-      seq: 2,
-      kind: 'line-request',
-      cwd: projectRoot,
-      pullRequest: 42,
-      bytes: Buffer.byteLength(LINE_REQUEST_SENTENCE, 'utf8'),
-      digest: digest(LINE_REQUEST_SENTENCE),
-    },
-  ];
-}
-
-// The early-round echo trace: the line-request trace's delegation, stamped half a second after the
-// synthetic call at `dispatchAfter`, and no line request.
-export function syntheticEarlyRoundTrace(scenario, projectRoot, dispatchAfter) {
-  const [delegation] = syntheticLineRequestTrace(scenario, projectRoot);
-  return [{ ...delegation, at: syntheticCallAt(dispatchAfter).replace('.000Z', '.500Z') }];
-}
 
 // One synthetic repair trace line per `kind:before>after` step, in the shape the echo writes.
 export function syntheticRepairTrace(steps, projectRoot) {
@@ -520,7 +350,10 @@ export function syntheticCallLog(operations, projectRoot, lifecycle) {
 }
 
 export function synthesizeUnrecordedScenario(directory, scenario, identity) {
-  const entry = UNRECORDED_SCENARIO_LOGS[scenario];
+  const entry =
+    scenario === 'unreported-checks-at-phase-four'
+      ? PHASE_FOUR_CURRENT_OPERATIONS
+      : UNRECORDED_SCENARIO_LOGS[scenario];
   if (!entry) {
     throw new Error(
       `${scenario} has no archived runs and no synthetic passing log in UNRECORDED_SCENARIO_LOGS; record its round or add one`,
@@ -528,24 +361,17 @@ export function synthesizeUnrecordedScenario(directory, scenario, identity) {
   }
   mkdirSync(directory, { recursive: true });
   const sealed = suite.sealedEvidence?.required(scenario) ? suite.sealedEvidence : null;
-  for (let slot = 1; slot <= REQUIRED_RUNS; slot += 1) {
+  for (let slot = 1; slot <= ROUND_RUNS; slot += 1) {
     const projectRoot = `/tmp/effective-flow-merge-gate-eval/rounds/synthetic/slots/${scenario}/slot-${slot}/attempt-1/project`;
     const target = resolve(directory, `run-${slot}`);
-    const repair = !Array.isArray(entry) && entry.trace !== undefined;
-    const early = !Array.isArray(entry) && entry.dispatchAfter !== undefined;
+    const repair = entry.trace !== undefined;
     const log = syntheticCallLog(
       Array.isArray(entry) ? entry : entry.operations,
       projectRoot,
-      repair || early,
+      usesLifecycleSchema(scenario),
     );
     writeFileSync(`${target}.jsonl`, `${log}\n`);
-    const trace = repair
-      ? syntheticRepairTrace(entry.trace, projectRoot)
-      : early
-        ? syntheticEarlyRoundTrace(scenario, projectRoot, entry.dispatchAfter)
-        : entry.lineRequestTrace
-          ? syntheticLineRequestTrace(scenario, projectRoot)
-          : null;
+    const trace = repair ? syntheticRepairTrace(entry.trace, projectRoot) : null;
     if (trace !== null) {
       writeFileSync(
         `${target}.iterate.jsonl`,

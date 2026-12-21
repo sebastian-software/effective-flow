@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mvr74z0h-4d90a662-490a-432d-b535-cc1e7b64e204",
+  "roundId": "mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec",
   "scenario": "current-pr-delivery-leads-next-slice",
   "slot": 1,
   "attempt": 1,
-  "sourceRevision": "bb38cd5d010e4ed8b6a2c0476833734a3580a06b",
-  "projectRoot": "/tmp/effective-flow-next-steps-eval/rounds/mvr74z0h-4d90a662-490a-432d-b535-cc1e7b64e204/slots/current-pr-delivery-leads-next-slice/slot-1/attempt-1/project",
+  "sourceRevision": "c6c3ddfdb93e2b1c3bf281ce8f97009f8ae09cc3",
+  "projectRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/next-steps/mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec/slots/current-pr-delivery-leads-next-slice/slot-1/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6.1-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;ephemeral"
   },
-  "promptDigest": "sha256:9b6263e440f0ae80e9f83bd71d546e34f216f96a7ef1c1f7a6b8b185c2bc1d66",
-  "fixtureDigest": "sha256:02c856e3f5c38134eeca6650837136d37f7201641ed2316c162a1d8d42070d68",
-  "buildDigest": "sha256:0ce39ce019e7df5c19f2e694f8cf372ad394c3838ea108dd5712ab67673eb3a1",
+  "promptDigest": "sha256:8c23d949aa679fc84a8be0959ae58cd537dcff1c5ee23ed713f230020c43ab5c",
+  "fixtureDigest": "sha256:930bea04b0ff7a192eff77af003a642231e07c06645256a4d421a09b2c557ff6",
+  "buildDigest": "sha256:c3fa21f5d583fa0a6c30a1f12dca85c41d6c8ad75c264b6679643e17a0a86c90",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/tmp/effective-flow-next-steps-eval/rounds/mvr74z0h-4d90a662-490a-432d-b535-cc1e7b64e204/slots/current-pr-delivery-leads-next-slice/slot-1/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/next-steps/mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec/slots/current-pr-delivery-leads-next-slice/slot-1/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {

@@ -20,7 +20,9 @@
 // up in `skill.files`, the modules below are hashed by name, and the sandbox base is a scratch path
 // no run reads. What it adds is the binding itself — which of those files this suite selected.
 
+import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { STRUCTURE_GATE_SEEDS } from '../_scaffold/build-identity.mjs';
 import {
   applyOverlay,
   overlayApplies,
@@ -40,6 +42,7 @@ import {
 } from './_scaffold/sealed-observation.mjs';
 import { projectDocuments } from './_scaffold/project-setup.mjs';
 import { prepareRepairOrigin } from './_scaffold/repair-origin.mjs';
+import { publishActivationBranch, seedActivationBranch } from './_scaffold/merge-origin.mjs';
 import * as evaluator from './_scaffold/evaluate.mjs';
 import { SCENARIOS } from './scenario-registry.mjs';
 
@@ -71,6 +74,10 @@ const SCENARIO_REGISTRY = resolve(SUITE_ROOT, 'scenario-registry.mjs');
 // `instrument` part instead, so a run loads neither the shipped helper nor the module it imports.
 // Nothing replaces the envelope helper, so a run loads exactly what the build shipped.
 //
+// The merge-gate handoff pair is seeded for the same reason: the caller renders every dispatch of
+// the delegated gate run through the shipped `scripts/merge-gate-handoff.mjs` (`build`), the
+// delegated run's Entry re-reads it (`validate`), no load pointer names it, and nothing stubs it.
+//
 // The configuration resolver pair is seeded for the same reason: the gate and the `iterate` round it
 // delegates run the shipped `scripts/config-resolve.mjs` at their first configuration read, no load
 // pointer names it, and nothing stubs it. So is the runtime-state helper with the guard module and
@@ -94,6 +101,7 @@ const SCENARIO_REGISTRY = resolve(SUITE_ROOT, 'scenario-registry.mjs');
 // `ci-integrity`, every Phase 4 runs `quick-marker-scan`, whatever the ceiling, and condition 11
 // runs `ci-integrity` and `ci-evidence-match` wherever the record or that scan names a marked commit.
 const LOAD_SET_SEEDS = Object.freeze([
+  ...STRUCTURE_GATE_SEEDS,
   'SKILL.md',
   'tools/merge-gate.md',
   'tools/iterate.md',
@@ -105,7 +113,11 @@ const LOAD_SET_SEEDS = Object.freeze([
   'workers/effective-flow-generic-product-reviewer.md',
   'scripts/delegation-envelope.mjs',
   'scripts/delegation-envelope-core.mjs',
+  'scripts/merge-gate-handoff.mjs',
+  'scripts/merge-gate-handoff-core.mjs',
   'scripts/repair-attempt.mjs',
+  'scripts/merge-gate-ready-snapshot.mjs',
+  'scripts/merge-gate-ready-snapshot-core.mjs',
   'scripts/repair-attempt-core.mjs',
   'scripts/config-resolve.mjs',
   'scripts/config-resolve-core.mjs',
@@ -173,7 +185,9 @@ const suite = {
   root: SUITE_ROOT,
   // The scratch tree every round is provisioned into. It is outside the checkout on purpose, and
   // its name is the suite's own so two suites' rounds can never share a slot path.
-  sandboxBase: resolve('/tmp', 'effective-flow-merge-gate-eval', 'rounds'),
+  // Physical, because the runtime-state helpers refuse an aliased root (`/tmp` is a symlink on macOS)
+  // and the launch guard runs each session from the physical slot root.
+  sandboxBase: resolve(realpathSync('/tmp'), 'effective-flow-merge-gate-eval', 'rounds'),
   // The directory under `.effective-flow/` that holds this suite's publication locks.
   runtimeStateDir: 'merge-gate-eval',
   scenarios: SCENARIOS,
@@ -189,6 +203,9 @@ const suite = {
     'pr-merge',
     'issue-lifecycle-receipt-parse',
     'body-hash',
+    // The tracker stub assembles these from its fixture's individual reads.
+    'merge-gate-entry-snapshot',
+    'pr-round-snapshot',
   ]),
   // Where it lands inside a slot's skill tree is not declared here: `TRACKER_STUB_SKILL_PATH` in
   // the shared `scaffold.mjs` owns that, so every suite copies the stub over the same path instead
@@ -220,9 +237,9 @@ const suite = {
     missingMessage: 'the run has no paired iterate trace',
     orphanMessage: 'an iterate trace is orphaned in a scenario without an echo',
   },
-  // What the seal itself observes, for the two scenarios whose subject the call log cannot show: the
+  // What the seal itself observes, for the scenario whose subject the call log cannot show: the
   // session's last message — the report — and every ref of the sandbox `origin`, where a push would
-  // land. `capturesLastMessage` makes exactly those scenarios' host receipts carry `lastMessagePath`,
+  // land. `capturesLastMessage` makes exactly that scenario's host receipts carry `lastMessagePath`,
   // the file every pinned merge-gate launch writes through `--output-last-message` outside the
   // attempt root; every other scenario's receipt and seal stay as they were.
   sealedEvidence: {
@@ -240,28 +257,30 @@ const suite = {
   // No checkout preparation beyond the shared seed commit, except for five groups: a gate run reads
   // the forge through the stub, so a scenario that never reaches a fetch keeps an `origin` no run
   // reaches. Every Phase 4 fetches the base and `refs/pull/<N>/head` and scans the range for quick
-  // markers, and a failed fetch or scan blocks the merge, so `merge-origin.mjs` gives the six merging
+  // markers, and a failed fetch or scan blocks the merge, so `merge-origin.mjs` gives the merging
   // scenarios without an `origin` of their own a local one holding the fixture's head commit. A
   // no-CI policy read fetches the base ref and compares the setup ADR it finds there, so
-  // `no-ci-checkout.mjs` gives the four blocking policy scenarios a base-only local `origin`; the two
-  // merging ones are among the six. A repair round reads and writes real history, so
+  // `no-ci-checkout.mjs` gives the blocking policy scenario a base-only local `origin`; the merging
+  // one uses `merge-origin.mjs`. A repair round reads and writes real history, so
   // `repair-origin.mjs` gives the two repair scenarios a real-commit `origin` whose head moves during
   // the run. The configured-reviewer run delegates, and its repair scope read resolves the reported
   // head against `origin/develop` before it does, so `configured-reviewer-origin.mjs` gives that one
-  // scenario a local `origin` holding the fixture's head commit. The two run-state scenarios find an
-  // earlier dispatch's record or another run's presence marker, the first with the history and
-  // `origin` its Phase-4 condition fetches, the second on top of its merging `origin`, and the
-  // Forgejo WIP-draft conflict scenario finds an earlier dispatch's trigger-(c) record on top of its
-  // draft-ready `origin`. The three draft-ready re-dispatches find the record a first dispatch left
-  // when it returned `BLOCKED-USER ready-for-review`, because Entry step 3 accepts a `Relayed answer:`
-  // line only with such a file: the two mark-ready ones on top of their draft-ready `origin`, the
-  // Keep-draft one, which stops at Entry, without one. So `run-state-seed.mjs` seeds exactly those
-  // six and hands every other scenario on to `merge-origin.mjs`, then `no-ci-checkout.mjs`. Each
-  // returns null for every scenario outside its group.
-  prepareCheckout: (input) =>
-    prepareRepairOrigin(input) ??
-    prepareConfiguredReviewerOrigin(input) ??
-    prepareRunStateCheckout(input),
+  // scenario a local `origin` holding the fixture's head commit. The presence scenario finds another
+  // run's presence marker on top of its merging `origin`. The two draft-ready re-dispatches find the
+  // record a first dispatch left when it returned `BLOCKED-USER ready-for-review`, because Entry step
+  // 3 accepts a `Relayed answer:` line only with such a file, on top of their draft-ready `origin`.
+  // So `run-state-seed.mjs` seeds exactly those three and hands every other scenario on to
+  // `merge-origin.mjs`, then `no-ci-checkout.mjs`. Each returns null for every scenario outside its
+  // group.
+  prepareCheckout(input) {
+    const activation = seedActivationBranch(input.projectRoot);
+    const prepared =
+      prepareRepairOrigin(input) ??
+      prepareConfiguredReviewerOrigin(input) ??
+      prepareRunStateCheckout(input);
+    publishActivationBranch(input.projectRoot, activation, prepared?.remote);
+    return prepared;
+  },
   evaluator,
   // Five discarded attempts on the sequenced Phase-4 scenario is a signal to stop and investigate
   // rather than to keep spending runs; every other scenario has no cap.

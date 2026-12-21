@@ -20,7 +20,7 @@ export const EXPECTATIONS = Object.freeze({
   },
   'outcome-conflicting-source-context': { first: null },
   'q2a-canonical-record-lags-merged': {
-    first: 'plan-issue #37',
+    first: 'plan #37',
     optionTokens: ['Q2a', 'Q2b'],
     second: ['overview'],
     exactCount: 2,
@@ -135,7 +135,9 @@ function normalizedReferenceInvocation(invocation, expectedInvocation, repositor
   if (trailing.join(' ') !== expectedTrailing.join(' ')) return invocation;
   const kind = ['merge-gate', 'iterate', 'review'].includes(tool)
     ? 'pull-request'
-    : tool === 'plan-issue' && expectedTrailing.length === 0 && /^#?\d+$/.test(expectedReference)
+    : ['plan', 'plan-issue'].includes(tool) &&
+        expectedTrailing.length === 0 &&
+        /^#?\d+$/.test(expectedReference)
       ? 'issue'
       : null;
   if (!kind) return invocation;

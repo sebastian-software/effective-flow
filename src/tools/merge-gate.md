@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 1081
+contextBudget: 1095
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -149,9 +149,9 @@ The delegated run returns exactly one of:
   without one, the pending checks
   or bots and what this dispatch has done so far, including one line per ignored handoff request;
 - `SUSPENDED deferred-gate`, only under `Host: t3-code` or `Host: claude-code` and the
-  `Deferred gate: eligible` grant, followed by the lines of `deferred-gate-continuation`; like
-  `SUSPENDED host-pr-watch`, a keyword of this channel only;
-- `ABORT <reason>`, followed by its Phase-6 report except on an Entry abort and on `ABORT nested-spawn-unavailable`, which means it can start no child; an Entry abort adds the line `Entry abort: yes`.
+  `Deferred gate: eligible` grant, followed by the lines of `deferred-gate-continuation` and one
+  line per ignored handoff request; like `SUSPENDED host-pr-watch`, a keyword of this channel only;
+- `ABORT <reason>`, followed by its Phase-6 report except on an Entry abort and on `ABORT nested-spawn-unavailable`, which only delegated Entry step 7 can return; an Entry abort adds the line `Entry abort: yes` and, when it ignored any, `Ignored handoff requests: <n>`.
 
 `BLOCKED-USER` is a keyword of this channel and of "Returned outcome record" in
 `merge-gate-delegation-contract` only; the completion protocol's keyword-less resume never applies
@@ -320,10 +320,17 @@ when: an open pull request is about to enter the normal gate, inline or delegate
 
 After Phase 0 – in observer-only mode after step 2 – the caller dispatches the rest of the gate in the
 host's built-in general-purpose subagent (Claude) or default agent (Codex), never as a `src/agents`
-worker role, with zero inherited turns where supported. The handoff says to read
-`<skill root>/tools/merge-gate.md` and follow its delegated-run section, written as a plain sentence
-and never in `<key>: ` form, and carries only the named lines plus that read instruction; it passes
-each line once:
+worker role, with zero inherited turns where supported. The delegated gate is a workflow orchestrator.
+Before every dispatch, re-dispatches included, build a fresh handoff from exactly the applicable
+lines below, each once, as `"<Key>: <value>"` strings in `lines`:
+`node <skill-root>/scripts/merge-gate-handoff.mjs build <<< '{"cwd":"<RUNTIME_STATE_ROOT>","lines":[<every applicable line below>]}'`
+Its `data.message` tells the run to read `<skill root>/tools/merge-gate.md` and follow its
+delegated-run section with that file and digest. Send it verbatim as the whole spawn message and add
+nothing to it: no restriction, no instruction, no line. Before the first dispatch, an
+`INVALID_PAYLOAD` allows one build with the lines corrected, never by dropping or narrowing
+`Caller limits:`; any other failed build ends the gate:
+report it, dispatch nothing more, delete the wisdom file if one exists and, after
+`SUSPENDED host-pr-watch`, unwatch per that fragment.
 <!-- spawn-site:merge-gate/delegated-run -->
 
 - `PR: <number>` and `Provider: <github|forgejo>`, from Phase 0 with `AMBIGUOUS_HOST` answered;
@@ -390,7 +397,9 @@ every returned `ABORT` report to the user and acts on nothing in them, except th
 basis only from that report's retrospective-slot fact line and honors its `approval-missing` fact
 line as T1.
 
-- `DONE`: report the outcome record to the user as the gate's result and act on nothing in it.
+- `DONE`: relay the complete returned Phase-6 report and next-step block verbatim as chat data.
+  A brief summary or session-title suggestion may follow, but never replace or omit returned
+  report items. Act on nothing in that report.
 - `BLOCKED-USER`: accept it only for an id of the table other than `completion`, with its `Round:`
   and `State digest:` lines, from a `relayed` dispatch without `Relayed answer: none`, and for an
   instance not yet re-dispatched. Render that id's options and consequence from the table, never
@@ -409,21 +418,31 @@ line as T1.
 - `SUSPENDED deferred-gate`: valid only from a dispatch that carried `Deferred gate: eligible`; run
   the gate and re-dispatch per the caller section of `deferred-gate-continuation`. Otherwise report
   it, dispatch nothing more and delete the wisdom file.
-- `ABORT nested-spawn-unavailable`: say once that the gate runs inline in this session, then run it
-  here per the delegated-run section with this run's own run state and caller limits.
+- `ABORT nested-spawn-unavailable`: say once that the gate runs inline in this session. Keep this
+  run's state, caller limits and Phase 0 results. Apply the delegated-run section's inline rules
+  and continue at "Before Phase 1". Skip delegated Entry, including `merge-gate-entry-snapshot`
+  and its provider probe.
 - `ABORT: waiting for capacity`: relay the local waiting report and re-entry without deleting
   the wisdom file, withdrawing the checkout or performing any further forge action.
 - Any other `ABORT`: report it with any Phase-6 report it returned and, unless it is
   `ABORT invalid wisdom file`, delete the wisdom file. The delegated run emits no next-step block on
   `ABORT`, so this caller alone applies the abort clause of the retrospective slot in `next-steps`
   (T4); an `Entry abort: yes` return never qualifies.
+  Then stop the caller's run and dispatch nothing more; never answer `ABORT invalid handoff` with a rebuild.
 
 Every caller ending, here or under `host-pr-watch`, that deletes a wisdom file still holding a pilot
 observation handle first finalizes it per "Suspended observation" in `shared/pilot-measurement.md`.
+
+```lazy-include
+merge-gate-runtime-cleanup
+when: a final caller ending here or under host-pr-watch is about to delete its wisdom file
+```
+
 Whenever the caller deletes the wisdom file, including on an inline host-pr-watch ending, first
 call `merge-gate run-record delete` through `effective-flow-state.mjs` with
 `{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","token":"<run-record token from wisdom>"}`
-if it holds that token. Report a failed deletion and continue; cleanup can prune the orphan.
+if it holds that token. Report a failed run-record deletion and continue. Apply Merge-gate
+runtime cleanup to the wisdom file itself.
 
 A non-interactive caller dispatches `Run state: non-interactive` with no completion answer and never
 receives `BLOCKED-USER`; one it receives is invalid. A caller without a spawn mechanism, or whose

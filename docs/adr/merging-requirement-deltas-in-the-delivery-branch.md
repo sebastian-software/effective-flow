@@ -37,7 +37,9 @@ checks are green. After an uncertain outcome on that route, repair requires a fr
 the PR is open and unmerged.
 
 For GitHub squash, first require a clean prospective integration of the exact PR head with the
-fresh target, and check approved affected deltas against that candidate. Unrelated target
+fresh target, and check approved affected deltas against that candidate. On a target with
+System-State, the same route admits a clean candidate that proves there are no delta changes.
+The verification repeats that comparison against the historical parent and actual result. Unrelated target
 advances can pass without changing the PR head or invalidating its approval. The forge still
 enforces strict up-to-date policy. The direct merge request checks the head SHA and uses the
 validated PR title as the squash subject. Effective Flow persists a guarded attempt before the
@@ -69,8 +71,9 @@ attempt continues to require independently verified merge lineage.
 ## Consequences
 
 The checked pair binds the approval and spec comparison to the proposed local integration.
-A target or head change requires new evidence. On the forge, even a code-only PR can require
-handback when the branch history contains System-State.
+A target or head change requires new evidence. A code-only GitHub squash on a target with
+System-State uses the guarded route. Other forge routes still hand back when their System-State
+absence check cannot pass.
 
 ## Review triggers
 

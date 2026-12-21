@@ -547,6 +547,10 @@ test('a worktree row names every exposed tool that stops, and deliver only repor
   // apply-review (remote) onto apply, iterate (local) onto iterate alone.
   const base = retiredRow(data, 'worktree.baseBranch');
   assert.deepEqual(
+    base.evaluations.find((entry) => entry.tool === 'foundation'),
+    { tool: 'foundation', mode: null, action: 'stop' },
+  );
+  assert.deepEqual(
     base.evaluations.find((entry) => entry.tool === 'iterate' && entry.mode === 'local'),
     { tool: 'iterate', mode: 'local', action: 'stop' },
   );
@@ -557,6 +561,7 @@ test('a worktree row names every exposed tool that stops, and deliver only repor
     'deliver',
     'docs',
     'fix',
+    'foundation',
     'issue-buddy',
     'iterate',
     'maintain',
@@ -1881,6 +1886,7 @@ function skillInstall(t) {
     'conflict-validation.mjs',
     'tool-name-suggest.mjs',
     'structure-gate.mjs',
+    'flow-upgrade.mjs',
     'overview.mjs',
     'issue-plan.mjs',
     'issue-state-sync.mjs',

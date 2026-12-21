@@ -82,7 +82,7 @@ options:
 
 For Bugfix or Refactoring visibly explain the route, refer to `{{SKILL:fix}}` or `{{SKILL:refactor}}`, and end. For Documentation refer to `{{SKILL:docs}}` and end unless the user explicitly confirmed `{{SKILL:build}}`. Only Feature continues.
 
-A repository with no plan file and no system state gets one line pointing to `{{SKILL:setup}}` and `{{SKILL:foundation}}` for a new project, or to `flow-upgrade` (not yet available) for an existing product; the build continues.
+A repository with no plan file and no system state gets one line pointing to `{{SKILL:setup}}` and `{{SKILL:foundation}}` for a new project, or to `{{SKILL:flow-upgrade}}` for an existing product; the build continues.
 
 Current workflow for plan references: Feature (`{{SKILL:build}}`).
 

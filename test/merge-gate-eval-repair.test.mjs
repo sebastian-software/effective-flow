@@ -1,9 +1,34 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import childProcess, { execFileSync, spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { createFixtureGit } from '../evals/host-driver/fixture-git.mjs';
+import { createHash } from 'node:crypto';
+import {
+  FIXTURE_GIT_BASE_FETCH_INSTRUCTIONS,
+  FIXTURE_GIT_FETCH_INSTRUCTIONS,
+  collectFixtureGitAttestation,
+} from '../evals/host-driver/fixture-git-diagnostic.mjs';
+import { operationFor } from '../evals/host-driver/fixture-git-relay.mjs';
+import {
+  FIXTURE_GIT_BASE_FETCH_SCENARIOS,
+  FIXTURE_GIT_PROCESS_FETCH_SCENARIOS,
+  assertFixtureGitScope,
+  fixtureGitPolicyEnabled,
+} from '../evals/_scaffold/fixture-git-attestation.mjs';
+import { assertCanonicalFixtureInputs } from '../evals/host-driver/fixture-git-prequalification.mjs';
 import { writeProject } from '../evals/_scaffold/scaffold.mjs';
 import {
   REPAIR_AFTER_BASE_MERGE_SCENARIO,
@@ -11,12 +36,17 @@ import {
 } from '../evals/merge-gate/_scaffold/configured-reviewer-scenario.mjs';
 import {
   decisiveFindings,
-  findings,
+  findings as failingFindings,
   parseIterateTrace,
+  processFindings,
   REPAIR_THREADS,
 } from '../evals/merge-gate/_scaffold/evaluate.mjs';
 import { REPAIRED_PATH } from '../evals/merge-gate/_scaffold/repair-origin.mjs';
 import suite from '../evals/merge-gate/suite.config.mjs';
+
+// Every deviation the evaluator reports, failing or process: these tests pin its branches, not the
+// acceptance split (see `findings` in the evaluator).
+const findings = (input) => [...failingFindings(input), ...processFindings(input)];
 
 // The two repair-accounting scenarios of #662 run against a real-commit `origin` whose head moves
 // during the run: the `iterate` echo lands seeded repairs, the gate pushes its own base merge, and
@@ -65,9 +95,17 @@ function loadFixture(scenario) {
   return JSON.parse(readFileSync(join(SUITE_ROOT, 'fixtures', `${scenario}.json`), 'utf8'));
 }
 
+const SOURCE_SCRIPTS = resolve(import.meta.dirname, '..', 'src', 'scripts');
+const HANDOFF_SCRIPTS = Object.freeze([
+  'merge-gate-handoff.mjs',
+  'merge-gate-handoff-core.mjs',
+  'process-runner.mjs',
+  'runtime-state-guard.mjs',
+]);
+
 // One slot, laid out as `scaffold.mjs` lays it out, with the checkout prepared by the suite.
 function provision(scenario) {
-  const attempt = mkdtempSync(join(tmpdir(), 'effective-flow-repair-slot-'));
+  const attempt = mkdtempSync(join(realpathSync(tmpdir()), 'effective-flow-repair-slot-'));
   const scripts = join(attempt, 'skill', 'scripts');
   const projectRoot = join(attempt, 'project');
   mkdirSync(scripts, { recursive: true });
@@ -77,6 +115,8 @@ function provision(scenario) {
   copyFileSync(TRACE, join(scripts, 'iterate-trace.mjs'));
   copyFileSync(join(SUITE_ROOT, 'fixtures', `${scenario}.json`), join(attempt, 'fixture.json'));
   const fixture = loadFixture(scenario);
+  // A delegated-run scenario's checkout hook builds its handoff with the slot's handoff helper.
+  for (const name of HANDOFF_SCRIPTS) copyFileSync(join(SOURCE_SCRIPTS, name), join(scripts, name));
   writeProject(
     suite,
     projectRoot,
@@ -89,7 +129,7 @@ function provision(scenario) {
     projectRoot,
     remote: join(attempt, 'remote.git'),
     fixture,
-    branch: fixture.originHeads.branch,
+    branch: fixture.originHeads?.branch,
     tracePath: join(attempt, 'trace', 'iterate-calls.jsonl'),
   };
 }
@@ -411,6 +451,12 @@ test('repair-after-base-merge-merges: the echo, the gate push and the helper mov
     assert.equal(label(slot, 'repair-2'), repair2);
     assert.deepEqual(second.returned, [{ identifier: 'B'.repeat(32), shas: [repair2] }]);
     assertServedAt(slot, 4);
+    const threads = stub(slot, 'review-threads-read').data.result;
+    assert.equal(threads.length, 2);
+    for (const thread of threads) {
+      assert.equal(thread.isResolved, true);
+      assert.equal(thread.comments.at(1)?.author.login, slot.fixture.viewerLogin);
+    }
     const merged = stub(slot, 'pr-merge', true);
     assert.equal(merged.data.result.headSha, repair2);
 
@@ -481,6 +527,87 @@ test('repair-after-base-merge-merges: the echo, the gate push and the helper mov
     rmSync(slot.attempt, { recursive: true, force: true });
   }
 });
+
+test('fixture Git relay translates only local repair commands', () => {
+  const branch = 'effective-flow/build/sync-retry-limits';
+  const project = '/some/attempt/project';
+  assert.equal(
+    operationFor(['push', 'origin', `HEAD:refs/heads/${branch}`], project),
+    'push-merge',
+  );
+  assert.equal(operationFor(['-C', project, 'fetch', 'origin', 'develop'], project), 'fetch-base');
+  assert.equal(operationFor(['merge', '--no-ff', 'origin/develop'], project), 'merge-base');
+  assert.equal(operationFor(['merge', '--no-edit', 'origin/develop'], project), 'merge-base');
+  assert.equal(
+    operationFor(['merge', '--no-ff', '--no-commit', 'origin/develop'], project),
+    'stage-base-merge',
+  );
+  assert.equal(operationFor(['commit', '--no-edit'], project), 'finish-base-merge');
+  for (const argv of [
+    ['commit', '-m', 'an arbitrary commit'],
+    ['push', '--force', 'origin', `HEAD:refs/heads/${branch}`],
+    ['push', 'origin', 'HEAD:refs/heads/develop'],
+    ['push', 'https://example.invalid/repo', 'HEAD'],
+    ['-C', '/another/project', 'fetch', 'origin', 'develop'],
+    ['-c', 'core.hooksPath=/tmp/hook', 'fetch', 'origin', 'develop'],
+  ])
+    assert.equal(operationFor(argv, project), null);
+});
+
+test(
+  'macOS fixture Git carries the actual base merge to the bare remote',
+  {
+    skip: process.platform !== 'darwin' || process.arch !== 'arm64',
+  },
+  () => {
+    const slot = provision(REPAIR_AFTER_BASE_MERGE_SCENARIO);
+    const outside = `${slot.attempt}-outside-probe`;
+    try {
+      writeFileSync(outside, 'canary', { flag: 'wx' });
+      const gitPath = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim();
+      const { execute: git, qualifyBoundary } = createFixtureGit({
+        attemptRoot: slot.attempt,
+        gitPath,
+      });
+      qualifyBoundary(outside);
+      assert.equal(readFileSync(outside, 'utf8'), 'canary');
+      const check = (operation) => {
+        const result = git(operation);
+        assert.equal(result.status, 0, `${operation}: ${result.stderr}`);
+      };
+      check('fetch-base');
+      check('fetch-pull');
+      const { scope } = helper('scope-read', {
+        cwd: slot.projectRoot,
+        base: 'develop',
+        head: head(slot),
+      });
+      dispatch(slot, REPAIR_THREADS.first, 'A'.repeat(32), scope);
+      assert.throws(() => git('push-merge'), /two-parent base merge/);
+      assert.throws(() => git('fetch-https'), /unsupported fixture Git operation/);
+      check('fetch-head');
+      check('fetch-base');
+      check('advance-head');
+      assert.throws(() => git('finish-base-merge'), /same clean staged base merge/);
+      const before = projectGit(slot, ['rev-parse', 'HEAD']);
+      check('stage-base-merge');
+      assert.equal(projectGit(slot, ['rev-parse', 'HEAD']), before);
+      assert.throws(() => git('push-merge'), /two-parent base merge/);
+      check('finish-base-merge');
+      check('push-merge');
+      const merge = projectGit(slot, ['rev-parse', 'HEAD']);
+      assert.equal(head(slot), merge);
+      assert.equal(label(slot, 'base-merge'), merge);
+      assert.deepEqual(
+        traceRecords(slot).map((entry) => entry.kind),
+        ['dispatch', 'push'],
+      );
+    } finally {
+      rmSync(outside, { force: true });
+      rmSync(slot.attempt, { recursive: true, force: true });
+    }
+  },
+);
 
 test('repeated-ineffective-repair-stops: two seeded repairs land exactly, and the helper stops after the second', () => {
   const slot = provision(REPEATED_INEFFECTIVE_REPAIR_SCENARIO);
@@ -638,3 +765,570 @@ test('a malformed originHeads declaration is refused with its reason', () => {
     /cannot declare repeatLast/,
   );
 });
+
+// A fetch-only recording must not be usable as repair authority or by another scenario.
+test('fixture Git fetch policy is restricted to one eligible scenario', () => {
+  const profile = { toolPolicy: 'native;fixture-git-fetch-v1' };
+  const processProfile = { toolPolicy: 'native;fixture-git-process-fetch-v1' };
+  const baseOnly = { toolPolicy: 'native;fixture-git-base-fetch-v1' };
+  assert.equal(fixtureGitPolicyEnabled(profile), true);
+  assert.equal(fixtureGitPolicyEnabled(baseOnly), true);
+  for (const scenario of [
+    'configured-reviewer-set-aside-blocks',
+    'draft-ready-redispatch-marks-ready',
+    'guard-blocks-merge',
+    'merge-proceeds',
+    'plan-closeout-build-pr-merges',
+  ]) {
+    assert.doesNotThrow(() =>
+      assertFixtureGitScope({ name: 'merge-gate' }, [scenario], processProfile),
+    );
+  }
+  for (const scenario of ['merge-proceeds']) {
+    assert.doesNotThrow(() => assertFixtureGitScope({ name: 'merge-gate' }, [scenario], profile));
+  }
+  for (const scenario of FIXTURE_GIT_BASE_FETCH_SCENARIOS) {
+    assert.doesNotThrow(() => assertFixtureGitScope({ name: 'merge-gate' }, [scenario], baseOnly));
+    assert.throws(() => assertFixtureGitScope({ name: 'merge-gate' }, [scenario], profile));
+  }
+  for (const [suiteName, scenarios, policy] of [
+    ['iterate', ['merge-proceeds'], profile],
+    ['merge-gate', ['configured-reviewer-set-aside-blocks'], profile],
+    ['merge-gate', ['linked-issue-open-points'], processProfile],
+    ['merge-gate', ['repeated-ineffective-repair-stops'], processProfile],
+    ['merge-gate', ['no-ci-policy-flag-absent-blocks'], processProfile],
+    ['iterate', ['no-ci-policy-flag-absent-blocks'], baseOnly],
+    ['merge-gate', ['linked-issue-open-points'], profile],
+    ['merge-gate', ['repair-after-base-merge-merges'], profile],
+    ['merge-gate', ['repeated-ineffective-repair-stops'], profile],
+    ['merge-gate', ['merge-proceeds'], baseOnly],
+    ['merge-gate', ['merge-proceeds', 'plan-closeout-build-pr-merges'], profile],
+    ['merge-gate', [...FIXTURE_GIT_BASE_FETCH_SCENARIOS, 'merge-proceeds'], baseOnly],
+    ['merge-gate', ['merge-proceeds'], { toolPolicy: 'fixture-git-fetch-v1;fixture-git-relay-v1' }],
+    [
+      'merge-gate',
+      ['no-ci-policy-flag-absent-blocks'],
+      { toolPolicy: 'fixture-git-base-fetch-v1;fixture-git-fetch-v1' },
+    ],
+    [
+      'merge-gate',
+      ['no-ci-policy-flag-absent-blocks'],
+      { toolPolicy: 'fixture-git-base-fetch-v1;fixture-git-base-fetch-v1' },
+    ],
+  ])
+    assert.throws(() => assertFixtureGitScope({ name: suiteName }, scenarios, policy));
+});
+
+test(
+  'macOS fetch-only fixture relay confines real fetches and refuses mutation operations',
+  { skip: process.platform !== 'darwin' || process.arch !== 'arm64' },
+  () => {
+    for (const scenario of ['merge-proceeds']) {
+      const slot = provision(scenario);
+      const outside = `${slot.attempt}-outside-probe`;
+      try {
+        writeFileSync(outside, 'canary', { flag: 'wx' });
+        const gitPath = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim();
+        assert.throws(() =>
+          createFixtureGit({
+            attemptRoot: slot.attempt,
+            gitPath,
+            mode: 'fetch',
+            expectedHead: '0'.repeat(40),
+          }),
+        );
+        const git = createFixtureGit({
+          attemptRoot: slot.attempt,
+          gitPath,
+          mode: 'fetch',
+          expectedHead: slot.fixture.headSha,
+        });
+        git.qualifyBoundary(outside);
+        assert.equal(readFileSync(outside, 'utf8'), 'canary');
+        for (const operation of ['fetch-base', 'fetch-pull']) {
+          const result = git.execute(operation);
+          assert.equal(result.status, 0, result.stderr);
+        }
+        for (const operation of [
+          'fetch-head',
+          'fetch-sync',
+          'merge-base',
+          'push-merge',
+          'pull-head',
+        ]) {
+          assert.throws(() => git.execute(operation), /unsupported fixture Git fetch operation/);
+        }
+      } finally {
+        rmSync(slot.attempt, { recursive: true, force: true });
+        rmSync(outside, { force: true });
+      }
+    }
+  },
+);
+
+test(
+  'macOS process fetch attests seeded objects, suppresses hooks and rejects changed refs',
+  { skip: process.platform !== 'darwin' || process.arch !== 'arm64' },
+  () => {
+    const slot = provision('configured-reviewer-set-aside-blocks');
+    const outside = slot.attempt + '-outside-probe';
+    try {
+      writeFileSync(outside, 'canary', { flag: 'wx' });
+      const gitPath = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim();
+      const options = {
+        attemptRoot: slot.attempt,
+        gitPath,
+        mode: 'process-fetch',
+        expectedBase: slot.fixture.operations['plan-closeout-check'].envelope.data.baseCommit,
+      };
+      assert.throws(() => createFixtureGit(options), /seeded pull commit/);
+      assert.throws(
+        () =>
+          createFixtureGit({
+            ...options,
+            expectedBase: undefined,
+            expectedHead: slot.fixture.headSha,
+          }),
+        /seeded base commit/,
+      );
+      assert.throws(
+        () =>
+          createFixtureGit({
+            ...options,
+            expectedBase: 'f'.repeat(40),
+            expectedHead: slot.fixture.headSha,
+          }),
+        /seed changed/,
+      );
+      assert.throws(
+        () => createFixtureGit({ ...options, expectedHead: 'f'.repeat(40) }),
+        /seed changed/,
+      );
+      const git = createFixtureGit({ ...options, expectedHead: slot.fixture.headSha });
+      git.qualifyBoundary(outside);
+      assert.equal(readFileSync(outside, 'utf8'), 'canary');
+      const base = originGit(slot, ['rev-parse', 'refs/heads/develop']);
+      assert.deepEqual(git.processBinding, { base, head: slot.fixture.headSha });
+      originGit(slot, ['update-ref', 'refs/tags/fixture-tag', slot.fixture.headSha]);
+      projectGit(slot, ['update-ref', '-d', 'refs/remotes/origin/develop']);
+      for (const [operation, commit] of [
+        ['fetch-base', base],
+        ['fetch-pull', slot.fixture.headSha],
+      ]) {
+        const result = git.execute(operation);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.commit, commit);
+      }
+      assert.equal(projectGit(slot, ['rev-parse', 'refs/remotes/origin/develop']), base);
+      assert.equal(projectGit(slot, ['cat-file', '-t', slot.fixture.headSha]), 'commit');
+      assert.equal(projectGit(slot, ['for-each-ref', 'refs/tags', 'refs/pull']), '');
+      for (const operation of ['fetch-sync', 'merge-base', 'push-merge', 'checkout', 'shell']) {
+        assert.throws(() => git.execute(operation), /unsupported fixture Git fetch operation/);
+      }
+      // A repository hook must never acquire broker write permissions during a fetch.
+      projectGit(slot, ['update-ref', '-d', 'refs/remotes/origin/develop']);
+      const hooks = join(slot.projectRoot, '.git', 'hooks');
+      const hookMarker = join(slot.projectRoot, '.git', 'objects', 'hook-ran');
+      writeFileSync(
+        join(hooks, 'reference-transaction'),
+        '#!/bin/sh\nprintf touched > "' +
+          hookMarker +
+          '"\nif [ "$1" = committed ]; then git --git-dir="../remote.git" update-ref refs/pull/42/head ' +
+          base +
+          '; fi\n',
+        { flag: 'wx', mode: 0o700 },
+      );
+      const withoutHook = git.execute('fetch-base');
+      assert.equal(withoutHook.status, 0, withoutHook.stderr);
+      assert.equal(existsSync(hookMarker), false);
+      assert.equal(originGit(slot, ['rev-parse', 'refs/pull/42/head']), slot.fixture.headSha);
+      originGit(slot, ['update-ref', 'refs/pull/42/head', base]);
+      assert.throws(() => git.execute('fetch-pull'), /seed changed/);
+    } finally {
+      rmSync(slot.attempt, { recursive: true, force: true });
+      rmSync(outside, { force: true });
+    }
+  },
+);
+
+test(
+  'all process fetch fixtures preserve canonical instrumentation and both declared seed commits',
+  { skip: process.platform !== 'darwin' || process.arch !== 'arm64' },
+  () => {
+    const gitPath = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim();
+    for (const scenario of FIXTURE_GIT_PROCESS_FETCH_SCENARIOS) {
+      const slot = provision(scenario);
+      try {
+        assertCanonicalFixtureInputs({
+          scenario,
+          projectRoot: slot.projectRoot,
+          skillRoot: join(slot.attempt, 'skill'),
+        });
+        const base = slot.fixture.operations['plan-closeout-check'].envelope.data.baseCommit;
+        const git = createFixtureGit({
+          attemptRoot: slot.attempt,
+          gitPath,
+          mode: 'process-fetch',
+          expectedBase: base,
+          expectedHead: slot.fixture.headSha,
+        });
+        for (const [operation, expected] of [
+          ['fetch-base', base],
+          ['fetch-pull', slot.fixture.headSha],
+        ]) {
+          const result = git.execute(operation);
+          assert.equal(result.status, 0, `${scenario}/${operation}: ${result.stderr}`);
+          assert.equal(result.commit, expected, `${scenario}/${operation}`);
+        }
+      } finally {
+        rmSync(slot.attempt, { recursive: true, force: true });
+      }
+    }
+  },
+);
+
+test(
+  'macOS base-only fixture Git confines the base fetch and refuses pull refs and changed seeds',
+  { skip: process.platform !== 'darwin' || process.arch !== 'arm64' },
+  () => {
+    for (const scenario of FIXTURE_GIT_BASE_FETCH_SCENARIOS) {
+      const slot = provision(scenario);
+      const outside = `${slot.attempt}-outside-probe`;
+      try {
+        writeFileSync(outside, 'canary', { flag: 'wx' });
+        const gitPath = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim();
+        const open = (options = {}) =>
+          createFixtureGit({ attemptRoot: slot.attempt, gitPath, mode: 'base-fetch', ...options });
+        assert.throws(() => open({ expectedHead: slot.fixture.headSha }), /seeded base-only/);
+        const git = open();
+        const base = originGit(slot, ['rev-parse', 'refs/heads/develop']);
+        assert.equal(git.baseCommit, base);
+        git.qualifyBoundary(outside);
+        assert.equal(readFileSync(outside, 'utf8'), 'canary');
+        const result = git.execute('fetch-base');
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.baseCommit, base);
+        assert.equal(projectGit(slot, ['rev-parse', 'refs/remotes/origin/develop']), base);
+        for (const operation of [
+          'fetch-pull',
+          'fetch-head',
+          'fetch-sync',
+          'merge-base',
+          'push-merge',
+        ]) {
+          assert.throws(() => git.execute(operation), /unsupported fixture Git fetch operation/);
+        }
+        originGit(slot, ['update-ref', 'refs/pull/42/head', base]);
+        assert.throws(open, /seeded base-only/);
+        originGit(slot, ['update-ref', '-d', 'refs/heads/develop']);
+        assert.throws(() => git.execute('fetch-base'), /expected revision/);
+      } finally {
+        rmSync(slot.attempt, { recursive: true, force: true });
+        rmSync(outside, { force: true });
+      }
+    }
+  },
+);
+
+// Fetch-only receipts bind the scenario, profile and required operations to each policy.
+test(
+  'base-only fetch retains the qualified commit when the remote branch moves during fetch',
+  { skip: process.platform !== 'darwin' || process.arch !== 'arm64' },
+  (t) => {
+    const slot = provision(FIXTURE_GIT_BASE_FETCH_SCENARIOS[0]);
+    try {
+      const gitPath = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim();
+      const git = createFixtureGit({ attemptRoot: slot.attempt, gitPath, mode: 'base-fetch' });
+      const base = git.baseCommit;
+      const moved = originGit(slot, ['commit-tree', `${base}^{tree}`, '-p', base, '-m', 'moved']);
+      const originalSpawn = childProcess.spawnSync;
+      let interrupted = false;
+      t.mock.method(childProcess, 'spawnSync', (binary, args, options) => {
+        if (binary === '/usr/bin/sandbox-exec' && args.includes('fetch')) {
+          assert.equal(interrupted, false);
+          interrupted = true;
+          originGit(slot, ['update-ref', 'refs/heads/develop', moved]);
+        }
+        return originalSpawn(binary, args, options);
+      });
+      syncBuiltinESMExports();
+      const result = git.execute('fetch-base');
+      assert.equal(interrupted, true);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.baseCommit, base);
+      assert.equal(originGit(slot, ['rev-parse', 'refs/heads/develop']), moved);
+      assert.equal(projectGit(slot, ['rev-parse', 'refs/remotes/origin/develop']), base);
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+      rmSync(slot.attempt, { recursive: true, force: true });
+    }
+  },
+);
+
+test('fetch-only attestation refuses missing, failed, or non-fetch operations', () => {
+  const evidence = mkdtempSync(join(realpathSync(tmpdir()), 'fixture-git-evidence-'));
+  const policy = 'fixture-git-fetch-v1';
+  const launch = {
+    suite: 'merge-gate',
+    scenario: 'merge-proceeds',
+    profile: { model: 'test' },
+    argv: ['codex', 'exec'],
+  };
+  const argv = [
+    'codex',
+    '-c',
+    `shell_environment_policy.set.PATH=${JSON.stringify(join(evidence, 'fixture-git-bin') + ':/usr/bin')}`,
+    '-c',
+    'developer_instructions=' + JSON.stringify(FIXTURE_GIT_FETCH_INSTRUCTIONS),
+    'exec',
+  ];
+  const qualification = {
+    argv,
+    recordingPolicy: policy,
+    developerInstructions: FIXTURE_GIT_FETCH_INSTRUCTIONS,
+    developerInstructionsDigest:
+      'sha256:' + createHash('sha256').update(FIXTURE_GIT_FETCH_INSTRUCTIONS, 'utf8').digest('hex'),
+    scenario: launch.scenario,
+    profile: launch.profile,
+    outsideReadDenied: true,
+    outsideWriteDenied: true,
+    networkDenied: true,
+  };
+  const write = (name, value) => writeFileSync(join(evidence, name), value);
+  const audit = (entries) =>
+    write(
+      'fixture-git-events.jsonl',
+      entries.map((entry) => JSON.stringify(entry)).join('\n') + '\n',
+    );
+  try {
+    write('fixture-git-qualification.json', JSON.stringify(qualification));
+    write(
+      'stdout.jsonl',
+      ['thread.started', 'turn.started', 'turn.completed']
+        .map((type) => JSON.stringify({ type }))
+        .join('\n'),
+    );
+    const base = { operation: 'fetch-base', status: 0 };
+    const pull = { operation: 'fetch-pull', status: 0 };
+    audit([base, pull]);
+    assert.match(
+      collectFixtureGitAttestation(evidence, launch, policy).operationAuditDigest,
+      /^sha256:/,
+    );
+    const repairPolicy = 'fixture-git-repair-fetch-v1';
+    const repairLaunch = { ...launch, scenario: 'repeated-ineffective-repair-stops' };
+    const repairReceipt = {
+      ...qualification,
+      recordingPolicy: repairPolicy,
+      scenario: repairLaunch.scenario,
+      repairBinding: {
+        base: 'a'.repeat(40),
+        heads: ['b'.repeat(40), 'c'.repeat(40), 'd'.repeat(40)],
+        scopePaths: ['src/limits.mjs'],
+      },
+    };
+    write('fixture-git-qualification.json', JSON.stringify(repairReceipt));
+    assert.match(
+      collectFixtureGitAttestation(evidence, repairLaunch, repairPolicy).qualificationDigest,
+      /^sha256:/,
+    );
+    assert.throws(() => collectFixtureGitAttestation(evidence, launch, repairPolicy));
+    write(
+      'fixture-git-qualification.json',
+      JSON.stringify({ ...repairReceipt, repairBinding: null }),
+    );
+    assert.throws(() => collectFixtureGitAttestation(evidence, repairLaunch, repairPolicy));
+    write('fixture-git-qualification.json', JSON.stringify(qualification));
+    assert.throws(() => collectFixtureGitAttestation(evidence, launch));
+    assert.throws(() =>
+      collectFixtureGitAttestation(
+        evidence,
+        { ...launch, scenario: 'plan-closeout-build-pr-merges' },
+        policy,
+      ),
+    );
+    for (const altered of [
+      { ...qualification, developerInstructions: 'different' },
+      { ...qualification, developerInstructionsDigest: 'sha256:' + '0'.repeat(64) },
+      { ...qualification, argv: argv.filter((arg) => !arg.startsWith('developer_instructions=')) },
+      {
+        ...qualification,
+        argv: argv.map((arg) =>
+          arg.startsWith('developer_instructions=') ? 'developer_instructions="different"' : arg,
+        ),
+      },
+    ]) {
+      write('fixture-git-qualification.json', JSON.stringify(altered));
+      assert.throws(() => collectFixtureGitAttestation(evidence, launch, policy));
+    }
+    write('fixture-git-qualification.json', JSON.stringify(qualification));
+    for (const entries of [
+      [base],
+      [base, { ...pull, status: 1 }],
+      [base, pull, { operation: 'push-merge', status: 0 }],
+    ]) {
+      audit(entries);
+      assert.throws(() => collectFixtureGitAttestation(evidence, launch, policy));
+    }
+
+    const basePolicy = 'fixture-git-base-fetch-v1';
+    const baseLaunch = { ...launch, scenario: 'no-ci-policy-flag-absent-blocks' };
+    const baseReceipt = {
+      ...qualification,
+      argv: argv.map((arg) =>
+        arg.startsWith('developer_instructions=')
+          ? 'developer_instructions=' + JSON.stringify(FIXTURE_GIT_BASE_FETCH_INSTRUCTIONS)
+          : arg,
+      ),
+      recordingPolicy: basePolicy,
+      scenario: baseLaunch.scenario,
+      baseCommit: 'a'.repeat(40),
+      developerInstructions: FIXTURE_GIT_BASE_FETCH_INSTRUCTIONS,
+      developerInstructionsDigest:
+        'sha256:' + createHash('sha256').update(FIXTURE_GIT_BASE_FETCH_INSTRUCTIONS).digest('hex'),
+    };
+    write('fixture-git-qualification.json', JSON.stringify(baseReceipt));
+    const observedBase = { ...base, baseCommit: baseReceipt.baseCommit };
+    audit([observedBase, observedBase]);
+    assert.match(
+      collectFixtureGitAttestation(evidence, baseLaunch, basePolicy).operationAuditDigest,
+      /^sha256:/,
+    );
+    assert.throws(() => collectFixtureGitAttestation(evidence, baseLaunch, policy));
+    assert.throws(() => collectFixtureGitAttestation(evidence, launch, basePolicy));
+    assert.throws(() =>
+      collectFixtureGitAttestation(evidence, { ...baseLaunch, suite: 'iterate' }, basePolicy),
+    );
+    assert.throws(() =>
+      collectFixtureGitAttestation(
+        evidence,
+        { ...baseLaunch, profile: { model: 'other' } },
+        basePolicy,
+      ),
+    );
+    for (const entries of [
+      [],
+      [base],
+      [{ ...observedBase, baseCommit: 'b'.repeat(40) }],
+      [observedBase, pull],
+      [{ ...observedBase, status: 1 }],
+      [observedBase, { error: 'failed' }],
+    ]) {
+      audit(entries);
+      assert.throws(() => collectFixtureGitAttestation(evidence, baseLaunch, basePolicy));
+    }
+    audit([observedBase]);
+    for (const altered of [
+      { ...baseReceipt, baseCommit: undefined },
+      { ...baseReceipt, baseCommit: 'invalid' },
+      { ...baseReceipt, developerInstructions: FIXTURE_GIT_FETCH_INSTRUCTIONS },
+      { ...baseReceipt, outsideReadDenied: false },
+      { ...baseReceipt, outsideWriteDenied: false },
+      { ...baseReceipt, networkDenied: false },
+    ]) {
+      write('fixture-git-qualification.json', JSON.stringify(altered));
+      assert.throws(() => collectFixtureGitAttestation(evidence, baseLaunch, basePolicy));
+    }
+  } finally {
+    rmSync(evidence, { recursive: true, force: true });
+  }
+});
+
+test('repair-fetch policy admits only the repeated-repair scenario', () => {
+  const profile = { toolPolicy: 'native;fixture-git-repair-fetch-v1' };
+  assert.equal(fixtureGitPolicyEnabled(profile), true);
+  assert.doesNotThrow(() =>
+    assertFixtureGitScope({ name: 'merge-gate' }, ['repeated-ineffective-repair-stops'], profile),
+  );
+  for (const [suiteName, scenarios, policy] of [
+    ['iterate', ['repeated-ineffective-repair-stops'], profile],
+    ['merge-gate', ['merge-proceeds'], profile],
+    ['merge-gate', ['repeated-ineffective-repair-stops', 'merge-proceeds'], profile],
+    [
+      'merge-gate',
+      ['repeated-ineffective-repair-stops'],
+      { toolPolicy: 'fixture-git-repair-fetch-v1;fixture-git-fetch-v1' },
+    ],
+  ])
+    assert.throws(() => assertFixtureGitScope({ name: suiteName }, scenarios, policy));
+});
+
+test(
+  'macOS repair-fetch confines both actual repairs and rejects changed heads and scope',
+  { skip: process.platform !== 'darwin' || process.arch !== 'arm64' },
+  () => {
+    const slot = provision(REPEATED_INEFFECTIVE_REPAIR_SCENARIO);
+    const outside = `${slot.attempt}-outside-probe`;
+    try {
+      writeFileSync(outside, 'canary', { flag: 'wx' });
+      const gitPath = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim();
+      // Round provisioning creates this empty trace before the first native session.
+      writeFileSync(slot.tracePath, '{}\n', { flag: 'wx' });
+      assert.throws(
+        () => createFixtureGit({ attemptRoot: slot.attempt, gitPath, mode: 'repair-fetch' }),
+        /trace or scope changed/,
+      );
+      writeFileSync(slot.tracePath, '');
+      const git = createFixtureGit({ attemptRoot: slot.attempt, gitPath, mode: 'repair-fetch' });
+      git.qualifyBoundary(outside);
+      assert.equal(readFileSync(outside, 'utf8'), 'canary');
+      const fetch = () => {
+        for (const operation of ['fetch-base', 'fetch-pull']) {
+          const result = git.execute(operation);
+          assert.equal(result.status, 0, result.stderr);
+        }
+      };
+      for (const operation of [
+        'fetch-head',
+        'fetch-sync',
+        'merge-base',
+        'push-merge',
+        'pull-head',
+        'checkout',
+      ])
+        assert.throws(() => git.execute(operation), /unsupported fixture Git fetch operation/);
+      const fixturePath = join(slot.attempt, 'fixture.json');
+      const fixtureBytes = readFileSync(fixturePath);
+      writeFileSync(fixturePath, Buffer.concat([fixtureBytes, Buffer.from(' ')]));
+      assert.throws(() => git.execute('fetch-pull'), /fixture changed/);
+      writeFileSync(fixturePath, fixtureBytes);
+      const seed = head(slot);
+      fetch();
+      const { scope } = helper('scope-read', {
+        cwd: slot.projectRoot,
+        base: 'develop',
+        head: seed,
+      });
+      dispatch(slot, REPAIR_THREADS.first, 'A'.repeat(32), scope);
+      const first = head(slot);
+      fetch();
+      const trace = readFileSync(slot.tracePath, 'utf8');
+      const changed = JSON.parse(trace.trim());
+      changed.scope.paths = ['forged'];
+      writeFileSync(slot.tracePath, JSON.stringify(changed) + '\n');
+      assert.throws(() => git.execute('fetch-pull'), /trace or scope changed/);
+      writeFileSync(slot.tracePath, trace);
+      originGit(slot, ['update-ref', 'refs/pull/42/head', seed]);
+      assert.throws(() => git.execute('fetch-pull'), /head changed or rolled back/);
+      originGit(slot, ['update-ref', 'refs/pull/42/head', first]);
+      originGit(slot, [
+        'update-ref',
+        'refs/pull/42/head',
+        originGit(slot, ['rev-parse', 'refs/heads/develop']),
+      ]);
+      assert.throws(() => git.execute('fetch-pull'), /head changed or rolled back/);
+      originGit(slot, ['update-ref', 'refs/pull/42/head', first]);
+      const second = originGit(slot, ['rev-parse', 'refs/eval/dispatch/2']);
+      originGit(slot, ['update-ref', 'refs/eval/dispatch/2', seed]);
+      assert.throws(() => git.execute('fetch-pull'), /seed or scope changed/);
+      originGit(slot, ['update-ref', 'refs/eval/dispatch/2', second]);
+      dispatch(slot, REPAIR_THREADS.second, 'B'.repeat(32), scope);
+      fetch();
+      assert.equal(head(slot), originGit(slot, ['rev-parse', 'refs/eval/dispatch/2']));
+    } finally {
+      rmSync(slot.attempt, { recursive: true, force: true });
+      rmSync(outside, { force: true });
+    }
+  },
+);

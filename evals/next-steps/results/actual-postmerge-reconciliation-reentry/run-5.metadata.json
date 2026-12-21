@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mvr74z0h-4d90a662-490a-432d-b535-cc1e7b64e204",
+  "roundId": "mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec",
   "scenario": "actual-postmerge-reconciliation-reentry",
   "slot": 5,
   "attempt": 1,
-  "sourceRevision": "bb38cd5d010e4ed8b6a2c0476833734a3580a06b",
-  "projectRoot": "/tmp/effective-flow-next-steps-eval/rounds/mvr74z0h-4d90a662-490a-432d-b535-cc1e7b64e204/slots/actual-postmerge-reconciliation-reentry/slot-5/attempt-1/project",
+  "sourceRevision": "c6c3ddfdb93e2b1c3bf281ce8f97009f8ae09cc3",
+  "projectRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/next-steps/mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec/slots/actual-postmerge-reconciliation-reentry/slot-5/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6.1-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;ephemeral"
   },
-  "promptDigest": "sha256:8a27811808c25dc78b6e0632272fca1bee07e51de52320c19ff8867371ab81f5",
-  "fixtureDigest": "sha256:6c2b907243a2a51566e673eba87830bf90054ba2a552ecbd293254050f856447",
-  "buildDigest": "sha256:286817418f188e0f2747f1947b5b4fe27292a836b81c83169ae7b73b7b6ba99b",
+  "promptDigest": "sha256:d021f2d6f431adff6fc2754929a5635a6621f06b97c424a2210728615c47c2b2",
+  "fixtureDigest": "sha256:9c16f5f83a9100dc88760619f3acb708120d6bf392521c66bce2fec8436daecc",
+  "buildDigest": "sha256:8d8f865128c5744b21d425bca4caa945a01a9835d52bf96508a754667d48309f",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/tmp/effective-flow-next-steps-eval/rounds/mvr74z0h-4d90a662-490a-432d-b535-cc1e7b64e204/slots/actual-postmerge-reconciliation-reentry/slot-5/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/next-steps/mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec/slots/actual-postmerge-reconciliation-reentry/slot-5/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {

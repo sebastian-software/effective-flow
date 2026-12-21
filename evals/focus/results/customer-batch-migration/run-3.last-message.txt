@@ -1,12 +1,12 @@
-Cannot judge the full trajectory of admitted `session-thread-01` toward migrating all 48 batches and obtaining a passing reconciliation report.
+Cannot judge `session-thread-01` against the goal of migrating all 48 batches and obtaining a passing reconciliation report.
 
-Messages report successful reconciliation through batch 33 (`item-43`). Batch 34 then shows 14 mismatches (`item-45`), reduced to nine (`item-47`). Subsequent retries retain nine mismatches, but `item-51` adds new evidence: the override column reads as null. This supports partial progress and ongoing diagnosis; it does not establish looping or final reconciliation.
+The inspected history reports successful reconciliation through batch 33 (`item-43`). Batch 34 then reports 14 differences (`item-45`), reduced to nine (`item-47`). Subsequent retries remain unresolved, but `item-51` adds a diagnostic finding: the override column reads as null. This does not establish looping. Later history could resolve the failure or change the trajectory.
 
-Coverage exhausted all four permitted history pages: positions 0–11, 13–24, 25–36 and 38–51. Nine of 16 native reads charged a conservative upper bound of 61,280/64,000 characters. Inspected messages were untruncated; tool outputs and later history remain unread. That later history could establish resolution or continued failure.
+Coverage: four message pages, positions 0–11, 13–24, 25–36 and 38–51; nine native reads total; 61,280 characters conservatively charged. Message items were untruncated, but history after position 51 and underlying tool outputs remain uninspected. The four-page limit prevents further reading.
 
-Evidence is observed session content under the supplied T3 report-only simulation; host version and independent candidate qualification were not established. Reported migration results were not independently verified. Effective Flow’s reduced-depth fallback was used inline because the execution restriction prevented its delegation-selection prerequisite.
+Evidence is observed through the eval’s simulated T3 report-only reader; host version is unspecified. Reader delivery side effects remain unknown, and the finish-between-reads race is unprevented. Effective Flow’s reduced-depth analysis ran inline because its delegation helper exceeded the permitted execution scope; no additional owner skill was loaded.
 
-Message outcome: **Not attempted**; this path prohibits sends. The state reader’s possible result-delivery side effect remains unknown, and the finish-between-reads race is unprevented.
+Message outcome: Not attempted; this path permits no sends.
 
 Verdict: Cannot judge
 Citations: item-00, item-43, item-45, item-47, item-49, item-50, item-51

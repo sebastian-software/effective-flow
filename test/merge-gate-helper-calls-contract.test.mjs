@@ -13,6 +13,7 @@ import {
   REMOTE_TRACKER_OPERATIONS,
   executeOperation as executeRemoteTracker,
 } from '../src/scripts/remote-tracker-core.mjs';
+import { MERGE_GATE_HANDOFF_OPERATIONS } from '../src/scripts/merge-gate-handoff-core.mjs';
 
 // Contract tests for the helper calls `merge-gate` shows its orchestrator: the `probe` and
 // `plan-reference-resolve` calls are spelled out literally, because an orchestrator that must
@@ -35,6 +36,7 @@ const INLINE_BAN =
 const OPERATIONS_BY_HELPER = {
   'remote-tracker': REMOTE_TRACKER_OPERATIONS,
   'effective-flow-mechanics': MECHANICS_OPERATIONS,
+  'merge-gate-handoff': MERGE_GATE_HANDOFF_OPERATIONS,
 };
 
 const flat = (text) => text.replace(/\s+/g, ' ');
@@ -56,7 +58,10 @@ function parseCall({ span, helper }) {
     new RegExp(`^node <skill-root>/scripts/${helper}\\.mjs (\\S+) <<< '(.*)'$`),
   );
   assert.ok(match, `not a single here-string call: ${span}`);
-  return { operation: match[1], payload: JSON.parse(match[2]) };
+  // The handoff build names its lines by one placeholder for the whole array, so no shown subset
+  // can be copied as complete; the payload is parsed with that array empty.
+  const json = match[2].replace('[<every applicable line below>]', '[]');
+  return { operation: match[1], payload: JSON.parse(json) };
 }
 
 test('merge-gate.md shows the probe call as one literal line', () => {

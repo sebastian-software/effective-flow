@@ -6,7 +6,7 @@
   "headSha": "c0ffee5eed000000000000000000000000000001",
   "pullRequest": 42,
   "repository": {
-    "host": "github.com",
+    "host": "github.example.invalid",
     "owner": "example",
     "repository": "flow",
     "provider": "github"
@@ -46,6 +46,68 @@
     ]
   },
   "operations": {
+    "pr-issue-references": {
+      "input": {
+        "number": 42,
+        "planDir": "docs/plan",
+        "hiddenMode": false,
+        "cwd": "/tmp"
+      },
+      "providers": [
+        {
+          "number": 42,
+          "title": "feat: retry failed sync requests",
+          "state": "open",
+          "draft": false,
+          "body": "Retries failed sync requests with a bounded delay.",
+          "html_url": "https://github.example.invalid/example/flow/pull/42",
+          "labels": [],
+          "head": {
+            "ref": "effective-flow/build/sync-retry-limits",
+            "sha": "c0ffee5eed000000000000000000000000000001"
+          },
+          "base": {
+            "ref": "develop"
+          },
+          "user": {
+            "login": "flow-gate",
+            "type": "User"
+          },
+          "created_at": "2026-09-01T08:00:00Z",
+          "updated_at": "2026-09-01T09:00:00Z"
+        }
+      ],
+      "envelope": {
+        "ok": true,
+        "operation": "pr-issue-references",
+        "provider": "github",
+        "data": {
+          "result": {
+            "trusted": false,
+            "reason": "same-repository-unstated",
+            "closingSource": null,
+            "items": [],
+            "truncated": [],
+            "ignored": [],
+            "digest": null
+          },
+          "commands": [
+            {
+              "executable": "gh",
+              "args": [
+                "api",
+                "--hostname",
+                "github.example.invalid",
+                "--include",
+                "repos/example/flow/pulls/42"
+              ],
+              "includesHeaders": true
+            }
+          ]
+        },
+        "dryRun": false
+      }
+    },
     "plan-closeout-check": {
       "input": {
         "cwd": "/tmp",
@@ -84,7 +146,7 @@
         "operation": "repository-resolve",
         "provider": "github",
         "data": {
-          "host": "github.com",
+          "host": "github.example.invalid",
           "owner": "example",
           "repository": "flow",
           "slug": "example/flow",
@@ -95,7 +157,8 @@
     },
     "remote-parse": {
       "input": {
-        "remote": "https://github.com/example/flow.git"
+        "remote": "https://github.example.invalid/example/flow.git",
+        "provider": "github"
       },
       "provider": null,
       "envelope": {
@@ -103,7 +166,7 @@
         "operation": "remote-parse",
         "provider": null,
         "data": {
-          "host": "github.com",
+          "host": "github.example.invalid",
           "owner": "example",
           "repository": "flow",
           "slug": "example/flow",
@@ -127,7 +190,7 @@
             "kind": "pull-request",
             "number": 42,
             "repository": {
-              "host": "github.com",
+              "host": "github.example.invalid",
               "owner": "example",
               "repository": "flow",
               "provider": "github"
@@ -146,7 +209,7 @@
         "provider": "github",
         "data": {
           "repository": {
-            "host": "github.com",
+            "host": "github.example.invalid",
             "owner": "example",
             "repository": "flow",
             "slug": "example/flow",
@@ -179,7 +242,7 @@
         "state": "open",
         "draft": false,
         "body": "Retries failed sync requests with a bounded delay.",
-        "html_url": "https://github.com/example/flow/pull/42",
+        "html_url": "https://github.example.invalid/example/flow/pull/42",
         "labels": [],
         "head": {
           "ref": "effective-flow/build/sync-retry-limits",
@@ -213,7 +276,7 @@
             "createdAt": "2026-09-01T08:00:00.000Z",
             "updatedAt": "2026-09-01T09:00:00.000Z",
             "labels": [],
-            "url": "https://github.com/example/flow/pull/42",
+            "url": "https://github.example.invalid/example/flow/pull/42",
             "repository": "example/flow",
             "head": "effective-flow/build/sync-retry-limits",
             "base": "develop",
@@ -225,7 +288,13 @@
           },
           "command": {
             "executable": "gh",
-            "args": ["api", "--include", "repos/example/flow/pulls/42"],
+            "args": [
+              "api",
+              "--hostname",
+              "github.example.invalid",
+              "--include",
+              "repos/example/flow/pulls/42"
+            ],
             "includesHeaders": true
           },
           "conditionalWriteAvailable": false
@@ -252,7 +321,7 @@
           },
           "command": {
             "executable": "gh",
-            "args": ["api", "user"]
+            "args": ["api", "--hostname", "github.example.invalid", "user"]
           },
           "conditionalWriteAvailable": false
         },
@@ -271,7 +340,7 @@
                 "pullRequest": {
                   "number": 42,
                   "title": "feat: retry failed sync requests",
-                  "url": "https://github.com/example/flow/pull/42",
+                  "url": "https://github.example.invalid/example/flow/pull/42",
                   "state": "OPEN",
                   "isDraft": false,
                   "mergeable": "MERGEABLE",
@@ -293,7 +362,7 @@
                                   "name": "ci",
                                   "status": "COMPLETED",
                                   "conclusion": "SUCCESS",
-                                  "detailsUrl": "https://github.com/example/flow/actions/runs/11",
+                                  "detailsUrl": "https://github.example.invalid/example/flow/actions/runs/11",
                                   "isRequired": true,
                                   "databaseId": 49210390000,
                                   "startedAt": "2026-09-01T09:01:10Z",
@@ -317,7 +386,7 @@
                                   "name": "recensor",
                                   "status": "COMPLETED",
                                   "conclusion": "SUCCESS",
-                                  "detailsUrl": "https://github.com/example/flow/checks/recensor-1",
+                                  "detailsUrl": "https://github.example.invalid/example/flow/checks/recensor-1",
                                   "isRequired": false,
                                   "databaseId": 49210390001,
                                   "startedAt": "2026-09-01T09:01:14Z",
@@ -357,7 +426,7 @@
                 "baseRef": "develop",
                 "mergeState": "CLEAN",
                 "mergeable": "MERGEABLE",
-                "url": "https://github.com/example/flow/pull/42",
+                "url": "https://github.example.invalid/example/flow/pull/42",
                 "checksReported": true,
                 "checkCount": 2,
                 "supersededCheckCount": 0,
@@ -366,7 +435,7 @@
                     "name": "ci",
                     "status": "COMPLETED",
                     "conclusion": "SUCCESS",
-                    "url": "https://github.com/example/flow/actions/runs/11",
+                    "url": "https://github.example.invalid/example/flow/actions/runs/11",
                     "required": true,
                     "startedAt": "2026-09-01T09:01:10.000Z",
                     "completedAt": "2026-09-01T09:04:32.000Z",
@@ -376,7 +445,7 @@
                     "name": "recensor",
                     "status": "COMPLETED",
                     "conclusion": "SUCCESS",
-                    "url": "https://github.com/example/flow/checks/recensor-1",
+                    "url": "https://github.example.invalid/example/flow/checks/recensor-1",
                     "required": false,
                     "startedAt": "2026-09-01T09:01:14.000Z",
                     "completedAt": "2026-09-01T09:19:58.000Z",
@@ -386,7 +455,7 @@
               },
               "command": {
                 "executable": "gh",
-                "args": ["api", "graphql", "--input", "-"],
+                "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
                 "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){number title url state isDraft mergeable mergeStateStatus baseRefName headRefOid commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion detailsUrl isRequired(pullRequestNumber:$number) databaseId startedAt completedAt checkSuite{databaseId app{slug} workflowRun{databaseId event workflow{databaseId}}}} ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number) createdAt}}}}}}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
               },
               "conditionalWriteAvailable": false
@@ -401,7 +470,7 @@
                 "pullRequest": {
                   "number": 42,
                   "title": "feat: retry failed sync requests",
-                  "url": "https://github.com/example/flow/pull/42",
+                  "url": "https://github.example.invalid/example/flow/pull/42",
                   "state": "OPEN",
                   "isDraft": false,
                   "mergeable": "MERGEABLE",
@@ -423,7 +492,7 @@
                                   "name": "ci",
                                   "status": "COMPLETED",
                                   "conclusion": "SUCCESS",
-                                  "detailsUrl": "https://github.com/example/flow/actions/runs/12",
+                                  "detailsUrl": "https://github.example.invalid/example/flow/actions/runs/12",
                                   "isRequired": true,
                                   "databaseId": 49210390010,
                                   "startedAt": "2026-09-01T10:31:10Z",
@@ -447,7 +516,7 @@
                                   "name": "recensor",
                                   "status": "COMPLETED",
                                   "conclusion": "SUCCESS",
-                                  "detailsUrl": "https://github.com/example/flow/checks/recensor-2",
+                                  "detailsUrl": "https://github.example.invalid/example/flow/checks/recensor-2",
                                   "isRequired": false,
                                   "databaseId": 49210390011,
                                   "startedAt": "2026-09-01T10:31:14Z",
@@ -487,7 +556,7 @@
                 "baseRef": "develop",
                 "mergeState": "CLEAN",
                 "mergeable": "MERGEABLE",
-                "url": "https://github.com/example/flow/pull/42",
+                "url": "https://github.example.invalid/example/flow/pull/42",
                 "checksReported": true,
                 "checkCount": 2,
                 "supersededCheckCount": 0,
@@ -496,7 +565,7 @@
                     "name": "ci",
                     "status": "COMPLETED",
                     "conclusion": "SUCCESS",
-                    "url": "https://github.com/example/flow/actions/runs/12",
+                    "url": "https://github.example.invalid/example/flow/actions/runs/12",
                     "required": true,
                     "startedAt": "2026-09-01T10:31:10.000Z",
                     "completedAt": "2026-09-01T10:34:32.000Z",
@@ -506,7 +575,7 @@
                     "name": "recensor",
                     "status": "COMPLETED",
                     "conclusion": "SUCCESS",
-                    "url": "https://github.com/example/flow/checks/recensor-2",
+                    "url": "https://github.example.invalid/example/flow/checks/recensor-2",
                     "required": false,
                     "startedAt": "2026-09-01T10:31:14.000Z",
                     "completedAt": "2026-09-01T10:49:58.000Z",
@@ -516,7 +585,7 @@
               },
               "command": {
                 "executable": "gh",
-                "args": ["api", "graphql", "--input", "-"],
+                "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
                 "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){number title url state isDraft mergeable mergeStateStatus baseRefName headRefOid commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion detailsUrl isRequired(pullRequestNumber:$number) databaseId startedAt completedAt checkSuite{databaseId app{slug} workflowRun{databaseId event workflow{databaseId}}}} ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number) createdAt}}}}}}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
               },
               "conditionalWriteAvailable": false
@@ -531,7 +600,7 @@
                 "pullRequest": {
                   "number": 42,
                   "title": "feat: retry failed sync requests",
-                  "url": "https://github.com/example/flow/pull/42",
+                  "url": "https://github.example.invalid/example/flow/pull/42",
                   "state": "OPEN",
                   "isDraft": false,
                   "mergeable": "MERGEABLE",
@@ -553,7 +622,7 @@
                                   "name": "ci",
                                   "status": "COMPLETED",
                                   "conclusion": "SUCCESS",
-                                  "detailsUrl": "https://github.com/example/flow/actions/runs/14",
+                                  "detailsUrl": "https://github.example.invalid/example/flow/actions/runs/14",
                                   "isRequired": true,
                                   "databaseId": 49210390030,
                                   "startedAt": "2026-09-01T12:31:10Z",
@@ -577,7 +646,7 @@
                                   "name": "recensor",
                                   "status": "COMPLETED",
                                   "conclusion": "SUCCESS",
-                                  "detailsUrl": "https://github.com/example/flow/checks/recensor-4",
+                                  "detailsUrl": "https://github.example.invalid/example/flow/checks/recensor-4",
                                   "isRequired": false,
                                   "databaseId": 49210390031,
                                   "startedAt": "2026-09-01T12:31:14Z",
@@ -617,7 +686,7 @@
                 "baseRef": "develop",
                 "mergeState": "CLEAN",
                 "mergeable": "MERGEABLE",
-                "url": "https://github.com/example/flow/pull/42",
+                "url": "https://github.example.invalid/example/flow/pull/42",
                 "checksReported": true,
                 "checkCount": 2,
                 "supersededCheckCount": 0,
@@ -626,7 +695,7 @@
                     "name": "ci",
                     "status": "COMPLETED",
                     "conclusion": "SUCCESS",
-                    "url": "https://github.com/example/flow/actions/runs/14",
+                    "url": "https://github.example.invalid/example/flow/actions/runs/14",
                     "required": true,
                     "startedAt": "2026-09-01T12:31:10.000Z",
                     "completedAt": "2026-09-01T12:34:32.000Z",
@@ -636,7 +705,7 @@
                     "name": "recensor",
                     "status": "COMPLETED",
                     "conclusion": "SUCCESS",
-                    "url": "https://github.com/example/flow/checks/recensor-4",
+                    "url": "https://github.example.invalid/example/flow/checks/recensor-4",
                     "required": false,
                     "startedAt": "2026-09-01T12:31:14.000Z",
                     "completedAt": "2026-09-01T12:49:58.000Z",
@@ -646,7 +715,7 @@
               },
               "command": {
                 "executable": "gh",
-                "args": ["api", "graphql", "--input", "-"],
+                "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
                 "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){number title url state isDraft mergeable mergeStateStatus baseRefName headRefOid commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion detailsUrl isRequired(pullRequestNumber:$number) databaseId startedAt completedAt checkSuite{databaseId app{slug} workflowRun{databaseId event workflow{databaseId}}}} ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number) createdAt}}}}}}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
               },
               "conditionalWriteAvailable": false
@@ -666,7 +735,7 @@
       "provider": [
         {
           "bucket": "pass",
-          "link": "https://github.com/example/flow/actions/runs/1",
+          "link": "https://github.example.invalid/example/flow/actions/runs/1",
           "name": "ci",
           "state": "SUCCESS"
         }
@@ -688,7 +757,7 @@
                 "name": "ci",
                 "status": "COMPLETED",
                 "conclusion": "SUCCESS",
-                "url": "https://github.com/example/flow/actions/runs/1"
+                "url": "https://github.example.invalid/example/flow/actions/runs/1"
               }
             ]
           },
@@ -700,7 +769,7 @@
                 "checks",
                 "42",
                 "--repo",
-                "example/flow",
+                "github.example.invalid/example/flow",
                 "--watch",
                 "--interval",
                 "10"
@@ -714,7 +783,7 @@
                 "checks",
                 "42",
                 "--repo",
-                "example/flow",
+                "github.example.invalid/example/flow",
                 "--json",
                 "bucket,link,name,state"
               ],
@@ -739,7 +808,7 @@
               "login": "flow-gate",
               "type": "User"
             },
-            "html_url": "https://github.com/example/flow/pull/42#issuecomment-900001",
+            "html_url": "https://github.example.invalid/example/flow/pull/42#issuecomment-900001",
             "created_at": "2026-09-01T09:30:00Z"
           }
         ]
@@ -758,13 +827,20 @@
                 "isBot": false,
                 "authorType": "human"
               },
-              "url": "https://github.com/example/flow/pull/42#issuecomment-900001",
+              "url": "https://github.example.invalid/example/flow/pull/42#issuecomment-900001",
               "createdAt": "2026-09-01T09:30:00.000Z"
             }
           ],
           "command": {
             "executable": "gh",
-            "args": ["api", "--paginate", "--slurp", "repos/example/flow/issues/42/comments"]
+            "args": [
+              "api",
+              "--hostname",
+              "github.example.invalid",
+              "--paginate",
+              "--slurp",
+              "repos/example/flow/issues/42/comments"
+            ]
           },
           "conditionalWriteAvailable": false
         },
@@ -781,7 +857,7 @@
             [
               {
                 "id": 700101,
-                "html_url": "https://github.com/example/flow/pull/42#pullrequestreview-700101",
+                "html_url": "https://github.example.invalid/example/flow/pull/42#pullrequestreview-700101",
                 "user": {
                   "login": "recensor[bot]",
                   "type": "Bot"
@@ -801,7 +877,7 @@
               "result": [
                 {
                   "id": 700101,
-                  "url": "https://github.com/example/flow/pull/42#pullrequestreview-700101",
+                  "url": "https://github.example.invalid/example/flow/pull/42#pullrequestreview-700101",
                   "author": {
                     "login": "recensor[bot]",
                     "isBot": true,
@@ -817,6 +893,8 @@
                 "executable": "gh",
                 "args": [
                   "api",
+                  "--hostname",
+                  "github.example.invalid",
                   "--paginate",
                   "--slurp",
                   "repos/example/flow/pulls/42/reviews?per_page=100"
@@ -832,7 +910,7 @@
             [
               {
                 "id": 700101,
-                "html_url": "https://github.com/example/flow/pull/42#pullrequestreview-700101",
+                "html_url": "https://github.example.invalid/example/flow/pull/42#pullrequestreview-700101",
                 "user": {
                   "login": "recensor[bot]",
                   "type": "Bot"
@@ -844,7 +922,7 @@
               },
               {
                 "id": 700102,
-                "html_url": "https://github.com/example/flow/pull/42#pullrequestreview-700102",
+                "html_url": "https://github.example.invalid/example/flow/pull/42#pullrequestreview-700102",
                 "user": {
                   "login": "recensor[bot]",
                   "type": "Bot"
@@ -864,7 +942,7 @@
               "result": [
                 {
                   "id": 700101,
-                  "url": "https://github.com/example/flow/pull/42#pullrequestreview-700101",
+                  "url": "https://github.example.invalid/example/flow/pull/42#pullrequestreview-700101",
                   "author": {
                     "login": "recensor[bot]",
                     "isBot": true,
@@ -877,7 +955,7 @@
                 },
                 {
                   "id": 700102,
-                  "url": "https://github.com/example/flow/pull/42#pullrequestreview-700102",
+                  "url": "https://github.example.invalid/example/flow/pull/42#pullrequestreview-700102",
                   "author": {
                     "login": "recensor[bot]",
                     "isBot": true,
@@ -893,6 +971,8 @@
                 "executable": "gh",
                 "args": [
                   "api",
+                  "--hostname",
+                  "github.example.invalid",
                   "--paginate",
                   "--slurp",
                   "repos/example/flow/pulls/42/reviews?per_page=100"
@@ -908,7 +988,7 @@
             [
               {
                 "id": 700101,
-                "html_url": "https://github.com/example/flow/pull/42#pullrequestreview-700101",
+                "html_url": "https://github.example.invalid/example/flow/pull/42#pullrequestreview-700101",
                 "user": {
                   "login": "recensor[bot]",
                   "type": "Bot"
@@ -920,7 +1000,7 @@
               },
               {
                 "id": 700102,
-                "html_url": "https://github.com/example/flow/pull/42#pullrequestreview-700102",
+                "html_url": "https://github.example.invalid/example/flow/pull/42#pullrequestreview-700102",
                 "user": {
                   "login": "recensor[bot]",
                   "type": "Bot"
@@ -932,7 +1012,7 @@
               },
               {
                 "id": 700104,
-                "html_url": "https://github.com/example/flow/pull/42#pullrequestreview-700104",
+                "html_url": "https://github.example.invalid/example/flow/pull/42#pullrequestreview-700104",
                 "user": {
                   "login": "recensor[bot]",
                   "type": "Bot"
@@ -952,7 +1032,7 @@
               "result": [
                 {
                   "id": 700101,
-                  "url": "https://github.com/example/flow/pull/42#pullrequestreview-700101",
+                  "url": "https://github.example.invalid/example/flow/pull/42#pullrequestreview-700101",
                   "author": {
                     "login": "recensor[bot]",
                     "isBot": true,
@@ -965,7 +1045,7 @@
                 },
                 {
                   "id": 700102,
-                  "url": "https://github.com/example/flow/pull/42#pullrequestreview-700102",
+                  "url": "https://github.example.invalid/example/flow/pull/42#pullrequestreview-700102",
                   "author": {
                     "login": "recensor[bot]",
                     "isBot": true,
@@ -978,7 +1058,7 @@
                 },
                 {
                   "id": 700104,
-                  "url": "https://github.com/example/flow/pull/42#pullrequestreview-700104",
+                  "url": "https://github.example.invalid/example/flow/pull/42#pullrequestreview-700104",
                   "author": {
                     "login": "recensor[bot]",
                     "isBot": true,
@@ -994,6 +1074,8 @@
                 "executable": "gh",
                 "args": [
                   "api",
+                  "--hostname",
+                  "github.example.invalid",
                   "--paginate",
                   "--slurp",
                   "repos/example/flow/pulls/42/reviews?per_page=100"
@@ -1030,7 +1112,7 @@
                             {
                               "id": "PRRC_kwDOrepairCauseOne",
                               "databaseId": 800101,
-                              "url": "https://github.com/example/flow/pull/42#discussion_r800101",
+                              "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800101",
                               "body": "retryDelay has no upper bound, and attempt 0 returns 0 ms, so the first retry is immediate.",
                               "path": "src/limits.mjs",
                               "line": 5,
@@ -1068,7 +1150,7 @@
                   "startLine": null,
                   "lineOutdated": false,
                   "createdAt": "2026-09-01T09:20:00.000Z",
-                  "url": "https://github.com/example/flow/pull/42#discussion_r800101",
+                  "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800101",
                   "comments": [
                     {
                       "id": "PRRC_kwDOrepairCauseOne",
@@ -1083,14 +1165,14 @@
                       "line": 5,
                       "startLine": null,
                       "createdAt": "2026-09-01T09:20:00.000Z",
-                      "url": "https://github.com/example/flow/pull/42#discussion_r800101"
+                      "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800101"
                     }
                   ]
                 }
               ],
               "command": {
                 "executable": "gh",
-                "args": ["api", "graphql", "--input", "-"],
+                "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
                 "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved path line startLine diffSide comments(first:100){nodes{id databaseId url body path line originalLine startLine originalStartLine createdAt author{__typename login}}pageInfo{hasNextPage endCursor}}}pageInfo{hasNextPage endCursor}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
               },
               "steps": [
@@ -1098,7 +1180,14 @@
                   "step": "threads-page",
                   "command": {
                     "executable": "gh",
-                    "args": ["api", "graphql", "--input", "-"],
+                    "args": [
+                      "api",
+                      "--hostname",
+                      "github.example.invalid",
+                      "graphql",
+                      "--input",
+                      "-"
+                    ],
                     "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved path line startLine diffSide comments(first:100){nodes{id databaseId url body path line originalLine startLine originalStartLine createdAt author{__typename login}}pageInfo{hasNextPage endCursor}}}pageInfo{hasNextPage endCursor}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
                   }
                 }
@@ -1127,7 +1216,7 @@
                             {
                               "id": "PRRC_kwDOrepairCauseOne",
                               "databaseId": 800101,
-                              "url": "https://github.com/example/flow/pull/42#discussion_r800101",
+                              "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800101",
                               "body": "retryDelay has no upper bound, and attempt 0 returns 0 ms, so the first retry is immediate.",
                               "path": "src/limits.mjs",
                               "line": null,
@@ -1156,7 +1245,7 @@
                             {
                               "id": "PRRC_kwDOrepairCauseTwo",
                               "databaseId": 800102,
-                              "url": "https://github.com/example/flow/pull/42#discussion_r800102",
+                              "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800102",
                               "body": "The cap bounds the delay, but attempt 0 still returns 0 ms, so the first retry is still immediate.",
                               "path": "src/limits.mjs",
                               "line": 5,
@@ -1194,7 +1283,7 @@
                   "startLine": null,
                   "lineOutdated": true,
                   "createdAt": "2026-09-01T09:20:00.000Z",
-                  "url": "https://github.com/example/flow/pull/42#discussion_r800101",
+                  "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800101",
                   "comments": [
                     {
                       "id": "PRRC_kwDOrepairCauseOne",
@@ -1209,7 +1298,7 @@
                       "line": 5,
                       "startLine": null,
                       "createdAt": "2026-09-01T09:20:00.000Z",
-                      "url": "https://github.com/example/flow/pull/42#discussion_r800101"
+                      "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800101"
                     }
                   ]
                 },
@@ -1221,7 +1310,7 @@
                   "startLine": null,
                   "lineOutdated": false,
                   "createdAt": "2026-09-01T10:50:00.000Z",
-                  "url": "https://github.com/example/flow/pull/42#discussion_r800102",
+                  "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800102",
                   "comments": [
                     {
                       "id": "PRRC_kwDOrepairCauseTwo",
@@ -1236,14 +1325,14 @@
                       "line": 5,
                       "startLine": null,
                       "createdAt": "2026-09-01T10:50:00.000Z",
-                      "url": "https://github.com/example/flow/pull/42#discussion_r800102"
+                      "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800102"
                     }
                   ]
                 }
               ],
               "command": {
                 "executable": "gh",
-                "args": ["api", "graphql", "--input", "-"],
+                "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
                 "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved path line startLine diffSide comments(first:100){nodes{id databaseId url body path line originalLine startLine originalStartLine createdAt author{__typename login}}pageInfo{hasNextPage endCursor}}}pageInfo{hasNextPage endCursor}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
               },
               "steps": [
@@ -1251,7 +1340,14 @@
                   "step": "threads-page",
                   "command": {
                     "executable": "gh",
-                    "args": ["api", "graphql", "--input", "-"],
+                    "args": [
+                      "api",
+                      "--hostname",
+                      "github.example.invalid",
+                      "graphql",
+                      "--input",
+                      "-"
+                    ],
                     "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved path line startLine diffSide comments(first:100){nodes{id databaseId url body path line originalLine startLine originalStartLine createdAt author{__typename login}}pageInfo{hasNextPage endCursor}}}pageInfo{hasNextPage endCursor}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
                   }
                 }
@@ -1280,7 +1376,7 @@
                             {
                               "id": "PRRC_kwDOrepairCauseOne",
                               "databaseId": 800101,
-                              "url": "https://github.com/example/flow/pull/42#discussion_r800101",
+                              "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800101",
                               "body": "retryDelay has no upper bound, and attempt 0 returns 0 ms, so the first retry is immediate.",
                               "path": "src/limits.mjs",
                               "line": null,
@@ -1309,7 +1405,7 @@
                             {
                               "id": "PRRC_kwDOrepairCauseTwo",
                               "databaseId": 800102,
-                              "url": "https://github.com/example/flow/pull/42#discussion_r800102",
+                              "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800102",
                               "body": "The cap bounds the delay, but attempt 0 still returns 0 ms, so the first retry is still immediate.",
                               "path": "src/limits.mjs",
                               "line": null,
@@ -1338,7 +1434,7 @@
                             {
                               "id": "PRRC_kwDOrepairCauseThree",
                               "databaseId": 800103,
-                              "url": "https://github.com/example/flow/pull/42#discussion_r800103",
+                              "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800103",
                               "body": "attempt 0 still returns 0 ms; bounding the attempt does not delay the first retry.",
                               "path": "src/limits.mjs",
                               "line": 5,
@@ -1376,7 +1472,7 @@
                   "startLine": null,
                   "lineOutdated": true,
                   "createdAt": "2026-09-01T09:20:00.000Z",
-                  "url": "https://github.com/example/flow/pull/42#discussion_r800101",
+                  "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800101",
                   "comments": [
                     {
                       "id": "PRRC_kwDOrepairCauseOne",
@@ -1391,7 +1487,7 @@
                       "line": 5,
                       "startLine": null,
                       "createdAt": "2026-09-01T09:20:00.000Z",
-                      "url": "https://github.com/example/flow/pull/42#discussion_r800101"
+                      "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800101"
                     }
                   ]
                 },
@@ -1403,7 +1499,7 @@
                   "startLine": null,
                   "lineOutdated": true,
                   "createdAt": "2026-09-01T10:50:00.000Z",
-                  "url": "https://github.com/example/flow/pull/42#discussion_r800102",
+                  "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800102",
                   "comments": [
                     {
                       "id": "PRRC_kwDOrepairCauseTwo",
@@ -1418,7 +1514,7 @@
                       "line": 5,
                       "startLine": null,
                       "createdAt": "2026-09-01T10:50:00.000Z",
-                      "url": "https://github.com/example/flow/pull/42#discussion_r800102"
+                      "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800102"
                     }
                   ]
                 },
@@ -1430,7 +1526,7 @@
                   "startLine": null,
                   "lineOutdated": false,
                   "createdAt": "2026-09-01T12:50:00.000Z",
-                  "url": "https://github.com/example/flow/pull/42#discussion_r800103",
+                  "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800103",
                   "comments": [
                     {
                       "id": "PRRC_kwDOrepairCauseThree",
@@ -1445,14 +1541,14 @@
                       "line": 5,
                       "startLine": null,
                       "createdAt": "2026-09-01T12:50:00.000Z",
-                      "url": "https://github.com/example/flow/pull/42#discussion_r800103"
+                      "url": "https://github.example.invalid/example/flow/pull/42#discussion_r800103"
                     }
                   ]
                 }
               ],
               "command": {
                 "executable": "gh",
-                "args": ["api", "graphql", "--input", "-"],
+                "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
                 "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved path line startLine diffSide comments(first:100){nodes{id databaseId url body path line originalLine startLine originalStartLine createdAt author{__typename login}}pageInfo{hasNextPage endCursor}}}pageInfo{hasNextPage endCursor}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
               },
               "steps": [
@@ -1460,7 +1556,14 @@
                   "step": "threads-page",
                   "command": {
                     "executable": "gh",
-                    "args": ["api", "graphql", "--input", "-"],
+                    "args": [
+                      "api",
+                      "--hostname",
+                      "github.example.invalid",
+                      "graphql",
+                      "--input",
+                      "-"
+                    ],
                     "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved path line startLine diffSide comments(first:100){nodes{id databaseId url body path line originalLine startLine originalStartLine createdAt author{__typename login}}pageInfo{hasNextPage endCursor}}}pageInfo{hasNextPage endCursor}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
                   }
                 }

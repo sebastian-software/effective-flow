@@ -111,7 +111,7 @@ export const MAX_STDIN_BYTES = 1024 * 1024;
 
 const STATE_DIR = '.effective-flow';
 const LOCAL_SETUP_FILE = path.join(STATE_DIR, 'project-setup.md');
-const TRANSITIONAL_FILES = Object.freeze([
+export const TRANSITIONAL_CONFIG_PATHS = Object.freeze([
   path.join(STATE_DIR, 'config.json'),
   path.join('.firmo', 'config.json'),
 ]);
@@ -163,6 +163,7 @@ export const MAX_STRUCTURE_VERSION = 999999;
 // new project. Any other value is invalid; an unset key stays unreported.
 export const STRUCTURE_INITIALIZATION_KEY = 'structure.initialization';
 export const STRUCTURE_INITIALIZATION_VALUES = Object.freeze(['greenfield']);
+export const STRUCTURE_ACTIVATION_TARGET_KEY = 'structure.activationTarget';
 const STRUCTURE_VERSION_FORMAT = /^[1-9]\d{0,5}$/;
 const VISIBILITY_VALUES = Object.freeze(['hidden', 'standard']);
 // The label roles of `tracker.labels.<role>`: the default name and any older name a guard still
@@ -228,6 +229,7 @@ export const SUCCESSOR_SETS = deepFreeze([
   { tool: 'apply-review', mode: 'remote', successors: [DELIVERY_BASE, DELIVERY_PREFIX] },
   { tool: 'apply-review', mode: 'local', successors: [] },
   { tool: 'pr', mode: null, successors: [DELIVERY_BASE] },
+  { tool: 'foundation', mode: null, successors: [DELIVERY_BASE] },
   { tool: 'iterate', mode: 'local', successors: [DELIVERY_BASE] },
   {
     tool: 'iterate',
@@ -246,7 +248,7 @@ export const SUCCESSOR_SETS = deepFreeze([
 ]);
 
 // The repair path: it reads every retired row's raw value and original line to carry it over.
-export const RETIRED_EXEMPT_TOOLS = Object.freeze(['setup']);
+export const RETIRED_EXEMPT_TOOLS = Object.freeze(['setup', 'flow-upgrade']);
 
 // Tools whose successor set depends on a mode, with the modes each accepts.
 export const MODE_TOOLS = deepFreeze(
@@ -1024,7 +1026,7 @@ async function locateHidden(context, roots, diagnostics) {
 // Same-named runtime-state files below a linked checkout root are never configuration.
 async function reportLinkedRootFiles(context, roots, diagnostics) {
   if (!roots.git || roots.checkoutRoot === roots.runtimeStateRoot) return;
-  for (const relative of [LOCAL_SETUP_FILE, ...TRANSITIONAL_FILES]) {
+  for (const relative of [LOCAL_SETUP_FILE, ...TRANSITIONAL_CONFIG_PATHS]) {
     const target = path.join(roots.checkoutRoot, relative);
     if (await exists(context, target)) {
       diagnostics.push({ code: 'ignored-linked-root-file', path: target });
@@ -1146,7 +1148,7 @@ async function locateByScan(context, checkoutRoot, diagnostics) {
 // Locator step 3: transitional JSON
 
 async function locateTransitional(context, runtimeStateRoot, diagnostics) {
-  for (const relative of TRANSITIONAL_FILES) {
+  for (const relative of TRANSITIONAL_CONFIG_PATHS) {
     const file = await readRuntimeStateFile(context, runtimeStateRoot, relative, 3);
     if (!file) continue;
     let parsed;
@@ -1422,6 +1424,16 @@ function validateOwnedKeys(values, rows, diagnostics) {
       raw: initialization.raw,
     });
     Object.assign(initialization, { state: 'invalid', value: null, items: [] });
+  }
+
+  const activationTarget = values[STRUCTURE_ACTIVATION_TARGET_KEY];
+  if (activationTarget?.state === 'set' && !isActivationTarget(activationTarget.value)) {
+    diagnostics.push({
+      code: 'invalid-value',
+      key: STRUCTURE_ACTIVATION_TARGET_KEY,
+      raw: activationTarget.raw,
+    });
+    Object.assign(activationTarget, { state: 'invalid', value: null, items: [] });
   }
 
   // The structural `visibility` diagnostics come from `buildValues`; only the domain check is here.
@@ -1726,6 +1738,11 @@ export function isSafeBaseRef(value) {
     .every((component) => !component.startsWith('.') && !component.endsWith('.lock'));
 }
 
+// A literal remote-tracking branch, without Git's symbolic origin/HEAD alias.
+export function isActivationTarget(value) {
+  return typeof value === 'string' && value.startsWith('origin/') && isSafeBaseRef(value.slice(7));
+}
+
 // The fixed allowlist of guarded row sets, one per operation; never a caller-supplied prefix.
 const GUARDED_ROWS = Object.freeze({
   'no-ci-policy': (key) => key.startsWith(NO_CI_POLICY_PREFIX),
@@ -1960,7 +1977,7 @@ export async function locateConfigurationAtCommit({ root, commit }, deps = {}) {
 // at the first one present, whatever it holds.
 async function baseSelectsTransitional(reader, checkoutRoot, relative) {
   if ((await locateInBase(reader, checkoutRoot)) !== null) return false;
-  for (const candidate of TRANSITIONAL_FILES) {
+  for (const candidate of TRANSITIONAL_CONFIG_PATHS) {
     if (candidate === relative) return true;
     if ((await reader.entry(candidate)) !== null) return false;
   }

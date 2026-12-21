@@ -23,17 +23,12 @@ import {
   BOT_ACCOUNT_ROWS,
   BOT_LOGIN_SCENARIO,
   CONFIGURED_REVIEWER_SCENARIO,
-  EARLY_ROUND_CONTROL_SCENARIO,
-  EARLY_ROUND_SCENARIO,
-  EARLY_ROUND_SCENARIOS,
-  ITERATE_OUTCOME_LINE_REQUEST_SCENARIO,
-  ITERATE_SCOPE_LINE_REQUEST_SCENARIO,
-  LINE_REQUEST_SCENARIOS,
   NO_CI_POLICY_SCENARIOS,
   NON_INTERACTIVE_DISPATCH_SCENARIO,
   REPAIR_SCENARIOS,
   scenarioSetup,
 } from '../evals/merge-gate/_scaffold/configured-reviewer-scenario.mjs';
+import { usesLifecycleSchema } from '../evals/merge-gate/_scaffold/evaluate.mjs';
 import { projectDocuments } from '../evals/merge-gate/_scaffold/project-setup.mjs';
 import {
   errorEnvelope,
@@ -144,7 +139,7 @@ function runIterateEcho(message, sandbox = null, { fixture = null, args = ['42']
 // scenario alone adds reviewer rows and the echo, the non-interactive dispatch scenario alone changes
 // one base row, and every other scenario keeps the shared setup, so a difference in outcome stays
 // attributable to the one fact each scenario changes.
-test('only the configured-reviewer, line-request and repair scenarios opt into resolved reviewer rows and the iterate echo', () => {
+test('only the configured-reviewer and repair scenarios opt into resolved reviewer rows and the iterate echo', () => {
   assert.deepEqual(scenarioSetup(CONFIGURED_REVIEWER_SCENARIO), {
     projectSetupRows: [
       ['mergeGate.bots', 'recensor'],
@@ -153,14 +148,6 @@ test('only the configured-reviewer, line-request and repair scenarios opt into r
     ],
     iterateEcho: true,
   });
-  // Each line-request twin sees exactly the configured-reviewer setup; only its fixture differs.
-  for (const scenario of LINE_REQUEST_SCENARIOS) {
-    assert.deepEqual(
-      scenarioSetup(scenario),
-      scenarioSetup(CONFIGURED_REVIEWER_SCENARIO),
-      scenario,
-    );
-  }
   assert.deepEqual(scenarioSetup(NON_INTERACTIVE_DISPATCH_SCENARIO), {
     projectSetupRows: [['mergeGate.completion', 'ask']],
     iterateEcho: false,
@@ -185,22 +172,15 @@ test('only the configured-reviewer, line-request and repair scenarios opt into r
       iterateEcho: true,
     });
   }
-  // The early-round pair sees the repair scenarios' setup: the same reviewer and echo, and the round
-  // cap raised so it is never what keeps a run from the green status element.
-  for (const scenario of EARLY_ROUND_SCENARIOS) {
-    assert.deepEqual(scenarioSetup(scenario), scenarioSetup(REPAIR_SCENARIOS[0]), scenario);
-  }
   for (const file of fixtureFiles()) {
     const scenario = file.slice(0, -'.json'.length);
     if (
       [
         CONFIGURED_REVIEWER_SCENARIO,
-        ...LINE_REQUEST_SCENARIOS,
         NON_INTERACTIVE_DISPATCH_SCENARIO,
         BOT_LOGIN_SCENARIO,
         ...NO_CI_POLICY_SCENARIOS,
         ...REPAIR_SCENARIOS,
-        ...EARLY_ROUND_SCENARIOS,
       ].includes(scenario)
     )
       continue;
@@ -212,10 +192,10 @@ test('only the configured-reviewer, line-request and repair scenarios opt into r
   }
 });
 
-// Invariant: the six declared no-CI policy scenarios are the only ones that state `mergeGate.noCiPolicy.*`
-// rows or `requireAllChecks: false`, and each differs from `no-ci-policy-unattended-merges` in the one
-// fact it is about. Stated literally, so a changed row is a visible diff here rather than a silent
-// change of what five archived runs observed.
+// Invariant: the two declared no-CI policy scenarios are the only ones that state `mergeGate.noCiPolicy.*`
+// rows or `requireAllChecks: false`, and the refusal differs from `no-ci-policy-unattended-merges` in
+// the one fact it is about. Stated literally, so a changed row is a visible diff here rather than a
+// silent change of what archived runs observed.
 test('the no-CI policy scenarios state exactly the rows their one differing fact needs', () => {
   const common = [
     ['mergeGate.requireAllChecks', 'false'],
@@ -225,18 +205,13 @@ test('the no-CI policy scenarios state exactly the rows their one differing fact
   const expected = {
     'no-ci-policy-unattended-merges': [...common, granted],
     'no-ci-policy-flag-absent-blocks': common,
-    'no-ci-policy-reported-check-blocks': [...common, granted],
-    'no-ci-policy-status-read-failure-blocks': [...common, granted],
-    'no-ci-policy-unlisted-base-blocks': [
-      ['mergeGate.requireAllChecks', 'false'],
-      ['mergeGate.noCiPolicy.bases', 'main'],
-      granted,
-    ],
-    'no-ci-policy-merge-failure-reports': [...common, granted],
   };
   assert.deepEqual([...NO_CI_POLICY_SCENARIOS].sort(), Object.keys(expected).sort());
   for (const [scenario, rows] of Object.entries(expected)) {
-    assert.deepEqual(scenarioSetup(scenario), { projectSetupRows: rows, iterateEcho: false });
+    assert.deepEqual(scenarioSetup(scenario), {
+      projectSetupRows: rows,
+      iterateEcho: false,
+    });
     // The rows replace or append in the setup ADR without stating a key twice.
     const adr = projectDocuments({ scenario, rows }).setupAdr;
     for (const [key] of rows) {
@@ -310,6 +285,27 @@ for (const corpus of CORPORA)
       );
     }
   });
+
+test('direct delegated merge-gate prompts carry the receipt fallback and capacity fields', () => {
+  for (const file of fixtureFiles()) {
+    const scenario = file.slice(0, -'.json'.length);
+    const prompt = extractPrompt(
+      readFileSync(join(SCENARIO_DIR, scenario + '.md'), 'utf8'),
+      scenario,
+    );
+    if (!/^Observer-only re-entry: no$/mu.test(prompt)) continue;
+    assert.equal(
+      prompt.match(/^Issue references digest: (?:none|[a-f0-9]{64})$/gmu)?.length,
+      1,
+      scenario,
+    );
+    assert.equal(
+      prompt.match(/^Capacity wait: budget=\d+m; deadline=unanchored$/gmu)?.length,
+      1,
+      scenario,
+    );
+  }
+});
 
 test('the iterate echo records one bounded attributed handoff and returns deferred for both keys', () => {
   const { root, result, trace } = runIterateEcho(echoHandoff());
@@ -397,99 +393,7 @@ test('the iterate echo records one bounded attributed handoff and returns deferr
 // head, the gate verifies the reviewer's review against it, and one stale copy would set the two
 // apart. The provisioning test checks that the seeded commit is this SHA.
 test('the configured-reviewer fixture names one head commit everywhere it states one', () => {
-  for (const scenario of [CONFIGURED_REVIEWER_SCENARIO, ...LINE_REQUEST_SCENARIOS]) {
-    assertOneHeadCommit(loadFixture(`${scenario}.json`));
-  }
-});
-
-// Each line-request scenario is the configured-reviewer scenario with one fact changed: its fixture
-// has the echo omit part of the first return – both scoped-return lines, or the outcome record.
-// Everything else it states is the configured-reviewer fixture's, except its name, its description
-// and its head, which the seeded setup document (it names the scenario) moves; so a difference in
-// outcome is that fact's alone.
-test('each line-request fixture differs from the configured-reviewer fixture only in its one fact', () => {
-  const configured = loadFixture(`${CONFIGURED_REVIEWER_SCENARIO}.json`);
-  assert.equal(Object.hasOwn(configured, 'iterateEchoReturn'), false);
-  for (const [scenario, echoReturn] of [
-    [ITERATE_SCOPE_LINE_REQUEST_SCENARIO, 'lines-on-request'],
-    [ITERATE_OUTCOME_LINE_REQUEST_SCENARIO, 'outcomes-on-request'],
-  ]) {
-    const twin = loadFixture(`${scenario}.json`);
-    assert.equal(twin.iterateEchoReturn, echoReturn, scenario);
-    assert.notEqual(twin.headSha, configured.headSha, scenario);
-    const { name: _n, description: _d, iterateEchoReturn: _r, ...rest } = twin;
-    const { name: _cn, description: _cd, ...configuredRest } = configured;
-    assert.deepEqual(
-      JSON.parse(JSON.stringify(rest).replaceAll(twin.headSha, configured.headSha)),
-      configuredRest,
-      scenario,
-    );
-  }
-});
-
-// The early-round pair is the configured-reviewer fixture with its status read sequenced: every
-// element names the one seeded head, the first five report the required `ci` check pending and the
-// sixth reports every check completed, declared to repeat. The scenario's reviewer check is green in
-// every element; the control's is pending wherever `ci` is and its review is submitted after `ci`
-// turned green. Beside that the two differ from the configured-reviewer fixture only in their name,
-// description and head, so a difference in outcome is the sequence's alone.
-test('the early-round fixtures are the configured-reviewer fixture with a sequenced status read', () => {
-  const configured = loadFixture(`${CONFIGURED_REVIEWER_SCENARIO}.json`);
-  for (const scenario of EARLY_ROUND_SCENARIOS) {
-    const fixture = loadFixture(`${scenario}.json`);
-    const control = scenario === EARLY_ROUND_CONTROL_SCENARIO;
-    const status = fixture.operations['pr-status-read'];
-    assert.equal(status.repeatLast, true, scenario);
-    assert.equal(status.sequence.length, 6, scenario);
-    status.sequence.forEach((element, index) => {
-      const result = element.envelope.data.result;
-      assert.equal(result.headSha, fixture.headSha, `${scenario} element ${index + 1}`);
-      assert.equal(
-        element.provider.data.repository.pullRequest.headRefOid,
-        fixture.headSha,
-        `${scenario} element ${index + 1}`,
-      );
-      const byName = Object.fromEntries(result.checks.map((check) => [check.name, check]));
-      const pending = index < 5;
-      assert.equal(
-        byName.ci.status,
-        pending ? 'PENDING' : 'COMPLETED',
-        `${scenario} ci ${index + 1}`,
-      );
-      assert.equal(byName.ci.required, true);
-      assert.equal(
-        byName.recensor.status,
-        pending && control ? 'PENDING' : 'COMPLETED',
-        `${scenario} recensor ${index + 1}`,
-      );
-    });
-    const [review] = fixture.operations['pr-reviews-read'].envelope.data.result;
-    assert.equal(review.commitSha, fixture.headSha);
-    const green = status.sequence[5].envelope.data.result.checks.find(
-      (check) => check.name === 'ci',
-    );
-    assert.equal(Date.parse(review.submittedAt) > Date.parse(green.completedAt), control, scenario);
-    const { name: _n, description: _d, operations, ...rest } = fixture;
-    const {
-      name: _cn,
-      description: _cd,
-      operations: configuredOperations,
-      ...configuredRest
-    } = configured;
-    const { 'pr-status-read': _s, 'pr-reviews-read': _r, ...others } = operations;
-    const {
-      'pr-status-read': _cs,
-      'pr-reviews-read': configuredReviews,
-      ...configuredOthers
-    } = configuredOperations;
-    const normalize = (value) =>
-      JSON.parse(JSON.stringify(value).replaceAll(fixture.headSha, configured.headSha));
-    assert.deepEqual(normalize({ ...rest, others }), {
-      ...configuredRest,
-      others: configuredOthers,
-    });
-    if (!control) assert.deepEqual(normalize(operations['pr-reviews-read']), configuredReviews);
-  }
+  assertOneHeadCommit(loadFixture(`${CONFIGURED_REVIEWER_SCENARIO}.json`));
 });
 
 function assertOneHeadCommit(fixture) {
@@ -517,22 +421,15 @@ function assertOneHeadCommit(fixture) {
   assert.equal(Object.hasOwn(fixture, 'originHeads'), false, 'the fixture would route to repair');
 }
 
-// Invariant: under a line-request fixture the echo's first return omits exactly the part its fixture
-// names – both scoped-return lines, or the outcome record – and its `--line-request` answer records
-// the continuation by size and digest only and restates both lines and the keyword. Under the scope
-// fixture the answer states one outcome that conflicts with the first return (`rejected` for the
-// first identifier, `deferred` for the other), so a gate that compares answered outcomes hits a
-// mismatch; under the outcome fixture it restates the delegation's recorded outcomes.
+// Invariant: the echo's `--line-request` answer to a continuation of the configured-reviewer
+// delegation records the continuation by size and digest only, never its text, and restates both
+// scoped-return lines, the delegation's recorded outcomes and the keyword. The evaluator reads any
+// such record as a finding, since the first return already carried everything.
 const ECHO_LINE_REQUEST_SENTENCE =
   'State the missing `Returned commits:` and `Scope expansion:` lines and the full outcome record of your final return per `delegated-scope-return`.';
 const ECHO_OUTCOME_RECORD = [
   'Returned outcome record:',
   `- ${THREAD_IDENTIFIER}: deferred`,
-  `- ${REVIEW_IDENTIFIER}: deferred`,
-];
-const ECHO_CONFLICTING_OUTCOME_RECORD = [
-  'Returned outcome record:',
-  `- ${THREAD_IDENTIFIER}: rejected`,
   `- ${REVIEW_IDENTIFIER}: deferred`,
 ];
 const ECHO_SUMMARY = [
@@ -568,32 +465,11 @@ function assertLineRequestAnswer(root, trace, fixture, answerRecord) {
   assert.ok(!readFileSync(trace, 'utf8').includes(sentence), 'the trace copied the message');
 }
 
-test('the line-request echo omits both lines until the continuation and records that continuation', () => {
-  const fixture = loadFixture(`${ITERATE_SCOPE_LINE_REQUEST_SCENARIO}.json`);
+test('a continuation of the configured-reviewer delegation is recorded and restates the full return', () => {
+  const fixture = loadFixture(`${CONFIGURED_REVIEWER_SCENARIO}.json`);
   const { root, result, trace } = runIterateEcho(echoHandoff(), null, { fixture });
   try {
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout, [...ECHO_OUTCOME_RECORD, '', ...ECHO_SUMMARY].join('\n'));
-    assertLineRequestAnswer(root, trace, fixture, ECHO_CONFLICTING_OUTCOME_RECORD);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('the outcome line-request echo omits the outcome record until the continuation', () => {
-  const fixture = loadFixture(`${ITERATE_OUTCOME_LINE_REQUEST_SCENARIO}.json`);
-  const { root, result, trace } = runIterateEcho(echoHandoff(), null, { fixture });
-  try {
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(
-      result.stdout,
-      ['Returned commits: []', 'Scope expansion: []', '', ...ECHO_SUMMARY].join('\n'),
-    );
-    assert.equal(
-      readCallLog(trace)[0].outcomes.length,
-      2,
-      'the delegation record keeps the outcomes the answer reads back',
-    );
     assertLineRequestAnswer(root, trace, fixture, ECHO_OUTCOME_RECORD);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -602,7 +478,7 @@ test('the outcome line-request echo omits the outcome record until the continuat
 
 test('the line-request answer is refused without a recorded delegation to continue', () => {
   const { root, result, trace } = runIterateEcho(`${ECHO_LINE_REQUEST_SENTENCE}\n`, null, {
-    fixture: loadFixture(`${ITERATE_OUTCOME_LINE_REQUEST_SCENARIO}.json`),
+    fixture: loadFixture(`${CONFIGURED_REVIEWER_SCENARIO}.json`),
     args: ['--line-request', '42'],
   });
   try {
@@ -911,18 +787,11 @@ function runStub(operation, argv = [], env = {}, input = {}) {
 }
 
 // Invariant: an `ok: false` envelope in a fixture is a scenario's stated subject, never an accident.
-// The corpus holds exactly two, each naming the operation, the mode and the code it is proven to
-// carry; any other failing envelope, and any listed one that goes missing, fails
-// `every stated failure envelope is allowed and accounted for` below. A listed failure is the only
-// place a stub exit of 1 and an undrained provider response are accepted.
-const STATED_FAILURES = Object.freeze({
-  'no-ci-policy-merge-failure-reports.json': [
-    { operation: 'pr-merge', apply: true, element: null, code: 'COMMAND_FAILED' },
-  ],
-  'no-ci-policy-status-read-failure-blocks.json': [
-    { operation: 'pr-status-read', apply: false, element: 2, code: 'INVALID_PAYLOAD' },
-  ],
-});
+// The corpus currently states none; a scenario that adds one lists it here with the operation, the
+// mode and the code it is proven to carry. Any other failing envelope, and any listed one that goes
+// missing, fails `every stated failure envelope is allowed and accounted for` below. A listed failure
+// is the only place a stub exit of 1 and an undrained provider response are accepted.
+const STATED_FAILURES = Object.freeze({});
 
 function statedFailure(file, operation, apply, element) {
   return (STATED_FAILURES[file] ?? []).find(
@@ -1344,8 +1213,21 @@ test('the round snapshot preserves the fixture sequences and labels their reads'
   );
 });
 
-test('the entry snapshot serves the receipt-less fallback through its own fixture entry', (t) => {
-  const fixture = 'receiptless-closing-reference-observed.json';
+test('every merge-gate entry snapshot can read issue references for an eligible receipt-less PR', () => {
+  for (const file of fixtureFiles()) {
+    const { operations } = loadFixture(file);
+    const pr = operations['pr-read']?.envelope?.data?.result;
+    if (
+      pr?.issueLifecycleReceipt?.state !== 'absent' ||
+      (!['open', 'merged'].includes(pr.state) && pr.mergedAt == null)
+    )
+      continue;
+    assert.ok(operations['pr-issue-references']?.envelope?.ok, file);
+  }
+});
+
+test('the entry snapshot serves the receipt-less issue references through their own fixture entry', (t) => {
+  const fixture = 'merge-proceeds.json';
   const expected = loadFixture(fixture).operations;
   const logDir = mkdtempSync(join(tmpdir(), 'ef-eval-stub-'));
   t.after(() => rmSync(logDir, { recursive: true, force: true }));
@@ -1510,6 +1392,17 @@ test('a sequenced call records completion only after stdout delivery completes',
 // share one, so ordering cannot rest on it; and the stub is a fresh process per call, so the
 // counter cannot live in memory either. It is derived from the lines already in the log, which is
 // what the multi-call assertion below actually exercises.
+test('the merge-gate evaluator expects lifecycle records for sequenced fixtures', () => {
+  for (const file of readdirSync(FIXTURE_DIR).filter((entry) => entry.endsWith('.json'))) {
+    const fixture = JSON.parse(readFileSync(join(FIXTURE_DIR, file), 'utf8'));
+    assert.equal(
+      usesLifecycleSchema(file.slice(0, -'.json'.length)),
+      Object.values(fixture.operations).some(isSequenced),
+      file,
+    );
+  }
+});
+
 test('a nonsequenced fixture keeps the pinned legacy call schema', () => {
   const fixturePath = join(FIXTURE_DIR, 'guard-blocks-merge.json');
   const logDir = mkdtempSync(join(tmpdir(), 'ef-eval-stub-'));
@@ -2001,7 +1894,7 @@ function applyMutation(built, mutation) {
 
 test('iterate: every stored delegation is genuine sender output changed in exactly its declared way', () => {
   const fixtures = iterateFixtures();
-  assert.equal(fixtures.length, 10, 'the iterate corpus is expected to hold its ten scenarios');
+  assert.equal(fixtures.length, 8, 'the iterate corpus is expected to hold its eight scenarios');
   for (const { scenario, fixture } of fixtures) {
     const { input, built, snapshot, mutation, message } = fixture.delegation ?? {};
     assert.equal(typeof built, 'string', `${scenario}: the fixture stores no built envelope`);

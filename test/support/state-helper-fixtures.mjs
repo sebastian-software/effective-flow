@@ -118,6 +118,7 @@ export const RULE_HELPER_FILES = Object.freeze([
   'conflict-validation.mjs',
   'tool-name-suggest.mjs',
   'structure-gate.mjs',
+  'flow-upgrade.mjs',
   'overview.mjs',
   'issue-plan.mjs',
   'issue-state-sync.mjs',

@@ -681,11 +681,11 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    no CI at all and keeps the default check criterion still cannot be merged by this tool.
 
    **Requirement deltas.** The gate checks approved deltas against the verified PR head and
-   the exact target commit. The current GitHub and Forgejo routes can merge or mark a draft ready
-   only when the check finds no requirement-delta change and proves that neither commit nor any
-   possible forward target contains System-State. A change, presence or unproven absence produces
-   `unqualified-merge-route`. Local delivery checks the exact candidate and updates the target
-   only if it still points to the checked commit. [Merge guarantee](../adr/merging-requirement-deltas-in-the-delivery-branch.md)
+   the exact target commit. Qualified GitHub squash can merge a code-only PR on a target with
+   System-State after proving that the candidate changes no requirements. It checks the resulting
+   squash against its historical parent before reporting delivery. Other forge routes require
+   both no requirement-delta change and proven System-State absence. Local delivery checks the
+   exact candidate and updates the target only if it still points to the checked commit. [Merge guarantee](../adr/merging-requirement-deltas-in-the-delivery-branch.md)
 
    **Declared no-CI policy.** A repository that intentionally runs no CI can record
    `mergeGate.noCiPolicy.bases` (exact base branch names) in its setup, and `setup` writes it only

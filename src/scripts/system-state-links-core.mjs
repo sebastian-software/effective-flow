@@ -4,11 +4,12 @@
 // A link resolves relative to its layer file and is then contained: lexically against the allowed
 // roots, and on the working tree also by `realpath`. `..` segments are allowed while the result
 // stays inside an allowed root. The allowed roots are the checkout root and, in hidden mode, the
-// hidden system directory and the hidden ADR directory. At a commit a checkout target's mode comes
+// hidden system, ADR, plan and concept directories. At a commit a checkout target's mode comes
 // from its parent tree, never the filesystem. The module reads only metadata (`lstat`, `realpath`,
 // `stat`), never file content, and has no CLI of its own.
 
 import path from 'node:path';
+import { HIDDEN_FORCED_VALUES } from './config-resolve-core.mjs';
 import { extractLinkTargets } from './system-state-forms-core.mjs';
 
 // The hidden system directory's segments below `RUNTIME_STATE_ROOT`.
@@ -16,6 +17,20 @@ export const HIDDEN_SEGMENTS = Object.freeze(['.effective-flow', 'system']);
 
 // The hidden ADR directory's segments below `RUNTIME_STATE_ROOT`.
 export const HIDDEN_ADR_SEGMENTS = Object.freeze(['.effective-flow', 'adr']);
+
+export const HIDDEN_PLAN_DIR = HIDDEN_FORCED_VALUES['plan.dir'];
+export const HIDDEN_CONCEPT_DIR = HIDDEN_FORCED_VALUES['concept.dir'];
+const PRIVATE_DOCUMENT_DIRS = new Map([
+  ['plan', HIDDEN_PLAN_DIR],
+  ['concept', HIDDEN_CONCEPT_DIR],
+]);
+
+function privateDocumentRoot(relative) {
+  for (const [root, directory] of PRIVATE_DOCUMENT_DIRS) {
+    if (relative === directory) return root;
+  }
+  return null;
+}
 
 export const DROP_REASONS = Object.freeze([
   'url',
@@ -38,17 +53,16 @@ export function reservedRelative(relative) {
   return segments.some((segment) => segment.toLowerCase() === '.git');
 }
 
-// The hidden root a root-relative POSIX path lies in: `system`, `adr`, or null. Segments match
-// exactly and case-sensitively.
+// Match the root segments exactly and case-sensitively.
 function hiddenRootOf(relative) {
   const [first, second] = relative.split('/');
   if (first === HIDDEN_SEGMENTS[0] && second === HIDDEN_SEGMENTS[1]) return 'system';
   if (first === HIDDEN_ADR_SEGMENTS[0] && second === HIDDEN_ADR_SEGMENTS[1]) return 'adr';
-  return null;
+  return privateDocumentRoot(`${first}/${second}`);
 }
 
-// Whether a reserved path is still reserved for a target in a hidden root: the hidden system and
-// ADR directories are exempt only from the first-segment `.effective-flow` rule, never from the
+// Whether a reserved path is still reserved for a target in a hidden root: these directories
+// are exempt only from the first-segment `.effective-flow` rule, never from the
 // `.git` rule at any depth.
 function reservedForHidden(relative, hiddenRoot) {
   if (hiddenRoot === null) return reservedRelative(relative);
@@ -69,15 +83,14 @@ function dropped(target, reason) {
 }
 
 // The returned form of a resolved target: checkout-relative for `root: checkout`, relative to the
-// hidden system directory for `root: system`, relative to the hidden ADR directory for
-// `root: adr`, and `.` for the root itself.
+// corresponding hidden directory for private targets, and `.` for the root itself.
 function resolved(target, root, relative) {
   return { kind: 'link', target, path: relative === '' ? '.' : relative, root };
 }
 
 // Resolves one link target of a layer file in `directory` (absolute). `layout` carries `hidden`,
 // `linkRoot` (the checkout root links are contained against), `systemAbsolute`, `adrAbsolute`
-// (the hidden ADR directory, hidden mode only) and `linkReader`
+// (the private ADR directory, hidden mode only), and `linkReader`
 // (the commit reader for checkout targets, or null on the working tree). Returns a resolved link, a
 // dropped entry, or null for a pure fragment or query.
 async function resolveLink(context, layout, directory, target) {
@@ -100,6 +113,22 @@ async function resolveLink(context, layout, directory, target) {
   if (!inside(layout.linkRoot, absolute)) return dropped(target, 'escapes-root');
   const relative = toPosix(path.relative(layout.linkRoot, absolute));
   const hiddenRoot = layout.hidden && relative !== '' ? hiddenRootOf(relative) : null;
+  if (layout.hidden) {
+    // Validate private document paths before normalization can hide a detour.
+    const parts = decoded
+      .split(path.sep === '/' ? '/' : /[\\/]/)
+      .filter((part) => part !== '' && part !== '.');
+    const directRoot =
+      parts[0] === '..' ? privateDocumentRoot(`.effective-flow/${parts[1]}`) : null;
+    if (directRoot || PRIVATE_DOCUMENT_DIRS.has(hiddenRoot)) {
+      if (parts.some((part) => part.toLowerCase() === '.git')) {
+        return dropped(target, 'reserved-directory');
+      }
+      if (directRoot !== hiddenRoot || parts.slice(2).includes('..')) {
+        return dropped(target, 'escapes-root');
+      }
+    }
+  }
   if (relative !== '' && reservedForHidden(relative, hiddenRoot)) {
     return dropped(target, 'reserved-directory');
   }
@@ -107,9 +136,13 @@ async function resolveLink(context, layout, directory, target) {
   let returned = relative;
   if (hiddenRoot === 'system') returned = toPosix(path.relative(layout.systemAbsolute, absolute));
   if (hiddenRoot === 'adr') returned = toPosix(path.relative(layout.adrAbsolute, absolute));
+  const documentDirectory = PRIVATE_DOCUMENT_DIRS.get(hiddenRoot);
+  if (documentDirectory) {
+    returned = toPosix(path.relative(path.join(layout.linkRoot, documentDirectory), absolute));
+  }
 
   // A checkout target at a commit: its mode comes from its parent tree, never the filesystem.
-  // Hidden system and ADR targets are in no commit and are checked on the working tree.
+  // Hidden targets are in no commit and are checked on the working tree.
   if (hiddenRoot === null && layout.linkReader) {
     const found = await layout.linkReader.entry(relative);
     if (found === null) return dropped(target, 'missing');
@@ -135,11 +168,13 @@ async function resolveLink(context, layout, directory, target) {
   if (!inside(realRoot, real)) return dropped(target, 'symlink-escape');
   const realRelative = toPosix(path.relative(realRoot, real));
   // The real path's classification decides: a reserved real path is accepted only inside the
-  // hidden system directory, or inside the hidden ADR directory for an ADR target.
+  // hidden system directory, or inside the matching private document directory.
   const realHidden = layout.hidden && realRelative !== '' ? hiddenRootOf(realRelative) : null;
   if (
     realRelative !== '' &&
-    (reservedForHidden(realRelative, realHidden) || (realHidden === 'adr' && hiddenRoot !== 'adr'))
+    (reservedForHidden(realRelative, realHidden) ||
+      ((realHidden === 'adr' || PRIVATE_DOCUMENT_DIRS.has(realHidden)) &&
+        realHidden !== hiddenRoot))
   ) {
     return dropped(target, 'symlink-escape');
   }
@@ -148,6 +183,8 @@ async function resolveLink(context, layout, directory, target) {
   if (hiddenRoot === 'adr' && !inside(path.join(realRoot, ...HIDDEN_ADR_SEGMENTS), real)) {
     return dropped(target, 'symlink-escape');
   }
+  // Private document targets must have a direct physical path, including every parent directory.
+  if (documentDirectory && realRelative !== relative) return dropped(target, 'symlink-escape');
   // Like a commit entry, only a regular file or a directory is a target: a FIFO, socket or device
   // is dropped, whether named directly or reached through a contained symlink.
   try {

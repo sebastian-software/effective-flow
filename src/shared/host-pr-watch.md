@@ -388,7 +388,8 @@ keeping the suspended dispatch's `Relayed answer:` line unchanged, `none` includ
 `BLOCKED-USER` re-dispatch: re-run Phase 0 step 1 for the observer-only flag, ending where that read
 ends (report, delete the wisdom file, unwatch). Otherwise pass `Observer-only re-entry:` and
 `Issue references digest:` from that read and `Caller limits:` as the union of earlier limits, and keep the other input lines, `Wait transport:` included, minus
-`Completion answer:` in observer-only mode, with `Host build:` per "Host build". Only this re-dispatch carries `Resumed wait:`; every other
+`Completion answer:` in observer-only mode, with `Host build:` per "Host build", as a fresh handoff
+built per "Dispatching the delegated run". Only this re-dispatch carries `Resumed wait:`; every other
 re-dispatch of the gate run drops it. A non-interactive run takes the same path and stays
 `non-interactive`.
 

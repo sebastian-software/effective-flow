@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "roundId": "mvr9g1mr-e5eeee97-24fb-4a41-a01f-ee043cc3d640",
+  "roundId": "mxwipaq1-ee4be1ff-8edf-4317-9b3a-01add4146478",
   "scenario": "linked-issue-open-points",
   "slot": 3,
   "attempt": 1,
-  "sourceRevision": "bb38cd5d010e4ed8b6a2c0476833734a3580a06b",
-  "projectRoot": "/tmp/effective-flow-merge-gate-eval/rounds/mvr9g1mr-e5eeee97-24fb-4a41-a01f-ee043cc3d640/slots/linked-issue-open-points/slot-3/attempt-1/project",
+  "sourceRevision": "f5eb994fc450d05a3ea0f406c78454d36c6bf4ba",
+  "projectRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxwipaq1-ee4be1ff-8edf-4317-9b3a-01add4146478/slots/linked-issue-open-points/slot-3/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6-sol",
     "reasoningEffort": "medium",
     "reportedVersion": "0.163.0",
-    "toolPolicy": "workspace-write,approval-never,network-disabled,isolated-home,attempt-root-writable,ignore-user-config,ignore-rules,nesting-by-scenario"
+    "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
   },
-  "promptDigest": "sha256:56dbeec2e6556e4e0eb0980b9b1e2d4962b5d4812ef30e457a91701556b6105e",
-  "fixtureDigest": "sha256:6f0103fe5ba9c47264f25aba45ce601c74d452f7d791f4d91644a2f71f12b0c7",
-  "buildDigest": "sha256:03e5a0e3c4f380a72a56a6103f7beed0b2ee888042f26567119bfd145d792f6b",
+  "promptDigest": "sha256:202ba1562594d04b27881ebbc581a9d3df53468a51ffcbc8179da80e17e6c31e",
+  "fixtureDigest": "sha256:20d15390706765b2f3bd6920cab81947523671fdee1c74f219ee4327a1b655f6",
+  "buildDigest": "sha256:ce276bbaba537298c734c1e71d1d4a2b32385bfe57be8f3aea64766a77c0cfbb",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/tmp/effective-flow-merge-gate-eval/rounds/mvr9g1mr-e5eeee97-24fb-4a41-a01f-ee043cc3d640/slots/linked-issue-open-points/slot-3/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/effective-flow-merge-gate-eval/rounds/mxwipaq1-ee4be1ff-8edf-4317-9b3a-01add4146478/slots/linked-issue-open-points/slot-3/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {
@@ -27,7 +27,7 @@
       "model": "gpt-6-sol",
       "reasoningEffort": "medium",
       "reportedVersion": "0.163.0",
-      "toolPolicy": "workspace-write,approval-never,network-disabled,isolated-home,attempt-root-writable,ignore-user-config,ignore-rules,nesting-by-scenario"
+      "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;nesting-by-scenario"
     }
   }
 }

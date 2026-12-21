@@ -23,7 +23,7 @@ export function sealedEvidencePath(suite, paths) {
 // `auxiliary` is `null` for a suite that records no second file; otherwise one partner
 // `{ suffix, required }` or a list of them: each partner's archived suffix, and whether this
 // scenario's runs must carry it. A suite with an exit-channel trace and a sealed git state pairs
-// both with every run.
+// both with every run. Retained archive units may resolve `required(slot)` from a verified stamp.
 export function validateArchivedPairing(scenarioResults, auxiliary = null) {
   if (!existsSync(scenarioResults)) return;
   const partners = auxiliary === null ? [] : Array.isArray(auxiliary) ? auxiliary : [auxiliary];
@@ -42,7 +42,7 @@ export function validateArchivedPairing(scenarioResults, auxiliary = null) {
         .filter(Boolean)
         .map((match) => match[1]),
     );
-    return { suffix, required: required === true, runs };
+    return { suffix, required, runs };
   });
   const all = new Set([...logs, ...builds, ...partnerRuns.flatMap(({ runs }) => [...runs])]);
   for (const run of all) {
@@ -50,8 +50,10 @@ export function validateArchivedPairing(scenarioResults, auxiliary = null) {
     if (!logs.has(run)) missing.push(`run-${run}.jsonl`);
     if (!builds.has(run)) missing.push(`run-${run}.build.json`);
     for (const { suffix, required, runs } of partnerRuns) {
-      if (required && !runs.has(run)) missing.push(`run-${run}.${suffix}`);
-      if (!required && runs.has(run)) {
+      const needsPartner =
+        typeof required === 'function' ? required(Number(run)) : required === true;
+      if (needsPartner && !runs.has(run)) missing.push(`run-${run}.${suffix}`);
+      if (!needsPartner && runs.has(run)) {
         throw new Error(
           `${scenarioResults}: run-${run}.${suffix} is orphaned in a scenario that records no auxiliary evidence`,
         );

@@ -1,7 +1,7 @@
 ---
 description: "Feeds review notes from an existing pull request (bots like Greptile and human reviewers) as well as additional free-text instructions back into the same PR as new commits – a mini build on an already delivered change. Classifies each item and delegates to {{SKILL:fix}}, {{SKILL:refactor}}, {{SKILL:build}}, or {{SKILL:docs}}, replies to and resolves the addressed review threads. Without a PR it iterates locally on the latest branch change."
 catalogHint: "Feeds PR review notes and instructions back into an existing PR as new commits."
-contextBudget: 2022
+contextBudget: 2027
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -9,6 +9,12 @@ contextBudget: 2022
 # Effective Flow Iterate
 
 {{STRUCTURE_GATE}}
+
+Immediately after preflight, call `node <skill-root>/scripts/delegation-envelope.mjs check-review-fix-input`
+with `{"invocation":"<entire original iterate argument>"}` as one JSON object on stdin. Pass the original
+argument unchanged, including its body and any duplicates. An optional `cwd` has no effect. On `result.status: refused`, end with
+`ABORT: <result.reason>`. A failed or unreadable helper call ends with `ABORT: review-fix input unverified`.
+Carry the parsed result into Phase 0 step 10. Scope binding and Phase 4 still control quick mode.
 
 You are the orchestrator that **further changes an already delivered change** instead of
 starting from scratch. Typical occasion: a workflow like {{SKILL:build}} created a pull request,
@@ -265,12 +271,12 @@ end.
 
 ### Phase 0: Target detection and input parsing
 
+Validate the remaining control lines and manifest before any forge call.
+
 1. Split the argument into an optional leading **PR reference** and the remaining
    **free text**. A PR reference is a bare number, `#42`, or a PR URL (segment
    `/pull/` or `/pulls/`, not `/issues/`).
-2. Determine the target mode:
-   - PR reference present **or** the current branch has an open PR → **PR mode**.
-   - otherwise → **Local mode**.
+2. Record an explicit PR reference as **PR mode**. Without one, defer target detection to step 13.
 3. On ambiguity (e.g. a bare number that could also be an issue) ask,
    instead of guessing.
 4. `iterate` always continues an **existing** change; there is no full intent gate as
@@ -534,7 +540,7 @@ url=<review URL>`. A **thread item** carries a manifest line of its own, in the 
       Honored, it stands once, with `<baseCommit>` a full lowercase 40-hex commit SHA: a second
       one returns `ABORT: duplicated control line` and any other form
       `ABORT: unparseable review-fix validation switch`, immediately, before Phase 1. A missing line
-      means `full`; Phase 4 decides the effective mode.
+      means `full`; Phase 4 decides the effective mode. Use the Phase 0 helper's parsed result for this line.
     - `Capacity wait: budget=<minutes>m; deadline=<instant|unanchored>` — optional, from a caller
       per `capacity-refusal-retry`; it replaces this run's own resolution of
       `validation.capacityWaitBudgetMinutes` and its clock. A second one returns
@@ -573,7 +579,9 @@ url=<review URL>`. A **thread item** carries a manifest line of its own, in the 
     Only the refusal code `AUTHORIZED_SCOPE_INVALID` returns `ABORT: unparseable authorized scope`;
     any other result than `ok: true` returns `ABORT: scope bind refused: <CODE>`, `<CODE>` its
     `error.code` or `NO_ENVELOPE`. Every later scope check of this run reads the bound scope by `runId`.
-13. **Own-review selection switch.** Only a direct invocation, carrying neither a body delimiter
+13. **Own-review selection switch.** If step 2 deferred target detection, look up
+    an open PR for the current branch now. An open PR selects **PR mode**, otherwise use **Local mode**.
+    Only a direct invocation, carrying neither a body delimiter
     nor any control line this phase reads (`Run state:` and `Progress context:` included),
     recognizes it, which keeps it gated: the Phase 2.5 approval precedes every item it admits. When
     the free text step 1 left after the PR reference, trimmed, is exactly `own-review findings`, set

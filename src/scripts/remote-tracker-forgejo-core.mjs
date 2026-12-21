@@ -29,6 +29,7 @@ import {
   issueNumber,
   jsonStdin,
   mergeMethod,
+  mergeBody,
   mergeSubject,
   mutationPlan,
   payloadInteger,
@@ -549,6 +550,7 @@ export function buildForgejoCommandPlan(operation, input, repository) {
     case 'pr-merge': {
       const method = mergeMethod(payload);
       const subject = mergeSubject(payload, method);
+      const body = mergeBody(input, payload, method);
       return gtApiWritePlan(
         apiEndpoint(`pulls/${prNumber(input)}/merge`),
         'POST',
@@ -569,6 +571,7 @@ export function buildForgejoCommandPlan(operation, input, repository) {
           Do: method,
           head_commit_id: expectedHeadSha(payload),
           ...(subject === undefined ? {} : { MergeTitleField: subject }),
+          ...(body === undefined ? {} : { MergeMessageField: body }),
         },
       );
     }

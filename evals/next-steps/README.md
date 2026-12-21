@@ -6,7 +6,8 @@ rerun implementation, delivery, tracker transitions, or an entire Effective Flow
 integration guards separately protect real completion sites in merge-gate, apply, PR review, and
 automatic delivery. Neither evidence layer alone proves the other.
 
-There are twenty-one scenarios with **five fresh model sessions per selected scenario**.
+There are twenty-one scenarios with **three fresh model sessions per selected scenario** in a new
+round; a complete five-session generation recorded before that rule stays current.
 Published rounds are archived under `results/`. Deterministic tests exercise instrument integrity and
 discrimination, not model behavior. `pnpm eval next-steps verify` reports the current archived
 evidence and whether it matches the tree.
@@ -106,7 +107,8 @@ model, prompt, sandbox, and prescribed host arguments unchanged.
 Use the shared lifecycle in [merge-gate](../merge-gate/README.md) and [iterate](../iterate/README.md):
 prepare, fresh session per slot, truthful host receipt, seal, status, publish, then read-only verify.
 Never synthesize receipts or copy a subagent answer into reports. Behavioral findings cannot be
-retried as invalid evidence. Retain five runs and the existing five-discard limit per slot. Only
+retried as invalid evidence. Record three runs per scenario and keep the existing five-discard limit per slot; host-abort
+retries count against their own budget of two. Only
 an actually stopped host session may use `retry-aborted`.
 
 The required recording profile is Codex CLI `0.163.0`, `gpt-6.1-sol`, high reasoning. The recording
@@ -125,11 +127,13 @@ pnpm eval next-steps prepare \
   --tool-policy 'workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;ephemeral'
 ```
 
-Before every prospective pinned Codex spawn, follow the [host qualification coordinator
-contract](../merge-gate/README.md#2-launch-fresh-sessions-at-the-host-boundary): invoke the instrument-bound
-[`verifyHostQualification`](../_scaffold/host-qualification.mjs) on all four current raw probes and
-the exact next launch, then immediately spawn that same verified launch and audit the returned
-digests externally. Set HOME/CODEX_HOME/PWD from its fields and send its stdin file bytes unchanged.
+Follow the [host qualification coordinator
+contract](../merge-gate/README.md#2-launch-fresh-sessions-at-the-host-boundary): the four raw probes
+run once per recording host and are refreshed only when the verifier's 24-hour window has expired,
+with no per-scenario pre-qualification run. Before every prospective pinned Codex spawn, the
+automatic, read-only launch guard invokes the instrument-bound
+[`verifyHostQualification`](../_scaffold/host-qualification.mjs) on those current probes and the
+exact next launch; then immediately spawn that same verified launch. Set HOME/CODEX_HOME/PWD from its fields and send its stdin file bytes unchanged.
 A refusal stops the spawn; qualification changes neither the host receipt nor measured prompts.
 Use physical `attemptRoot/project`, fresh isolated homes outside the writable root, and absent
 last-message output. Select cases for a current round under the

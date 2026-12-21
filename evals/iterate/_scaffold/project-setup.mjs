@@ -46,6 +46,7 @@ Scenario configuration for the \`${scenario}\` behavioural eval scenario.
 | tracker.mode                     | remote         |
 | worktree.enabled                 | false          |
 | delivery.baseBranch              | origin/develop |
+| structure.version                | 2              |
 ${rows.map(([key, value]) => `| ${key.padEnd(32)} | ${value.padEnd(14)} |\n`).join('')}`;
   return { agents, setupAdr };
 }

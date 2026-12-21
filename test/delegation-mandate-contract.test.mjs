@@ -47,6 +47,7 @@ const EXPECTED_EAGER_INCLUDE_TOOLS = new Set([
   'concept-review',
   'concept',
   'foundation',
+  'flow-upgrade',
   'retro',
   'focus',
   'pr',

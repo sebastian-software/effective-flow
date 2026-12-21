@@ -12,9 +12,17 @@
 // `stateRoot`, through the runtime-state guard.
 
 import { realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { PRESENCE_SESSION_ID_PATTERN } from './effective-flow-state-presence-core.mjs';
 import { createProcessRunner } from './process-runner.mjs';
+import {
+  RUNTIME_STATE_DIR,
+  atomicWrite,
+  gitBaseEnv,
+  resolveRuntimeRoot,
+} from './runtime-state-guard.mjs';
 import {
   MAX_STDIN_BYTES,
   REPAIR_ATTEMPT_OPERATIONS,
@@ -24,6 +32,7 @@ import {
   exitCodeFor,
 } from './repair-attempt-core.mjs';
 
+// `record` and `evaluate` can publish the state and counts together before returning success.
 const USAGE = `usage: repair-attempt.mjs <${REPAIR_ATTEMPT_OPERATIONS.join('|')}> (input as one JSON object on stdin)`;
 
 async function readStdin(stream = process.stdin) {
@@ -60,9 +69,32 @@ export async function main(argv = process.argv.slice(2), io = {}) {
       throw new RepairAttemptError('INVALID_INPUT', USAGE);
     }
     const input = io.input ?? (await readStdin(io.stdin ?? process.stdin));
-    envelope = await executeOperation(operation, input, {
-      runner: io.runner ?? createProcessRunner(),
-    });
+    const runner = io.runner ?? createProcessRunner();
+    const { checkpointSessionId } = input;
+    if (
+      checkpointSessionId !== undefined &&
+      (!['record', 'evaluate'].includes(operation) ||
+        typeof checkpointSessionId !== 'string' ||
+        !PRESENCE_SESSION_ID_PATTERN.test(checkpointSessionId))
+    ) {
+      throw new RepairAttemptError(
+        'INVALID_INPUT',
+        'checkpointSessionId must be a gate session ID for record or evaluate',
+      );
+    }
+    envelope = await executeOperation(operation, input, { runner });
+    if (envelope.ok && checkpointSessionId !== undefined) {
+      const context = { runner, env: gitBaseEnv(process.env), cwd: null };
+      const { cwd } = await resolveRuntimeRoot(context, input.cwd);
+      const checkpointPath = join(
+        cwd,
+        RUNTIME_STATE_DIR,
+        `.repair-checkpoint-${checkpointSessionId}.tmp.json`,
+      );
+      const { state, counts } = envelope.data;
+      await atomicWrite(context, checkpointPath, `${JSON.stringify({ state, counts })}\n`);
+      envelope.data.checkpointPath = checkpointPath;
+    }
   } catch (error) {
     envelope = errorEnvelope(operation, error);
   }

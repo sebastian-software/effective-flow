@@ -341,7 +341,7 @@ function mergeRetirements(before, after, deltas) {
   return failures;
 }
 
-async function forgeSystemState(input, specInput, affected, deps) {
+async function forgeSystemState(input, specInput, affected, deps, integrationPair) {
   const deadline = performance.now() + FORGE_LAYOUT_PROOF_TIMEOUT_MS;
   const bounded = {
     ...deps,
@@ -352,7 +352,7 @@ async function forgeSystemState(input, specInput, affected, deps) {
     },
   };
   try {
-    const commits = await pinnedForwardMergeCommits(input, bounded);
+    const commits = integrationPair ?? (await pinnedForwardMergeCommits(input, bounded));
     if (commits === null) return 'unproven';
     const context = makeContext(bounded);
     let present = false;
@@ -463,8 +463,18 @@ export async function mergeCheck(input, deps, { readCanonical, compareSpecSets, 
     const evidence = { plans, inherited, introduced, changes: comparison.changes };
     if (input.head !== undefined) {
       await checkSquashPlanBindings(input, pinned, plans, failures);
+      const layoutEvidence =
+        failures.length === 0 && plans.length === 0 && input.approvedPlans === undefined
+          ? {
+              forgeSystemState: await forgeSystemState(input, specInput, false, pinned, [
+                input.base,
+                input.candidate,
+              ]),
+            }
+          : {};
       return mergeResult(input, {
         ...evidence,
+        ...layoutEvidence,
         failures: squashFailureStates(failures, deltas, target, candidate),
         affected: plans.length > 0 || failures.length > 0,
       });

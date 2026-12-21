@@ -17,6 +17,9 @@
 // tree, refuses a commit absent from the repository (`COMMIT_NOT_FOUND`) and echoes `commit`.
 // A `kind: concept` call always binds the local repository ID, and its `verify` refuses
 // `pullRequest` (`INVALID_INPUT`): a concept is confirmed only through the local receipt.
+// For `kind: migration`, supply `recordPath`, `view` and `payload: { version: 2, candidateDigest }`
+// instead of `artifactDir` and `file`. Verification uses the local receipt. Pass
+// `includeReceiptSnapshot: true` to return the approved receipt as `receiptSnapshot`.
 // Writes exactly one JSON envelope line to stdout and exits non-zero on failure. Input never
 // travels as command-line arguments; only the operation name does.
 

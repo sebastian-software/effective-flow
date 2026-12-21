@@ -12,6 +12,9 @@ custody and authentication of the observation capability, atomic reservation/fin
 incomplete evidence, suspension, and capacity controls. The workflow never reproduces those writes
 itself.
 
+Use the local repository identity from the verified execution-location receipt as
+`repositoryIdentity` in every pilot payload that includes this field.
+
 ### Phase 0 observation preflight and reservation
 
 Run this section only after Phase 0 has resolved a non-observer `merge|report` completion mode and

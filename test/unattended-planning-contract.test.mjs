@@ -203,6 +203,10 @@ const QUESTION_INVENTORY = Object.freeze(
         'its clarification and decomposition records under the author rule of',
       ],
       [
+        'not-a-site: recommends the issue clarification tool without invoking it or asking a question',
+        'established tracker is explicitly retained for clarification, recommend',
+      ],
+      [
         'not-a-site: describes when the terminal open-points recommendation applies',
         'The `plan` open-points row applies whenever Phase 7 requires clarification, including after a',
       ],
@@ -344,6 +348,10 @@ const QUESTION_INVENTORY = Object.freeze(
       [
         'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
         'header: Approval',
+      ],
+      [
+        'not-a-site: migration approval describes helper inputs and never offers a decision in an unattended planning run',
+        'inputs for `view`, `offer-check`, `receipt-write` and `verify`. Confirmation uses the full',
       ],
       [
         'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',

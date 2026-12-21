@@ -1,7 +1,10 @@
 // Real primary checkout and bare Git transport; only the unavailable GitHub HTTP boundary is fake.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import * as fs from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createProcessRunner } from '../../../src/scripts/process-runner.mjs';
@@ -107,6 +110,36 @@ export function checked(envelope) {
 }
 export function createWorld(t, { issues = [issue()], visibility = 'public' } = {}) {
   const container = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), 'issue-buddy-pass-')));
+  return initializeWorld(t, container, issues, visibility);
+}
+
+export async function createCrashWorld(t) {
+  // The production mutex hashes the physical Git directory into a shared TCP port range.
+  // Discard occupied fixture identities before setting up Git or starting the crash actor.
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const container = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), 'issue-buddy-pass-')));
+    const identity = path.join(container, 'primary', '.git');
+    const port = 49152 + (createHash('sha256').update(identity).digest().readUInt32BE(0) % 16384);
+    const probe = createServer((socket) => socket.destroy());
+    try {
+      probe.listen({ host: '127.0.0.1', port, exclusive: true });
+      await once(probe, 'listening');
+      await new Promise((resolve, reject) =>
+        probe.close((error) => (error ? reject(error) : resolve())),
+      );
+    } catch (error) {
+      fs.rmSync(container, { recursive: true, force: true });
+      if (error.code !== 'EADDRINUSE') throw error;
+      continue;
+    }
+    const world = initializeWorld(t, container, [issue()], 'public');
+    world.mutexPort = port;
+    return world;
+  }
+  throw new Error('Could not allocate a crash fixture with an available Issue Buddy mutex port');
+}
+
+function initializeWorld(t, container, issues, visibility) {
   t.after(() => fs.rmSync(container, { recursive: true, force: true }));
   const root = path.join(container, 'primary');
   const bare = path.join(container, 'remote.git');

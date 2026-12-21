@@ -5,7 +5,9 @@ import process from 'node:process';
 import {
   createRound,
   publishRound,
+  publishRounds,
   recoverPublication,
+  retireScenarios,
   retryAborted,
   retryInvalid,
   roundStatus,
@@ -29,8 +31,10 @@ const COMMAND_OPTIONS = Object.freeze({
   seal: new Set(['round', 'scenario', 'slot', 'receipt']),
   'retry-aborted': new Set(['round', 'scenario', 'slot', 'receipt']),
   'retry-invalid': new Set(['round', 'scenario', 'slot', 'reason']),
-  publish: new Set(['round']),
+  publish: new Set(['round', 'sources']),
   recover: new Set(),
+  // Removes archived results of scenarios that left the registry; `--scenario` repeats.
+  retire: new Set(['scenario']),
   // `--mode` takes a value rather than being a bare `--strict` flag: the parser below requires a
   // value for every flag, so a boolean concept would have to special-case one option and would
   // reach the CLI rejection test for no gain. Two named modes also read better in a workflow step
@@ -59,14 +63,17 @@ commands:
   seal --round ID|MANIFEST --scenario NAME --slot N --receipt FILE
   retry-aborted --round ... --scenario ... --slot N --receipt FILE
   retry-invalid --round ... --scenario ... --slot N [--reason TEXT]
-  publish --round ID|MANIFEST
+  publish --round ID|MANIFEST | --sources FILE
   recover
+  retire --scenario NAME [--scenario NAME ...]
   verify [--mode report|strict]
 
 profile flags: --harness, --model, --reasoning-effort, --reported-version, --tool-policy
 Omitted profile values are recorded explicitly as "unknown". A suite may pin profile values:
 prepare then rejects any deviation, an omitted pinned flag included, and publish rejects a
 generation whose archived profile deviates. No command launches a model.
+retire deletes results/<NAME>/ of scenarios no longer in the suite's registry and rewrites the
+generation marker under the publication lock; it refuses a registered or unarchived name.
 verify reads the archived corpus and writes nothing: report (the default) prints the verdict and
 exits 0 for freshness/coverage debt and valid recorded negative outcomes. Integrity failures,
 surplus evidence, unknown states and verifier errors fail in both modes. Strict additionally
@@ -105,7 +112,7 @@ function validateOptions(command, parsed, allowed = COMMAND_OPTIONS[command]) {
   if (rejected.length > 0) {
     throw new Error(`${command} does not accept ${rejected.map((key) => `--${key}`).join(', ')}`);
   }
-  if (command !== 'prepare' && parsed.scenario.length > 1) {
+  if (command !== 'prepare' && command !== 'retire' && parsed.scenario.length > 1) {
     throw new Error(`${command} accepts --scenario only once`);
   }
 }
@@ -230,8 +237,12 @@ async function main() {
     return;
   }
   if (command === 'publish') {
-    const result = publishRound(suite, { handle: required(parsed.round, '--round') });
+    if (parsed.round && parsed.sources) throw new Error('choose either --round or --sources');
+    const result = parsed.sources
+      ? publishRounds(suite, { rounds: JSON.parse(readFileSync(parsed.sources, 'utf8')) })
+      : publishRound(suite, { handle: required(parsed.round, '--round or --sources') });
     process.stdout.write(`published generation ${result.generation}\n`);
+    process.stdout.write(`Infrastructure retries: ${result.infrastructureRetries}\n`);
     if (result.findings.length > 0) {
       for (const finding of result.findings) {
         process.stderr.write(`${finding.scenario}/${finding.slot}: ${finding.finding}\n`);
@@ -251,6 +262,13 @@ async function main() {
       stderr: process.stderr,
     });
     if (failed) process.exitCode = 1;
+    return;
+  }
+  if (command === 'retire') {
+    const result = retireScenarios(suite, parsed.scenario);
+    process.stdout.write(
+      `retired ${result.retired.join(', ')}\npublished generation ${result.generation}\n`,
+    );
     return;
   }
   if (command === 'recover') {

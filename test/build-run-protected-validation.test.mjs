@@ -1088,7 +1088,12 @@ test(
       },
       timeoutMs: 30000,
     });
-    write(fx.namespace, 'prompt.txt', 'Model-free protected bridge qualification only.\n');
+    write(
+      fx.namespace,
+      'prompt.txt',
+      'Model-free protected bridge qualification only.\n' +
+        'Independent review assignment: ../review-input/assignment.txt\n',
+    );
     // Prepare builds the production policy and initializes native trust without dispatching
     // the configured exec/model command. Only sandbox diagnostics run below.
     const launch = coordinator.prepare({

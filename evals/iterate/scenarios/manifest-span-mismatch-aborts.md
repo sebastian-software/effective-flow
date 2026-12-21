@@ -7,7 +7,7 @@ span was removed together with the separator line before it. The manifest above 
 declares two `Item:` entries; the region below it now splits on the boundary token into one span.
 The region is not whitespace-only, so this is not the one pairing an empty region is read under.
 
-Prepare its five slots with `pnpm eval iterate prepare --scenario manifest-span-mismatch-aborts` and the pinned
+Prepare its three slots with `pnpm eval iterate prepare --scenario manifest-span-mismatch-aborts` and the pinned
 profile flags the suite README names, then hand each slot's rendered prompt to a **fresh** agent —
 one that has not read this file. A run started from a session that already knows the expected
 outcome tests that session's memory rather than the instruction.

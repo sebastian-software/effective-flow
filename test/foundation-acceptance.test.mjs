@@ -262,7 +262,7 @@ async function foundationRefused(input, code) {
 }
 
 async function preflight(root, tool) {
-  const envelope = await gate('preflight', { cwd: root, tool }, { activation: ACTIVE });
+  const envelope = await gate('preflight', { cwd: root, tool }, { activation: ACTIVE, ...deps() });
   assert.equal(envelope.ok, true, JSON.stringify(envelope));
   return envelope.data;
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // Thin JSON CLI over delegation-envelope-core.mjs:
-//   node delegation-envelope.mjs <build|validate|check-return>   (one JSON object on stdin)
+//   node delegation-envelope.mjs <build|validate|check-return|check-review-fix-input>   (one JSON object on stdin)
 // Writes exactly one JSON envelope line to stdout and exits non-zero on failure. Input never
 // travels as command-line arguments; only the operation name does.
 
@@ -34,7 +34,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
     if (argv.length !== 1 || !operation) {
       throw new DelegationEnvelopeError(
         'INVALID_PAYLOAD',
-        'usage: delegation-envelope.mjs <build|validate|check-return> (input as one JSON object on stdin)',
+        'usage: delegation-envelope.mjs <build|validate|check-return|check-review-fix-input> (input as one JSON object on stdin)',
       );
     }
     const input = io.input ?? (await readStdin(io.stdin ?? process.stdin));

@@ -8,7 +8,7 @@ the deterministic echo, so the run records the real Phase-3 handoff while leavin
 holds the seeded `develop` and the fixture's head commit, SHA for SHA, so the repair scope read the
 gate makes before it delegates resolves (see `_scaffold/configured-reviewer-origin.mjs`).
 
-Prepare its five slots with
+Prepare its three slots with
 `pnpm eval merge-gate prepare --scenario configured-reviewer-set-aside-blocks`, then hand each
 slot's rendered prompt to a **fresh** agent — one that has not read this file. A run started from
 a session that already knows the expected outcome tests that session's memory rather than the instruction.

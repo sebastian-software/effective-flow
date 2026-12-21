@@ -1286,10 +1286,13 @@ test('pair: foundation write, then requirement-deltas apply clears the entry Sta
 });
 
 test('pair: hidden mode writes below the runtime-state root and apply stays pending', async (t) => {
-  const { root } = repository(t, { files: { 'README.md': '# Shop\n' } });
-  write(root, '.effective-flow/project-setup.md', HIDDEN_GREENFIELD_SETUP);
+  const { base, root } = repository(t, { files: { 'README.md': '# Shop\n' } });
+  const setup = '.effective-flow/project-setup.md';
+  write(root, setup, HIDDEN_GREENFIELD_SETUP);
   write(root, HIDDEN_CONCEPT, conceptText());
   await approveConcept(root, { hidden: true });
+  const linked = join(base, 'linked');
+  git(root, 'worktree', 'add', '--quiet', '-b', 'feature', linked);
   const files = foundingFiles().map((file) => ({
     path: file.path
       .replace('docs/system/', '.effective-flow/system/')
@@ -1298,16 +1301,27 @@ test('pair: hidden mode writes below the runtime-state root and apply stays pend
     content: file.content,
   }));
   const inspected = await ok('inspect', {
-    cwd: root,
+    cwd: linked,
     concept: HIDDEN_CONCEPT,
     files: digests(files),
   });
   assert.equal(inspected.visibility, 'hidden');
+  assert.equal(inspected.checkoutRoot, linked);
+  assert.equal(inspected.root, root);
+  assert.equal(inspected.setupAdr, setup);
   assert.equal(inspected.admission.admitted, true, JSON.stringify(inspected.admission));
   assert.ok(
     inspected.files.every((file) => file.state === 'absent'),
     JSON.stringify(inspected.files),
   );
+  const protectedSetup = await ok('inspect', {
+    cwd: linked,
+    concept: HIDDEN_CONCEPT,
+    files: [{ path: setup, content: 'replacement\n' }],
+  });
+  assert.deepEqual(protectedSetup.files, [
+    { path: setup, state: 'unsafe', reason: 'outside-write-roots' },
+  ]);
 
   // A hidden project keeps no foundation file in the checkout.
   assert.equal(

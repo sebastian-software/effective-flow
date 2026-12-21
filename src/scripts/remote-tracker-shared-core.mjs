@@ -547,15 +547,20 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 // caller asks for the required-checks-only criterion; the default watches every check.
 // Forgejo polling shares these settings.
 export function checksWaitSettings(payload) {
+  const { sliceMinutes, sliceSeconds } = payload;
+  if (sliceMinutes !== undefined && sliceSeconds !== undefined) {
+    fail('INVALID_PAYLOAD', 'payload.sliceMinutes and payload.sliceSeconds are mutually exclusive');
+  }
+  const sliceField = sliceSeconds === undefined ? 'sliceMinutes' : 'sliceSeconds';
+  const sliceUnitMs = sliceSeconds === undefined ? 60_000 : 1000;
+  const slice = payload[sliceField];
   const sliceMs =
-    payload.sliceMinutes === undefined
-      ? undefined
-      : payloadInteger(payload.sliceMinutes, 'payload.sliceMinutes') * 60_000;
+    slice === undefined ? undefined : payloadInteger(slice, `payload.${sliceField}`) * sliceUnitMs;
   const cursor =
     payload.cursor === undefined ? undefined : requireObject(payload.cursor, 'payload.cursor');
   if (cursor !== undefined) {
     if (sliceMs === undefined) {
-      fail('INVALID_PAYLOAD', 'payload.cursor requires payload.sliceMinutes');
+      fail('INVALID_PAYLOAD', 'payload.cursor requires a check wait slice');
     }
     if (
       !Number.isSafeInteger(cursor.deadlineMs) ||
@@ -772,6 +777,19 @@ export function mergeSubject(payload, method) {
     });
   }
   return publishableText(payload.subject, 'payload.subject');
+}
+
+export function mergeBody(input, payload, method) {
+  if (payload.body === undefined || payload.body === null) return undefined;
+  const field = 'payload.body';
+  if (method !== 'squash') {
+    fail('INVALID_PAYLOAD', `${field} applies only to a squash merge`, { field, method });
+  }
+  const body = publishedText(payload.body, field, publishingVisibility(input, payload));
+  if (body.trim() === '' || body.includes('\0')) {
+    fail('INVALID_PAYLOAD', `${field} must contain commit text without NUL`, { field });
+  }
+  return body;
 }
 
 // The expected head SHA is the merge guard, so it is validated as a full object name rather than as

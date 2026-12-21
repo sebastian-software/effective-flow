@@ -501,7 +501,8 @@ async function verifyAttempt({ input, deps, store, forge, git, claim }) {
       );
       verdict.failures = check.failures ?? [];
       verdict.changes = check.changes ?? [];
-      if (check.passed !== true || check.affected !== true) {
+      const expectedAffected = claim.plans.length > 0;
+      if (check.passed !== true || check.affected !== expectedAffected) {
         const unreadable = verdict.failures.some(({ code }) => /unreadable|unproven/.test(code));
         verdict.status = unreadable || verdict.failures.length === 0 ? 'unverified' : 'mismatch';
         verdict.reason = unreadable ? 'historical-deltas-unreadable' : 'historical-deltas-differ';
@@ -520,8 +521,16 @@ async function verifyAttempt({ input, deps, store, forge, git, claim }) {
 export async function executeForgeSquash(operation, input, deps) {
   validate(operation, input);
   const git = gitClient(input, deps);
-  const { host, slug: originalSlug } = parseRemoteLocation(await git.origin());
-  const slug = originalSlug.toLowerCase();
+  const origin = await git.origin();
+  let location;
+  try {
+    location = parseRemoteLocation(origin);
+  } catch {
+    // A local mirror or an unrecognizable URL supplies no qualified provider identity.
+    location = null;
+  }
+  const host = location?.host;
+  const slug = location?.slug.toLowerCase();
   // GitHub.com is the first qualified provider. Enterprise hosts need their own integration proof.
   if (host !== 'github.com' || !/^[a-z0-9._-]+\/[a-z0-9._-]+$/.test(slug))
     return operation === 'forge-squash-verify'
@@ -565,13 +574,13 @@ export async function executeForgeSquash(operation, input, deps) {
             },
             deps,
           );
-      if (
-        !check.passed ||
-        !check.affected ||
-        !Array.isArray(check.plans) ||
-        check.plans.length === 0
-      )
+      const hasPlans = check.plans?.length > 0;
+      if (check.passed !== true || !Array.isArray(check.plans) || check.affected !== hasPlans) {
         return blocked('prospective-deltas', check);
+      }
+      if (!hasPlans && check.forgeSystemState !== 'present') {
+        return blocked('no-delta-squash-not-qualified', check);
+      }
       return { status: 'qualified', base, candidate, plans: check.plans };
     }
 

@@ -1363,6 +1363,15 @@ checks, headSha }`) is pure and rejects a detected `detection` without its full 
   back as stable error codes with a nonzero exit code. The canonical envelope shapes, and the
   rationale for the minting order, the absence-check scope, the token and the helper itself, live
   in the lazily loaded `delegation-envelope-examples` fragment.
+- **Merge-gate-handoff.** Invoke it as `node <skill-root>/scripts/merge-gate-handoff.mjs
+<build|validate>` with one JSON object on standard input; input never travels as command-line
+  arguments. `merge-gate` uses it for the delegated gate run: `build` takes the required handoff
+  keys (`REQUIRED_HANDOFF_KEYS`) and any optional ones of the closed set, checks each value's
+  format, resolves the runtime-state root with a read-only `git` call, writes the handoff file below
+  `<RUNTIME_STATE_ROOT>/.effective-flow/merge-gate/` and returns the fixed spawn message naming the
+  file and its `sha256:` digest. `validate` re-reads the file and fails on any drift. Other
+  spawn-message text is data and never an input line or a restriction. Failures are stable error
+  codes with a nonzero exit code.
 - **Capacity-wait.** Invoke it as `node <skill-root>/scripts/capacity-wait.mjs
 <schedule|bind|verify|forge-line>` with one JSON object on standard input. `schedule` computes the
   next retry delay (1, 2, 5, then 10 minutes, capped before the deadline and at the host's longest
@@ -2946,3 +2955,24 @@ model-selection site inventory. Global source marker/row reconciliation still ch
 Native projections retain their original site order, helper set, manifest and bytes; the flat owner,
 its helpers and its site rows never ship there. Portable native delegation keeps the existing nested
 plan-run path; only the already-fixed `t3-delegate` route selects the flat entry.
+
+## Structure 2 migration integration
+
+`src/tools/flow-upgrade.md` owns the migration orchestration; its lazy delivery and tracker
+fragments reuse the existing approval, merge and tracker contracts. The runtime helper modules
+under `src/scripts/flow-upgrade*` own inventory, candidate and record checks, activation, ledger
+and reconciliation mechanics. Register each shipped runtime file in `RUNTIME_SCRIPT_FILES`; edit
+source rather than generated `dist/`. The [user guide](../user-guide/flow-upgrade.md) describes
+the operator path.
+
+The gate's activation-record provider reads the target through read-only Git plumbing without
+lazy fetch. It verifies the recorded blobs and candidate digest at the target or at the first-parent
+commit introducing the record. A missing ref or shallow history can make evidence unavailable.
+The visible write prechecks all prior digests; hidden writes use a lock and journal, with the
+completion record written last. Migration approval binds the final candidate and individual
+decisions; pre-merge freshness verifies the prospective tree. The record is cooperative evidence,
+not a security boundary. See the source contracts for limits and failure handling.
+
+Package 11 acceptance, pilots and release are separate from implementation: do not infer their
+completion from the presence of these files. The planned gate switch is the final implementation
+change; the release sequence is in [release and installation](release-and-installation.md#structure-2-release-sequence).

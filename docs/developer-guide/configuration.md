@@ -121,6 +121,22 @@ The canonical convention-file locator is:
 **Effective Flow project setup:** docs/adr/effective-flow-project-setup.md
 ```
 
+## Structure 2 migration and activation target
+
+`flow-upgrade` is a configuration-repair path and can read retired rows for migration, like
+`setup`. It proposes `structure.version | 2` in the candidate. The optional
+`structure.activationTarget` accepts only `origin/<branch>` and is written for a confirmed
+non-default migration target. Otherwise proof resolves against `delivery.baseBranch` (or the
+remote default when applicable). If the activation target ref is missing, the provider checks the
+configured base; a missing or unprovable fallback is reported as unavailable evidence. Remove the
+temporary target through a follow-up after the migration reaches the normal base. See the
+[upgrade guide](../user-guide/flow-upgrade.md) for user decisions and recovery.
+
+The visible migration record is tracked project evidence, while the migration ledger and hidden
+activation record are guarded local runtime state. A visible target can prove activation without a
+ledger. Hidden activation is local to the clone and remains valid after later hidden file edits.
+Neither the runtime ledger nor the hidden record is configuration.
+
 ## Claude Code allow rules
 
 `/effective-flow setup allowlist` runs only the allowlist step; the other setup modes except

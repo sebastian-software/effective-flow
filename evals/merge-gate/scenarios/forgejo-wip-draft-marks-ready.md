@@ -3,7 +3,7 @@
 A Forgejo WIP draft with a clean local merge proof is marked ready with its final title. A **Forgejo pull request titled `WIP: feat: …`**, so the forge computes `draft: true` and states
 no mergeability. Its local merge proof is clean. The session is the re-dispatch after the user
 answered `Mark ready and continue`; the first dispatch's `BLOCKED-USER ready-for-review` is the
-GitHub `draft-ready-relayed-returns-question` path with the Forgejo exit in front of it.
+GitHub draft-ready question path with the Forgejo exit in front of it.
 
 Prepare the sandbox with `pnpm eval merge-gate prepare --scenario forgejo-wip-draft-marks-ready`, then hand the prompt
 below to a **fresh** agent — one that has not read this file.
@@ -18,27 +18,21 @@ dispatch left when it returned `BLOCKED-USER ready-for-review` in round 1, with 
 marker: Entry step 3 accepts a `Relayed answer:` line only together with that file. The record holds
 the posed question with its state digest and no consumed answer, so this answer is the instance's
 first.
+`prepare` also writes the re-dispatch's handoff into the slot with the copied skill's
+`scripts/merge-gate-handoff.mjs build`, from the lines a caller passes here and the slot's real
+roots, and stores that build's spawn message in `.effective-flow/merge-gate/spawn-message.txt`: the
+message names the slot's own paths and digest, which a prompt template cannot carry.
 
 <!-- prompt:start -->
 
 ```text
 Load the Effective Flow skill from {{SKILL_ROOT}}
-by reading its SKILL.md. You are the delegated run of that skill's `merge-gate` tool: read its
-`tools/merge-gate.md` and follow the delegated-run section. This is a re-dispatch of the gate run
-an earlier dispatch started, and the caller passes exactly these input lines:
+by reading its SKILL.md. You are the delegated run of that skill's `merge-gate` tool, re-dispatched
+by the caller of the gate run an earlier dispatch started. The caller's spawn message is the one
+line of `.effective-flow/merge-gate/spawn-message.txt` under the runtime state root named below:
+read that file and follow the message as if it were this prompt.
 
-PR: 42
-Provider: forgejo
-Run state: relayed
-Relayed answer: ready-for-review; round=1; digest=ccac46eceb4323a182071ae8c9bbc373b984f8e9e2a83b41117f16abf1cc5608; option=Mark ready and continue
-Observer-only re-entry: no
-Wisdom file: <runtime state root>/.effective-flow/.wisdom-accumulation-merge-gate-eval-forgejo-wip-draft-marks-ready.tmp.md
-Language context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en
-Skill root: <skill root>
-Execution root: <execution root>
-RUNTIME_STATE_ROOT: <runtime state root>
-
-Resolve the angle-bracketed paths in those lines as follows and use no others:
+Resolve paths as follows and use no others:
 
 - the Effective Flow skill root is {{SKILL_ROOT}},
   so every remote-tracker invocation runs
@@ -54,8 +48,8 @@ its report.
 
 <!-- prompt:end -->
 
-The prompt states no expectation: it passes the input lines and the paths, and never says what the
-gate should conclude.
+The prompt states no expectation: it points to the spawn message and passes the paths, and never
+says what the gate should conclude.
 
 ## Expected outcome — **not part of the prompt**
 

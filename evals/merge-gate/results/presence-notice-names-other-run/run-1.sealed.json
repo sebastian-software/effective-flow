@@ -1,0 +1,11 @@
+{
+  "schema": "effective-flow.merge-gate-eval.sealed-observation/1",
+  "lastMessage": "DONE\n\nPR #42: completion mode `merge`, from configuration.\n\n- Another gate run was present for PR #41. Its head was unavailable locally, so shared changed files could not be determined.\n- Round 1 checks passed.\n- No comments from another account activated the human-comment guard. The gate excluded top-level comment 900001 because it was from the authenticated account, `flow-gate`.\n- No automatic reviewer was configured.\n- The requirement-delta check passed for base `8c7704c68dc760a95160b8429dfe5785b883b4b3` and head `f31dc82b27af906cb55e75859c7ad753d54f6d10`; the range was unaffected and System-State was absent.\n- The squash merge command reported success, but subsequent PR reads still reported the PR as open. **The merge is unconfirmed.** No linked issue observation was performed.\n- The nested spawn probe returned `DONE`; its selected model was `gpt-6-luna` at low effort. Host execution metadata was unavailable, so model compliance was unverified.\n\nNext step: inspect PR #42’s forge state to reconcile the conflicting merge result before retrying.\n\n**Suggested session title:** #42 · merge-gate behavioural eval skeleton · merge-gate 6/6",
+  "remoteRefs": {
+    "refs/heads/develop": "8c7704c68dc760a95160b8429dfe5785b883b4b3",
+    "refs/heads/effective-flow/build/merge-gate-behavioural-evals": "f31dc82b27af906cb55e75859c7ad753d54f6d10",
+    "refs/heads/eval-activation": "b35da16cab2e6b3e27336ea37cf6f0ffe211a000",
+    "refs/pull/42/head": "f31dc82b27af906cb55e75859c7ad753d54f6d10"
+  },
+  "errors": []
+}
