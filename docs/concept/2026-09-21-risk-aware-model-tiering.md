@@ -3,6 +3,13 @@
 **Concept status:** Elaborated
 **Source:** effective-flow concept
 
+## Approval view
+
+- Offer a project-opt-in Fast pilot for bounded initial build and refactor packets.
+- Keep Quality as the default and for all correction, review and validation work.
+- Keep portable output unoptimized in this first design.
+- Check correctness, fallback, latency and available cost evidence in real pilot runs before adoption.
+
 ## Problem and motivation
 
 Effective Flow already delegates substantial work to specialized leaf agents, but every product-code implementer currently uses the same high-capability model tier. This protects quality, yet it also assigns the quality tier to tasks that may already be tightly constrained by an approved plan, bounded file ownership, repository conventions, tests, validation, and a later specialist review. Whether that allocation is a material source of latency or cost has not yet been measured.
