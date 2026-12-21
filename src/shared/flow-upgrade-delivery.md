@@ -119,6 +119,9 @@ Stop on ambiguous or stale publication evidence. Each `ledger-record` checkpoint
 matching phase and evidence below. The helper rechecks evidence against the checkout, target
 and forge.
 
+Candidate and confirmation entries each have a 16 MiB file limit because they retain the full
+stage input for replay. Other ledger files are capped at 128 KiB.
+
 | Phase          | Evidence                                                                                                                                         |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `inventory`    | `{cwd, tracker, inventoryDigest}` plus any selected delivery overrides and `restamp: true` on a re-stamp                                         |
