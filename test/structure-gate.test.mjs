@@ -897,21 +897,16 @@ test('a missing or malformed activation projection fails closed with exit 3', as
   }
 });
 
-// Invariant: the inactive build lets a run in this still unmigrated repository proceed, while the
-// outcome is still computed and reported.
-test('the inactive build lets a run in this unmigrated repository proceed', async (t) => {
-  // This repository's own configuration and marker, in a fresh checkout.
-  const { root } = repository(t, null);
-  write(root, SETUP_ADR, readFileSync(join(ROOT, SETUP_ADR), 'utf8'));
-  write(root, 'AGENTS.md', readFileSync(join(ROOT, 'AGENTS.md'), 'utf8'));
+// Invariant: the inactive build reports when migration is required and lets the run proceed.
+test('the inactive build lets a run in an unmigrated repository proceed', async (t) => {
+  const { root } = repository(t);
   const data = await preflight(root, 'build', { activation: INACTIVE });
   assert.equal(data.outcome, 'migration-required');
   assert.equal(data.wouldBlock, true);
   assert.equal(data.decision, 'proceed');
 
-  // The checkout itself: whatever its outcome, the inactive gate never blocks.
+  // The checkout itself may already have migrated. The inactive gate still lets the run proceed.
   const own = await preflight(ROOT, 'build', { activation: INACTIVE });
-  assert.notEqual(own.outcome, 'current');
   assert.equal(own.decision, 'proceed');
 });
 
