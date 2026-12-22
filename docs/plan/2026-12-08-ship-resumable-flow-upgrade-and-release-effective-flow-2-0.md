@@ -240,19 +240,37 @@ Packages 0–10 are merged on `effective-flow/2.0-integration`. The last of them
   - close only confirmed issues, leaving issues that only a legacy label supports open.
 - [ ] The three residual findings have regression tests that fail before the fix and pass after it. `config-resolve` reports no `unknown-tool` for `foundation` or `flow-upgrade`.
 - [ ] The implementation PR passes CI in order: `pnpm agent:check`, `pnpm test`, `node build.mjs`, `pnpm test:distribution`. The affected eval suites run with a seeded proof and are re-recorded, with no integrity error.
-- [ ] The acceptance run on the PR head is recorded for the PR, local-merge and hidden routes.
-- [ ] In both pilots, a fresh checkout of the target (the integration branch or the `recensor` pilot branch) proves activation.
+- [x] Acceptance for the PR, local-merge and hidden routes is recorded and the combined evidence is accepted for the final implementation.
+- [x] In both pilots, a fresh checkout of the target (the integration branch or the `recensor` pilot branch) proves activation.
   - The orientation answers pass the salted package 6 checks with no more follow-up file reads per question than package 6 measured with the layer (this repository A ≤ 0, B ≤ 2; second pilot A ≤ 0, B ≤ 1); line counts are recorded as evidence only.
   - The package 5 tracker-read exercise needs no more reads than its baseline.
   - One approved plan reaches a draft PR through autopilot continuation without further questions, which is unattended delivery as package 2 defines it.
 - [ ] Imported issue-plan comments come only from admitted authors; a forged comment in a fixture is reported as skipped.
 - [ ] A security-relevant discrepancy in a fixture appears in neither the record, the PR text nor any tracked file, only as a count and salted digest.
-- [ ] With the runtime ledger deleted, a pending tracker reconciliation resumes from the record and fresh issue state without duplicates.
-- [ ] Post-merge (Effective Flow maintainer): after the squash into `develop` and the follow-up PR, a fresh checkout of `develop` without `activationTarget` proves activation, and release-please proposes 2.0.0.
-- [ ] Post-merge (release maintainer): after the release PR merges:
-  - the 2.0.0 tag, the release archive and the portable delivery on `main` exist;
-  - this repository's tracker reconciliation has completed;
-  - after its follow-up PR, a fresh checkout of `recensor`'s default branch without `activationTarget` proves activation.
+- [x] With the runtime ledger deleted, a pending tracker reconciliation resumes from the record and fresh issue state without duplicates.
+- [x] Post-merge (Effective Flow maintainer): after the squash into `develop` and the follow-up PR, a fresh checkout of `develop` without `activationTarget` proves activation, and release-please proposes 2.0.0.
+- [x] Post-merge (release maintainer): after the release PR merges:
+  - [x] The 2.0.0 tag and archive exist, and the recovery release 2.0.1 is delivered on `main`.
+  - [x] This repository's tracker reconciliation has completed.
+  - [x] After its follow-up PR, a fresh checkout of `recensor`'s default branch without `activationTarget` proves activation.
+
+### Acceptance evidence
+
+- The implementation PR [#1061](https://github.com/sebastian-software/effective-flow/pull/1061) passed [CI](https://github.com/sebastian-software/effective-flow/actions/runs/50782078443), including the report-mode behavioural evidence check. The checked head `0ffceccd` and squash commit `51f233e1` have identical Git trees (`388d85021a9b880c5f7db74755aea1d79e780af8`). The CI unit log confirms merge, squash and rebase proof, local migration, hidden activation, admitted authors, private discrepancy handling, ledger-free tracker recovery and the final re-stamp regression. On release source `7b3aa446`, preflight and 110 targeted tests passed in Node 24.22.2 with pnpm 12.5.1. The tests cover the [gate outcomes](../../test/structure-gate.test.mjs), [merge history and shallow or partial clones](../../test/flow-upgrade-record.test.mjs), [local delivery and restart](../../test/flow-upgrade-resume.test.mjs), [hidden installation](../../test/flow-upgrade-hidden.test.mjs), [author admission](../../test/flow-upgrade-inventory.test.mjs), [private discrepancy handling](../../test/flow-upgrade-candidate.test.mjs), and [tracker restart without a ledger](../../test/flow-upgrade-tracker.test.mjs).
+- The [route acceptance at `c428dd73`](https://github.com/sebastian-software/effective-flow/pull/1061#issuecomment-7797036013) proved the standard route after a real squash and a fresh checkout, the hidden route in a disposable checkout, and local merge and interrupted tracker reconciliation in fixtures. Later [gate-on verification](https://github.com/sebastian-software/effective-flow/pull/1061#issuecomment-7894818604) rechecked the live target and 33 migration tests.
+- The [Mac recordings at `8f12643d`](https://github.com/sebastian-software/effective-flow/pull/1061#issuecomment-7897808555) passed the scoped strict checks for Merge Gate (57/57) and Iterate (24/24) with the Structure Gate active. Report mode passed for all suites. On `0ffceccd`, [Build checks](https://github.com/sebastian-software/effective-flow/actions/runs/50782078443/job/156710718627) reported neither evidence debt nor integrity blockers for those two suites. Next Steps, Build Context and Focus still had evidence debt.
+- Effective Flow passed fresh-checkout activation after [#1066](https://github.com/sebastian-software/effective-flow/pull/1066). Orientation A and B used 0 and 1 additional file reads. The tracker sample used 5 requests against a baseline of 5. The approved plan continued through Autopilot in the same [draft PR #1069](https://github.com/sebastian-software/effective-flow/pull/1069).
+- Recensor passed fresh-checkout activation after [#260](https://github.com/sebastian-software/recensor/pull/260) and again at pilot head `43ec475f` after [#262](https://github.com/sebastian-software/recensor/pull/262). Orientation A and B used 0 and 1 additional file reads. The tracker sample used 5 requests against a baseline of 5. Autopilot delivered the approved plan in [draft PR #261](https://github.com/sebastian-software/recensor/pull/261) without further questions.
+- [Recensor #263](https://github.com/sebastian-software/recensor/pull/263) delivered the pilot to `main` and removed the temporary activation target. The fresh checkout of `origin/main` at `a0b35e9` reported `current` with proof `proved` at that same commit. The Recensor PR checks passed. The optional GitHub plan-status mirrors for [#82](https://github.com/sebastian-software/recensor/issues/82) and [#120](https://github.com/sebastian-software/recensor/issues/120) remain follow-up work in Recensor.
+- Effective Flow's [re-stamp #1070](https://github.com/sebastian-software/effective-flow/pull/1070), [release squash #1071](https://github.com/sebastian-software/effective-flow/pull/1071), and [target cleanup #1073](https://github.com/sebastian-software/effective-flow/pull/1073) left a valid activation record on `develop`. The shipped 2.0.1 helper reported `current` with history proof on `origin/develop` at `7b3aa446`.
+- Tracker reconciliation on that target returned `complete`. It mirrored [#587](https://github.com/sebastian-software/effective-flow/issues/587#issuecomment-7947267653) and [#668](https://github.com/sebastian-software/effective-flow/issues/668#issuecomment-7947290614), migrated four labels, and had no closures or pending re-stamps.
+- [2.0.0](https://github.com/sebastian-software/effective-flow/releases/tag/effective-flow-v2.0.0) published its verified archive. The default-branch ruleset rejected that version's delivery. The [2.0.1 release run](https://github.com/sebastian-software/effective-flow/actions/runs/50918735750) verified delivery on `main` at `836ed3ff` and closed [#1074](https://github.com/sebastian-software/effective-flow/issues/1074).
+
+The maintainer accepted the combined evidence for the three-route criterion. It consists of the recorded three-route acceptance at `c428dd73`, the local-merge and hidden fixtures in final-tree CI on `0ffceccd`, and the separately verified production PR activations. These sources identify the commits on which each check ran.
+
+### Remaining acceptance
+
+- Strict all-suite behavioural verification on `7b3aa446` exited 1 with evidence debt. The [release policy](../adr/pragmatic-test-release-policy.md) treats full strict acceptance as capability qualification. Retain the package CI result and track fresh capability recordings separately. Known Merge Gate evidence work includes [#975](https://github.com/sebastian-software/effective-flow/issues/975) and [#954](https://github.com/sebastian-software/effective-flow/issues/954).
 
 ## Validation plan
 
