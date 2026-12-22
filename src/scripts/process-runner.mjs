@@ -10,6 +10,8 @@
 // `{ status: null, stdout, stderr, error }` when the child could not be started. `stdout` and `stderr` are UTF-8 strings, except that a call with
 // `stdoutBuffer: true` receives `stdout` as the raw `Buffer`, so a caller reading Git blob bytes
 // sees invalid UTF-8 or a NUL byte exactly as stored instead of a decoded replacement character.
+// An optional `acceptOutput(byteCount)` gates each stdout or stderr chunk before buffering.
+// Refusing a chunk kills the child (or its process group) and marks the result `outputLimited`.
 //
 // A bounded call may add `processGroup: true`. The child then starts as the leader of its own
 // process group, and its bound stops the whole group: SIGTERM at `timeoutMs`, SIGKILL after the
@@ -96,7 +98,16 @@ export function terminateActiveProcessGroups(signal = 'SIGKILL') {
 // The bounded group spawn. A Git hook or transport helper inherits Git's pipes, so stopping Git
 // alone leaves a hook that sleeps holding them open and the call waiting for the hook instead of
 // the bound. Stopping the group the child leads reaches every such descendant at once.
-function runInProcessGroup({ executable, args = [], stdin, cwd, env, timeoutMs, stdoutBuffer }) {
+function runInProcessGroup({
+  executable,
+  args = [],
+  stdin,
+  cwd,
+  env,
+  timeoutMs,
+  stdoutBuffer,
+  acceptOutput,
+}) {
   return new Promise((resolve) => {
     const emptyStdout = stdoutBuffer ? Buffer.alloc(0) : '';
     if (cwd !== undefined && !isUsableDirectory(cwd)) {
@@ -123,6 +134,7 @@ function runInProcessGroup({ executable, args = [], stdin, cwd, env, timeoutMs, 
     let groupKilled = false;
     let exited = null;
     let settled = false;
+    let outputLimited = false;
     const group = { child, membersAfterExit: null };
     const timers = [];
     const collectedStdout = () => (stdoutBuffer ? Buffer.concat(stdoutChunks) : stdout);
@@ -135,6 +147,7 @@ function runInProcessGroup({ executable, args = [], stdin, cwd, env, timeoutMs, 
         ...result,
         ...(timedOut ? { timedOut: true } : {}),
         ...(forcedKill ? { forcedKill: true } : {}),
+        ...(outputLimited ? { outputLimited } : {}),
       });
     };
     // After the group was killed, a pipe can still be held by a descendant that left the group
@@ -172,14 +185,27 @@ function runInProcessGroup({ executable, args = [], stdin, cwd, env, timeoutMs, 
         }, timeoutMs),
       );
     }
+    const accept = (chunk) => {
+      if (outputLimited) return false;
+      if (!acceptOutput || acceptOutput(Buffer.byteLength(chunk))) return true;
+      outputLimited = true;
+      signalGroup(child, 'SIGKILL');
+      return false;
+    };
     if (stdoutBuffer) {
-      child.stdout.on('data', (chunk) => stdoutChunks.push(chunk));
+      child.stdout.on('data', (chunk) => {
+        if (accept(chunk)) stdoutChunks.push(chunk);
+      });
     } else {
       child.stdout.setEncoding('utf8');
-      child.stdout.on('data', (chunk) => (stdout += chunk));
+      child.stdout.on('data', (chunk) => {
+        if (accept(chunk)) stdout += chunk;
+      });
     }
     child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (chunk) => (stderr += chunk));
+    child.stderr.on('data', (chunk) => {
+      if (accept(chunk)) stderr += chunk;
+    });
     child.on('error', (error) =>
       settle({ status: null, stdout: collectedStdout(), stderr, error }),
     );
@@ -208,7 +234,16 @@ export function createProcessRunner() {
       : runDirect(call);
 }
 
-function runDirect({ executable, args = [], stdin, cwd, env, timeoutMs, stdoutBuffer = false }) {
+function runDirect({
+  executable,
+  args = [],
+  stdin,
+  cwd,
+  env,
+  timeoutMs,
+  stdoutBuffer = false,
+  acceptOutput,
+}) {
   return new Promise((resolve) => {
     const emptyStdout = stdoutBuffer ? Buffer.alloc(0) : '';
     if (cwd !== undefined && !isUsableDirectory(cwd)) {
@@ -251,21 +286,41 @@ function runDirect({ executable, args = [], stdin, cwd, env, timeoutMs, stdoutBu
       if (escalation !== undefined) clearTimeout(escalation);
       resolve(forcedKill ? { ...result, forcedKill: true } : result);
     };
+    let outputLimited = false;
+    const accept = (chunk) => {
+      if (outputLimited) return false;
+      if (!acceptOutput || acceptOutput(Buffer.byteLength(chunk))) return true;
+      outputLimited = true;
+      child.kill('SIGKILL');
+      return false;
+    };
     if (stdoutBuffer) {
-      child.stdout.on('data', (chunk) => stdoutChunks.push(chunk));
+      child.stdout.on('data', (chunk) => {
+        if (accept(chunk)) stdoutChunks.push(chunk);
+      });
     } else {
       child.stdout.setEncoding('utf8');
-      child.stdout.on('data', (chunk) => (stdout += chunk));
+      child.stdout.on('data', (chunk) => {
+        if (accept(chunk)) stdout += chunk;
+      });
     }
     child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (chunk) => (stderr += chunk));
+    child.stderr.on('data', (chunk) => {
+      if (accept(chunk)) stderr += chunk;
+    });
     child.on('error', (error) =>
       settle({ status: null, stdout: collectedStdout(), stderr, error }),
     );
     // The terminating signal travels with the result: a child killed on its bound exits with a
     // null status, and only the signal distinguishes that bounded stop from a crash.
     child.on('close', (status, signal) =>
-      settle({ status, signal, stdout: collectedStdout(), stderr }),
+      settle({
+        status,
+        signal,
+        stdout: collectedStdout(),
+        stderr,
+        ...(outputLimited ? { outputLimited } : {}),
+      }),
     );
     // A child that fails at once — an unauthenticated or instantly exiting gh — closes its end of
     // the pipe while this write is still outstanding, and the EPIPE that follows is emitted on the

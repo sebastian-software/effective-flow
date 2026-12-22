@@ -2,5 +2,10 @@
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
   "singleQuote": true,
   "embeddedLanguageFormatting": "off",
-  "ignorePatterns": ["dist/**", "node_modules/**", ".sf-plugin/**"]
+  "ignorePatterns": [
+    "dist/**",
+    "node_modules/**",
+    ".sf-plugin/**",
+    "/docs/system/activation-record.md"
+  ]
 }

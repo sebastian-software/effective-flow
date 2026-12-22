@@ -21,6 +21,7 @@ from composed_remaining_support import (
     COMPOSED_WAIT_BACKSTOP_SECONDS, ComposedRemainingFixture, WrapperProcesses, batch_two_gone,
     closures_gone, complete_ready_batch, copy_fixture_executable, describe_exits, describe_wrappers,
     log_tail, ready_batch_gone, recovery_claims_gone, wait_for_ready_batch, wrapper_ordinal,
+    write_node_wrapper,
 )
 from liveness_wait import TEARDOWN_MARGIN_SECONDS, report_failure, wait_until
 
@@ -51,9 +52,11 @@ class ComposedRemainingStageContracts(unittest.TestCase):
         self.addCleanup(lambda: sys.path.__setitem__(slice(None), old_path))
         with tempfile.TemporaryDirectory(prefix='remaining-runtime-inputs-', dir=str(TEST_TEMP_ROOT)) as name:
             root = Path(name)
+            installed_node = Path(shutil.which('node')).resolve()
             shared_node = root / 'shared-node'
-            shutil.copyfile(shutil.which('node'), shared_node)
-            shutil.copymode(shutil.which('node'), shared_node)
+            # Keep the shared-input ownership test independent of whether node can be
+            # relocated without its installation's dynamic libraries (e.g. Homebrew).
+            write_node_wrapper(installed_node, shared_node)
             os.link(shared_node, root / 'shared-node-alias')
             with mock.patch.object(shutil, 'which', return_value=str(shared_node)):
                 fixture = ComposedRemainingFixture(root / 'fixture')
@@ -74,11 +77,11 @@ class ComposedRemainingStageContracts(unittest.TestCase):
             source = Path(sys.executable).resolve()
             self.assertEqual(fixture.python.stat().st_mode & 0o777, source.stat().st_mode & 0o777)
             self.assertEqual(fixture.stage.file_digest(fixture.python), digest(source))
-            # The pinned wrapper must execute the very node bytes the former copy carried.
+            # Both wrappers exec the installed runtime, retaining its PID and signals.
             target = LOCAL_RUN([str(fixture.node), '-p', 'process.execPath'],
                                capture_output=True, text=True, timeout=10)
             self.assertEqual(target.returncode, 0, target.stderr)
-            self.assertEqual(target.stdout.strip(), str(shared_node.resolve()))
+            self.assertEqual(target.stdout.strip(), str(installed_node))
             node = LOCAL_RUN([str(fixture.node), '--version'], capture_output=True, text=True, timeout=10)
             python = LOCAL_RUN([str(fixture.python), '-B', '-c', 'import sys; print(sys.executable)'],
                                capture_output=True, text=True, timeout=10)

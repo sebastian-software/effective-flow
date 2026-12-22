@@ -6,6 +6,8 @@
 // Golden output captured from the CLI before this module existed lives in
 // `test/fixtures/eval-verify-render/`; the rendering must stay byte-identical to it.
 
+import { LEGACY_COMPLETE_RUNS } from './run-policy.mjs';
+
 // Validated before the build runs, so a typo costs a message rather than a build, and rejected
 // rather than falling back to `report`: a workflow step that meant `strict` and mistyped it would
 // otherwise pass silently, which is the one failure this gate cannot have.
@@ -39,9 +41,13 @@ function printFreshness(report, stdout) {
   stdout.write(`corpus: ${report.resultsDir}\n`);
   for (const { scenario, state, current, runs, drift, details } of report.scenarios) {
     const summary = runs.length === 0 ? 'no archived runs' : runSummary(runs);
-    stdout.write(
-      `${scenario}\t${state}\t${runs.length}/${report.requiredRuns} run(s)\t${summary}\n`,
-    );
+    // `requiredRuns` is what a new round provisions. A complete legacy five-run generation is no
+    // `5/3`: it is shown against its own count, which `run-policy.mjs` still accepts.
+    const required =
+      runs.length === LEGACY_COMPLETE_RUNS && state !== 'surplus'
+        ? LEGACY_COMPLETE_RUNS
+        : report.requiredRuns;
+    stdout.write(`${scenario}\t${state}\t${runs.length}/${required} run(s)\t${summary}\n`);
     if (current) stdout.write(`  candidate basis: ${current}\n`);
     if (details) stdout.write(`  ${details}\n`);
     for (const run of runs) {

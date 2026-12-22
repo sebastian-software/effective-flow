@@ -11,7 +11,7 @@ plan-lint
 when: the basis is a plan file, before its open-points and acceptance-criteria criteria are evaluated
 ```
 
-- **Open points:** for a plan file, the gate lints the basis with `files: [<plan path>]` and plan-lint reports `openPoints` greater than 0, and a failed lint call blocks as well; for an issue or finding, an `Offene Punkte` / `Open points` section at any heading level (issue planning comments use `###`) has entries other than the empty state (`- Keine offenen Punkte.` / `- No open points.`).
+- **Open points:** for a plan file, the gate lints the basis with `files: [<plan path>]` and plan-lint reports `openPoints` greater than 0, and a failed lint call blocks as well; a plan known only as bytes of a commit is linted once a checkout holds those bytes, before implementation starts; for an issue or finding, an `Offene Punkte` / `Open points` section at any heading level (issue planning comments use `###`) has entries other than the empty state (`- Keine offenen Punkte.` / `- No open points.`).
 - **Missing measurable acceptance criteria:** for a plan file, plan-lint reports `acceptanceCriteria` other than `present`; for an issue or finding, there are none. Criteria formulated without a named check/metric (no concrete check, no verifiable target state) block as well — measurability stays judgment.
 - **Implementation-relevant assumptions:** the plan contains uncertainties marked as assumptions that
   materially affect the behavior, scope, or risk of the implementation.
@@ -29,8 +29,8 @@ Pure, uncritical assumptions with no implementation relevance do not block.
 - **Not passed:** briefly name the affected points, refer back to a clarification round,
   and end the current skill instead of partially implementing or guessing.
   Target skill of the clarification: a plan file goes to `{{SKILL:plan}}` or its in-depth
-  plan review (`{{SKILL:review}} <planfile>`); an issue or finding goes to
-  `{{SKILL:plan-issue}}`. Under an Automation caller's scored decision mode, a failure is a
+  plan review (`{{SKILL:review}} <planfile>`); an issue goes to `{{SKILL:plan}} #<issue>`, a
+  finding to `{{SKILL:plan-issue}}`. Under an Automation caller's scored decision mode, a failure is a
   blocker instead, and its "Decided by score" records count as decisions (`scored-decisions`).
 
 The gate replaces the former separate "check open points" check: where a workflow previously

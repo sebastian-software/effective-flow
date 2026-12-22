@@ -176,6 +176,8 @@ const RUNTIME_SCRIPT_FILES = [
   'protected-validation-core.mjs',
   'delegation-envelope.mjs',
   'delegation-envelope-core.mjs',
+  'merge-gate-handoff.mjs',
+  'merge-gate-handoff-core.mjs',
   'diff-baseline.mjs',
   'diff-baseline-core.mjs',
   'effective-flow-state.mjs',
@@ -225,12 +227,26 @@ const RUNTIME_SCRIPT_FILES = [
   'remote-tracker-github-core.mjs',
   'remote-tracker-ledger-core.mjs',
   'repair-attempt.mjs',
+  'merge-gate-ready-snapshot.mjs',
+  'merge-gate-ready-snapshot-core.mjs',
   'repair-attempt-core.mjs',
   'pilot-measurement.mjs',
   'pilot-measurement-core.mjs',
   'pilot-measurement-protocol.mjs',
   'overview.mjs',
   'overview-core.mjs',
+  'plan-approval.mjs',
+  'plan-approval-core.mjs',
+  'plan-overlap.mjs',
+  'plan-overlap-core.mjs',
+  'issue-plan.mjs',
+  'issue-plan-core.mjs',
+  'issue-state-sync.mjs',
+  'issue-state-sync-core.mjs',
+  'issue-state-sync-discover-core.mjs',
+  'issue-state-sync-forge-core.mjs',
+  'issue-state-sync-mark-core.mjs',
+  'issue-state-sync-session-core.mjs',
   'plan-lint.mjs',
   'plan-lint-core.mjs',
   'plan-publication.mjs',
@@ -249,6 +265,33 @@ const RUNTIME_SCRIPT_FILES = [
   'session-timing-core.mjs',
   'structure-gate.mjs',
   'structure-gate-core.mjs',
+  'system-state.mjs',
+  'system-state-core.mjs',
+  'system-state-writer-core.mjs',
+  'system-state-forms-core.mjs',
+  'system-state-links-core.mjs',
+  'capability-specs.mjs',
+  'capability-specs-core.mjs',
+  'canonical-json-core.mjs',
+  'requirement-deltas.mjs',
+  'requirement-deltas-core.mjs',
+  'foundation.mjs',
+  'foundation-core.mjs',
+  'flow-upgrade.mjs',
+  'flow-upgrade-core.mjs',
+  'flow-upgrade-activation-core.mjs',
+  'flow-upgrade-candidate-core.mjs',
+  'flow-upgrade-inventory-core.mjs',
+  'flow-upgrade-ledger-core.mjs',
+  'flow-upgrade-record-core.mjs',
+  'flow-upgrade-tracker-core.mjs',
+  'concept-facts-core.mjs',
+  'requirement-deltas-delivery-core.mjs',
+  'requirement-deltas-forge-attempt-core.mjs',
+  'requirement-deltas-forge-squash-core.mjs',
+  'requirement-deltas-hidden-core.mjs',
+  'requirement-deltas-merge-core.mjs',
+  'requirement-deltas-parse-core.mjs',
   'capture.mjs',
   'capture-core.mjs',
   'tool-name-suggest.mjs',
@@ -268,7 +311,7 @@ const ROUTER_TOOL_NAMES_FILE = 'router-tool-names.json';
 // projected into `scripts/structure-gate-activation.json` of every target and is the only switch:
 // no configuration key, environment variable or argument changes it. While false, every tool entry
 // still computes and reports its structure outcome, and every decision is `proceed`.
-const STRUCTURE_GATE_ACTIVE = false;
+const STRUCTURE_GATE_ACTIVE = true;
 // The per-harness Fast probe outcome, copied byte for byte beside the runtime scripts of every
 // target and validated below against AGENT_PROFILE_MAPPINGS.fast.
 const FAST_HARNESS_QUALIFICATION_SRC = join(RUNTIME_SCRIPTS_DIR, FAST_HARNESS_QUALIFICATION_FILE);
@@ -395,9 +438,9 @@ const TOOL_GROUPS = [
     when: 'Analysis & planning before code',
     tools: [
       'concept',
+      'foundation',
       'investigate',
       'plan',
-      'open-plans',
       'overview',
       'plan-issue',
       'triage',
@@ -425,7 +468,7 @@ const TOOL_GROUPS = [
   },
   {
     title: 'Set up & info',
-    tools: ['setup', 'cleanup', 'version'],
+    tools: ['setup', 'flow-upgrade', 'cleanup', 'version'],
   },
 ];
 
@@ -473,7 +516,6 @@ const WORKFLOW_EDGES = [
   ...['build', 'fix', 'refactor', 'docs', 'maintain', 'iterate', 'deliver', 'plan'].flatMap(
     (from) => ['commit', 'pr'].map((to) => ({ from, to })),
   ),
-  { from: 'plan', to: 'plan-issue' },
   { from: 'issue-buddy', to: 'plan' },
   // The Automation tool chains these same-session (docs/adr/automation-tool-category.md).
   ...['issue-buddy', 'plan-review', 'build', 'fix', 'refactor', 'docs', 'commit', 'pr'].map(
@@ -490,7 +532,6 @@ const WORKFLOW_EDGES = [
   { from: 'concept', to: 'concept-review' },
   { from: 'review', to: 'concept-review' },
   { from: 'plan', to: 'plan-review' },
-  { from: 'plan-issue', to: 'plan-review' },
   { from: 'review', to: 'plan-review' },
 ];
 // References from a tool source to an internal tool that run nothing: a redirect that ends the run
@@ -509,8 +550,9 @@ const WORKFLOW_POINTER_REFERENCES = [
   { from: 'apply-review-remote', to: 'apply-review' }, // sub-file naming its host
   { from: 'apply-review-commit-mechanics', to: 'apply-review' }, // sub-file naming its host
   { from: 'plan', to: 'apply-plan' }, // the plan's later implementation, started by the user
-  { from: 'plan-issue', to: 'apply-issues' }, // the issue's later implementation
+  { from: 'plan-issue', to: 'apply-issues' }, // `issue-tracker` names the issue-driven flow
   { from: 'backlog-audit', to: 'apply-issues' }, // `tracker-target` names the issue-driven flow
+  { from: 'flow-upgrade', to: 'apply-issues' }, // `issue-state-sync` names the issue-driven caller
   { from: 'refactor', to: 'apply-review' }, // findings applied later by the user
   { from: 'setup', to: 'apply-review' }, // the owner of the `applyReview` config keys
   { from: 'apply-review', to: 'apply-plan' }, // shared source classification, not execution
@@ -547,6 +589,8 @@ const WORKFLOW_POINTER_REFERENCES = [
   // The question-site table of the lazy `scored-decisions` names `src/tools/plan-review.md` as a
   // question source; the implementing workflows and `pr` never run plan-review through it.
   ...['build', 'fix', 'refactor', 'docs', 'pr'].map((from) => ({ from, to: 'plan-review' })),
+  // The lazy `tracker-target` behind `issue-state-sync` names the issue-driven flow.
+  ...['issue-buddy', 'pr'].map((from) => ({ from, to: 'apply-issues' })),
   // autopilot's lazy source detection, worktree and delivery fragments name the apply chain; it
   // routes a non-plain issue to `apply` and never runs these itself.
   ...['apply-plan', 'apply-review', 'apply-issues', 'apply-review-remote'].map((to) => ({
@@ -612,6 +656,7 @@ const NEXT_STEPS_EXEMPT_TOOLS = new Set([
   'retro', // chat recommendations are the requested result; no saved executable source
   'focus',
   'overview', // its card's "Next step" block is the recommendation; a second block would compete
+  'flow-upgrade', // the migration proof and receipt determine the exact recovery or resume action
   'pr-review', // deprecated forwarder; the tool it forwards to emits
   'apply-plan', // not user-invocable (src/SKILL.md); its end states live on `apply`
   'apply-review', // not user-invocable; its end states live on `apply`
@@ -1610,6 +1655,7 @@ try {
   assertNextStepsContract(nextStepsEdges, {
     emittingTools: nextStepsEmittingTools,
     invocableTools: new Set(EXPOSED_TOOLS),
+    terminalTools: ['overview'],
     context: nextStepsContext,
   });
   // A fragment is otherwise ref-validated only through its consumers; this one

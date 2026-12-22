@@ -3,6 +3,13 @@
 **Concept status:** Elaborated
 **Source:** effective-flow concept
 
+## Approval view
+
+- Turn trusted ready issues into reviewable draft plan pull requests.
+- Start with a dry run and explicit publication, then add scheduled operation after repository calibration.
+- Keep implementation, merging and issue writes outside this first version.
+- Check readiness, repeat-run behaviour, bounded credentials and the one-plan publication boundary.
+
 ## Problem and motivation
 
 Turning a well-described issue into an actionable plan is routine work, but today it still needs a person at the keyboard. Someone has to notice that the issue is ready and start a planning run. They then answer the run's questions, start the deep plan review, and publish the result. For a maintainer with several repositories, ready issues wait until someone has time to plan, even when the requirement is already clear enough to plan without them.

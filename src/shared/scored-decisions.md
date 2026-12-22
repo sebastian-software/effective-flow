@@ -75,6 +75,8 @@ The `fixed` rows answer questions that weigh no alternatives under the autopilot
 
 - Plan and implementation approval: approved, because invoking the Automation tool is the
   approval.
+- Intent approval (S-PAP): `Not now`. Invoking the Automation tool is never a person's intent
+  approval, and a scored run writes no receipt.
 - Completion: the caller's explicit current-run directive, `pr` with `Draft: requested`. A
   configured `delivery.completion` of `merge` or `branch` never applies.
 - PR-review publication: off for the run, even under `delivery.prReview: always`.
@@ -165,19 +167,23 @@ copies the received control lines verbatim, with `Decision budget:` reduced per 
   owned worktree `active` → `aborted`, stage, commit and push nothing, and report the retained
   worktree. The publication offer is never reached.
 - **Before `pr`:** after the handback commit, the Automation caller's pre-delivery steps run in
-  this session (autopilot: the delivery base first, then architecture fit, `delivery-record` and
-  `pr-appendix`). The workflow resolves its verified final head OID only after these steps, so a
+  this session (autopilot: the delivery base first, then architecture fit, `delivery-record`,
+  `pr-appendix` and the pre-delivery intent gate, whose `stop` also ends the run before any push).
+  The workflow resolves its verified final head OID only after these steps, so a
   merge commit of a resolved delivery conflict is part of the delivered range; an earlier
   `Verification evidence:` record then reads `stale` in `pr`. A `withheld`
   or `blocked` result ends the run before any push. Otherwise `pr` also receives the copied control lines,
   `Draft: requested`, the source reference (`Refs #<N>` as a supplied issue reference, never a
   closing keyword, or the plan path) and `Appendix: <sha256>`, the digest `pr-appendix` returned
   for the run its `Autopilot run:` line names. In hidden mode `pr` receives neither `Appendix:` nor
-  the plan path, so the decision record stays local. For an issue source, on the plan pull-request and
-  the plan-on-base path alike, `pr` also receives a lifecycle receipt that the run builds as a
-  receipt-only producer under the loaded `issue-lifecycle-receipt` contract. A plan source gets
-  none, even when it continues a plan pull request whose plan carries `**Issue:**`: this step is
-  the run's sole receipt producer, and `plan-pr-continuation` builds none under this mode. Take
+  the plan path, so the decision record stays local. For an issue source on the plan-on-base path,
+  and for a plan pull-request source whose `run-check` source carries `issue`, `pr` also receives
+  a lifecycle receipt that the run builds as a receipt-only producer under the loaded
+  `issue-lifecycle-receipt` contract. `run-init` records that `issue` only for a verified
+  `<branchPrefix>/plan/issue-<N>` head branch (`plan/issue-<N>` for an empty prefix) whose
+  `**Issue:** #<N>` header agrees. A plan source gets none,
+  even when its plan carries `**Issue:**`: this step is the run's sole receipt producer, and
+  `plan-pr-continuation` builds none under this mode. Take
   `source.issue` and `source.repository` from the literal `run-check` call of "Recognition", never
   from issue or PR text; resolve the repository with `repository-resolve` and require its lower-case
   `<host>/<slug>` to equal `source.repository`; make the contract's exact
@@ -192,16 +198,17 @@ copies the received control lines verbatim, with `Decision budget:` reduced per 
 
 ```lazy-include
 issue-lifecycle-receipt
-when: an issue-sourced Automation run is about to hand its delivery to `pr`
+when: an issue-sourced Automation run, or a plan pull-request source with a recorded `issue`, is about to hand its delivery to `pr`
 ```
 
 ### Appendix
 
 The Automation caller renders the pull-request appendix only with `pr-appendix`
-(`{"cwd","runId","planPullRequest"?}`) and passes the returned `sha256` to `pr` as listed under
+(`{"cwd","runId","planPullRequest"?,"headOid"?}`) and passes the returned `sha256` to `pr` as listed under
 "Before `pr`". The helper does all of the following:
 
-- writes the source reference, the close decisions with their alternatives and tie rounds, the
+- writes the source reference, the entry gate's `Intent approval:` line or the awaiting-approval
+  note, the close decisions with their alternatives and tie rounds, the
   count of silent decisions, the blockers and the architecture fit between its marker lines;
 - runs the body check's strip rules and the plan-publication content scan with unattended
   strictness on every free-text field;
@@ -209,7 +216,8 @@ The Automation caller renders the pull-request appendix only with `pr-appendix`
 - renders a security blocker as one neutral line on a private repository.
 
 `blocked` records an `appendix-scan` blocker and publishes nothing. `withheld` (a security
-blocker on a public or unknown repository) means no push and no pull request.
+blocker on a public or unknown repository, a gate stop, or a moved plan pull-request head) means
+no push and no pull request.
 
 ### Question sites
 
@@ -233,7 +241,6 @@ hand-listed anchors here. A new prose question needs a row before it can run und
 | S-DVAL | src/tools/docs.md                        | ask the user for the missing value only when a required line is absent | `blocker` | A missing or contradictory category line stops the run.                                                                          |
 | S-DSLG | src/tools/docs.md                        | clarify replacement or a new slug with the user                        | `scored`  | Options: replace the existing file, new slug.                                                                                    |
 | S-DASM | src/tools/docs.md                        | Ask about or mark as an assumption                                     | `fixed`   | Mark it as an assumption.                                                                                                        |
-| S-PGT  | src/shared/plan-input-gateway.md         | header: Plan target                                                    | `blocker` | The unattended planning envelope bypasses this gateway; reaching the question stops the run.                                     |
 | S-PLA  | src/shared/plan-issue-local-source.md    | header: Archive plan                                                   | `blocker` | The local issue source is entered only from the interactive gateway and is unreachable; stop if reached.                         |
 | S-TRK  | src/shared/issue-tracker.md              | header: Tracker                                                        | `blocker` | Unattended planning does not reach the tracker question; stop if reached.                                                        |
 | S-REV  | src/tools/plan.md                        | header: Revision                                                       | `blocker` | Revision mode is unreachable under autopilot; `Abort` is an escape option.                                                       |
@@ -250,6 +257,7 @@ hand-listed anchors here. A new prose question needs a row before it can run und
 | S-IMPL | src/shared/plan-reference-routing.md     | ask the user whether the plan should be implemented again              | `blocker` | An implemented plan stops the run.                                                                                               |
 | S-SPLT | src/shared/apply-source-detection.md     | Ask the user to split the list by target type                          | `blocker` | A mixed source list stops the run.                                                                                               |
 | S-PUB  | src/shared/plan-publication.md           | header: Publish plan                                                   | `fixed`   | Keep local; publication belongs to issue-buddy or the plan-only draft path; hidden mode closes locally instead.                  |
+| S-PAP  | src/shared/plan-approval.md              | header: Approval                                                       | `fixed`   | Not now; the plan or concept stays unapproved and no receipt is written.                                                         |
 | S-CMP  | src/shared/worktree-integration.md       | header: Completion                                                     | `fixed`   | Pull request, from the explicit `pr` + `Draft: requested` directive.                                                             |
 | S-STSH | src/shared/worktree-integration.md       | do not silently stage, stash or overwrite them                         | `blocker` | Foreign uncommitted state, except the run's own plan, stops the run.                                                             |
 | S-LOC  | src/shared/worktree-integration.md       | the current HEAD has relevant uncommitted changes                      | `fixed`   | Continue and leave other changes untouched; an overlapping change or a local commit ahead of the resolved base ref is a blocker. |

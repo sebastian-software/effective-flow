@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { delimiter, resolve } from 'node:path';
 
@@ -125,6 +125,16 @@ if not identities:
 print(json.dumps(identities))
 `;
 
+function hasLiveMacProcessGroup(pid) {
+  const result = spawnSync('/bin/ps', ['-ax', '-o', 'pgid=', '-o', 'stat='], { encoding: 'utf8' });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`ps failed to inspect Python process group ${pid}`);
+  return result.stdout.split('\n').some((line) => {
+    const [group, state] = line.trim().split(/\s+/);
+    return Number(group) === pid && !state?.startsWith('Z');
+  });
+}
+
 function runPython(
   root,
   args,
@@ -218,8 +228,13 @@ function runPython(
         const checkStopped = () => {
           let running = false;
           try {
-            process.kill(-child.pid, 0);
-            running = true;
+            if (process.platform === 'darwin') {
+              // A zombie-only group can report EPERM to kill(0) on macOS.
+              running = hasLiveMacProcessGroup(child.pid);
+            } else {
+              process.kill(-child.pid, 0);
+              running = true;
+            }
             if (process.platform === 'linux') {
               running = readdirSync('/proc').some((entry) => {
                 if (!/^\d+$/.test(entry)) return false;

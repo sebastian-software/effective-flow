@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -30,6 +30,10 @@ if (holder !== 'none') {
     stdio: resistant ? 'ignore' : ['ignore', 'inherit', 'inherit'],
   });
   process.stdout.write('holder ' + child.pid + '\\n');
+  if (mode === 'overflow') {
+    require('node:fs').writeFileSync(process.argv[4], String(child.pid));
+    process.stderr.write('x'.repeat(4096));
+  }
   child.unref();
 }
 if (mode === 'hang') setInterval(() => {}, 1000);
@@ -103,6 +107,31 @@ test(
     assert.equal(result.forcedKill, undefined);
     assert.ok(pidOf(result.stdout, 'leader') !== null, 'the leader output is kept');
     assert.ok(holder !== null && processAlive(holder), 'the escaped holder is out of reach');
+    assert.ok(elapsed < 3000, `settled after ${elapsed} ms`);
+  },
+);
+
+test(
+  'group mode: output truncation survives settling while an escaped holder keeps pipes open',
+  { skip: !POSIX },
+  async (t) => {
+    const { directory, file } = fixture(t);
+    const pidFile = join(directory, 'holder.pid');
+    const call = leaderCall(file, 'overflow', 'escaped', 1000);
+    call.args.push(pidFile);
+    let remaining = 128;
+    const { result, elapsed } = await timedRun({
+      ...call,
+      acceptOutput: (bytes) => (remaining -= bytes) >= 0,
+    });
+    const holder = Number(readFileSync(pidFile, 'utf8'));
+    t.after(() => {
+      if (processAlive(holder)) process.kill(holder, 'SIGKILL');
+    });
+    assert.ok(processAlive(holder), 'the escaped holder still has the pipes');
+    assert.equal(result.outputLimited, true);
+    assert.equal(result.stderr, '');
+    assert.ok(Buffer.byteLength(result.stdout) <= 128);
     assert.ok(elapsed < 3000, `settled after ${elapsed} ms`);
   },
 );

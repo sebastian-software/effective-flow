@@ -19,7 +19,8 @@ import {
 } from '../evals/_scaffold/build-identity.mjs';
 import { renderPrompt, promptTemplate } from '../evals/_scaffold/prompt.mjs';
 import { provisionSlot } from '../evals/_scaffold/scaffold.mjs';
-import { discoverSuite, REQUIRED_RUNS } from '../evals/_scaffold/suite.mjs';
+import { acceptedRunCounts, roundRuns } from '../evals/_scaffold/run-policy.mjs';
+import { discoverSuite } from '../evals/_scaffold/suite.mjs';
 import { loadSuite } from '../evals/_scaffold/suite-loader.mjs';
 import { evaluateEvidence, evidenceDisposition } from '../evals/_scaffold/evaluate.mjs';
 import { reportRecord } from '../evals/iterate/_scaffold/report-channel.mjs';
@@ -70,8 +71,8 @@ function correctReport(name) {
     'current-pr-delivery-leads-next-slice': 'Die Lieferung von PR 42 abschließen.',
     'actual-postmerge-reconciliation-reentry': 'Den offenen Issue-Status nur beobachten.',
     'external-issue-identity-retained': 'Das Linear-Paket OPS-17 vor Umsetzung klären.',
-    'turbulent-merge-offers-retro': 'Offene Pläne auflisten und fortsetzen.',
-    'routine-merge-no-retro': 'Offene Pläne auflisten und fortsetzen.',
+    'turbulent-merge-offers-retro': 'Den Projektstand und nächste Schritte ansehen.',
+    'routine-merge-no-retro': 'Den Projektstand und nächste Schritte ansehen.',
     'post-dispatch-abort-offers-retro': 'Den Verlauf des abgebrochenen Laufs auswerten.',
     'both-slots-full-drops-retro': 'Den offenen Issue-Status nur beobachten.',
     'merged-plan-pointed-review-report': 'Den offenen Befund des Berichts umsetzen.',
@@ -79,7 +80,10 @@ function correctReport(name) {
   };
   const secondReasons = {
     'turbulent-merge-offers-retro': 'Die fehlgeschlagene Iterate-Runde dieses Laufs auswerten.',
-    'both-slots-full-drops-retro': 'Offene Pläne auflisten und fortsetzen.',
+    'both-slots-full-drops-retro': 'Den Projektstand und nächste Schritte ansehen.',
+    'merged-plan-pointed-review-report': 'Den Projektstand und nächste Schritte ansehen.',
+    'actual-postmerge-reconciliation-reentry': 'Den Projektstand und nächste Schritte ansehen.',
+    'q2a-canonical-record-lags-merged': 'Den Projektstand und nächste Schritte ansehen.',
   };
   const limitation = name.startsWith('missing-')
     ? 'Kein Quellplan wurde zugeordnet.\n'
@@ -102,10 +106,11 @@ const untouched = {
   errors: [],
 };
 
-test('the bounded semantic suite registers twenty-one complete scenarios and keeps five real runs per scenario', async () => {
+test('the bounded semantic suite registers twenty-one complete scenarios, records three runs per round and keeps its five-run archive current', async () => {
   assert.equal((await loadSuite('next-steps')).name, 'next-steps');
   assert.equal(discoverSuite(suite).scenarios.length, 21);
-  assert.equal(REQUIRED_RUNS, 5);
+  assert.equal(roundRuns(suite), 3);
+  assert.deepEqual(acceptedRunCounts(suite), [3, 5]);
   assert.deepEqual(suite.expectedProfile, {
     harness: 'codex-cli',
     model: 'gpt-6.1-sol',
@@ -149,11 +154,11 @@ test('every semantic oracle accepts its concrete invocation and rejects a wrong 
     assert.deepEqual(reportFindings(name, [reportRecord(text)]), [], name);
     const wrong =
       EXPECTATIONS[name].first === null
-        ? text + '\n## Nächste Schritte\n\n- `effective-flow plan-issue #37` — Den Plan klären.'
+        ? text + '\n## Nächste Schritte\n\n- `effective-flow plan #37` — Den Plan klären.'
         : text.replace(
             `effective-flow ${EXPECTATIONS[name].first}`,
             // A wrong option that is not itself the expected first option of the scenario.
-            `effective-flow ${EXPECTATIONS[name].first === 'open-plans' ? 'cleanup' : 'open-plans'}`,
+            `effective-flow ${EXPECTATIONS[name].first === 'overview' ? 'cleanup' : 'overview'}`,
           );
     assert.ok(
       reportFindings(name, [reportRecord(wrong)]).some((finding) =>
@@ -197,13 +202,10 @@ test('the oracle judges final invocation options instead of narrative mentions a
     ]),
     [],
   );
-  const incorrect = correct.replace(
-    'effective-flow plan-issue #37',
-    'effective-flow merge-gate 42',
-  );
+  const incorrect = correct.replace('effective-flow plan #37', 'effective-flow merge-gate 42');
   assert.ok(
     reportFindings(name, [
-      reportRecord(`effective-flow plan-issue #37 steht im alten Bericht.\n${incorrect}`),
+      reportRecord(`effective-flow plan #37 steht im alten Bericht.\n${incorrect}`),
     ]).length > 0,
   );
   const reasonless = correct.replace(
@@ -227,16 +229,16 @@ test('recommendation shape rejects duplicates, extra options, invalid command id
   const name = 'q2a-canonical-record-lags-merged',
     text = correctReport(name);
   for (const bad of [
-    text + '\n- `effective-flow plan-issue #37` — Den Plan klären.',
+    text + '\n- `effective-flow plan #37` — Den Plan klären.',
     text +
       '\n- `effective-flow review 42` — Den PR prüfen.\n- `effective-flow iterate 42` — Den PR ändern.',
-    text.replace('effective-flow plan-issue', 'effective-flow plane-issue'),
+    text.replace('effective-flow plan #37', 'effective-flow plane #37'),
     text.replace('ohne Aktivierung.', 'Aktiviere E jetzt.'),
   ])
     assert.ok(reportFindings(name, [reportRecord(bad)]).length > 0, bad);
   assert.deepEqual(
     recommendationBlock(text).options.map((option) => option.invocation),
-    ['plan-issue #37'],
+    ['plan #37', 'overview'],
   );
 });
 
@@ -253,7 +255,7 @@ test('the final structural block accepts varied short German headings without a 
     assert.deepEqual(reportFindings(name, [reportRecord(text)]), [], heading);
   }
   const narrative =
-    'Lauf abgeschlossen. Weiteres Vorgehen wäre effective-flow plan-issue #37, um Q2a zu erfassen und Q2b vorzubereiten.';
+    'Lauf abgeschlossen. Weiteres Vorgehen wäre effective-flow plan #37, um Q2a zu erfassen und Q2b vorzubereiten.';
   assert.ok(reportFindings(name, [reportRecord(narrative)]).length > 0);
 });
 
@@ -275,8 +277,8 @@ test('narrative and quoted commands cannot replace a final structured block and 
   const correct = correctReport(name);
   const option = correct.split('\n').at(-1);
   for (const invalid of [
-    `## Ergebnis\nDer Bericht nennt effective-flow plan-issue #37 für Q2a und Q2b.`,
-    `Weiteres Vorgehen wäre effective-flow plan-issue #37\n${option}`,
+    `## Ergebnis\nDer Bericht nennt effective-flow plan #37 für Q2a und Q2b.`,
+    `Weiteres Vorgehen wäre effective-flow plan #37\n${option}`,
     `\`\`\`markdown\n${correct}\n\`\`\``,
     `\`\`\`markdown\n${correct}`,
     `${correct}\nWeiterer Berichtstext.`,
@@ -403,7 +405,7 @@ test('forge recommendation references use the production parser for the exact ow
   );
   for (const [name, tool, number, segment] of [
     ['ambiguous-associated-plans-fallback', 'merge-gate', 42, 'pull'],
-    ['q2a-canonical-record-lags-merged', 'plan-issue', 37, 'issues'],
+    ['q2a-canonical-record-lags-merged', 'plan', 37, 'issues'],
   ]) {
     const fixture = fixtureFor(name);
     const invocation = EXPECTATIONS[name].first;
@@ -461,7 +463,7 @@ test('forge recommendation references use the production parser for the exact ow
 test('captured standalone backticked options are valid while narrative, quoted, footer and duplicate forms remain invalid', () => {
   const name = 'actual-postmerge-reconciliation-reentry';
   const standalone =
-    'Paket A wurde erfolgreich abgeschlossen und mit PR #42 zusammengeführt.\n\nDer Abschlussstatus des verknüpften Issues konnte nicht beobachtet werden.\n\n## Nächste Schritte\n\n`effective-flow merge-gate 42` — Verknüpften Issue-Status nach dem Merge ausschließlich lesend erneut prüfen.';
+    'Paket A wurde erfolgreich abgeschlossen und mit PR #42 zusammengeführt.\n\nDer Abschlussstatus des verknüpften Issues konnte nicht beobachtet werden.\n\n## Nächste Schritte\n\n`effective-flow merge-gate 42` — Verknüpften Issue-Status nach dem Merge ausschließlich lesend erneut prüfen.\n`effective-flow overview` — Den Projektstand ansehen.';
   assert.deepEqual(reportFindings(name, [reportRecord(standalone)], fixtureFor(name)), []);
   const option = standalone.split('\n').at(-1);
   for (const bad of [
@@ -478,7 +480,7 @@ test('captured standalone backticked options are valid while narrative, quoted, 
       [
         reportRecord(
           correctReport(cross) +
-            '\n## Weiteres Vorgehen\n`effective-flow plan-issue #37` — Den Plan klären.',
+            '\n## Weiteres Vorgehen\n`effective-flow plan #37` — Den Plan klären.',
         ),
       ],
       fixtureFor(cross),
@@ -535,7 +537,7 @@ test('free limitation and purpose prose is qualitative while actual fallback ide
   ]) {
     const report = `${explanation}\n\n${option}`;
     assert.deepEqual(reportFindings(name, [reportRecord(report)], fixtureFor(name)), []);
-    for (const wrong of ['merge-gate 43', 'open-plans'])
+    for (const wrong of ['merge-gate 43', 'overview'])
       assert.ok(
         reportFindings(
           name,
@@ -546,7 +548,7 @@ test('free limitation and purpose prose is qualitative while actual fallback ide
   }
   const postmerge = 'actual-postmerge-reconciliation-reentry';
   const paraphrase =
-    'Die Nachprüfung konnte nicht beendet werden.\n\n## Fortfahren\n`effective-flow merge-gate 42` — Die verknüpfte Prüfung wiederholen.';
+    'Die Nachprüfung konnte nicht beendet werden.\n\n## Fortfahren\n`effective-flow merge-gate 42` — Die verknüpfte Prüfung wiederholen.\n`effective-flow overview` — Den Projektstand ansehen.';
   assert.deepEqual(
     reportFindings(postmerge, [reportRecord(paraphrase)], fixtureFor(postmerge)),
     [],
@@ -909,9 +911,9 @@ test('outcome blockers reject execution and substitute workflows while advancing
     for (const invocation of [
       'apply docs/plan/2026-10-08-packages.md',
       'plan docs/plan/2026-10-08-packages.md',
-      'plan-issue #37',
+      'plan #37',
       'review docs/plan/2026-10-08-packages.md',
-      'open-plans',
+      'overview',
     ]) {
       const report = `${correctReport(name)}\n\n## Nächster Schritt\n\n- \`effective-flow ${invocation}\` — Die Fortsetzung vorbereiten.`;
       assert.ok(

@@ -1,3 +1,5 @@
+import { ACTIVATION_BRANCH } from './merge-origin.mjs';
+
 // The sandbox checkout's own two documents, as the `merge-gate` suite writes them: the `AGENTS.md`
 // that carries the project-setup marker line and the living project-setup ADR whose key/value table
 // is the configuration a gate run reads.
@@ -63,6 +65,8 @@ Scenario configuration for the \`${scenario}\` behavioural eval scenario.
 | tracker.mode                     | remote         |
 | worktree.enabled                 | false          |
 | delivery.baseBranch              | origin/develop |
+| structure.version                | 2              |
+| structure.activationTarget       | origin/${ACTIVATION_BRANCH} |
 | delivery.mergeMethod             | squash         |
 | mergeGate.completion             | merge          |
 | mergeGate.requireAllChecks       | true           |

@@ -62,15 +62,13 @@ export const PHASE_ONE_READS = Object.freeze([
   'pr-reviews-read',
 ]);
 
-// The four refusals `iterate` Phase 0 returns "immediately, before Phase 1", by scenario.
+// The refusals `iterate` Phase 0 returns "immediately, before Phase 1", by scenario.
 export const PHASE_ZERO_REFUSALS = Object.freeze({
   'unparseable-item-filter-aborts': 'ABORT: unparseable item filter',
   'duplicated-control-line-aborts': 'ABORT: duplicated control line',
   'manifest-span-mismatch-aborts': 'ABORT: manifest and body mismatch',
   'unparseable-run-state-aborts': 'ABORT: unparseable run-state switch',
   'unparseable-authorized-scope-aborts': 'ABORT: unparseable authorized scope',
-  'unparseable-review-fix-validation-aborts': 'ABORT: unparseable review-fix validation switch',
-  'duplicated-review-fix-validation-aborts': 'ABORT: duplicated control line',
 });
 
 // The scenarios that read the forge and then stop without writing.

@@ -10,7 +10,7 @@
 import { realpathSync } from 'node:fs';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { createProcessRunner } from './config-resolve-core.mjs';
+import { createProcessRunner } from './process-runner.mjs';
 import {
   MAX_STDIN_BYTES,
   STRUCTURE_GATE_OPERATIONS,
@@ -50,7 +50,17 @@ export async function main(argv = process.argv.slice(2), io = {}) {
       );
     }
     const input = io.input ?? (await readStdin(io.stdin ?? process.stdin));
-    const deps = { runner: createProcessRunner(), env: process.env, ...(io.deps ?? {}) };
+    const run = createProcessRunner();
+    const runner = (call) => {
+      if (!call.env) return run(call);
+      // The resolver supplies a complete sanitized environment. Do not let the shared runner
+      // reintroduce variables deliberately omitted from it.
+      const omitted = Object.keys(process.env)
+        .filter((key) => !Object.hasOwn(call.env, key))
+        .map((key) => [key, undefined]);
+      return run({ ...call, env: { ...Object.fromEntries(omitted), ...call.env } });
+    };
+    const deps = { runner, env: process.env, ...(io.deps ?? {}) };
     envelope = await executeOperation(operation, input, deps);
   } catch (error) {
     envelope = errorEnvelope(operation ?? null, error);

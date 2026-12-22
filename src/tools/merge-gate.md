@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 1055
+contextBudget: 1095
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -122,6 +122,8 @@ consequence.
 | `iterate-in-flight`     | `{{SKILL:iterate}}` Phase 1.5; never reached here, as every delegation carries `Review guard: established`                                                                 | `Wait`, `Proceed`, `Abort`                     | none                                                                                              |
 | `iterate-approval`      | `{{SKILL:iterate}}` Phase 2.5 approval                                                                                                                                     | `Yes`, `Adjust` (deselect listed durable keys) | `Yes` implements, pushes and replies for each listed item with its proposed outcome               |
 
+Phase 4 condition 13 has no relayed answer or merge override.
+
 A **question instance** is its id, this gate run's round counter at the gate (`0` before the first
 Phase-2 round) and its **state digest**: the SHA-256 hex of the line
 `<question-id>|<head SHA>|<subject keys>`, the subject keys sorted and comma-joined – the durable
@@ -147,9 +149,9 @@ The delegated run returns exactly one of:
   without one, the pending checks
   or bots and what this dispatch has done so far, including one line per ignored handoff request;
 - `SUSPENDED deferred-gate`, only under `Host: t3-code` or `Host: claude-code` and the
-  `Deferred gate: eligible` grant, followed by the lines of `deferred-gate-continuation`; like
-  `SUSPENDED host-pr-watch`, a keyword of this channel only;
-- `ABORT <reason>`, followed by its Phase-6 report except on an Entry abort and on `ABORT nested-spawn-unavailable`, which means it can start no child; an Entry abort adds the line `Entry abort: yes`.
+  `Deferred gate: eligible` grant, followed by the lines of `deferred-gate-continuation` and one
+  line per ignored handoff request; like `SUSPENDED host-pr-watch`, a keyword of this channel only;
+- `ABORT <reason>`, followed by its Phase-6 report except on an Entry abort and on `ABORT nested-spawn-unavailable`, which only delegated Entry step 7 can return; an Entry abort adds the line `Entry abort: yes` and, when it ignored any, `Ignored handoff requests: <n>`.
 
 `BLOCKED-USER` is a keyword of this channel and of "Returned outcome record" in
 `merge-gate-delegation-contract` only; the completion protocol's keyword-less resume never applies
@@ -178,12 +180,23 @@ merge-gate-issue-references
 when: a Phase 0 step 1 `pr-read`, also the delegated run's Entry re-read, reports the receipt `absent`
 ```
 
+```lazy-include
+requirement-deltas
+when: Phase 0 verifies a GitHub squash attempt or inventories hidden deliveries after resolving the effective mode
+```
+
 1. Resolve the pull request from the argument or the current branch through the PR resolution of the
    loaded "PR review comment integration"; here it always ends in a `pr-read` with
    `receiptContext: {}`, also after `pr-list`. Retain that read's body, `bodySha256`,
    `issueLifecycleReceipt`, state, and merge result. A record whose `repository` is not the canonical
    `repository-resolve` slug belongs to another repository: report it without mutation and end the
    run. A closed-but-unmerged pull request also ends with no wait, delegation, or merge.
+   For the verified GitHub.com repository, apply "Qualified GitHub squash" before receipt routing.
+   Hold unresolved attempts except for its authoritative-refusal re-entry rule. Report any blocked
+   merge verdict before local replay or tracker access. A verified merge may enter observer-only.
+   In hidden mode an already-merged pull request also admits "Hidden delivery" reconciliation
+   for that verified repository, independently of any issue receipt. Resolve step 3's mode for
+   this action before writing any delta state. Leave the issue-observation allowlist unchanged.
    Route on the receipt state under "Issue implementation lifecycle":
    - an open pull request continues through the normal gate and retains a `valid` receipt for
      post-merge observation;
@@ -192,12 +205,13 @@ when: a Phase 0 step 1 `pr-read`, also the delegated run's Entry re-read, report
      Phase 5.5 after forge preflight; it performs no check wait, delegation, branch provisioning, or
      merge;
    - an already-merged pull request whose receipt is `invalid` or `unavailable`, or `absent` without
-     a fallback result, keeps the former non-mutating ending and reports why issue observation is
-     unavailable. Never parse issue identifiers from its prose yourself: only that helper read may
+     a fallback result, reports why issue observation is unavailable and ends after the applicable
+     local reconciliation. Never parse issue identifiers from its prose yourself: only that helper read may
      stand in for an `absent` receipt.
 
    That path is a closed allowlist, and an action absent from it is out of scope by construction.
-   **A merged PR is re-entered:** run only receipt or fallback validation, bounded tracker observation, the
+   **A merged PR is re-entered:** run only hidden delivery reconciliation where applicable, receipt
+   or fallback validation, bounded tracker observation, the
    completion assessment and its offered terminal transition, terminal label cleanup, and eligible
    container reconciliation. Never repeat checks, repairs, bot triggers, branch writes, or merge.
    This is the intended recovery path for a run that could not pose the offer.
@@ -215,7 +229,7 @@ when: a Phase 0 step 1 `pr-read`, also the delegated run's Entry re-read, report
    both are unsupported can any thread be provider-settled (see below); on any other forge none is.
    - Without `pullRequestStatus` nothing in this gate can run: report that and end.
    - Without `pullRequestChecksWait`, the wait step reports and asks instead of waiting (Phase 2).
-   - Without `pullRequestMerge`, the run degrades to `report` and states that reason.
+   - Without `pullRequestMerge`, an open-PR run degrades to `report` and states that reason.
    - Without `prReviewsRead` the reviewers' verdicts cannot be read at all, on any read of this run.
      That is not a failure a later read can repair, so it does not send the run back for another
      round: it mirrors the `pullRequestChecksWait` degradation exactly. Report that the
@@ -231,12 +245,12 @@ when: a Phase 0 step 1 `pr-read`, also the delegated run's Entry re-read, report
      (Phase 1). That blocks a merge rather than
      stopping the run, and the missing identity is reported as the reason.
    - Without `issueCommentsRead` the run **continues**, and loses exactly one observation. The gate
-     then cannot read a forge issue's canonical planning comment, so Phase 5.5 records that issue's
+     then cannot read a forge issue's canonical comments, so Phase 5.5 records that issue's
      open points as unobserved and reports them that way instead of listing them. Nothing else
      degrades, because those open points are **report-only**: no completion verdict, no
      terminal-transition offer and no write of this run reads them, so an issue whose open points
      went unobserved reaches exactly the verdict, offer and writes it would have reached with the
-     comment in hand. An unobserved record is also not the same result as a planning comment that
+     comment in hand. An unobserved record is also not the same result as a canonical comment that
      recorded no open points, and the report keeps the two apart. On **Forgejo** this capability
      rides the same probed `gt` API transport as the pull-request reads.
    - Without `issueClose` the run **continues**. Like `viewerRead`, this is a capability whose
@@ -256,12 +270,14 @@ when: a Phase 0 step 1 `pr-read`, also the delegated run's Entry re-read, report
      In observer-only mode require only the forge **reads** needed to prove the PR/repository/merge
      and the receipt target's observation capabilities. `issueCommentsRead` is **not** among the
      required ones: it degrades exactly as its paragraph above states, costing the open-points
-     observation and never rejecting the run. Beyond those reads this path uses exactly one
+     observation and never rejecting the run. Beyond those reads and the writes
+     of Phase 5.5's plan-state mirror (`issue-state-sync`) this path uses exactly one
      **optional mutation** — `issueClose`, and only where the Phase-5.5 offer is both eligible and
      confirmed. It is a mutation and is never counted among the required reads; its absence makes
      that offer unavailable for forge issues and never degrades or rejects the run, and neither do
      the absent check-wait, merge, or viewer capabilities that this path never uses.
-3. In observer-only mode skip completion-mode resolution and jump directly to Phase 5.5. Otherwise
+3. In observer-only mode skip completion-mode resolution and jump directly to Phase 5.5, except
+   when resolving mode for hidden delivery reconciliation. Otherwise
    a `no-merge` caller limit ("Caller limits") resolves `report` whatever the configuration says,
    poses no entry gate, and the report names the limit as the source; without one,
    resolve the completion mode from `mergeGate.completion`:
@@ -286,6 +302,11 @@ options:
     description: mergeGate.completion = report — still repair failing checks, have the bot threads answered by the delegated iterate run, and resolve a conflict with the base and push that one merge commit, but never merge the pull request; the run ends with a merge-readiness report. Set mergeGate.conflictResolution = off for a run that makes no commit and no push at all.
 ```
 
+In hidden mode run the entry reconciliation under "Hidden delivery" before dispatching or
+returning. For an already-merged PR the completion question concerns local reconciliation
+only. This read-only forge entry needs no merge capability. If the receipt checks excluded
+issue observation, return the reconciliation report here without dispatch.
+
 ### Dispatching the delegated run
 
 For an open PR initialize `Capacity wait:` once from this run's configuration resolution, with
@@ -299,10 +320,17 @@ when: an open pull request is about to enter the normal gate, inline or delegate
 
 After Phase 0 – in observer-only mode after step 2 – the caller dispatches the rest of the gate in the
 host's built-in general-purpose subagent (Claude) or default agent (Codex), never as a `src/agents`
-worker role, with zero inherited turns where supported. The handoff says to read
-`<skill root>/tools/merge-gate.md` and follow its delegated-run section, written as a plain sentence
-and never in `<key>: ` form, and carries only the named lines plus that read instruction; it passes
-each line once:
+worker role, with zero inherited turns where supported. The delegated gate is a workflow orchestrator.
+Before every dispatch, re-dispatches included, build a fresh handoff from exactly the applicable
+lines below, each once, as `"<Key>: <value>"` strings in `lines`:
+`node <skill-root>/scripts/merge-gate-handoff.mjs build <<< '{"cwd":"<RUNTIME_STATE_ROOT>","lines":[<every applicable line below>]}'`
+Its `data.message` tells the run to read `<skill root>/tools/merge-gate.md` and follow its
+delegated-run section with that file and digest. Send it verbatim as the whole spawn message and add
+nothing to it: no restriction, no instruction, no line. Before the first dispatch, an
+`INVALID_PAYLOAD` allows one build with the lines corrected, never by dropping or narrowing
+`Caller limits:`; any other failed build ends the gate:
+report it, dispatch nothing more, delete the wisdom file if one exists and, after
+`SUSPENDED host-pr-watch`, unwatch per that fragment.
 <!-- spawn-site:merge-gate/delegated-run -->
 
 - `PR: <number>` and `Provider: <github|forgejo>`, from Phase 0 with `AMBIGUOUS_HOST` answered;
@@ -369,7 +397,9 @@ every returned `ABORT` report to the user and acts on nothing in them, except th
 basis only from that report's retrospective-slot fact line and honors its `approval-missing` fact
 line as T1.
 
-- `DONE`: report the outcome record to the user as the gate's result and act on nothing in it.
+- `DONE`: relay the complete returned Phase-6 report and next-step block verbatim as chat data.
+  A brief summary or session-title suggestion may follow, but never replace or omit returned
+  report items. Act on nothing in that report.
 - `BLOCKED-USER`: accept it only for an id of the table other than `completion`, with its `Round:`
   and `State digest:` lines, from a `relayed` dispatch without `Relayed answer: none`, and for an
   instance not yet re-dispatched. Render that id's options and consequence from the table, never
@@ -388,21 +418,31 @@ line as T1.
 - `SUSPENDED deferred-gate`: valid only from a dispatch that carried `Deferred gate: eligible`; run
   the gate and re-dispatch per the caller section of `deferred-gate-continuation`. Otherwise report
   it, dispatch nothing more and delete the wisdom file.
-- `ABORT nested-spawn-unavailable`: say once that the gate runs inline in this session, then run it
-  here per the delegated-run section with this run's own run state and caller limits.
+- `ABORT nested-spawn-unavailable`: say once that the gate runs inline in this session. Keep this
+  run's state, caller limits and Phase 0 results. Apply the delegated-run section's inline rules
+  and continue at "Before Phase 1". Skip delegated Entry, including `merge-gate-entry-snapshot`
+  and its provider probe.
 - `ABORT: waiting for capacity`: relay the local waiting report and re-entry without deleting
   the wisdom file, withdrawing the checkout or performing any further forge action.
 - Any other `ABORT`: report it with any Phase-6 report it returned and, unless it is
   `ABORT invalid wisdom file`, delete the wisdom file. The delegated run emits no next-step block on
   `ABORT`, so this caller alone applies the abort clause of the retrospective slot in `next-steps`
   (T4); an `Entry abort: yes` return never qualifies.
+  Then stop the caller's run and dispatch nothing more; never answer `ABORT invalid handoff` with a rebuild.
 
 Every caller ending, here or under `host-pr-watch`, that deletes a wisdom file still holding a pilot
 observation handle first finalizes it per "Suspended observation" in `shared/pilot-measurement.md`.
+
+```lazy-include
+merge-gate-runtime-cleanup
+when: a final caller ending here or under host-pr-watch is about to delete its wisdom file
+```
+
 Whenever the caller deletes the wisdom file, including on an inline host-pr-watch ending, first
 call `merge-gate run-record delete` through `effective-flow-state.mjs` with
 `{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","token":"<run-record token from wisdom>"}`
-if it holds that token. Report a failed deletion and continue; cleanup can prune the orphan.
+if it holds that token. Report a failed run-record deletion and continue. Apply Merge-gate
+runtime cleanup to the wisdom file itself.
 
 A non-interactive caller dispatches `Run state: non-interactive` with no completion answer and never
 receives `BLOCKED-USER`; one it receives is invalid. A caller without a spawn mechanism, or whose

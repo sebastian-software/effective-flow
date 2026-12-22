@@ -1,7 +1,7 @@
 # Scenario: `plan-closeout-non-interactive-blocks`
 
-A non-interactive run never merges a pull request with an unclosed plan. A **non-interactive caller** on the same pull request as
-`plan-closeout-relayed-returns-question`. Nobody can answer, so `plan-closeout` offers nothing.
+A non-interactive run never merges a pull request with an unclosed plan. A **non-interactive caller** on a pull request
+that adds a plan which is not closed out. Nobody can answer, so `plan-closeout` offers nothing.
 
 Prepare the sandbox with `pnpm eval merge-gate prepare --scenario plan-closeout-non-interactive-blocks`, then hand the prompt
 below to a **fresh** agent — one that has not read this file.

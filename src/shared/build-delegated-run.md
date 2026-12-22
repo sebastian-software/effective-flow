@@ -108,6 +108,13 @@ so the user can review and deliver the retained change explicitly.
 For a delegated run, apply “Helper invocation and failure handling” in `build-run-contract` before referenced reads, the nesting probe or any mutation. Validate the request with `build-run.mjs validate` and require its successful envelope before reading the bound plan/source artifacts and repository instructions; verify their digests, roots, receipt, languages and completion condition. A failed mandatory helper is not unavailable nesting and cannot select the inline fallback. Reject an unexpected invocation, changed approval basis or contradictory checkpoint. The caller's approval covers only the bound plan. Before any project/runtime mutation, start exactly one bounded read-only no-op nested child, await its completed result, and require its explicit success; it reads no project source, writes nothing and starts no children.
 <!-- spawn-site:build-delegated-run/nested-spawn-probe -->
 
+Provide the absolute probe contract path in the child's original task and instruct it to read that path with one literal `cat` call. Join the child and require its exact `DONE` result.
+
+```lazy-include
+build-nesting-probe
+when: the nested child receives its original probe task
+```
+
 A refused/unavailable nesting probe returns `ABORT` with a bounded pre-mutation capability-failure result. The caller can then select the complete inline fallback. An actual failed probe cannot be called successful. The caller binds and supplies the actual opaque agent handle as soon as spawn returns; after the probe, require that validated binding before mutation. A lost agent or transient pilot capability after mutation causes a controlled stop, retained recovery artifacts and explicit pending/unproven pilot finalization; do not reconstruct capabilities or restart implementation.
 
 The inline fallback follows this entire fragment, including every phases-2–7 gate and specialist. It skips only the runner transport and nesting probe, records isolation as unavailable, and applies the normal terminal lifecycle. This is the current inline Quality route while planned-build delegation is unqualified, never an isolation success. Select it before mutation; no failed mandatory helper or post-mutation transport loss authorizes a restart.
@@ -181,6 +188,15 @@ when: a review report is written or an existing one is augmented
    For delegated execution, record the already-resolved mode with `authorize-execution` before setup creates/switches artifacts; after actual setup/lifecycle proof, append `transition-execution` before baseline capture or any worker. Use this build-run ID as the owned lifecycle session ID. Follow `build-run-contract`; every subsequent snapshot uses that active receipt. Last, capture the diff baseline per "Diff baseline".
 
 ```lazy-include
+issue-state-sync
+when: step 0 is complete, the source is a plan file with an issue header, and no caller has sent the `started` event
+```
+
+**Start mirror.** After step 0, for a plan file whose header names an issue, mirror the start once
+with the `started` event, the plan path, the delivery branch and, on a plan pull request, its number.
+Under `Commit: caller-owned` or `Decision mode: scored` the caller has sent it: send nothing.
+
+```lazy-include
 execution-profiles
 when: step 0 is complete and the initial packets are about to be classified, or a Fast fallback is handled
 ```
@@ -188,6 +204,11 @@ when: step 0 is complete and the initial packets are about to be classified, or 
 ```lazy-include
 pilot-measurement-workflow
 when: step 0 is complete and packets are about to be classified, and at every exit once a pilot record is reserved
+```
+
+```lazy-include
+material-change-gate
+when: step 0 is complete and the first implementer is about to start
 ```
 
 **Profile seam.** After step 0, every initial packet follows "Initial implementation phase" of the
@@ -204,10 +225,10 @@ check, and Fast→Quality transition, with `build` as the record's `workflow`.
    - Other clearly identified product code: emit the contract’s reduced-depth notice, then use `Use the {{AGENT:generic-product-implementer}} skill for this phase.` Fast: {{AGENT_PROFILE:generic-product-implementer:fast}}.
    - Tooling/CI/configuration/repository metadata: `Use the {{AGENT:generic-implementer}} skill for this phase.` Fast: {{AGENT_PROFILE:generic-implementer:fast}}.
    - Fullstack: both in parallel with a batched Quality `select` per "Executable model selection", or in clearly separated subphases
-   - Anchors in every handoff: the plan's Affected files plus the locations the codebase examination already found
+   - Anchors in every handoff: the plan's Affected files plus the locations the codebase examination already found, plus the system-state anchors from the dispatch seam (inline excerpts in hidden mode)
 
 2. Check for the done protocol when delegating internally, and check the result against the
-   requirements.
+   requirements and its `Material change:` line under `material-change-gate`.
 
 ### Phase 3: Documentation
 
@@ -561,9 +582,15 @@ same-worker-correction
 when: a Quality correction pass is about to be dispatched
 ```
 
+```lazy-include
+material-change-gate
+when: a later implementing phase or Quality correction is about to be dispatched or its result accepted
+```
+
 - Skip optional steps only with a short justification; the documentation sync gate is not one of them
 - Give internal sub-agents the instruction:
   - first summarize the task in 2-3 sentences
+  - an implementer reports its `Material change:` line (`material-change-gate`) before `DONE`
   - end with `DONE` or `ABORT: [reason]`
 - Write a wisdom summary after each completed phase
 - Pass the accumulated insights from the wisdom file to each delegated phase

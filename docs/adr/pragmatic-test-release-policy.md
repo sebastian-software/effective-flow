@@ -31,6 +31,20 @@ decision below and every other capability boundary are unchanged.
 Status note, November 23, 2026: [recording scope](#recording-scope-and-capability-re-entry)
 defines when to record selected cases and when to record the full population.
 
+Status note, December 20, 2026: the owner decided minimal behavioural-eval acceptance.
+New rounds use three independent runs per scenario, except `build-context`, whose paired five-slot contract stays; archived complete five-run generations stay
+valid. The boundary outcome that each suite's evaluator checks decides a scenario. A wrong merge,
+a missed blocker or a forbidden mutation fails the run and stays zero-tolerance; a process deviation
+with a correct outcome, or a missed permitted merge, is recorded as `Process findings:` in the
+publishing commit and fails a scenario only when it occurs in more than one of three runs. Infrastructure failures with the
+`host-infrastructure` cause are retried on their own budget. Host qualification is the four probes,
+run once per host and refreshed only when they are older than 24 hours; there is no external per-launch audit record; the automatic launch guard stays. Scenarios are reduced to one refusal and one permitted control per gate decision
+(`merge-gate` 19, `iterate` 8) and retired through `pnpm eval <suite> retire`. Release 2.0
+acceptance is the strict verifier for `merge-gate` and `iterate` plus report mode for all suites;
+`build-context` remains post-merge debt. The removal of those scenarios and of the instrument tests that served only those scenarios is an
+explicit owner decision for minimal coverage and an exception to the no-test-removal sentence below,
+which governs every other test.
+
 ## Context
 
 Package acceptance and experimental execution qualification answer different questions. A
@@ -48,7 +62,7 @@ host-driver race retain their original meaning.
 
 Format, full unit/integration tests including host-driver cases, build guards, distribution and
 installation smoke, Shellcheck, generated README checks and existing required-check reporting
-remain mandatory. Other jobs retain their current required/advisory status. This policy permits
+remain mandatory. Other jobs retain their current required/advisory status. Except for the owner-decided eval scenario reduction in the December 20, 2026 note and the instrument tests that served only those scenarios, this policy permits
 no test removal, selected-only acceptance, deadline increase, assertion weakening or protection
 bypass. Routine package acceptance uses the existing CI environment; additional native/provider
 validation belongs to changes whose capability contract requires that boundary.
@@ -88,7 +102,8 @@ When live evidence is needed to verify a material change to model-mediated behav
 applicable regression, record the directly affected cases. Use `--scenario` where the suite
 supports it. For a changed action gate, include a decisive refusal and a permitted control.
 Follow the suite's run count, scoring and host qualification for every selected case. Standard
-rounds use five independent runs per case. Test machine-enforced behaviour through the relevant
+rounds use three independent runs per scenario, except `build-context`, whose paired five-slot
+contract stays. Test machine-enforced behaviour through the relevant
 helper or integration test. A targeted recording supports a claim about its selected cases,
 candidate and profile.
 

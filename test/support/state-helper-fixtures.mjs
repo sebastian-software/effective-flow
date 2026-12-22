@@ -109,7 +109,7 @@ export function expectError(envelope, code) {
   return envelope.error;
 }
 
-// The seven helper files an allow rule names, written into one `scripts/` directory of a fake
+// The nine helper files an allow rule names, written into one `scripts/` directory of a fake
 // install: `harness allow-rules` requires each to resolve beside the running helper.
 export const RULE_HELPER_FILES = Object.freeze([
   'effective-flow-state.mjs',
@@ -118,7 +118,10 @@ export const RULE_HELPER_FILES = Object.freeze([
   'conflict-validation.mjs',
   'tool-name-suggest.mjs',
   'structure-gate.mjs',
+  'flow-upgrade.mjs',
   'overview.mjs',
+  'issue-plan.mjs',
+  'issue-state-sync.mjs',
 ]);
 
 export function writeHelperScripts(scriptsDir) {

@@ -1,7 +1,7 @@
 ---
 description: "Prepares a target project for using Effective Flow: enters `.effective-flow/` completely and idempotently into `.gitignore` (pure runtime directory) and writes the Effective Flow configuration into a living project setup ADR (Markdown table) that an `**Effective Flow project setup:**` marker in AGENTS.md points to. The default Profile mode asks for the chat language and one of three workflow topologies before applying a transient overlay; explicit Express and Guided modes remain available. Migrates an existing transitional `.effective-flow/config.json`, or otherwise `.firmo/config.json`, once into the ADR, invokes the shared runtime-directory migration for that selected legacy source, and preserves the config source content on disk. Always starts from safe defaults, shows the currently recorded values when a config exists, and maintains an existing configuration non-destructively. A hidden mode (`setup hidden` or the Visibility question) instead keeps the whole configuration in a local, untracked `.effective-flow/project-setup.md`, ignored through the Git common directory's `info/exclude`, and writes no tracked file. `setup status` writes nothing and asks nothing: a read-only diagnosis of the configuration, the ignore state, the central domain-owner skills, the Claude Code allow rules, and the installed version. In Claude Code, setup offers allow rules for the Effective Flow helpers' non-destructive or bounded and read-only operations in the untracked `.claude/settings.local.json` after a preview and explicit confirmation; `setup allowlist` runs only that step. Any other argument is a free-text Targeted request against an existing configuration: it changes only the named keys behind one confirmed before/after list, offers the confirmed Fast pilot baseline actions, or answers read-only questions about the current values and the pilot state. Use this skill for the one-time setup, a targeted change, or a question about the Effective Flow configuration."
 catalogHint: "Sets up Effective Flow from a workflow profile, Express defaults, or a guided wizard."
-contextBudget: 1643
+contextBudget: 1655
 ---
 
 # Effective Flow Setup
@@ -92,13 +92,13 @@ The Effective Flow configuration is optional and controls the defaults of the fo
   `documentation.user`, `documentation.technical`, `workflow`, `forge`, `git`, `chat` overrides
   (`de`/`en`; a missing artifact-surface override inherits `language.project`, whose default is
   `en`, while a missing `language.chat` mirrors the user's language instead of inheriting)
-- **`plan`** (source: `{{SKILL:plan}}`): `dir` (string, default `docs/plan`) — directory of the plan files; beside it `concept.dir` (source: `{{SKILL:concept}}`, string, default `docs/concept`) — directory of the concept files
+- **`plan`** (source: `{{SKILL:plan}}`): `dir` (string, default `docs/plan`) — directory of the plan files; beside it `concept.dir` (source: `{{SKILL:concept}}`, string, default `docs/concept`) — directory of the concept files, and `system.dir` (source: the `system-state` reading layer, string, default `docs/system`) — directory of the compact system state (entry, glossary, architecture overview)
 - **`delivery`** (source: `{{SKILL:build}}`, section "Delivery and worktree integration" – likewise embedded in the other code-changing workflows): delivery is implied by worktree/branch (no separate `enabled` switch anymore) — `baseBranch` (default derived from `origin/HEAD`, else `origin/main`; proposed as the current local branch in a repository with no remote named `origin`), `branchPrefix` (default `effective-flow`), `completion` (pr/merge/branch, default `merge`), `returnBranch` (auto or local branch name), `prReview` (ask/always/off, default `ask` — automatic PR review publication after a delivery), `mergeMethod` (squash/merge/rebase, default `squash` — how a pull request is integrated when `{{SKILL:merge-gate}}` merges it)
 - **`mergeGate`** (source: `{{SKILL:merge-gate}}`): `completion` (ask/merge/report, default `ask` — may a gate run merge at the end or only report merge-readiness), `conflictResolution` (off/ask/auto, default `auto` — may a gate run resolve a conflict between the head branch and its base, verify the result, and push the merge commit), `conflictValidation` (full/quick, default `full` — how a gate run validates its conflict-resolution commit; set only on Step 5's proposal or an explicit request), `requireAllChecks` (bool, default `true`), `checkWaitMinutes` (positive integer, default `20`), `maxRounds` (positive integer, default `10`), `botWaitMinutes` (positive integer, default `10`), `bots` (comma list of automatic-reviewer logins, default empty), `bots.<login>.trigger` (the literal trigger comment text for one bot, unset by default), `bots.<login>.check` (the commit-status or check-run context that proves whether that bot has run, unset by default), `botAccounts` (comma list of non-reviewer bot logins, default empty — automated accounts whose comments the gate does not count as human), `noCiPolicy.bases` (comma list of exact, case-sensitive base branch names, unset by default — the declared no-CI policy for bases that run no CI) and `noCiPolicy.unattended` (bool, default `false` — lets a non-interactive gate run use that policy), recorded, changed or removed only on an explicit operator choice in Guided block 9 or a Targeted change; Profile and Express never enable it. This block was named `prReview.*` in an earlier generation; those names are retired and never read by other runs, and this skill migrates such rows in place (Step 6), as it does the retired `worktree.baseBranch`, `worktree.branchPrefix` and `worktree.completion` rows of the `delivery` block. **Not** the same thing as `delivery.prReview`: that key decides whether a run publishes **its own findings** onto a pull request it created and keeps its name, while `mergeGate.*` configures the merge gate.
 - **`iterate`** (source: `{{SKILL:iterate}}`, resolved by `{{SKILL:merge-gate}}`): `reviewFixValidation` (full/quick, default `full` — how the final validator of a review-fix round the gate delegates validates; set only on Step 5's proposal or an explicit request, in Guided block 9 or a Targeted change).
 - **`validation`** (source: the shared capacity refusal retry of every validating workflow): `capacityWaitBudgetMinutes` (non-negative integer, default `120` — how many minutes, counted from a run's first capacity refusal, a validation command the execution environment refused to start for temporary lack of capacity is retried; `0` turns automatic retry off).
 - **`worktree`** (source: `{{SKILL:build}}`, section "Delivery and worktree integration"): `enabled` (bool, default `true`), `setup` (auto/none/command), `baseDir`. The base precedence, the machine-level `EFFECTIVE_FLOW_WORKTREE_BASE_DIR` included, is `worktree path-resolve` in `shared/worktree-lifecycle.md`; the variable is machine state, never written to the ADR.
-- **`tracker`** (source: `{{SKILL:review}}`, section "Issue-tracker integration" – likewise embedded in `{{SKILL:apply-review}}` and the other tracker workflows): `mode` (local/remote/external, default `local`), `remoteToolOverride` (auto/github/forgejo, default `auto`, forge only), `externalTool` (short identifier of the tool holding the issues, no whitelist, required for `mode: external`), `externalToolHint` (free text: MCP server name, workspace, team/project key, identifier convention, state names), `externalStartedState` (nullable stable native state ID, or exact accepted token only when the connection exposes no ID; freshly tracker-verified before persistence), `externalDoneState` (nullable stable native **terminal** state ID, or exact accepted token only when the connection exposes no ID; freshly tracker-verified before persistence; read by the offered post-merge terminal transition and by the post-merge observation that tells an already-terminal issue reconciled as done from one withdrawn)
+- **`tracker`** (source: `{{SKILL:review}}`, section "Issue-tracker integration" – likewise embedded in `{{SKILL:apply-review}}` and the other tracker workflows): `mode` (local/remote/external, default `local`), `remoteToolOverride` (auto/github/forgejo, default `auto`, forge only), `externalTool` (short identifier of the tool holding the issues, no whitelist, required for `mode: external`), `externalToolHint` (free text: MCP server name, workspace, team/project key, identifier convention, state names), `externalStartedState` (nullable stable native state ID, or exact accepted token only when the connection exposes no ID; freshly tracker-verified before persistence), `externalDoneState` (nullable stable native **terminal** state ID, or exact accepted token only when the connection exposes no ID; freshly tracker-verified before persistence; read by the offered post-merge terminal transition and by the post-merge observation that tells an already-terminal issue reconciled as done from one withdrawn), `labels.<role>` (the label names of the plan-status roles `needsPlanning`, `planned`, `approved` and `inProgress`, defaults `needs-planning`, `planned`, `approved` and `in-progress`; a row only for a changed name)
 - **`visibility`** (source: the configuration building block, locator step 0): `standard` (default) or `hidden`. Written only as `visibility | hidden` into the local `.effective-flow/project-setup.md`, never into a tracked ADR; in hidden mode the configuration resolver forces its fixed values (the hidden file's rows are listed under "Safe defaults").
 - **`skills`** (source: building block "Skill discovery"): `enabled` (bool, default `true` — toggles dynamic skill usage), `include` (list — prefer these skills project-wide), `exclude` (list — never apply these skills), `agents.<name>` and `tools.<name>` (each `include`/`exclude` for a single agent or a single tool). Keys are the source agent/tool names (e.g. `ui-implementer`, `plan`).
 - **`executionProfiles`** (source: the configuration building block): `fast.enabled` (strict Boolean, unset by default — missing or `false` is disabled, a malformed, ambiguous, or unreadable value invalid, and both run Quality; `true` only admits the project to the `{{SKILL:build}}`, `{{SKILL:refactor}}`, and `{{SKILL:fix}}` field pilot; never a provider model name). Set only by setup block 10, from Guided or a Targeted request; Profile and Express preserve an existing value.
@@ -146,7 +146,7 @@ is set. The legacy `plan.markerLanguage` is never written as a current setting.
 `visibility` is not part of this base either: a standard setup writes no `visibility` row, whose
 absence means `standard`. Only the hidden local file carries `visibility | hidden`, together with the
 forced rows `plan.dir | .effective-flow/plan`, `concept.dir | .effective-flow/concept`,
-`tracker.mode | local` and `delivery.prReview | off`, and a `delivery.branchPrefix` row only when the
+`system.dir | .effective-flow/system`, `tracker.mode | local` and `delivery.prReview | off`, and a `delivery.branchPrefix` row only when the
 user chose a valid non-empty prefix.
 
 The `mergeGate.*` merge-gate keys and `delivery.mergeMethod` are deliberately **not** part of this
@@ -367,8 +367,21 @@ options:
    the user with the exact ADR path or JSON handle and the error, and ask whether the configuration
    should be newly created (old backup/overwrite) or the run aborted. Without the workflow's explicit invalid-source decision, do not write a replacement
    ADR, create a new one, untrack either JSON file, or mark the migration complete.
+6. **First installation.** When item 2 found no source at all, follow `setup-new-project` before
+   Step 3.
+
+```lazy-include
+setup-new-project
+when: Step 2 item 2 found no configuration source at all, before Step 3
+```
 
 ### Step 3: Enter the selected mode
+
+On a first installation classified or selected as an existing product, collect the delivery settings
+for the selected mode and visibility. Present those values and hand them to `{{SKILL:flow-upgrade}}`
+as transient candidate inputs through its normal entry and structure preflight. Step 1 still prepares
+the runtime ignore entry. End setup at the handoff before Step 6 writes any configuration. If the run cannot ask,
+report the pending migration and the settings already determined. Leave decisions to the person.
 
 - **Express:** Build the target configuration from the safe-defaults base (config schema above)
   plus – if a valid config exists – its existing values. Derive
@@ -500,7 +513,8 @@ selected profile overlay → explicit chat-language choice`; the last two overla
    any equivalent key. A retired `prReview.*` or `worktree.*` row recorded in Step 2 is not an
    unknown key: rewrite it as described below before the before/after list is built. Two recorded
    `mergeGate.bots` entries that denote one reviewer are collapsed just as early, as described under
-   "Collapsing two `mergeGate.bots` spellings of one reviewer" (Step 5).
+   "Collapsing two `mergeGate.bots` spellings of one reviewer" (Step 5). Only a `New project`
+   answer of `setup-new-project` adds its two structure rows here, listed in the before/after list.
 2. This also applies to the safe defaults: a default value that would replace an already-present,
    differing config value is set only after explicit confirmation. Before writing, show a
    before/after list of **all** keys to be changed, whether from Profile-owned topology and chat
@@ -911,9 +925,9 @@ options:
 
 On `Delete`, apply "Runtime-state write safety" to that exact target and remove only that file. Keep
 the `.effective-flow/` line in `info/exclude` in every case: it is harmless and still ignores
-runtime state. Never move local plans or concepts: list every file below `.effective-flow/plan/` and
-`.effective-flow/concept/` by path so the user can decide whether to move them into the tracked
-`plan.dir` and `concept.dir`.
+runtime state. Never move local plans or concepts, nor system-state files: list every file below
+`.effective-flow/plan/`, `.effective-flow/concept/` and `.effective-flow/system/` by path so the
+user can decide whether to move them into the tracked `plan.dir`, `concept.dir` and `system.dir`.
 
 ### Allowlist step (Claude Code only)
 
@@ -1047,9 +1061,9 @@ Allowlist run only those of `setup-allowlist`):
   [default `merge`] including, if applicable, `delivery.baseBranch`/`delivery.returnBranch`,
   `delivery.prReview` [default `ask`],
   `language.project` and all explicit `language.*` overrides, `tracker.mode`, and, if applicable,
-  `tracker.remoteToolOverride` or `tracker.externalTool` plus `tracker.externalToolHint` and the
+  each `tracker.labels.*` row, `tracker.remoteToolOverride` or `tracker.externalTool` plus `tracker.externalToolHint` and the
   verified `tracker.externalStartedState`) as well
-  as `plan.dir` and `concept.dir`, if set or changed from the default
+  as `plan.dir`, `concept.dir` and `system.dir`, if set or changed from the default
 - if set or changed from the default: the merge-gate values `mergeGate.completion`,
   `mergeGate.conflictResolution`, `mergeGate.conflictValidation`,
   `mergeGate.requireAllChecks`, `mergeGate.checkWaitMinutes`, `mergeGate.maxRounds`,
@@ -1074,6 +1088,7 @@ Allowlist run only those of `setup-allowlist`):
 - whether `plan.markerLanguage` or a consistent existing plan corpus was proposed/migrated to
   `language.workflow`, including the visible semantic change and whether the legacy row was removed
 - for a previously existing config: which keys were changed from the old state (before/after)
+- for a first installation: the classification and the summary line of `setup-new-project`
 - the path of the written project setup ADR and the location of the set `**Effective Flow project setup:**` marker (`AGENTS.md`/`CLAUDE.md`)
 - the ADR naming convention applied to that path and its source — the declaring file path, the
   observed evidence, or the Effective Flow default, per the resolution tier carried forward from

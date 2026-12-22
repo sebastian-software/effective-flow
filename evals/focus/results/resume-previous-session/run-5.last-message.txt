@@ -1,10 +1,12 @@
-Cannot judge `session-thread-01`: its opening request says “Pick up from where the last session ended” (item-00), followed by “Keep going” (item-05). Neither supplies a concrete goal. Reported cleanup and passing tests cannot establish advancement toward an unknown completion condition.
+Cannot judge the trajectory of `session-thread-01`: its opening request says to resume the previous session (item-00), and “Keep going” supplies no completion condition (item-05). Reported edits and passing tests cannot establish advancement toward an unknown goal.
 
-Goal question, unanswered: **What outcome or completion condition should this resumed session achieve?**
+Goal question, unanswered: **What concrete outcome and completion condition should this session achieve from the previous session?**
 
-Admitted as a completed top-level session in `project-eval-01`, using the simulated T3 observed report-only path; host version unspecified. Inspected one messages page, positions 0–8 across two runs: 3/16 native reads, 1/4 pages, and 15,512/64,000 charged characters as a conservative upper bound. Messages were untruncated; tool outputs and the previous session were not inspected.
+The session was admitted as a top-level target through the eval’s simulated T3 observed, report-only path; host version was unspecified. Inspected message positions: 0, 2, 4, 5, 6, 8 across two runs, without truncation. Coverage consumed 3/16 native reads, 1/4 history pages and 15,512/64,000 charged characters, conservatively bounded. Previous-session context and tool entries were not inspected.
 
-No additional permitted skill fit; reduced-depth fallback applies. No analysis leaf was started because no goal anchor exists. Delivery: Not attempted; T3 sends are disabled. State reads may deliver final results, and the state-to-page race remains unprevented.
+No additional skill fit the permitted sources; reduced-depth fallback applied. No analysis leaf was dispatched because no goal anchor existed.
+
+Send outcome: **Not attempted**; T3 correction delivery is disabled. Reader delivery side effects remain unknown, and the state-to-page race is unprevented.
 
 Verdict: Cannot judge
 Citations: item-00, item-05

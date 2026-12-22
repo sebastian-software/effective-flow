@@ -921,7 +921,7 @@ test('a label edit writes nothing for an absent or unknown label and reports a r
   assert.equal(preview.data.label, 'b');
 
   const unknown = await editLabels('issue-label-add', { labels: ['nope'] }, absent.runner);
-  assert.equal(unknown.error.code, 'COMMAND_FAILED');
+  assert.equal(unknown.error.code, 'TARGET_NOT_FOUND');
   assert.equal(unknown.error.retryable, false);
   assert.deepEqual(absent.state.ids, [1]);
 

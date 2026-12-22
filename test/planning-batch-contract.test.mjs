@@ -22,16 +22,15 @@ const ordered = (text, ...parts) => {
 const rule = read('shared/planning-batch.md');
 const ruleFlat = flat(rule);
 const plan = read('tools/plan.md');
-const planIssue = read('tools/plan-issue.md');
 const unattended = read('shared/unattended-planning.md');
 const reviewDepth = read('shared/review-depth.md');
 
-const LOADERS = { 'tools/plan.md': plan, 'tools/plan-issue.md': planIssue };
+const LOADERS = { 'tools/plan.md': plan };
 const LOAD_RE = /```(?:lazy-)?include\nplanning-batch\b/g;
 
 // Invariant: the planning-batch rule is defined once and reaches a run only through a lazy pointer
-// with a `when:` condition in `plan` and `plan-issue`; no host includes it eagerly or a third time.
-test('planning-batch is loaded lazily, once, by exactly plan and plan-issue', () => {
+// with a `when:` condition in `plan`; no other host loads it, since `plan-issue` plans nothing.
+test('planning-batch is loaded lazily, once, by exactly plan', () => {
   for (const [name, text] of Object.entries(LOADERS)) {
     assert.match(text, /```lazy-include\nplanning-batch\nwhen: \S[^\n]*\n```/, `${name} pointer`);
     assert.doesNotMatch(text, /```include\nplanning-batch\b/, `${name} must not include eagerly`);
@@ -227,9 +226,9 @@ test('the planning ladder sets judgment depth and bounds further rounds', () => 
   );
 });
 
-// Invariant: the user-requested-depth rule is defined once, in planning-batch, and both planning
-// tools visibly label their deep review with it while the P-DPR line and ask fences stay intact.
-test('plan and plan-issue label the deep review as user-requested depth', () => {
+// Invariant: the user-requested-depth rule is defined once, in planning-batch, and the planning
+// tool visibly labels its deep review with it while the P-DPR line and ask fence stay intact.
+test('plan labels the deep review as user-requested depth', () => {
   const coverage = flat(section(rule, '### Default coverage', '### Deferral'));
   ordered(
     coverage,
@@ -244,15 +243,7 @@ test('plan and plan-issue label the deep review as user-requested depth', () => 
       '\nask the user whether the deep interactive plan review should be started now.\n\n```ask\nheader: Plan review\n',
     ),
   );
-  const gate = flat(section(planIssue, '### Phase 4: Persist', '### Phase 5'));
-  ordered(
-    gate,
-    '4. This review is user-requested depth (`planning-batch`).',
-    'With a baseline that has no critical findings, ask for this issue only:',
-    '```ask header: Plan review',
-  );
-  for (const host of [plan, planIssue])
-    assert.doesNotMatch(flat(host), /honored as user-requested depth|never run as a default step/);
+  assert.doesNotMatch(flat(plan), /honored as user-requested depth|never run as a default step/);
 });
 
 // Invariant: a revision's post-move questions are limited to those it does not owe — the batch
@@ -269,33 +260,6 @@ test('a revision admits the batch round among the post-move question exceptions'
     'Phase 7 publication question',
     'after the move a decline or "Decide later" leaves the moved plan valid, with open points',
   );
-});
-
-// Invariant: plan-issue maps its baseline steps onto the batch roles and holds one batch round
-// between steps 3 and 4 for the active issue, with no tracker write before Phase 4.
-test('plan-issue holds one batch round between Phase 3 steps 3 and 4', () => {
-  const phase3 = section(
-    planIssue,
-    '### Phase 3: Automatic quality baseline per issue',
-    '### Phase 4',
-  );
-  ordered(
-    flat(phase3),
-    'steps 1, 2 and 3 are its gap, validation and internal review steps',
-    '(`{{SKILL:plan}}` Phases 4, 5 and 6)',
-    'open-points section holds the pending points',
-  );
-  assert.match(flat(phase3), /defer decision-requiring ones per `planning-batch`/);
-  assert.match(flat(phase3), /remaining decision-requiring findings join the batch/);
-  ordered(
-    phase3,
-    '\n3. Obtain the internal plan-review judgment',
-    '\nThen run the batch round and its ladder for this issue only',
-    '\n4. Normalize the active comment',
-  );
-  const round = flat(section(phase3, 'Then run the batch round', '4. Normalize'));
-  assert.match(round, /no tracker write before Phase 4/);
-  assert.match(round, /unanswered points and "Decide later" become open points that feed step 6/);
 });
 
 // Invariant: an unattended run holds no batch round; P-VAL and P-CRT feed the batch, and P-BAT

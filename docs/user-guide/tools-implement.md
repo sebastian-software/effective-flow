@@ -41,7 +41,8 @@ router, `maintain` runs recurring maintenance without plan input (see below), an
 - `build`, `fix`, `refactor`, and `maintain` run a **mandatory documentation sync gate** right
   after their implementation phase. It is not skippable: for every documentation surface the
   change could invalidate — in-code documentation and CLI help, user-facing documents, technical
-  documents, repository convention files — the run records one verdict. Either the surface was
+  documents, repository convention files, and the [system state](tools-understand.md#system-state)
+  when the project keeps one — the run records one verdict. Either the surface was
   updated, or it demonstrably has no impact (a bare "not relevant" does not count), or it is
   blocked. A blocked surface is current-scope and stops completion the same way an active-slice
   defect does. When the tool runs non-interactively — its caller announced a non-interactive run
@@ -116,11 +117,41 @@ decide yourself which tool is responsible.
 open direct review findings plus legacy review epics without listing their children twice, and then
 asks for the concrete source. The output consists of the
 detected source type, the resolved handle, and the started target tool. For an issue or remote
-review finding that will be implemented, the owning internal workflow first passes clarification
-and approval, then advances the work item at least to started immediately before it delegates the
-first code change. Forge issues use `effective-flow-issue-in-progress`; external issues use the
-freshly validated native state from `tracker.externalStartedState`. A failed transition stops that
-item before code changes.
+review finding that will be implemented, the owning internal workflow first passes its plan gate or
+clarification and the start confirmation, then advances the work item at least to started immediately before it delegates the
+first code change. Forge issues use `in-progress`; external issues use the
+freshly validated native state from `tracker.externalStartedState`. An unresolved external state stops
+a review finding before code changes; for an issue with a plan it is only reported. From then on the issue shows the branch, the pull request and, after
+the merge, the close in one [status comment](./remote-tracker.md#mirrored-plan-status); a failed
+write there is reported and never stops the implementation.
+
+**Issues need an approved plan.** An issue is implemented only from a published plan file whose
+header names it (`**Issue:** #<N>` or `**External issue:** <id>`) and whose intent a person
+[approved](./tools-understand.md#effective-flow-plan). `apply` looks for that plan on the target
+branch first, then in the open plan pull requests of the repository, and starts the workflow the
+plan recommends, on and against the branch the plan targets (its `**Base branch:**` header, else the
+configured one). A plan that is still in its pull request is implemented on that pull request. An
+unchanged untracked draft of the plan in your checkout is removed once the plan is archived; an edited
+one stays and is named.
+Issue text, labels, and a planning comment of an earlier version never replace the plan. Every
+other issue is skipped with one named reason and stays unchanged, without a label or a comment:
+
+| Reason                       | Meaning                                                                                  | Next step                           |
+| ---------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------- |
+| `no-linked-plan`             | no open plan names the issue; an implemented or archived plan does not count             | `/effective-flow plan #<N>`         |
+| `absent`, `stale`, `invalid` | the plan is not approved, was changed after the approval, or the approval does not count | `/effective-flow review <plan>`     |
+| `several-linked-plans`       | more than one open plan names the issue                                                  | keep one of the named plans         |
+| `plan-revision-pending`      | an open pull request changes the plan that is already on the target branch               | merge or close that pull request    |
+| `blocked`                    | the plan or its approval could not be read; the blocker is named                         | the named blocker, then a fresh run |
+
+A plan that is only in its pull request has no file in your checkout, so `review <plan>` cannot find it.
+Approve it on that pull request, or run `/effective-flow plan #<N>` to fetch the file and review it.
+The blockers `plan-base-mismatch` and `plan-pull-request-base-mismatch` mean that the plan's
+`**Base branch:**` header and the branch it is on disagree; correct the one that is wrong. With
+`plan-base-invalid` or `plan-status-unclear`, correct that header line in the plan. After
+`target-read-failed`, `forge-read-failed` or `verify-failed`, run the same command again. With
+`plan-pull-request-delivered` the plan's pull request already delivers it: merge or close that pull
+request.
 
 Review re-entry is fail-closed: only a fresh explicit `admitted` record is implementable. A legacy
 open or Important finding is re-evaluated. Credible incomplete high risk is `uncertain` and blocks
@@ -159,7 +190,16 @@ delivery branch with PR, merge, or left-standing branch.
 **Interplay:** Delegates internally per affected file/domain to specialized or reduced-depth
 implementer and reviewer workers, plus repository-native test, validation, and documentation
 workers. Mixed repositories keep each route separate. Current-scope findings must be corrected in
-the active run or keep it blocked. Only an independent admitted residual may be written to a report
+the active run or keep it blocked.
+
+**Material changes:** Naming a plan file is consent to its stated intent. Every implementer reports
+whether it found a change the plan does not name – a new or changed external interface (CLI, API,
+configuration or data format, network endpoint), a new transfer of data to a third party, or
+user-visible behavior beyond the stated outcome. Such a change stops the run, so you revise and
+re-approve the plan or narrow the change; a technical change such as a different test strategy
+continues. Under `autopilot`, `build` also checks before each implementing phase that the plan's
+approval view still matches the approved one. `fix` and `refactor` stop before a new third-party
+data transfer. Only an independent admitted residual may be written to a report
 under `.effective-flow/review/` for later processing through `/effective-flow apply` or the
 appropriate implementation workflow.
 

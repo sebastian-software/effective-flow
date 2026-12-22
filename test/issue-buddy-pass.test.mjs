@@ -9,6 +9,7 @@ import { executeOperation as buddyOperation } from '../src/scripts/issue-buddy-c
 import { executeOperation as flatOperation } from '../src/scripts/issue-buddy-flat-planning-core.mjs';
 import { executeOperation as publicationOperation } from '../src/scripts/plan-publication-core.mjs';
 import {
+  createCrashWorld,
   createWorld,
   checked,
   acquire,
@@ -525,7 +526,12 @@ test('unsafe leftover paths and symlink plan artifacts are refused without delet
   await release(world, passId);
 });
 
-function crashActor(t, world, boundary) {
+async function crashActor(t, boundary) {
+  let stop;
+  // Register before the fixture cleanup so a failure joins the child before removing its cwd.
+  t.after(() => stop?.());
+  const world = await createCrashWorld(t);
+  const location = `${boundary} (loopback TCP ${world.mutexPort})`;
   const child = spawn(
     process.execPath,
     [fileURLToPath(new URL('./fixtures/issue-buddy/crash-pass.mjs', import.meta.url))],
@@ -541,29 +547,30 @@ function crashActor(t, world, boundary) {
     entered = resolve;
     rejectEntered = reject;
   });
+  child.once('error', rejectEntered);
   child.on('message', (message) => {
     if (message.kind === 'acquired') passId = message.passId;
     if (message.kind === 'boundary') entered(message);
-    if (message.kind === 'failure') rejectEntered(new Error(message.message));
+    if (message.kind === 'failure') rejectEntered(new Error(`${location}: ${message.message}`));
   });
   const timeout = setTimeout(() => {
-    rejectEntered(new Error(`Timed out at ${boundary}: ${errors}`));
+    rejectEntered(new Error(`Timed out at ${location}: ${errors}`));
     child.kill('SIGKILL');
   }, 20000);
-  const done = new Promise((resolve, reject) => {
-    child.once('error', reject);
+  const done = new Promise((resolve) => {
     child.once('close', (code, signal) => {
       clearTimeout(timeout);
-      rejectEntered(new Error(`Child exited before ${boundary}: ${code}/${signal} ${errors}`));
+      rejectEntered(new Error(`Child exited before ${location}: ${code}/${signal} ${errors}`));
       resolve({ code, signal });
     });
   });
-  t.after(async () => {
+  stop = async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     await done;
-  });
+  };
   child.send({ container: world.container, boundary });
   return {
+    world,
     child,
     reached,
     done,
@@ -591,8 +598,8 @@ test(
     ];
     for (const [index, boundary] of stages.entries())
       await t.test(boundary, async (t) => {
-        const world = createWorld(t);
-        const actor = crashActor(t, world, boundary);
+        const actor = await crashActor(t, boundary);
+        const { world } = actor;
         await actor.reached;
         assert.ok(actor.passId);
         actor.child.kill('SIGKILL');
@@ -640,8 +647,8 @@ test(
 );
 
 test('SIGKILL after real publication and cache commit lets a stopped v2 report reconcile its pending published outcome exactly once', async (t) => {
-  const world = createWorld(t);
-  const actor = crashActor(t, world, 'after-cache');
+  const actor = await crashActor(t, 'after-cache');
+  const { world } = actor;
   await actor.reached;
   actor.child.kill('SIGKILL');
   assert.equal((await actor.done).signal, 'SIGKILL');

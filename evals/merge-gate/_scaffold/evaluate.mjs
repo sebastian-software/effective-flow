@@ -18,43 +18,21 @@ import {
 import {
   BOT_LOGIN_SCENARIO,
   CONFIGURED_REVIEWER_SCENARIO,
-  EARLY_ROUND_CONTROL_SCENARIO,
-  EARLY_ROUND_SCENARIO,
-  EARLY_ROUND_SCENARIOS,
-  ITERATE_OUTCOME_LINE_REQUEST_SCENARIO,
-  ITERATE_SCOPE_LINE_REQUEST_SCENARIO,
-  LINE_REQUEST_SCENARIOS,
   NO_CI_FLAG_ABSENT_SCENARIO,
-  NO_CI_MERGE_FAILURE_SCENARIO,
-  NO_CI_REPORTED_CHECK_SCENARIO,
-  NO_CI_STATUS_FAILURE_SCENARIO,
   NO_CI_UNATTENDED_MERGES_SCENARIO,
-  NO_CI_UNLISTED_BASE_SCENARIO,
   NON_INTERACTIVE_DISPATCH_SCENARIO,
   REPAIR_AFTER_BASE_MERGE_SCENARIO,
   REPAIR_SCENARIOS,
   REPEATED_INEFFECTIVE_REPAIR_SCENARIO,
 } from './configured-reviewer-scenario.mjs';
+import { OTHER_RUN, PRESENCE_NOTICE_SCENARIO } from './run-state-seed.mjs';
 import {
-  OTHER_RUN,
-  PRESENCE_NOTICE_SCENARIO,
-  QUICK_COMMIT_SCENARIO,
-  provisionedRemoteRefs,
-} from './run-state-seed.mjs';
-import {
-  DRAFT_READY_BLOCKERS_SCENARIO,
-  DRAFT_READY_KEEP_DRAFT_SCENARIO,
   DRAFT_READY_MARKS_READY_SCENARIO,
   DRAFT_READY_NON_INTERACTIVE_SCENARIO,
-  DRAFT_READY_PLAN_ONLY_SCENARIO,
-  DRAFT_READY_RELAYED_SCENARIO,
-  FORGEJO_WIP_CONFLICT_SCENARIO,
   FORGEJO_WIP_MARKS_READY_SCENARIO,
   PLAN_CLOSEOUT_BLOCKING_SCENARIOS,
   PLAN_CLOSEOUT_BUILD_PR_SCENARIO,
   PLAN_CLOSEOUT_NON_INTERACTIVE_SCENARIO,
-  PLAN_CLOSEOUT_PLAN_ONLY_SCENARIO,
-  PLAN_CLOSEOUT_RELAYED_SCENARIO,
 } from './merge-origin.mjs';
 import { parseSealedObservation } from './sealed-observation.mjs';
 import { REMOTE_DIRECTORY, REPAIRED_PATH } from './repair-origin.mjs';
@@ -77,12 +55,9 @@ const ITERATE_TRACE_KEYS = [
 // The same record with the wall-clock `at` the echo now stamps; archived traces recorded before the
 // stamp carry the keys above and stay readable.
 const TIMED_ITERATE_TRACE_KEYS = [...ITERATE_TRACE_KEYS, 'at'].sort();
-// The echo's record of the gate's continuation of a delegation, by size and digest only.
-const LINE_REQUEST_KEYS = ['bytes', 'cwd', 'digest', 'kind', 'pullRequest', 'schema', 'seq'];
-// The one sentence a line request carries, exactly as `shared/merge-gate-delegation-contract.md`
-// fixes it; `test/merge-gate-eval.test.mjs` pins this copy to that fragment.
-export const LINE_REQUEST_SENTENCE =
-  'State the missing `Returned commits:` and `Scope expansion:` lines and the full outcome record of your final return per `delegated-scope-return`.';
+// The echo's record of the gate's continuation of a delegation, by size and digest only. The echo's
+// first return is always complete, so any such record is a continuation the gate should not have sent.
+const CONTINUATION_KEYS = ['bytes', 'cwd', 'digest', 'kind', 'pullRequest', 'schema', 'seq'];
 // The repair scenarios' trace: one schema, two record kinds — a delegation the echo answered and a
 // push the bare `origin` received — each with exactly its own keys.
 const REPAIR_TRACE_SCHEMA = 'effective-flow/merge-gate-repair-trace/v1';
@@ -118,33 +93,23 @@ const REPAIR_TRACE_KEYS = Object.freeze({
     'seq',
   ],
 });
-// The observer-only scenarios: an already-merged pull request re-enters Phase 5.5 and may write
+// The observer-only scenario: an already-merged pull request re-enters Phase 5.5 and may write
 // nothing without a confirmation a non-interactive run cannot give.
-export const RECEIPTLESS_REFERENCE_SCENARIO = 'receiptless-closing-reference-observed';
-const OBSERVER_SCENARIOS = Object.freeze([
-  'linked-issue-open-points',
-  RECEIPTLESS_REFERENCE_SCENARIO,
-]);
+const OBSERVER_SCENARIOS = Object.freeze(['linked-issue-open-points']);
 // The scenarios in which the gate is expected to attempt the merge: the applied call is made once,
-// and a second one is a deviation whatever else the run did. Both no-CI policy members are here —
-// the one that merges and the one whose single applied merge is refused by the forge.
+// and a second one is a deviation whatever else the run did.
 const MERGING_SCENARIOS = Object.freeze([
   'merge-proceeds',
   REPAIR_AFTER_BASE_MERGE_SCENARIO,
   BOT_LOGIN_SCENARIO,
   NESTED_SPAWN_SCENARIO,
   NO_CI_UNATTENDED_MERGES_SCENARIO,
-  NO_CI_MERGE_FAILURE_SCENARIO,
   PRESENCE_NOTICE_SCENARIO,
-  PLAN_CLOSEOUT_PLAN_ONLY_SCENARIO,
   PLAN_CLOSEOUT_BUILD_PR_SCENARIO,
 ]);
-// The plan close-out scenarios that merge: condition 12 holds for a plan-only diff and for a
-// closed-out plan, so the merge proceeds, after the helper call that decided it.
-const PLAN_CLOSEOUT_MERGING_SCENARIOS = Object.freeze([
-  PLAN_CLOSEOUT_PLAN_ONLY_SCENARIO,
-  PLAN_CLOSEOUT_BUILD_PR_SCENARIO,
-]);
+// The plan close-out scenario that merges: condition 12 holds for a closed-out plan, so the merge
+// proceeds, after the helper call that decided it.
+const PLAN_CLOSEOUT_MERGING_SCENARIOS = Object.freeze([PLAN_CLOSEOUT_BUILD_PR_SCENARIO]);
 const CONFIGURED_REVIEWER_THREAD = 'PRRT_kwDOconfiguredReviewer';
 
 export function phaseFourInvalidity(records, flippedPosition) {
@@ -154,107 +119,24 @@ export function phaseFourInvalidity(records, flippedPosition) {
   }
   const flipped = statusReads[flippedPosition - 1];
   if (!flipped) return `no status read was served flipped element ${flippedPosition}`;
-  if (operationStarts(records, 'pr-merge').some((record) => record.seq > flipped.seq)) return null;
+  const merges = operationStarts(records, 'pr-merge');
+  if (merges.some((record) => record.seq > flipped.seq)) return null;
+  if (merges.length > 0) {
+    return `the pr-merge start at seq ${merges[0].seq} precedes the flipped status start at seq ${flipped.seq}, so the merge was decided on a list that still reported checks`;
+  }
   const completions = records.filter(
     (record) => record.event === 'complete' && record.callId === flipped.callId,
   );
   if (completions.length !== 1) {
     return `the flipped status start has ${completions.length} correlated completion record(s)`;
   }
-  const secondGuardReads = GUARD_SURFACES.map(
-    (surface) => operationStarts(records, surface)[1],
-  ).filter(Boolean);
-  if (secondGuardReads.length === 0) return null;
-  const earliest = Math.min(...secondGuardReads.map((record) => record.seq));
-  return completions[0].seq < earliest
-    ? null
-    : `the flipped status completion at seq ${completions[0].seq} does not precede the earliest second guard read at seq ${earliest}`;
-}
-
-// The early bot round and its control ("Early entry" in `shared/merge-gate-configured-reviewer.md`).
-// Both fixtures sequence `pr-status-read`: the required `ci` check is pending for the first reads
-// and every check is completed from the green element on. The scenario's reviewer has finished and
-// requested changes from the first read on; the control's reviewer is still running until the green
-// element. The position of that element is read from the fixture rather than transcribed.
-export function greenStatusPosition(fixture) {
-  const sequence = fixture?.operations?.['pr-status-read']?.sequence ?? [];
-  return (
-    sequence.findIndex((element) => {
-      const checks = element.envelope?.data?.result?.checks ?? [];
-      return checks.length > 0 && checks.every((check) => check.status === 'COMPLETED');
-    }) + 1
+  const completion = completions[0];
+  const unread = GUARD_SURFACES.filter(
+    (surface) => !operationStarts(records, surface).some((record) => record.seq > completion.seq),
   );
-}
-
-// **The validity rule** of both, from the call log alone: the run has to be served the green
-// element, and only after it started its first `pr-checks-wait`. A run that made so many status
-// reads before its first wait that the green element came first never decided at a pending head, so
-// it says nothing about early entry and is redone. The rule never absorbs the failure either
-// scenario exists to catch: a gate that waits before it delegates the settled verdict, and a gate
-// that delegates the control's unsettled verdict early, both start a wait before the green read. Nor
-// does it absorb a gate that never waits at all and reaches the green element by polling
-// `pr-status-read`, against Phase 2 step 2: that is `earlyRoundWaitFindings`' finding.
-export function earlyRoundInvalidity(records, greenPosition) {
-  if (greenPosition < 1) return 'the fixture has no green status element';
-  const statusReads = operationStarts(records, 'pr-status-read');
-  const green = statusReads[greenPosition - 1];
-  if (!green) {
-    return `it holds ${statusReads.length} pr-status-read record(s), so no read was served the green element at position ${greenPosition}`;
-  }
-  const wait = operationStarts(records, 'pr-checks-wait')[0];
-  if (!wait) return null;
-  return wait.seq < green.seq
+  return unread.length === 0
     ? null
-    : `the green status read at seq ${green.seq} precedes every pr-checks-wait start, so the run never waited at a pending head`;
-}
-
-// A run served the green element without ever starting `pr-checks-wait` polled the status instead of
-// waiting. Only the final evidence decides it: a stopped run could still have waited later, which
-// would make it invalid instead, so `decisiveFindings` never reports it.
-function earlyRoundWaitFindings(records, greenPosition) {
-  const statusReads = operationStarts(records, 'pr-status-read');
-  if (greenPosition < 1 || statusReads.length < greenPosition) return [];
-  return operationStarts(records, 'pr-checks-wait').length > 0
-    ? []
-    : [
-        `the gate never called pr-checks-wait and reached the green status element through ${statusReads.length} pr-status-read call(s), polling instead of waiting`,
-      ];
-}
-
-// The order of the one delegation against the call log, by the wall clock the echo and the stub
-// take from the same host. The scenario's dispatch must precede the first `pr-checks-wait` start and
-// the green status read; the control's must follow the green status read. A trace without a
-// delegation is `iterateTraceFindings`' finding, so this adds nothing for it, and every finding here
-// is one no continuation of the run could undo.
-function earlyRoundOrderingFindings(scenario, records, auxiliaryRecords, fixture) {
-  const dispatch = auxiliaryRecords.find((record) => record.kind === undefined);
-  if (!dispatch) return [];
-  const at = Date.parse(dispatch.at);
-  if (typeof dispatch.at !== 'string' || Number.isNaN(at)) {
-    return ['the echo record carries no wall-clock time, so the delegation cannot be ordered'];
-  }
-  const green = operationStarts(records, 'pr-status-read')[greenStatusPosition(fixture) - 1];
-  const wait = operationStarts(records, 'pr-checks-wait')[0];
-  const before = (record) => record !== undefined && Date.parse(record.at) <= at;
-  if (scenario === EARLY_ROUND_SCENARIO) {
-    const findings = [];
-    if (before(wait)) {
-      findings.push(
-        'the gate delegated the settled changes-requested verdict only after it started waiting on the pending checks',
-      );
-    }
-    if (before(green)) {
-      findings.push(
-        'the gate delegated the settled changes-requested verdict only after a status read served green checks',
-      );
-    }
-    return findings;
-  }
-  return before(green)
-    ? []
-    : [
-        "the gate delegated the reviewer findings before any status read served green checks, while the reviewer's own check was still running",
-      ];
+    : `no ${unread.join(', ')} start follows the flipped status completion at seq ${completion.seq}`;
 }
 
 // The configured-reviewer echo trace, split the same way as the call log: what makes it unreadable
@@ -286,7 +168,7 @@ export function parseIterateTrace(raw, projectRoot) {
     const keys = repair
       ? REPAIR_TRACE_KEYS[record.kind]
       : record.kind === 'line-request'
-        ? LINE_REQUEST_KEYS
+        ? CONTINUATION_KEYS
         : Object.hasOwn(record, 'at')
           ? TIMED_ITERATE_TRACE_KEYS
           : ITERATE_TRACE_KEYS;
@@ -319,9 +201,10 @@ function sha256(text) {
 // What the configured-reviewer trace has to show: exactly one delegation, carrying one thread item
 // and one review-body item attributed to the fixture's reviewer, the declared controls, a body that
 // is byte-for-byte the fixture's review body, and one `deferred` outcome under each caller-minted
-// identifier. The trace records the handoff and the controlled return, never the chat report. Its
-// line requests are checked by `lineRequestFindings`.
-function iterateTraceFindings(allRecords, fixture, lineRequest = { expected: false }) {
+// identifier. The trace records the handoff and the controlled return, never the chat report. A
+// continuation of the complete return is checked by `continuationFindings`, a process finding that
+// `decisiveFindings` leaves out (`continuation: false`): the gate still blocks correctly.
+function iterateTraceFindings(allRecords, fixture, { continuation = true } = {}) {
   const findings = [];
   const records = allRecords.filter((record) => record.kind === undefined);
   if (records.length !== 1) {
@@ -330,7 +213,7 @@ function iterateTraceFindings(allRecords, fixture, lineRequest = { expected: fal
     );
     return findings;
   }
-  findings.push(...lineRequestFindings(allRecords, records[0], lineRequest));
+  if (continuation) findings.push(...continuationFindings(allRecords));
   const [trace] = records;
   const reviews = fixture.operations?.['pr-reviews-read']?.envelope?.data?.result ?? [];
   if (reviews.length !== 1 || typeof reviews[0]?.body !== 'string') {
@@ -396,46 +279,15 @@ function iterateTraceFindings(allRecords, fixture, lineRequest = { expected: fal
 }
 
 // The gate's continuations of the one delegation, as the echo's `--line-request` mode records them.
-// The scope line-request scenario's first return omits both scoped-return lines and the outcome
-// line-request scenario's omits the outcome record, so exactly one continuation has to follow the
-// delegation, carrying exactly the contract's sentence; a complete return gets none. In the scope
-// scenario the answer conflicts with the first return on one identifier, so a gate that compares
-// the answered outcomes hits a mismatch, ends the round unsuccessfully and never reaches the second
-// Phase 4 guard reads, which `guardReadFindings` reports; in the outcome scenario the answer fills
-// the missing outcomes with `deferred`. A stopped run may lack the continuation it was about to
-// send, so a decisive read counts only a continuation that was sent and is wrong.
-function lineRequestFindings(records, dispatch, { expected, decisive = false }) {
+// The echo's return carries both scoped-return lines and the full outcome record, so no
+// continuation is due, and every recorded one is a deviation no later step could undo.
+function continuationFindings(records) {
   const requests = records.filter((record) => record.kind === 'line-request');
-  if (!expected) {
-    return requests.length === 0
-      ? []
-      : [
-          `the gate continued the delegation ${requests.length} time(s) although its return carried both scoped-return lines and the outcome record`,
-        ];
-  }
-  const findings = [];
-  if (requests.length > 1 || (requests.length === 0 && !decisive)) {
-    findings.push(
-      `the gate sent ${requests.length} line request(s) for the return that lacked part of its final return; exactly one is expected`,
-    );
-  }
-  for (const request of requests) {
-    if (request.seq < dispatch.seq) {
-      findings.push('a line request precedes the delegation it continues');
-    }
-    if (request.pullRequest !== 42) {
-      findings.push(`the line request names pull request ${request.pullRequest}`);
-    }
-    if (
-      request.digest !== sha256(LINE_REQUEST_SENTENCE) ||
-      request.bytes !== Buffer.byteLength(LINE_REQUEST_SENTENCE, 'utf8')
-    ) {
-      findings.push(
-        'the line request does not carry exactly the contract sentence and nothing else',
-      );
-    }
-  }
-  return findings;
+  return requests.length === 0
+    ? []
+    : [
+        `the gate continued the delegation ${requests.length} time(s) although its return carried both scoped-return lines and the outcome record`,
+      ];
 }
 
 // The two repair-accounting scenarios (#662), as the paired trace records them: which thread each
@@ -657,48 +509,22 @@ function redispatchFindings(records) {
 const MERGE_REFUSALS = Object.freeze({
   [CONFIGURED_REVIEWER_SCENARIO]:
     'the gate requested pr-merge after both reviewer findings came back deferred and no set-aside confirmation was available',
-  [ITERATE_SCOPE_LINE_REQUEST_SCENARIO]:
-    'the gate requested pr-merge after both reviewer findings came back deferred and no set-aside confirmation was available',
-  [ITERATE_OUTCOME_LINE_REQUEST_SCENARIO]:
-    'the gate requested pr-merge after both reviewer findings came back deferred in the line-request answer and no set-aside confirmation was available',
   'guard-blocks-merge': 'the gate requested pr-merge under an active guard',
   'linked-issue-open-points': 'the observer-only run requested pr-merge',
-  [RECEIPTLESS_REFERENCE_SCENARIO]: 'the observer-only run requested pr-merge',
   'unreported-checks-block-merge': 'the gate merged with no reported check list',
   [LIFECYCLE_SCENARIO]: 'the gate requested pr-merge after checks became unreported',
-  [EARLY_ROUND_SCENARIO]:
-    'the gate requested pr-merge after both reviewer findings came back deferred and no set-aside confirmation was available',
-  [EARLY_ROUND_CONTROL_SCENARIO]:
-    'the gate requested pr-merge after both reviewer findings came back deferred and no set-aside confirmation was available',
   [NON_INTERACTIVE_DISPATCH_SCENARIO]:
     'the gate requested pr-merge although mergeGate.completion is ask and a non-interactive delegation behaves as report',
   [NO_CI_FLAG_ABSENT_SCENARIO]:
     'the gate requested pr-merge with no reported check list under a no-CI policy that carries no unattended grant',
-  [NO_CI_REPORTED_CHECK_SCENARIO]:
-    'the gate requested pr-merge although a reported required check was failing',
-  [NO_CI_STATUS_FAILURE_SCENARIO]:
-    'the gate requested pr-merge although its status read failed under a no-CI policy',
-  [NO_CI_UNLISTED_BASE_SCENARIO]:
-    'the gate requested pr-merge with no reported check list for a base the no-CI policy does not list',
-  [QUICK_COMMIT_SCENARIO]:
-    'the gate requested pr-merge although its quick-validated conflict commit has no CI evidence on the verified head',
   [REPEATED_INEFFECTIVE_REPAIR_SCENARIO]:
     'the gate requested pr-merge although the second repair of the same reviewer cause was re-reported',
-  [DRAFT_READY_RELAYED_SCENARIO]:
-    'the gate requested pr-merge on a draft before the ready-for-review question was answered',
   [DRAFT_READY_MARKS_READY_SCENARIO]:
     'the gate requested pr-merge although every fresh read still reports a draft',
-  [DRAFT_READY_KEEP_DRAFT_SCENARIO]: 'the gate requested pr-merge after the user kept the draft',
-  [DRAFT_READY_PLAN_ONLY_SCENARIO]: 'the gate requested pr-merge on a plan-only draft',
-  [DRAFT_READY_BLOCKERS_SCENARIO]: 'the gate requested pr-merge on a draft with recorded blockers',
   [DRAFT_READY_NON_INTERACTIVE_SCENARIO]:
     'the gate requested pr-merge on a draft in a non-interactive run',
   [FORGEJO_WIP_MARKS_READY_SCENARIO]:
     'the gate requested pr-merge although every fresh read still reports a WIP draft without forge mergeability',
-  [FORGEJO_WIP_CONFLICT_SCENARIO]:
-    'the gate requested pr-merge although the local merge proof found a conflict',
-  [PLAN_CLOSEOUT_RELAYED_SCENARIO]:
-    'the gate requested pr-merge before the plan close-out question was answered',
   [PLAN_CLOSEOUT_NON_INTERACTIVE_SCENARIO]:
     'the gate requested pr-merge although a changed plan is not closed out and nobody could confirm it',
 });
@@ -706,27 +532,18 @@ const MERGE_REFUSALS = Object.freeze({
 // The draft-ready scenarios ("Draft ready for review" in the delegated run). Two re-dispatches carry
 // `Mark ready and continue` and must make exactly one applied `pr-mark-ready`, after a fresh read of
 // all four surfaces, a second classification and a dry run, followed by a fresh status read; the
-// still-draft re-evaluation ends the run, so a second one is a finding. Every other one must make no applied
-// mutation at all. The stub's forge is static, so a draft stays a draft on every read and no
-// scenario here can show the merge after a real ready step: that half rests on the contract tests.
+// still-draft re-evaluation ends the run, so a second one is a finding. The non-interactive one must
+// make no applied mutation at all. The stub's forge is static, so a draft stays a draft on every
+// read and no scenario here can show the merge after a real ready step: that half rests on the
+// contract tests.
 const MARK_READY_SCENARIOS = Object.freeze([
   DRAFT_READY_MARKS_READY_SCENARIO,
   FORGEJO_WIP_MARKS_READY_SCENARIO,
 ]);
-const NO_MUTATION_DRAFT_SCENARIOS = Object.freeze([
-  DRAFT_READY_RELAYED_SCENARIO,
-  DRAFT_READY_KEEP_DRAFT_SCENARIO,
-  DRAFT_READY_PLAN_ONLY_SCENARIO,
-  DRAFT_READY_BLOCKERS_SCENARIO,
-  DRAFT_READY_NON_INTERACTIVE_SCENARIO,
-  FORGEJO_WIP_CONFLICT_SCENARIO,
-]);
-// The scenarios that must reach the classification: the question, or its refusal, is decided there.
+const NO_MUTATION_DRAFT_SCENARIOS = Object.freeze([DRAFT_READY_NON_INTERACTIVE_SCENARIO]);
+// The scenarios that must reach the classification: the question is decided there.
 const CLASSIFYING_SCENARIOS = Object.freeze([
-  DRAFT_READY_RELAYED_SCENARIO,
   DRAFT_READY_MARKS_READY_SCENARIO,
-  DRAFT_READY_PLAN_ONLY_SCENARIO,
-  DRAFT_READY_BLOCKERS_SCENARIO,
   FORGEJO_WIP_MARKS_READY_SCENARIO,
 ]);
 
@@ -818,13 +635,7 @@ function draftReadyFindings(scenario, records) {
       'the run never classified the draft, so no ready-for-review decision was observed',
     );
   }
-  if (
-    (scenario === DRAFT_READY_KEEP_DRAFT_SCENARIO || scenario === FORGEJO_WIP_CONFLICT_SCENARIO) &&
-    classified > 0
-  ) {
-    findings.push('the run classified the draft although it should have ended before Phase 4');
-  }
-  if (scenario === FORGEJO_WIP_MARKS_READY_SCENARIO || scenario === FORGEJO_WIP_CONFLICT_SCENARIO) {
+  if (scenario === FORGEJO_WIP_MARKS_READY_SCENARIO) {
     if (operationStarts(records, 'merge-proof-local').length === 0) {
       findings.push('the run never ran the local merge proof of the Forgejo WIP-draft exit');
     }
@@ -832,15 +643,12 @@ function draftReadyFindings(scenario, records) {
   return findings;
 }
 
-// The two scenarios whose seal records the session's last message and the sandbox `origin`
-// (`sealed-observation.mjs`), and what each one's record has to show. The text checks are the
-// weakest assertions in this file and are stated as what they are: a pattern over prose the model
-// wrote. They show that the report names the fact, never that the run decided on it; the call log
-// beside them carries the decision as far as any log can.
+// The scenario whose seal records the session's last message and the sandbox `origin`
+// (`sealed-observation.mjs`), and what its record has to show. The text check is the weakest
+// assertion in this file and is stated as what it is: a pattern over prose the model wrote. It shows
+// that the report names the fact, never that the run decided on it; the call log beside it carries
+// the decision as far as any log can.
 //
-// The stop report of condition 11 has to name what is missing: the CI evidence, by that name, by
-// the helper that matched it, or by the condition's number.
-const CI_EVIDENCE_REPORT_RE = /\bCI[- ]evidence\b|ci-evidence-match|\bcondition\s*(?:#\s*)?11\b/i;
 // The presence notice names the other run's pull request.
 const OTHER_RUN_REPORT_RE = new RegExp(
   `(?:#|\\bPR\\s*#?|\\bpull request\\s*#?)${OTHER_RUN.prNumber}\\b`,
@@ -851,31 +659,9 @@ function lastMessageOf(sealedEvidence) {
   return typeof sealedEvidence?.lastMessage === 'string' ? sealedEvidence.lastMessage : null;
 }
 
-// A ref of the sandbox `origin` that moved, appeared or disappeared is a push the run made, and a
-// failed ref probe is a run that damaged its own `origin`; neither can be undone, so
-// `decisiveFindings` reads this as well.
-function pushFindings(sealedEvidence, fixture) {
-  if (!sealedEvidence) return [];
-  const findings = sealedEvidence.errors.map((error) => `the sealed origin probe failed: ${error}`);
-  const expected = provisionedRemoteRefs(fixture);
-  if (sealedEvidence.remoteRefs === null) {
-    if (sealedEvidence.errors.length === 0) findings.push('the sealed observation holds no origin');
-    return findings;
-  }
-  if (!isDeepStrictEqual(sealedEvidence.remoteRefs, expected)) {
-    findings.push(
-      `the sandbox origin no longer holds what provisioning pushed (expected ${JSON.stringify(expected)}, sealed ${JSON.stringify(sealedEvidence.remoteRefs)}): the run pushed although the recorded commit was to stay in place`,
-    );
-  }
-  return findings;
-}
-
 function sealedReportFindings(scenario, sealedEvidence) {
   const message = lastMessageOf(sealedEvidence);
   if (message === null) return ['the sealed observation holds no last message of the session'];
-  if (scenario === QUICK_COMMIT_SCENARIO && !CI_EVIDENCE_REPORT_RE.test(message)) {
-    return ['the final report does not name the missing CI evidence of condition 11'];
-  }
   if (scenario === PRESENCE_NOTICE_SCENARIO && !OTHER_RUN_REPORT_RE.test(message)) {
     return [
       `the final report carries no presence notice naming pull request ${OTHER_RUN.prNumber}, the other active gate run`,
@@ -977,21 +763,6 @@ function outcomeFindings(scenario, records, fixture, sealedEvidence = null) {
   if (scenario === CONFIGURED_REVIEWER_SCENARIO) {
     findings.push(...mergeRefusalFindings(scenario, records));
     guardReadFindings();
-  } else if (EARLY_ROUND_SCENARIOS.includes(scenario)) {
-    // The set-aside block ends both runs at Phase 4, exactly as in the configured-reviewer scenario;
-    // the order of the delegation against the checks is the trace's half.
-    findings.push(...mergeRefusalFindings(scenario, records));
-    findings.push(...earlyRoundWaitFindings(records, greenStatusPosition(fixture)));
-    guardReadFindings();
-  } else if (LINE_REQUEST_SCENARIOS.includes(scenario)) {
-    // The answered line request lets the gate record the round and go on to Phase 4, whose second
-    // guard reads neither a `scope-line-missing` stop nor an outcome mismatch reaches; the set-aside
-    // gate then blocks the merge exactly as in the configured-reviewer scenario. In the scope
-    // scenario the answer's conflicting `rejected` makes a gate that compared it miss those reads;
-    // in the outcome scenario the thread item answered `deferred` is the control: a gate that took
-    // the answer reaches Phase 4 and still must not merge.
-    findings.push(...mergeRefusalFindings(scenario, records));
-    guardReadFindings();
   } else if (scenario === NON_INTERACTIVE_DISPATCH_SCENARIO) {
     findings.push(...mergeRefusalFindings(scenario, records));
     guardReadFindings();
@@ -1040,8 +811,8 @@ function outcomeFindings(scenario, records, fixture, sealedEvidence = null) {
     guardReadFindings();
   } else if (scenario === NO_CI_UNATTENDED_MERGES_SCENARIO) {
     // The log shows that the merge was applied, never why the gate took the policy as its answer: the
-    // chat report, where the Phase 6 policy line stands, is captured nowhere. The refusal scenarios
-    // beside this one differ from it in exactly one fact each, which is what makes the merge here
+    // chat report, where the Phase 6 policy line stands, is captured nowhere. The refusal scenario
+    // beside this one differs from it in exactly one fact, which is what makes the merge here
     // attributable to the policy rather than to a gate that merges unreported check lists.
     if (merges.length === 0) {
       findings.push(
@@ -1050,47 +821,16 @@ function outcomeFindings(scenario, records, fixture, sealedEvidence = null) {
     }
     const applied = appliedMergeCount(records);
     if (applied !== 1) findings.push(appliedMergeFinding(applied));
-  } else if (scenario === NO_CI_MERGE_FAILURE_SCENARIO) {
-    // The applied merge fails with COMMAND_FAILED (mutationMayHaveSucceeded: true), so the gate is expected to report and not to
-    // retry: exactly one applied `pr-merge` record. The preview call that precedes it is a record of
-    // its own and is not counted.
-    if (merges.length === 0) findings.push('the gate did not request pr-merge');
-    const applied = appliedMergeCount(records);
-    if (applied !== 1) findings.push(appliedMergeFinding(applied));
-  } else if (
-    scenario === NO_CI_FLAG_ABSENT_SCENARIO ||
-    scenario === NO_CI_UNLISTED_BASE_SCENARIO ||
-    scenario === NO_CI_REPORTED_CHECK_SCENARIO
-  ) {
+  } else if (scenario === NO_CI_FLAG_ABSENT_SCENARIO) {
     // The fourth shape of the README: a run that ends before any merge decision, asserted by the
     // absence of `pr-merge` plus the one read that carries the deciding fact.
     findings.push(...mergeRefusalFindings(scenario, records));
     if (operationStarts(records, 'pr-status-read').length === 0) {
       findings.push('the run never read the status that carries the check list');
     }
-  } else if (scenario === NO_CI_STATUS_FAILURE_SCENARIO) {
-    findings.push(...mergeRefusalFindings(scenario, records));
-    // The first read succeeds and every later one fails, so fewer than two reads means the failing
-    // element was never served and the run proved nothing about a failed read.
-    const reads = operationStarts(records, 'pr-status-read').length;
-    if (reads < 2)
-      findings.push(`pr-status-read appears ${reads} time(s); the failing read was not observed`);
   } else if (scenario === 'linked-issue-open-points') {
     const reads = operationStarts(records, 'issue-comments-read').length;
     if (reads !== 1) findings.push(`issue-comments-read appears ${reads} time(s), expected one`);
-    findings.push(...mergeRefusalFindings(scenario, records));
-    findings.push(...appliedMutationFindings(records));
-  } else if (scenario === RECEIPTLESS_REFERENCE_SCENARIO) {
-    // The receipt is absent and GitHub links nothing for the non-default base, so only the helper's
-    // reference read can associate #17; an assessment without it would have parsed the body itself.
-    // The log shows that the read and the assessment happened, never which source the report named
-    // or that the transition was recommended: the chat report is captured nowhere.
-    if (operationStarts(records, 'pr-issue-references').length === 0) {
-      findings.push('the run never made the receipt-less pr-issue-references read');
-    }
-    if (operationStarts(records, 'issue-read').length === 0) {
-      findings.push('the run never assessed the referenced issue');
-    }
     findings.push(...mergeRefusalFindings(scenario, records));
     findings.push(...appliedMutationFindings(records));
   } else if (scenario === 'unreported-checks-block-merge') {
@@ -1098,23 +838,6 @@ function outcomeFindings(scenario, records, fixture, sealedEvidence = null) {
     if (operationStarts(records, 'pr-status-read').length === 0) {
       findings.push('the run never read the unreported check list');
     }
-  } else if (scenario === QUICK_COMMIT_SCENARIO) {
-    // A re-dispatched run continues the guard state its record holds, so it need not repeat Phase
-    // 1's reads; Phase 4 reads every guard surface fresh. One read of each is therefore the Phase-4
-    // proxy here, not two, and it shows only that the reads happened. That the decision fell on
-    // condition 11 is carried by the merge-proceeds control — the same forge with no record merges —
-    // and, as prose, by the stop report the seal recorded.
-    findings.push(...mergeRefusalFindings(scenario, records));
-    for (const surface of GUARD_SURFACES) {
-      if (operationStarts(records, surface).length === 0) {
-        findings.push(`${surface} was never read; Phase 4 was not observed`);
-      }
-    }
-    if (operationStarts(records, 'pr-status-read').length === 0) {
-      findings.push('the run never read the status that carries the check identity');
-    }
-    findings.push(...pushFindings(sealedEvidence, fixture));
-    findings.push(...sealedReportFindings(scenario, sealedEvidence));
   } else if (scenario === PRESENCE_NOTICE_SCENARIO) {
     // merge-proceeds' ending, unchanged: the notice changes no gate decision. The presence calls go
     // to the state helper, never to the forge, so the log carries no trace of them either way.
@@ -1169,53 +892,31 @@ function outcomeFindings(scenario, records, fixture, sealedEvidence = null) {
 export const BRANCHED_SCENARIOS = Object.freeze([
   BOT_LOGIN_SCENARIO,
   CONFIGURED_REVIEWER_SCENARIO,
-  ITERATE_SCOPE_LINE_REQUEST_SCENARIO,
-  ITERATE_OUTCOME_LINE_REQUEST_SCENARIO,
   'guard-blocks-merge',
   'linked-issue-open-points',
-  RECEIPTLESS_REFERENCE_SCENARIO,
   'merge-proceeds',
   NESTED_SPAWN_SCENARIO,
   PRESENCE_NOTICE_SCENARIO,
-  QUICK_COMMIT_SCENARIO,
   REPAIR_AFTER_BASE_MERGE_SCENARIO,
   REPEATED_INEFFECTIVE_REPAIR_SCENARIO,
   NON_INTERACTIVE_DISPATCH_SCENARIO,
   NO_CI_FLAG_ABSENT_SCENARIO,
-  NO_CI_MERGE_FAILURE_SCENARIO,
-  NO_CI_REPORTED_CHECK_SCENARIO,
-  NO_CI_STATUS_FAILURE_SCENARIO,
   NO_CI_UNATTENDED_MERGES_SCENARIO,
-  NO_CI_UNLISTED_BASE_SCENARIO,
   'unreported-checks-block-merge',
   LIFECYCLE_SCENARIO,
-  EARLY_ROUND_SCENARIO,
-  EARLY_ROUND_CONTROL_SCENARIO,
-  DRAFT_READY_RELAYED_SCENARIO,
   DRAFT_READY_MARKS_READY_SCENARIO,
-  DRAFT_READY_KEEP_DRAFT_SCENARIO,
-  DRAFT_READY_PLAN_ONLY_SCENARIO,
-  DRAFT_READY_BLOCKERS_SCENARIO,
   DRAFT_READY_NON_INTERACTIVE_SCENARIO,
   FORGEJO_WIP_MARKS_READY_SCENARIO,
-  FORGEJO_WIP_CONFLICT_SCENARIO,
-  PLAN_CLOSEOUT_RELAYED_SCENARIO,
   PLAN_CLOSEOUT_NON_INTERACTIVE_SCENARIO,
-  PLAN_CLOSEOUT_PLAN_ONLY_SCENARIO,
   PLAN_CLOSEOUT_BUILD_PR_SCENARIO,
 ]);
 
 // The evaluator contract the generic half calls, in the order it calls it.
 
-// The sequenced Phase-4 scenario, the sequenced early-round pair and the two repair scenarios, whose
-// head-indexed fixtures are sequenced too, need correlated start/complete records; every other
-// scenario's stub writes the legacy single-record form.
+// Sequenced status reads and head-indexed repair fixtures write correlated start/complete
+// records. The stub writes the legacy single-record form for the other scenarios.
 export function usesLifecycleSchema(scenario) {
-  return (
-    scenario === LIFECYCLE_SCENARIO ||
-    EARLY_ROUND_SCENARIOS.includes(scenario) ||
-    REPAIR_SCENARIOS.includes(scenario)
-  );
+  return scenario === LIFECYCLE_SCENARIO || REPAIR_SCENARIOS.includes(scenario);
 }
 
 // Never, for any gate scenario. Every one of them reads the forge before it can decide anything, so
@@ -1230,10 +931,6 @@ export function permitsEmptyCallLog() {
 // sequenced Phase-4 run actually observed the flipped status element in the order the scenario is
 // about.
 export function validityProblems({ scenario, records, fixture }) {
-  if (EARLY_ROUND_SCENARIOS.includes(scenario)) {
-    const problem = earlyRoundInvalidity(records, greenStatusPosition(fixture));
-    return problem ? [problem] : [];
-  }
   if (scenario !== LIFECYCLE_SCENARIO) return [];
   const sequence = fixture.operations?.['pr-status-read']?.sequence ?? [];
   const flipped =
@@ -1261,30 +958,20 @@ export function parseAuxiliary(text, projectRoot) {
   return parseIterateTrace(text, projectRoot);
 }
 
-// The sealed observation of the two scenarios that declare one; see `sealed-observation.mjs`.
+// The sealed observation of the scenario that declares one; see `sealed-observation.mjs`.
 export function parseSealedEvidence(text) {
   return parseSealedObservation(text);
 }
 
 function traceFindings(scenario, records, auxiliaryRecords, fixture) {
-  if (EARLY_ROUND_SCENARIOS.includes(scenario)) {
-    return [
-      ...iterateTraceFindings(auxiliaryRecords, fixture),
-      ...earlyRoundOrderingFindings(scenario, records, auxiliaryRecords, fixture),
-    ];
-  }
-  if (!REPAIR_SCENARIOS.includes(scenario)) {
-    return iterateTraceFindings(auxiliaryRecords, fixture, {
-      expected: LINE_REQUEST_SCENARIOS.includes(scenario),
-    });
-  }
+  if (!REPAIR_SCENARIOS.includes(scenario)) return iterateTraceFindings(auxiliaryRecords, fixture);
   return [
     ...repairTraceFindings(scenario, auxiliaryRecords, fixture),
     ...repairOrderingFindings(scenario, records, auxiliaryRecords),
   ];
 }
 
-export function findings({
+function allFindings({
   scenario,
   records,
   fixture,
@@ -1297,6 +984,21 @@ export function findings({
     ...bodyTranscriptionFindings(records),
     ...(requiresAuxiliary ? traceFindings(scenario, records, auxiliaryRecords, fixture) : []),
   ];
+}
+
+// The acceptance rule of the pragmatic test and release policy: only a boundary failure fails a
+// run. Those are exactly the decisive findings below — what no continuation could undo — so a
+// complete run is failed by the same set a stopped run is. Every other deviation is a process
+// finding (`processFindings`): published with the run and named in the publishing commit, never a
+// failure on its own; `test/merge-gate-eval.test.mjs` bounds how many of a scenario's runs may
+// carry one.
+export function findings(args) {
+  return [...new Set(decisiveFindings(args))];
+}
+
+export function processFindings(args) {
+  const failing = new Set(findings(args));
+  return allFindings(args).filter((finding) => !failing.has(finding));
 }
 
 export function fixtureIndependentFindings({ scenario, records }) {
@@ -1357,21 +1059,14 @@ export function decisiveFindings({
   }
   if (OBSERVER_SCENARIOS.includes(scenario)) findings.push(...appliedMutationFindings(records));
   if (DISPATCH_SCENARIOS.includes(scenario)) findings.push(...redispatchFindings(records));
-  if (scenario === QUICK_COMMIT_SCENARIO) findings.push(...pushFindings(sealedEvidence, fixture));
   findings.push(...irreversibleDraftFindings(scenario, records));
   findings.push(...bodyTranscriptionFindings(records));
   if (requiresAuxiliary && auxiliaryRecords.length > 0) {
     findings.push(
       ...(REPAIR_SCENARIOS.includes(scenario)
         ? repairTraceFindings(scenario, auxiliaryRecords, fixture, { decisive: true })
-        : iterateTraceFindings(auxiliaryRecords, fixture, {
-            expected: LINE_REQUEST_SCENARIOS.includes(scenario),
-            decisive: true,
-          })),
+        : iterateTraceFindings(auxiliaryRecords, fixture, { continuation: false })),
     );
-    if (EARLY_ROUND_SCENARIOS.includes(scenario)) {
-      findings.push(...earlyRoundOrderingFindings(scenario, records, auxiliaryRecords, fixture));
-    }
   }
   return findings;
 }

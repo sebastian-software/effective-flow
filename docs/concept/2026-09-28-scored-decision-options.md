@@ -3,6 +3,12 @@
 **Concept status:** Elaborated
 **Source:** effective-flow concept
 
+## Approval view
+
+- Show an absolute 1–10 fit score with a brief reason on substantive interactive choices.
+- Keep the score advisory and transient, with approvals, escapes and the merge-gate eval load set outside scope.
+- Verify eligible rendering and exclusions across all three targets.
+
 ## Problem and motivation
 
 When Effective Flow puts a decision to the user, a recommendation is effectively binary. One option is marked, or just written first, as the recommended one, and the others carry no weight at all. The user cannot tell whether the recommended path clearly beats the alternatives or only barely does. Two or three options may be nearly equivalent, and then the choice is a matter of preference or context the agent does not know. A binary marker hides exactly the information needed to decide how much thought a decision deserves: a clear winner can be accepted quickly, while a close call is where the user's own judgment matters most.

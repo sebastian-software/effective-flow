@@ -121,6 +121,22 @@ The canonical convention-file locator is:
 **Effective Flow project setup:** docs/adr/effective-flow-project-setup.md
 ```
 
+## Structure 2 migration and activation target
+
+`flow-upgrade` is a configuration-repair path and can read retired rows for migration, like
+`setup`. It proposes `structure.version | 2` in the candidate. The optional
+`structure.activationTarget` accepts only `origin/<branch>` and is written for a confirmed
+non-default migration target. Otherwise proof resolves against `delivery.baseBranch` (or the
+remote default when applicable). If the activation target ref is missing, the provider checks the
+configured base; a missing or unprovable fallback is reported as unavailable evidence. Remove the
+temporary target through a follow-up after the migration reaches the normal base. See the
+[upgrade guide](../user-guide/flow-upgrade.md) for user decisions and recovery.
+
+The visible migration record is tracked project evidence, while the migration ledger and hidden
+activation record are guarded local runtime state. A visible target can prove activation without a
+ledger. Hidden activation is local to the clone and remains valid after later hidden file edits.
+Neither the runtime ledger nor the hidden record is configuration.
+
 ## Claude Code allow rules
 
 `/effective-flow setup allowlist` runs only the allowlist step; the other setup modes except
@@ -133,7 +149,7 @@ each non-destructive or bounded helper operation: the runtime-state helper opera
 `presence list`, `presence release`, `planning-claim key`, `planning-claim acquire`,
 `planning-claim release`, `planning-claim list`, `command-run eligibility`, `command-run register`,
 `command-run attach`, `command-run complete`, `command-run release`, `command-run show`, `command-run list`, `pr-wake list`, `pr-watch qualification`), `config-resolve.mjs resolve`, `config-resolve.mjs no-ci-policy`,
-`config-resolve.mjs conflict-validation`, `config-resolve.mjs review-fix-validation`, the read-only `conflict-validation.mjs` operations, the router's read-only `tool-name-suggest.mjs suggest`, the read-only `structure-gate.mjs preflight`,
+`config-resolve.mjs conflict-validation`, `config-resolve.mjs review-fix-validation`, the read-only `conflict-validation.mjs` operations, the router's read-only `tool-name-suggest.mjs suggest`, the read-only `structure-gate.mjs preflight`, the read-only `issue-plan.mjs lookup` and `gate`, the read-only `issue-state-sync.mjs discover` and `plan` (never `apply` or `advance`),
 and the read-only `remote-tracker.mjs` operations (never a mutation or `thread-ledger-record`;
 `pr-acceptance-sources` also writes its private no-clobber review snapshot below `.effective-flow/`,
 `pr-wake-wait` one digest-only wake result below `.effective-flow/pr-wake/`, which `pr-wake-result` removes after it matched its wait; an
@@ -157,7 +173,7 @@ it commits only the listed paths and answers `HOOKS_UNTRUSTED` for a fork head o
 configuration, which falls back to a prompting commit. Users must not accept Claude Code's "don't ask again" suggestion for a helper call,
 since it widens the rule to `node <helper> *` or `node *`. The rules live below the main checkout;
 whether Claude Code applies them in a session started inside a linked worktree is unverified.
-The step writes 116 rules in all. `pr-watch qualification` only reads the shipped T3 PR-watch qualification record. `command-run eligibility` only reads the shipped qualification table, `command-run register` creates one record below `.effective-flow/command-runs/` (no-clobber, at most 16 KiB), `attach`, `complete` and `release` change only the caller's own token-matched record, and `show` and `list` only read and never return a token; `command-run prune` removes other runs' records and logs and never gets a rule. Codex and the portable build outside Claude Code write nothing. Source:
+The step writes 125 rules in all. `pr-watch qualification` only reads the shipped T3 PR-watch qualification record. `command-run eligibility` only reads the shipped qualification table, `command-run register` creates one record below `.effective-flow/command-runs/` (no-clobber, at most 16 KiB), `attach`, `complete` and `release` change only the caller's own token-matched record, and `show` and `list` only read and never return a token; `command-run prune` removes other runs' records and logs and never gets a rule. Codex and the portable build outside Claude Code write nothing. Source:
 [`src/shared/setup-allowlist.md`](../../src/shared/setup-allowlist.md); the full rule list
 (`RULE_ENTRIES`) is in
 [`src/scripts/claude-settings-core.mjs`](../../src/scripts/claude-settings-core.mjs).
@@ -348,7 +364,7 @@ duties, the no-trace rule and the tracker-bound stops, stay in the prose of
   `tracked-hidden-ignored`, ignored, and never activates hidden mode. The envelope's `visibility`
   field carries the result, never a `values` entry.
 - **Forced values.** The resolver, not each tool, applies `HIDDEN_FORCED_VALUES`: it pins
-  `plan.dir`, `concept.dir`, `tracker.mode` and `delivery.prReview` to their hidden values and
+  `plan.dir`, `concept.dir`, `system.dir`, `tracker.mode` and `delivery.prReview` to their hidden values and
   defaults `delivery.branchPrefix` to empty, rejecting a prefix that contains `effective-flow` in
   any letter case. A forced value carries `source: "forced"`, a contradicting row is reported once
   as `forced-value-override`, and a missing row takes the forced value silently. The tracker target is
@@ -588,6 +604,31 @@ or starts its own clock. The contract is
 "Capacity-wait" in the [build system guide](./build-system.md). Setup asks the key in Guided advanced
 block 11 and accepts it as a Targeted change.
 
+### Tracker label roles (`tracker.labels.*`)
+
+Dotted string rows map roles to repository label names. An unset or `null` row takes the default.
+
+| Roles                                                          | Defaults                                             |
+| -------------------------------------------------------------- | ---------------------------------------------------- |
+| `needsPlanning`, `ready`, `wontfix`                            | `needs-planning`, `ready`, `wontfix`                 |
+| `planned`, `approved`, `inProgress`                            | `planned`, `approved`, `in-progress`                 |
+| `findingFix`, `findingBuild`, `findingDocs`, `findingRefactor` | `bug`, `enhancement`, `documentation`, `refactoring` |
+| `severityCritical`, `severityImportant`, `severityNote`        | `critical`, `important`, `note`                      |
+
+Use the full row name, for example `tracker.labels.findingDocs`.
+The caller contract is [`src/shared/tracker-label-roles.md`](../../src/shared/tracker-label-roles.md),
+included only where labels are used.
+`config-resolve` returns the resolved names as `data.trackerLabels`. Writers use the resolved names.
+Human readiness and wontfix filters match whole names without letter case, including their accepted
+aliases. Workflow state comes from plan files and trusted records.
+
+`config-resolve` rejects a name that is empty, longer than 50 characters or contains a comma or a
+control character, one that starts with `effective-flow-`, `firmo-` or `sf-` (except the role's own
+older name), a name two roles share, defaults included, and an unknown role. The row is then
+`state: invalid` with an `invalid-value` diagnostic whose `reason` is `label-name`,
+`duplicate-label` or `not-a-role`, and `data.trackerLabels` is `null`: no caller guards or writes
+with part of a map. Setup asks for the names in advanced block 7.
+
 ### Structure version (`structure.version`)
 
 `structure.version` is a positive integer naming the repository structure the project uses. A
@@ -596,9 +637,29 @@ repository without the row is on the legacy (1.x) structure; the structure this 
 [`structure-gate-core.mjs`](../../src/scripts/structure-gate-core.mjs). `config-resolve` validates
 the value (a transitional JSON value must be a JSON number) and reports a valid entry with a
 `version` field; anything else is `state: invalid` with an `invalid-value` diagnostic. No tool acts
-on the key itself: only the structure gate reads it, and no setup path writes it yet. This
-repository's own configuration carries no row and stays on the legacy structure until the 2.0
-migration.
+on the key itself: only the structure gate reads it, and only setup's new-project path writes it
+(below). This repository's own configuration carries no row and stays on the legacy structure until
+the 2.0 migration.
+
+### Structure initialization (`structure.initialization`)
+
+`structure.initialization` records how a repository reached the current structure. Its only value
+is `greenfield`; anything else is `state: invalid` with an `invalid-value` diagnostic, and an unset
+key is not reported. Setup writes it together with `structure.version | 2` (in hidden mode into the
+hidden configuration) only on a first installation, when the locator finds no configuration source:
+
+| Classification | Meaning (read-only `foundation.mjs classify`)                                                                                                                                       | Setup                                                                                   |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `eligible`     | no tracked file beyond the bootstrap set (readme, licence, ignore and editor files, agent instructions, concepts, the setup ADR), no Flow structure                                 | asks "New project" or "Existing product"; only "New project" writes both rows           |
+| `established`  | a tracked product file or Flow structure (plans, system state, a legacy JSON configuration)                                                                                         | no rows; one line points to the coming `flow-upgrade`                                   |
+| `ambiguous`    | tracked files neither bootstrap nor clearly product (other root Markdown, root dot-files and dot-folders), only untracked product files, or Git or the configuration cannot be read | names the evidence and asks "Existing product" or "Stop to review", never "New project" |
+
+A run that cannot ask never writes the rows. The shipped `greenfield-setup` evidence provider in
+the `setup-proof` slot proves them, so the structure gate reports `current` for that repository.
+The rows are cooperative evidence like a receipt, not a security boundary. Contract:
+[`setup-new-project`](../../src/shared/setup-new-project.md); the founding documents then come from
+the `foundation` tool, whose admission requires `structure.initialization | greenfield` and stops
+with `not-a-new-project` without it.
 
 **Structure gate.** Every tool entry but `focus` carries one build-rendered `Structure gate` line,
 and the router requires it before any other step. A gated tool calls the read-only helper
@@ -614,8 +675,10 @@ read exactly as every other key. It returns one outcome with a distinct code and
 | `evidence-unavailable` | `STRUCTURE_EVIDENCE_UNAVAILABLE` | an evidence provider that cannot be read                                 |
 
 A version value alone is never proof of activation. Proof comes only from evidence providers in the
-declared slots `setup-proof` and `activation-record`; this release ships no provider, so no
-repository is `current` yet. `setup`, `version`, `cleanup` and `focus` run under every outcome; the
+declared slots `setup-proof` and `activation-record`. This release ships one provider,
+`greenfield-setup` in the `setup-proof` slot, which proves `structure.initialization | greenfield`;
+the `activation-record` slot stays empty until the migration ships, so only a repository set up as a
+new project is `current` yet. `setup`, `version`, `cleanup` and `focus` run under every outcome; the
 first three render an exempt line that calls no helper, and `focus`, a read-only chat tool whose
 source is digest-bound to its acceptance record, carries no line at all. Every other tool stops before any side effect on a non-current
 outcome, interactively with the code and recovery hint, unattended with the line
@@ -627,6 +690,24 @@ into `scripts/structure-gate-activation.json` of every target. No configuration 
 variable or argument changes it, so users have no opt-out. While it is `false`, every entry still
 computes its outcome (reported as `wouldBlock`) and every decision is `proceed`; the build's wiring
 guard is described in the [build system guide](./build-system.md#guards).
+
+### System-state directory (`system.dir`)
+
+`system.dir` is a string row, default `docs/system`, that locates the system-state reading layer
+(entry `index.md`, `glossary.md` and `architecture.md`; layout, forms and budgets are owned by
+[`src/shared/system-state.md`](../../src/shared/system-state.md)). The resolver applies no defaults:
+it only forces `.effective-flow/system` in hidden mode, so the default is applied by the
+[`system-state` helper](build-system.md#runtime-scripts), as `build-run-core.mjs` does for
+`plan.dir`. Setup asks for it in advanced block 4 beside `plan.dir` and `concept.dir`
+(`src/shared/setup-advanced-settings.md`), canonicalizes it, and rejects a value that equals or
+nests with either of them, is absolute, leaves the checkout, or lies inside `.git/` or
+`.effective-flow/`. The helper independently returns `unsafe-path` for an absolute or escaping
+value, the checkout root, a reserved directory (`.git/`, `.effective-flow/`) or an invalid value;
+the no-overlap check with `plan.dir` and `concept.dir` is setup-only. The
+hidden-to-standard transition lists `.effective-flow/system/` beside the plan and concept runtime
+directories for the user to decide and never moves it. The user guide describes the
+[block](../user-guide/configuration.md#block-system) and the
+[layer](../user-guide/tools-understand.md#system-state).
 
 ### Plan integration target (`**Base branch:**`)
 

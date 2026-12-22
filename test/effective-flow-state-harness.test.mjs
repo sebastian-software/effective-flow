@@ -26,6 +26,9 @@ import {
   CONFLICT_VALIDATION_ALLOWLISTED_OPERATIONS,
   TOOL_NAME_SUGGEST_ALLOWLISTED_OPERATIONS,
   STRUCTURE_GATE_ALLOWLISTED_OPERATIONS,
+  FLOW_UPGRADE_ALLOWLISTED_OPERATIONS,
+  ISSUE_PLAN_ALLOWLISTED_OPERATIONS,
+  ISSUE_STATE_SYNC_ALLOWLISTED_OPERATIONS,
   OVERVIEW_ALLOWLISTED_OPERATIONS,
   NEVER_ALLOWLISTED_OPERATIONS,
   REMOTE_TRACKER_EXCLUDED_OPERATIONS,
@@ -71,6 +74,33 @@ import {
 const CLAUDE_ENV = Object.freeze({ CLAUDECODE: '1' });
 const PRIVATE_GROUPS = Object.freeze({ isPrivateGroup: async () => true });
 const SHARED_GROUPS = Object.freeze({ isPrivateGroup: async () => false });
+
+test('migration allow rules match each verified read and exclude writes', () => {
+  const skillRoot = '/home/u/.claude/skills/effective-flow';
+  const allowed = [
+    'inventory',
+    'candidate-digest',
+    'inspect',
+    'record-verify',
+    'activation-verify',
+  ];
+  assert.deepEqual(FLOW_UPGRADE_ALLOWLISTED_OPERATIONS, allowed);
+  assert.deepEqual(
+    helperRules(skillRoot).filter((rule) => rule.includes('/scripts/flow-upgrade.mjs ')),
+    allowed.map((operation) => `Bash(node ${skillRoot}/scripts/flow-upgrade.mjs ${operation} *)`),
+  );
+  for (const operation of allowed) {
+    const rule = helperRule(skillRoot, operation, 'flow-upgrade');
+    assert.deepEqual(parseHelperRule(rule), { skillRoot, script: 'flow-upgrade', operation });
+    assert.equal(widenedRuleReason(rule), null);
+  }
+  for (const operation of ['stage', 'write', 'restamp', 'ledger-record']) {
+    assert.equal(
+      widenedRuleReason(helperRule(skillRoot, operation, 'flow-upgrade')),
+      'not-allowlisted',
+    );
+  }
+});
 
 function settingsPath(root) {
   return join(root, '.claude', 'settings.local.json');
@@ -413,7 +443,10 @@ test('the read-helper rule shapes round-trip and their widened forms are detecte
       CONFLICT_VALIDATION_ALLOWLISTED_OPERATIONS.length +
       TOOL_NAME_SUGGEST_ALLOWLISTED_OPERATIONS.length +
       STRUCTURE_GATE_ALLOWLISTED_OPERATIONS.length +
-      OVERVIEW_ALLOWLISTED_OPERATIONS.length,
+      FLOW_UPGRADE_ALLOWLISTED_OPERATIONS.length +
+      OVERVIEW_ALLOWLISTED_OPERATIONS.length +
+      ISSUE_PLAN_ALLOWLISTED_OPERATIONS.length +
+      ISSUE_STATE_SYNC_ALLOWLISTED_OPERATIONS.length,
   );
   const cases = {
     [`Bash(node ${root}/scripts/config-resolve.mjs resolve *)`]: null,
@@ -435,11 +468,21 @@ test('the read-helper rule shapes round-trip and their widened forms are detecte
     [`Bash(node ${root}/scripts/structure-gate.mjs preflight *)`]: null,
     [`Bash(node ${root}/scripts/structure-gate.mjs other *)`]: 'not-allowlisted',
     [`Bash(node ${root}/scripts/structure-gate.mjs *)`]: 'helper-wildcard',
+    [`Bash(node ${root}/scripts/flow-upgrade.mjs write *)`]: 'not-allowlisted',
+    [`Bash(node ${root}/scripts/flow-upgrade.mjs ledger-record *)`]: 'not-allowlisted',
+    [`Bash(node ${root}/scripts/flow-upgrade.mjs *)`]: 'helper-wildcard',
     [`Bash(node ${root}/scripts/overview.mjs collect *)`]: null,
     [`Bash(node ${root}/scripts/overview.mjs next-step *)`]: null,
     [`Bash(node ${root}/scripts/overview.mjs render-html *)`]: null,
     [`Bash(node ${root}/scripts/overview.mjs other *)`]: 'not-allowlisted',
     [`Bash(node ${root}/scripts/overview.mjs *)`]: 'helper-wildcard',
+    [`Bash(node ${root}/scripts/issue-plan.mjs lookup *)`]: null,
+    [`Bash(node ${root}/scripts/issue-plan.mjs gate *)`]: null,
+    [`Bash(node ${root}/scripts/issue-plan.mjs *)`]: 'helper-wildcard',
+    [`Bash(node ${root}/scripts/issue-state-sync.mjs discover *)`]: null,
+    [`Bash(node ${root}/scripts/issue-state-sync.mjs plan *)`]: null,
+    [`Bash(node ${root}/scripts/issue-state-sync.mjs apply *)`]: 'not-allowlisted',
+    [`Bash(node ${root}/scripts/issue-state-sync.mjs *)`]: 'helper-wildcard',
   };
   for (const [rule, reason] of Object.entries(cases)) {
     assert.equal(widenedRuleReason(rule), reason, rule);

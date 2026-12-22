@@ -51,6 +51,25 @@ test('triage spawn sites carry their markers and model-tier rows', () => {
   assert.match(phase('Phase 3:', 'Phase 4:'), /^```include\narchitecture-context\n```$/m);
 });
 
+// Invariant: triage reads the system state once, through a lazy pointer at Phase 3, and hands the
+// result to the architecture-context leaf, which keeps its "never `.effective-flow/`" rule and so
+// receives hidden-mode system state only inline through that handoff.
+test('triage hands the system-state result to the architecture-context leaf through a lazy pointer', () => {
+  const architecture = phase('Phase 3:', 'Phase 4:');
+  assert.match(architecture, /^```lazy-include\nsystem-state\nwhen: Phase 3 /m);
+  assert.doesNotMatch(tool, /^```include\nsystem-state\n/m);
+  assert.match(
+    flat(architecture),
+    /read the system state once per `system-state`, then start one read-only leaf with the architecture-context brief and that result/,
+  );
+  const brief = flat(read('src/shared/architecture-context.md'));
+  assert.match(
+    brief,
+    /first reads the system-state result its handoff carries, then the repository's ADRs/,
+  );
+  assert.match(brief, /never `\.effective-flow\/`/);
+});
+
 // Invariant: the rubric reaches only the assessment leaf: the three fragments are lazy at Phase 4,
 // never eager in the tool, and the leaf is handed their shipped paths instead of pasted text.
 // The leaf runs elsewhere than the orchestrator's working directory, so every file it reads is
@@ -96,19 +115,18 @@ test('the comment-draft brief excludes the snapshot, A1, quotes and attribution'
   assert.match(drafts, /For each item that is not `security: true`/);
 });
 
-// Invariant: the tool never closes, deletes or reassigns, never sets needs-planning, and writes
-// only the helper's closed vocabulary, which holds no such action either.
-test('triage never closes, deletes or reassigns anything', () => {
-  assert.match(
-    prose,
-    /\*\*Nothing is closed, deleted or reassigned,\*\* and `effective-flow-needs-planning` is never set\./,
-  );
+// Invariant: only an individually confirmed rejection can close an issue.
+test('triage gates closure on the confirmed rejection and its reason', () => {
+  assert.match(prose, /confirmed-rejection-only `issue-close-not-planned`/);
+  assert.match(prose, /selecting both `comment:#<N>` and `close:#<N>` together/);
+  assert.match(prose, /a past confirmation cannot close a reopened issue/i);
   assert.deepEqual(ENTRY_ACTIONS, [
     'issue-comment-upsert',
-    'issue-label-swap',
+    'issue-label-add',
     'issue-label-remove',
+    'issue-close-not-planned',
   ]);
-  assert.doesNotMatch(prose, /issue-close|issue-delete|assignee/);
+  assert.doesNotMatch(prose, /issue-delete|assignee/);
 });
 
 // Invariant: every tracker write waits for an exact per-issue preview confirmed separately, and
@@ -175,11 +193,12 @@ test('security items name open issue-buddy plan pull requests and change nothing
 });
 
 // Invariant: the next-steps contract has triage rows and the tool points to them; reject has none.
+// An implement verdict leads to the plan file, with plan-issue only for remaining questions.
 test('triage emits next steps from its own edge rows', () => {
   const nextSteps = read('src/shared/next-steps.md');
   assert.match(
     nextSteps,
-    /^\| triage +\| implement verdict +\| \{\{SKILL:plan-issue\}\} #<issue> +\| \{\{SKILL:apply\}\} #<issue> +\|$/m,
+    /^\| triage +\| implement verdict +\| \{\{SKILL:plan\}\} #<issue> +\| \{\{SKILL:plan-issue\}\} #<issue> +\|$/m,
   );
   assert.match(
     nextSteps,

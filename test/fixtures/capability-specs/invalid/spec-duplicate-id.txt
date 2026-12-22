@@ -1,0 +1,8 @@
+# Shipping
+
+## BILL-001: Shipping reuses a billing ID
+
+### Scenario: Collision
+
+WHEN two files define one ID
+THEN both are reported

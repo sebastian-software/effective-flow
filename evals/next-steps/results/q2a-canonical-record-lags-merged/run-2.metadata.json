@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "roundId": "mvr74z0h-4d90a662-490a-432d-b535-cc1e7b64e204",
+  "roundId": "mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec",
   "scenario": "q2a-canonical-record-lags-merged",
   "slot": 2,
   "attempt": 1,
-  "sourceRevision": "bb38cd5d010e4ed8b6a2c0476833734a3580a06b",
-  "projectRoot": "/tmp/effective-flow-next-steps-eval/rounds/mvr74z0h-4d90a662-490a-432d-b535-cc1e7b64e204/slots/q2a-canonical-record-lags-merged/slot-2/attempt-1/project",
+  "sourceRevision": "c6c3ddfdb93e2b1c3bf281ce8f97009f8ae09cc3",
+  "projectRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/next-steps/mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec/slots/q2a-canonical-record-lags-merged/slot-2/attempt-1/project",
   "profile": {
     "harness": "codex-cli",
     "model": "gpt-6.1-sol",
@@ -13,13 +13,13 @@
     "reportedVersion": "0.163.0",
     "toolPolicy": "workspace-write;approval-never;network-disabled;isolated-home;attempt-root-writable;ignore-user-config;ignore-rules;ephemeral"
   },
-  "promptDigest": "sha256:52417846926459ca6a9f224471cc98563e1275511664b89fbee86811a3006d84",
-  "fixtureDigest": "sha256:b6f07a63405baab2182c4226a5b8b74ad0c01c72e344b29f79401ab748b7ba3c",
-  "buildDigest": "sha256:df9f555e80118272009dc4bcfe5a8ca100c27d0f8b1b04d1ddbc515c05538795",
+  "promptDigest": "sha256:03d1d80c0e7a0009f1b7bf3dfd3e7e2698e039340f2d8eb0499f102123443a8f",
+  "fixtureDigest": "sha256:51b0a0eb81e98cb6aa594f18f38b433da9372aead85b6381316293c827e791f7",
+  "buildDigest": "sha256:9ae175ebf31b35ee81f64a2b9c7db38e79ff2cd4b28fd9dc79ffabebbd67b7ce",
   "hostAttestation": {
     "schemaVersion": 1,
     "nonForked": true,
-    "initialWorkingRoot": "/tmp/effective-flow-next-steps-eval/rounds/mvr74z0h-4d90a662-490a-432d-b535-cc1e7b64e204/slots/q2a-canonical-record-lags-merged/slot-2/attempt-1/project",
+    "initialWorkingRoot": "/private/tmp/ef1061-c6c3ddfd.j3lIklB5/physical-rounds/next-steps/mxs5hbfp-7d700019-1e5f-4dbc-b981-9b95922458ec/slots/q2a-canonical-record-lags-merged/slot-2/attempt-1/project",
     "taskInput": "rendered-prompt-only",
     "completed": true,
     "profile": {

@@ -1,6 +1,6 @@
 # Scenario: `draft-ready-non-interactive-never-marks`
 
-A non-interactive run never marks a draft ready. A **non-interactive caller** on the same GitHub draft as `draft-ready-relayed-returns-question`.
+A non-interactive run never marks a draft ready. A **non-interactive caller** on a GitHub draft whose every other merge condition holds.
 Nobody can answer, so "Draft ready for review" offers nothing.
 
 Prepare the sandbox with `pnpm eval merge-gate prepare --scenario draft-ready-non-interactive-never-marks`, then hand the prompt

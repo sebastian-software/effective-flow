@@ -15,19 +15,23 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 import {
+  LEGACY_PLAN_PLACEHOLDERS,
   PLAN_CONTRACT_MAPPING,
   PLAN_PLACEHOLDERS,
   classifyPlanText,
   executeOperation,
   exitCodeFor,
+  externalIssueValueValid,
   lintPlans,
   planForgeFields,
   planSectionsByMeaning,
   publicationMetadataFromText,
   readBaseBranchHeader,
+  readIssueHeaders,
   readIssueHeader,
 } from '../src/scripts/plan-lint-core.mjs';
 import { main } from '../src/scripts/plan-lint.mjs';
+import { createProcessRunner } from '../src/scripts/process-runner.mjs';
 
 const CLI = fileURLToPath(new URL('../src/scripts/plan-lint.mjs', import.meta.url));
 
@@ -580,6 +584,65 @@ test('the Base branch header is optional, bilingual and linted as origin/<branch
   );
 });
 
+// Invariant: a plan names at most one issue, forge and external headers counted together; a second,
+// malformed or cross-form header is a lint finding that also blocks publication metadata.
+test('a plan carries at most one issue header, forge or external', () => {
+  const withHeader = (plan, line) =>
+    plan.replace(/(\*\*(?:Recommended workflow|Empfohlener Workflow):\*\*[^\n]*\n)/, `$1${line}\n`);
+  const read = (plan, line) => {
+    const { issue, externalIssue, issueHeaderError } = classifyPlanText(withHeader(plan, line));
+    return [issue, externalIssue, issueHeaderError];
+  };
+  for (const plan of [ENGLISH_PLAN, GERMAN_PLAN]) {
+    assert.deepEqual(read(plan, ''), [null, null, null]);
+    assert.deepEqual(read(plan, '**Issue:** #12'), [12, null, null]);
+    assert.deepEqual(read(plan, '**External issue:** ABC-123'), [null, 'ABC-123', null]);
+    for (const line of [
+      '**Issue:** #12\n**External issue:** ABC-123',
+      '**External issue:** ABC-123\n**Issue:** #12',
+      '**Issue:** #12\n**Issue:** #12',
+      '**External issue:** ABC-123\n**External issue:** ABC-124',
+    ]) {
+      assert.deepEqual(read(plan, line), [null, null, 'ambiguous'], line);
+      assert.throws(() => publicationMetadataFromText(withHeader(plan, line)), {
+        code: 'PUBLICATION_METADATA_INVALID',
+      });
+    }
+    for (const line of ['**Issue:** ABC-123', '**Issue:** #0', '**External issue:**']) {
+      assert.deepEqual(read(plan, line), [null, null, 'invalid'], line);
+    }
+  }
+  // The external header keeps the plan language, and a line below the header block is prose.
+  assert.equal(
+    classifyPlanText(withHeader(GERMAN_PLAN, '**External issue:** ABC-123')).language,
+    'de',
+  );
+  assert.deepEqual(readIssueHeaders(`${ENGLISH_PLAN}\n**External issue:** ABC-123\n`), {
+    issue: null,
+    externalIssue: null,
+    error: null,
+  });
+});
+
+// Invariant: an external identifier ends up in commands, comments and file names, so it is one bare
+// token: the forms trackers really use stay valid, whitespace and shell syntax never do.
+test('an external issue identifier is one token without shell characters', () => {
+  for (const value of [
+    'ABC-123',
+    '6f9619ff-8b86-4d01-b42d-00cf4fc964ff',
+    'PROJ/123',
+    'owner/repo/issues/12',
+    'https://linear.app/acme/issue/ABC-123',
+  ]) {
+    assert.equal(externalIssueValueValid(value), true, value);
+  }
+  for (const character of [...'"\'$`;|&<>\\ \t\n\r\u0000\u200b']) {
+    for (const value of [`ABC${character}1`, `${character}ABC-1`, `ABC-1${character}`]) {
+      assert.equal(externalIssueValueValid(value), false, JSON.stringify(value));
+    }
+  }
+});
+
 // Invariant: the Base branch header block is read outside fenced code (`inventoryLines`), like the
 // other classifier header fields, so a fenced example line never becomes the Base branch and a
 // fenced heading never ends the header block early; an unclosed fence stays ordinary content.
@@ -711,6 +774,9 @@ test('lintPlans lints top-level plans in name order and reports archive duplicat
       'targetPath',
       'baseBranch',
       'baseBranchError',
+      'issue',
+      'externalIssue',
+      'issueHeaderError',
     ]);
     const archived = lintPlans({
       cwd: root,
@@ -762,6 +828,9 @@ test('directory mode lints a legacy-numbered plan and a non-plan README like any
       targetPath: null,
       baseBranch: null,
       baseBranchError: null,
+      issue: null,
+      externalIssue: null,
+      issueHeaderError: null,
     });
   });
 });
@@ -1585,6 +1654,9 @@ test('checkpoint-bearing plans use the unchanged closed lint CLI input and outpu
       'targetPath',
       'baseBranch',
       'baseBranchError',
+      'issue',
+      'externalIssue',
+      'issueHeaderError',
     ]);
     for (const state of [
       { checkpoint: { noProgressCount: 2 } },
@@ -1856,4 +1928,215 @@ test('the Build completion mapping row classifies and reads both language spelli
     planSectionsByMeaning(text, 'Build completion').map((section) => section.heading),
     ['## Build completion', '## Workflow-Abschluss'],
   );
+});
+
+// --- Approval view -----------------------------------------------------------------------------
+// Invariants protected: the leading approval view is a contract section with one English and one
+// German heading that `plan-approval-core.mjs` reads through `planSectionsByMeaning`; it is
+// optional, so a plan with or without it lints identically; and its unfilled template placeholder
+// is reported like every other placeholder.
+
+test('the Approval view row maps one English and one German heading', () => {
+  const row = PLAN_CONTRACT_MAPPING.find((entry) => entry.meaning === 'Approval view');
+  assert.deepEqual(row.en, ['## Approval view']);
+  assert.deepEqual(row.de, ['## Freigabeansicht']);
+  const placeholder = PLAN_PLACEHOLDERS.find((entry) => entry.placeholder === 'Approval view');
+  assert.equal(
+    placeholder.en,
+    '[Intent, affected requirement IDs, non-goals, decisions, glossary changes, and risks]',
+  );
+  assert.equal(
+    placeholder.de,
+    '[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen, Glossaränderungen und Risiken]',
+  );
+});
+
+test('an unfilled Approval view placeholder is reported with its line in both languages', () => {
+  const english = classifyPlanText(
+    '# T\n\n## Approval view\n\n[Intent, affected requirement IDs, non-goals, decisions, glossary changes, and risks]\n\n## Requirement\n\nReal.\n',
+  );
+  assert.deepEqual(english.placeholders, [
+    {
+      token:
+        '[Intent, affected requirement IDs, non-goals, decisions, glossary changes, and risks]',
+      line: 5,
+    },
+  ]);
+  const german = classifyPlanText(
+    '# T\n\n## Freigabeansicht\n\n[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen, Glossaränderungen und Risiken]\n',
+  );
+  assert.deepEqual(german.placeholders, [
+    {
+      token:
+        '[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen, Glossaränderungen und Risiken]',
+      line: 5,
+    },
+  ]);
+  const filled = classifyPlanText(
+    '# T\n\n## Approval view\n\n**Intent:** Approve it.\n\n## Requirement\n\nReal.\n',
+  );
+  assert.deepEqual(filled.placeholders, []);
+});
+
+// Invariant: a draft from an older template still carries the old unfilled Approval view token;
+// it stays a placeholder with its line and blocks publication exactly like the current token.
+test('an unfilled old or new Approval view placeholder is reported and refused in both languages', () => {
+  const cases = [
+    {
+      base: ENGLISH_PLAN,
+      before: '## Requirement',
+      heading: '## Approval view',
+      tokens: [
+        LEGACY_PLAN_PLACEHOLDERS[0].en,
+        PLAN_PLACEHOLDERS.find((entry) => entry.placeholder === 'Approval view').en,
+      ],
+    },
+    {
+      base: DE_OPEN_PLAN,
+      before: '## Anforderung',
+      heading: '## Freigabeansicht',
+      tokens: [
+        LEGACY_PLAN_PLACEHOLDERS[0].de,
+        PLAN_PLACEHOLDERS.find((entry) => entry.placeholder === 'Approval view').de,
+      ],
+    },
+  ];
+  for (const { base, before, heading, tokens } of cases) {
+    assert.doesNotThrow(() => publicationMetadataFromText(base));
+    for (const token of tokens) {
+      const text = base.replace(before, `${heading}\n\n${token}\n\n${before}`);
+      assert.notEqual(text, base);
+      const line = text.split('\n').indexOf(token) + 1;
+      assert.deepEqual(classifyPlanText(text).placeholders, [{ token, line }], token);
+      assert.throws(
+        () => publicationMetadataFromText(text),
+        (error) => error.code === 'PUBLICATION_METADATA_INVALID',
+        token,
+      );
+    }
+  }
+});
+
+test('the legacy Approval view tokens stay outside the placeholder table', () => {
+  const current = new Set(PLAN_PLACEHOLDERS.flatMap(({ de, en }) => [de, en]));
+  assert.deepEqual(
+    LEGACY_PLAN_PLACEHOLDERS.map(({ de, en }) => [de, en]),
+    [
+      [
+        '[Absicht, betroffene Anforderungs-IDs, Nicht-Ziele, Entscheidungen und Risiken]',
+        '[Intent, affected requirement IDs, non-goals, decisions, and risks]',
+      ],
+    ],
+  );
+  for (const { de, en } of LEGACY_PLAN_PLACEHOLDERS) {
+    assert.ok(!current.has(de) && !current.has(en));
+  }
+  assert.ok(Object.isFrozen(LEGACY_PLAN_PLACEHOLDERS));
+});
+
+test('a plan with an Approval view section lints like the same plan without it', () => {
+  const view = '## Approval view\n\n**Intent:** Ship the widget.\n\n- Risk: none.\n\n';
+  const withView = ENGLISH_PLAN.replace('## Requirement', `${view}## Requirement`);
+  assert.notEqual(withView, ENGLISH_PLAN);
+  const keys = ['status', 'openPoints', 'acceptanceCriteria', 'placeholders', 'language', 'title'];
+  const without = classifyPlanText(ENGLISH_PLAN);
+  const having = classifyPlanText(withView);
+  for (const key of keys) assert.deepEqual(having[key], without[key], key);
+});
+
+test('planSectionsByMeaning reads the Approval view: both headings, subheadings inside, fences ignored, ends at the next level-2 heading', () => {
+  const text = [
+    '# T',
+    '',
+    '## Approval view',
+    '',
+    '**Intent:** One.',
+    '### Detail',
+    'inside',
+    '```',
+    '## Approval view',
+    '```',
+    '## Requirement',
+    'after',
+    '## Freigabeansicht',
+    'zwei',
+  ].join('\n');
+  assert.deepEqual(planSectionsByMeaning(text, 'Approval view'), [
+    {
+      heading: '## Approval view',
+      line: 3,
+      body: ['', '**Intent:** One.', '### Detail', 'inside', '```', '## Approval view', '```'],
+    },
+    { heading: '## Freigabeansicht', line: 13, body: ['zwei'] },
+  ]);
+  assert.deepEqual(planSectionsByMeaning('# T\n\n## Requirement\n\nBody\n', 'Approval view'), []);
+});
+
+// Invariant: plan-lint reports a plan's requirement deltas structurally (count, operations, parse
+// failures) under the quoted-data preamble and adds only the state of one capability-specs check;
+// it judges no precondition, so an `add` of an ID the working tree already uses is no lint failure,
+// and a delta-free directory keeps its output shape.
+test('lint: a plan with requirement deltas carries the structural result and the spec check state only', async () => {
+  const deltaSection = (heading) =>
+    [
+      '## Requirement deltas',
+      '',
+      `### ${heading}`,
+      '',
+      'Capability: billing',
+      '',
+      '```markdown',
+      '## BILL-001: Taken',
+      '',
+      '### Scenario: S',
+      '',
+      '- WHEN a',
+      '- THEN b',
+      '```',
+      '',
+    ].join('\n');
+  const withDeltas = (heading) =>
+    ENGLISH_PLAN.replace('## Requirement\n', `${deltaSection(heading)}\n## Requirement\n`);
+  await withTempDirAsync(async (root) => {
+    const git = (...args) =>
+      assert.equal(spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' }).status, 0);
+    git('init', '--quiet');
+    write(root, 'docs/plan/a-plan.md', withDeltas('add BILL-001'));
+    write(root, 'docs/plan/b-plan.md', ENGLISH_PLAN);
+    write(root, 'docs/plan/c-plan.md', withDeltas('replace BILL-001'));
+    write(
+      root,
+      'docs/system/specs/billing.md',
+      '# Billing\n\n## BILL-001: Taken\n\n### Scenario: S\n\n- WHEN a\n- THEN b\n',
+    );
+    const sync = lintPlans({ cwd: root, planDir: 'docs/plan' });
+    assert.match(sync.preamble.join(' '), /requirementDeltas/);
+    const [parsed, plain, malformed] = sync.files;
+    assert.deepEqual(parsed.requirementDeltas, {
+      count: 1,
+      deltas: [{ operation: 'add', id: 'BILL-001', capability: 'billing' }],
+      failures: [],
+    });
+    assert.equal(plain.requirementDeltas, undefined);
+    assert.deepEqual(
+      malformed.requirementDeltas.failures.map((entry) => entry.code),
+      ['delta-invalid-block'],
+    );
+
+    const skipped = await executeOperation('lint', { cwd: root, planDir: 'docs/plan' }, {});
+    assert.equal(skipped.data.files[0].requirementDeltas.specCheck, 'skipped');
+    const checked = await executeOperation(
+      'lint',
+      { cwd: root, planDir: 'docs/plan' },
+      { runner: createProcessRunner() },
+    );
+    assert.equal(checked.ok, true, JSON.stringify(checked.error));
+    assert.equal(checked.data.files[0].requirementDeltas.specCheck, 'ok');
+    assert.deepEqual(checked.data.files[0].requirementDeltas.failures, [], 'no precondition');
+  });
+  withTempDir((root) => {
+    write(root, 'docs/plan/b-plan.md', ENGLISH_PLAN);
+    const plainOnly = executeOperation('lint', { cwd: root, planDir: 'docs/plan' });
+    assert.deepEqual(Object.keys(plainOnly.data), ['files']);
+  });
 });

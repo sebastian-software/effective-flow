@@ -22,6 +22,7 @@ import {
   buildPlanPrMarkerLine,
   executeOperation,
 } from '../src/scripts/plan-publication-core.mjs';
+import { approvalViewFromText } from '../src/scripts/plan-approval-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
 import { UPSTREAM_FETCH_TIMEOUT_MS } from '../src/scripts/delivery-selection-core.mjs';
 import {
@@ -2889,8 +2890,9 @@ function assertAssessedNothing(world) {
   assert.equal(gitCalls(world, 'push').length, 0);
 }
 
-async function assessMove(t, { text = PLAN_TABLE_TEXT, move }) {
+async function assessMove(t, { text = PLAN_TABLE_TEXT, move, ignorecase }) {
   const world = createWorld(t);
+  if (ignorecase !== undefined) world.git('config', 'core.ignorecase', String(ignorecase));
   setPlan(world, text);
   const fromBaseOid = trackingTip(world);
   const toBaseOid = moveBase(world, move);
@@ -3199,7 +3201,7 @@ test('allowNewerBase on an unmoved tip publishes exactly as before', async (t) =
 test('assess-base-move: core.ignorecase in the assessing clone makes a case-differing citation overlap', async (t) => {
   const text = planWith({ rows: ['`readme.md`'] });
   const move = { files: { 'README.md': 'changed\n' } };
-  const exact = await assessMove(t, { text, move });
+  const exact = await assessMove(t, { text, move, ignorecase: false });
   assert.equal(exact.data.verdict, 'fits');
 
   const world = createWorld(t);
@@ -3645,4 +3647,99 @@ test('a scan finding that only the base-move flag introduces carries source base
   assert.ok(!JSON.stringify(envelope).includes(tokenValue(4)));
   assert.equal(world.forge.creates.length, 0);
   assert.equal(remoteRef(world, BRANCH), null);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Intent approval digest of the published plan
+// Invariant protected: an opened publication reports the intent-approval digest of exactly the
+// committed plan bytes (`shared/plan-approval.md`), or null when the plan has no single approval
+// view, so a person confirms the digest of what the pull request holds, never of a local edit.
+
+const VIEW_PLAN_TEXT = [
+  '# Demo plan',
+  '',
+  '**Plan status:** Not implemented',
+  `**Issue:** #${ISSUE}`,
+  '',
+  '## Approval view',
+  '',
+  '**Intent:** Ship the demo.',
+  '',
+  '## Requirement',
+  '',
+  'Ship the demo behind `src/shared/demo.md`.',
+  '',
+].join('\n');
+
+test('publish reports the approval digest of the committed plan, null without an approval view', async (t) => {
+  const plain = createWorld(t);
+  const plainEnvelope = await publish(plain);
+  assert.equal(plainEnvelope.ok, true, JSON.stringify(plainEnvelope.error));
+  assert.equal(plainEnvelope.data.approvalDigest, null);
+
+  const world = createWorld(t);
+  setPlan(world, VIEW_PLAN_TEXT);
+  const envelope = await publish(world);
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  const committed = world.gitIn(world.remote, 'cat-file', 'blob', `${BRANCH}:${PLAN_FILE}`);
+  const expected = approvalViewFromText(committed, { kind: 'plan' }).digest;
+  assert.match(expected, /^[0-9a-f]{64}$/);
+  assert.equal(envelope.data.approvalDigest, expected);
+  assert.equal(envelope.data.commitOid, remoteRef(world, BRANCH));
+});
+
+test('the reported approval digest ignores a technical edit outside the view and follows a view edit', async (t) => {
+  const first = createWorld(t);
+  setPlan(first, VIEW_PLAN_TEXT);
+  const base = (await publish(first)).data.approvalDigest;
+
+  const technical = createWorld(t);
+  setPlan(technical, VIEW_PLAN_TEXT.replace('Ship the demo behind', 'Implement the demo through'));
+  assert.equal((await publish(technical)).data.approvalDigest, base);
+
+  const changed = createWorld(t);
+  setPlan(changed, VIEW_PLAN_TEXT.replace('Ship the demo.', 'Ship a different demo.'));
+  assert.notEqual((await publish(changed)).data.approvalDigest, base);
+});
+
+// Invariant protected: publication derives the digest of a plan with requirement deltas from the
+// plan bytes alone; no recorded runner call reads the capability spec set, whatever the deltas
+// claim (`shared/requirement-deltas.md`, "Approval offer").
+test('publish binds a plan with requirement deltas without reading the capability spec set', async (t) => {
+  const world = createWorld(t);
+  const deltaPlan = VIEW_PLAN_TEXT.replace(
+    '## Requirement\n',
+    [
+      '## Requirement deltas',
+      '',
+      '### modify DEMO-001',
+      '',
+      `Base: ${'a'.repeat(64)}`,
+      '',
+      '```markdown',
+      '## DEMO-001: Demo ships',
+      '',
+      '### Scenario: Ship',
+      '',
+      '- WHEN the demo is built',
+      '- THEN it ships',
+      '```',
+      '',
+      '## Requirement',
+      '',
+    ].join('\n'),
+  );
+  setPlan(world, deltaPlan);
+  world.calls.length = 0;
+  const envelope = await publish(world);
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  const committed = world.gitIn(world.remote, 'cat-file', 'blob', `${BRANCH}:${PLAN_FILE}`);
+  const expected = approvalViewFromText(committed, { kind: 'plan' }).digest;
+  assert.match(expected, /^[0-9a-f]{64}$/);
+  assert.equal(envelope.data.approvalDigest, expected);
+  assert.notEqual(expected, approvalViewFromText(VIEW_PLAN_TEXT, { kind: 'plan' }).digest);
+  const specReads = world.calls.filter((call) =>
+    (call.args ?? []).some((arg) => /docs\/system|specs/.test(String(arg))),
+  );
+  assert.deepEqual(specReads, []);
 });

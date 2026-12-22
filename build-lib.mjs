@@ -3,7 +3,11 @@ import {
   PILOT_MEASUREMENT_POLICY_PROJECTION,
   canonicalizeJson,
 } from './src/scripts/pilot-measurement-protocol.mjs';
-import { PLAN_CONTRACT_MAPPING, PLAN_PLACEHOLDERS } from './src/scripts/plan-lint-core.mjs';
+import {
+  LEGACY_PLAN_PLACEHOLDERS,
+  PLAN_CONTRACT_MAPPING,
+  PLAN_PLACEHOLDERS,
+} from './src/scripts/plan-lint-core.mjs';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, posix, resolve, sep } from 'node:path';
 
@@ -3785,7 +3789,9 @@ export function assertPilotMeasurementDocumentationProjection(
 // `scripts/plan-lint-core.mjs` owns the bilingual plan contract mapping and the template
 // placeholder list as frozen constants. `shared/plan-contract.md` carries both as marked tables
 // for readers; these guards fail the build on any drift between the two, and on a bracketed
-// token of the English `plan` Phase 3 template that the placeholder table does not cover.
+// token of the English `plan` Phase 3 template that the placeholder table does not cover. A
+// legacy placeholder token stays detectable in older drafts but must appear in neither the table
+// nor the template.
 
 export const PLAN_CONTRACT_MAPPING_START = '<!-- plan-contract-mapping:start -->';
 export const PLAN_CONTRACT_MAPPING_END = '<!-- plan-contract-mapping:end -->';
@@ -3957,10 +3963,27 @@ export function extractPlanTemplateTokens(planSource, { context } = {}) {
 
 export function assertPlanPlaceholderProjection(
   rows,
-  { placeholders = PLAN_PLACEHOLDERS, context, planTemplateSource, planTemplateContext } = {},
+  {
+    placeholders = PLAN_PLACEHOLDERS,
+    legacyPlaceholders = LEGACY_PLAN_PLACEHOLDERS,
+    context,
+    planTemplateSource,
+    planTemplateContext,
+  } = {},
 ) {
   assertPlanTableHeaders(rows, PLAN_CONTRACT_PLACEHOLDER_HEADERS, 'placeholder', context);
   const data = rows.slice(1);
+  const legacyTokens = legacyPlaceholders.flatMap(({ de, en }) => [de, en]);
+  const legacyIn = (text) => legacyTokens.find((token) => text.includes(token));
+  for (const row of data) {
+    const token = row.map(legacyIn).find(Boolean);
+    if (token) {
+      throw planLintProjectionError(
+        `placeholder table carries the legacy token "${token}"`,
+        context,
+      );
+    }
+  }
   planProjectionRowCount(
     'placeholder',
     placeholders.map(({ placeholder }) => placeholder),
@@ -3998,6 +4021,15 @@ export function assertPlanPlaceholderProjection(
   const pairContext = planTemplateContext
     ? `${planTemplateContext} ↔ ${context ?? 'placeholder table'}`
     : context;
+  const legacyTemplateToken = planTemplateFenceLines(planTemplateSource, planTemplateContext)
+    .map(legacyIn)
+    .find(Boolean);
+  if (legacyTemplateToken) {
+    throw planLintProjectionError(
+      `plan template carries the legacy token "${legacyTemplateToken}"`,
+      planTemplateContext,
+    );
+  }
   const templateTokens = extractPlanTemplateTokens(planTemplateSource, {
     context: planTemplateContext,
   });
@@ -4165,10 +4197,13 @@ export function parseNextStepsTable(markdown, { context } = {}) {
 // EXPOSED_TOOLS). It is checked separately from `emittingTools` because the two
 // answer different questions: emitting decides whether the target has a row of
 // its own, invocable decides whether transformRefs renders the edge as
-// `/effective-flow <name>` rather than as a raw `tools/<name>.md` path. That the
-// two sets coincide today is an accident of the exemption list, so an omitted
-// argument falls back to the emitting set rather than skipping the check.
-export function assertNextStepsContract(edges, { emittingTools, invocableTools, context } = {}) {
+// `/effective-flow <name>` rather than as a raw `tools/<name>.md` path. An omitted invocable
+// set falls back to the emitting set. A terminal tool can be a target without a row of its own
+// when its own output already guides the next action.
+export function assertNextStepsContract(
+  edges,
+  { emittingTools, invocableTools, terminalTools = [], context } = {},
+) {
   const emitting = emittingTools instanceof Set ? emittingTools : new Set(emittingTools ?? []);
   if (emitting.size === 0) {
     throw new Error(
@@ -4228,9 +4263,7 @@ export function assertNextStepsContract(edges, { emittingTools, invocableTools, 
           `Next-steps ${where} has a ${column} cell with ${cellReferences} references "${value}"; expected exactly one${contextSuffix(context)}`,
         );
       }
-      // An edge is a copy-paste-ready invocation, so its target has to be a tool
-      // that closes a run of its own — which is exactly the emitting set.
-      if (!emitting.has(match[1])) {
+      if (!emitting.has(match[1]) && !terminalTools.includes(match[1])) {
         throw new Error(
           `Next-steps ${where} recommends "${match[1]}", which is not an emitting tool${contextSuffix(context)}`,
         );
@@ -4938,7 +4971,6 @@ export function assertAutopilotSpawnRoutes(sources, workflowEdges, targetGraph) 
     'fix/reproduction',
     'fix/routed-review',
     'fix/verification',
-    'initial-state-documentation/state-investigation',
     'investigation-method/explore',
     'issue-buddy/readiness',
     ...['context', 'reader', 'writer', 'judgment', 'analysis', 'score', 'tie-rescore'].map(

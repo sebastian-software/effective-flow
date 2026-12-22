@@ -16,15 +16,15 @@ Wherever the trigger applies, put the trigger, the outcomes, the documented-sour
 material-addition rule and the binding-constraint rule into the judgment scope, so the judge
 applies them even while the skill does not carry this guidance. Who checks the trigger:
 
-- `plan` and `plan-issue`: the orchestrator, against the requirement;
+- `plan`: the orchestrator, against the requirement;
 - `plan-review`: the orchestrator, against the loaded artifact;
 - Issue Buddy flat planning: the judgment leaf, against the bound plan, applying this fragment
   itself with no parent handoff. The flat writer and reader never load it, so the leaf reports a
   material addition with `decisionNeeded: false` and the default exclusion as its `adjustment`,
   and a missing subsection as a directly actionable finding carrying its content.
 
-The gap-step pointer (`plan` Phase 4, `plan-issue` Phase 3 step 1) writes or completes the
-subsection, so a first draft without it is completed there.
+The gap-step pointer (`plan` Phase 4) writes or completes the subsection, so a first draft
+without it is completed there.
 
 ### Subsection content
 

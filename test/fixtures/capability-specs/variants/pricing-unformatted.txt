@@ -1,0 +1,13 @@
+# Pricing
+## PRICE-001: Totals are *always* rounded __half up__
+Amounts are rounded *per line* and __never__ per invoice, with ***both*** markers kept. A literal \* star, a \_ underscore, snake_case_name, 2*3*4 and a * lone star stay as written. The `*code*` span stays verbatim.
+Rounding applies to:
+* net amounts
++ tax amounts
+1) the first ordered rule
+2) the second ordered rule
+### Scenario: *Rounded* line total
+* WHEN a line totals *12.345* EUR
+* AND the invoice has __two__ lines
+* THEN the line shows **12.35** EUR
+Tests: test/pricing/rounding.test.mjs

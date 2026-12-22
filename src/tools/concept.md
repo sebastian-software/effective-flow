@@ -1,7 +1,7 @@
 ---
 description: "Creates a complete but deliberately shallow concept for a new application or program in docs/concept/: problem, target users, use cases, first-version scope, non-goals and a coarse technical direction — without code and without a work breakdown. Offers the deep concept review that elaborates the concept and records the first planning steps."
 catalogHint: "Creates the concept for a new application – complete, but still on the surface."
-contextBudget: 426
+contextBudget: 441
 ---
 
 # Effective Flow Concept
@@ -78,6 +78,8 @@ action or a decision.
 
 - Only analysis, follow-up questions, and one new file under `<concept.dir>/` are allowed.
 - Creating `<concept.dir>/` is allowed if the directory is missing.
+- The one runtime-state receipt: on `Approve` in the Phase 6 intent approval, exactly the one
+  receipt `<RUNTIME_STATE_ROOT>/.effective-flow/plan-approvals/concept-<artifactId>.json`.
 - Changes to source code, tests, configuration, build files, README files, ADRs, plan files, and
   every other project file outside `<concept.dir>/` are forbidden. In particular: no plan file
   under `<plan.dir>/` and no ADR under `docs/adr/`.
@@ -168,6 +170,9 @@ is used. Do not write configuration from this tool.
 
 Use the structural template from the concept contract, and observe:
 
+- Write `## Approval view` directly after the header fields per the concept contract: a short
+  summary of the body's user outcome, boundaries, decisions, risks and expected checks within 40
+  lines.
 - Fill every mandatory section; an empty section is a defect, not brevity.
 - `### Non-goals` under `## Scope` is mandatory and must not be empty — it is what keeps the concept shallow.
 - `## Technical direction` names direction, not design: platform, stack candidates with a one-line
@@ -188,14 +193,15 @@ Use the structural template from the concept contract, and observe:
 Obtain the judgment of the written concept per "Judgment handoff" and normalize it into this
 scorecard:
 
-| Criterion      | Target                                                                       |
-| -------------- | ---------------------------------------------------------------------------- |
-| Completeness   | every mandatory section filled, non-goals present and non-empty              |
-| Shallowness    | no work breakdown, no code, no schedule, no interface specification          |
-| Evidence       | verified context, proposals, assumptions and open points are distinguishable |
-| Decidability   | a reader can tell from the concept whether they want this application        |
-| Scope boundary | exactly one new file under `<concept.dir>/`, nothing else changed            |
-| Language       | one complete language including the status marker                            |
+| Criterion      | Target                                                                          |
+| -------------- | ------------------------------------------------------------------------------- |
+| Completeness   | every mandatory section filled, non-goals present and non-empty                 |
+| Shallowness    | no work breakdown, no code, no schedule, no interface specification             |
+| Evidence       | verified context, proposals, assumptions and open points are distinguishable    |
+| Decidability   | a reader can tell from the concept whether they want this application           |
+| Approval view  | agrees with the body: outcome, boundaries, decisions, risks, checks; ≤ 40 lines |
+| Scope boundary | exactly one new file under `<concept.dir>/` plus at most the one receipt        |
+| Language       | one complete language including the status marker                               |
 
 If a criterion is not met, revise the concept or ask the user for the missing information.
 Wording findings outside the scorecard follow the `effective-writing` bullet under
@@ -224,14 +230,22 @@ On `No`: continue with Phase 6; the next-step block of that phase carries the re
 ### Phase 6: Completion
 
 1. Format only the new concept file if a formatter for Markdown is clearly configured.
-2. Report to the user:
+2. **Intent approval.** Only in an interactive run of the top-level session, run the concept offer
+   of the `plan-approval` pointer below on the concept file, whatever its status and whether the
+   deep review ran, was declined or aborted.
+3. Report to the user:
    - the path of the created concept file
    - a short summary of the concept: problem, audience, first version, non-goals
-   - the scorecard result
+   - the scorecard result and the `Intent approval:` line when the offer ran
    - the note that no code and no plan file were written
-3. Emit the next-step block per `next-steps` as the last element of the report. A deep review that
+4. Emit the next-step block per `next-steps` as the last element of the report. A deep review that
    returned `Revision required` or a nonzero blocking open-point count takes the open-points row,
    not the ready one — planning a work package comes after those points are closed.
+
+```lazy-include
+plan-approval
+when: Phase 6 step 2 is reached in an interactive top-level run
+```
 
 ## Rules
 

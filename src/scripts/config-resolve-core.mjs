@@ -111,7 +111,7 @@ export const MAX_STDIN_BYTES = 1024 * 1024;
 
 const STATE_DIR = '.effective-flow';
 const LOCAL_SETUP_FILE = path.join(STATE_DIR, 'project-setup.md');
-const TRANSITIONAL_FILES = Object.freeze([
+export const TRANSITIONAL_CONFIG_PATHS = Object.freeze([
   path.join(STATE_DIR, 'config.json'),
   path.join('.firmo', 'config.json'),
 ]);
@@ -158,8 +158,34 @@ const CAPACITY_BUDGET_FORMAT = /^(?:0|[1-9]\d{0,5})$/;
 // alone decides what a missing, old, current or future value means.
 export const STRUCTURE_VERSION_KEY = 'structure.version';
 export const MAX_STRUCTURE_VERSION = 999999;
+// The structure initialization proof (`structure-gate-core.mjs`, setup-proof slot): setup writes
+// `greenfield` only after classifying a first installation as eligible and the person choosing a
+// new project. Any other value is invalid; an unset key stays unreported.
+export const STRUCTURE_INITIALIZATION_KEY = 'structure.initialization';
+export const STRUCTURE_INITIALIZATION_VALUES = Object.freeze(['greenfield']);
+export const STRUCTURE_ACTIVATION_TARGET_KEY = 'structure.activationTarget';
 const STRUCTURE_VERSION_FORMAT = /^[1-9]\d{0,5}$/;
 const VISIBILITY_VALUES = Object.freeze(['hidden', 'standard']);
+// The label roles of `tracker.labels.<role>`: the default name and any older name a guard still
+// accepts. Writes use the resolved name.
+export const TRACKER_LABEL_ROLES = deepFreeze({
+  needsPlanning: { fallback: 'needs-planning', legacy: 'effective-flow-needs-planning' },
+  planned: { fallback: 'planned', legacy: null },
+  approved: { fallback: 'approved', legacy: null },
+  inProgress: { fallback: 'in-progress', legacy: 'effective-flow-issue-in-progress' },
+  ready: { fallback: 'ready', legacy: null },
+  wontfix: { fallback: 'wontfix', legacy: 'wontfix' },
+  findingFix: { fallback: 'bug', legacy: null },
+  findingBuild: { fallback: 'enhancement', legacy: null },
+  findingDocs: { fallback: 'documentation', legacy: null },
+  findingRefactor: { fallback: 'refactoring', legacy: null },
+  severityCritical: { fallback: 'critical', legacy: null },
+  severityImportant: { fallback: 'important', legacy: null },
+  severityNote: { fallback: 'note', legacy: null },
+});
+const TRACKER_LABELS_PREFIX = 'tracker.labels.';
+// GitHub's bound of a label name.
+const MAX_LABEL_LENGTH = 50;
 
 // ---------------------------------------------------------------------------------------------
 // Retired rows and successor sets
@@ -203,6 +229,7 @@ export const SUCCESSOR_SETS = deepFreeze([
   { tool: 'apply-review', mode: 'remote', successors: [DELIVERY_BASE, DELIVERY_PREFIX] },
   { tool: 'apply-review', mode: 'local', successors: [] },
   { tool: 'pr', mode: null, successors: [DELIVERY_BASE] },
+  { tool: 'foundation', mode: null, successors: [DELIVERY_BASE] },
   { tool: 'iterate', mode: 'local', successors: [DELIVERY_BASE] },
   {
     tool: 'iterate',
@@ -221,7 +248,7 @@ export const SUCCESSOR_SETS = deepFreeze([
 ]);
 
 // The repair path: it reads every retired row's raw value and original line to carry it over.
-export const RETIRED_EXEMPT_TOOLS = Object.freeze(['setup']);
+export const RETIRED_EXEMPT_TOOLS = Object.freeze(['setup', 'flow-upgrade']);
 
 // Tools whose successor set depends on a mode, with the modes each accepts.
 export const MODE_TOOLS = deepFreeze(
@@ -280,6 +307,7 @@ export function toolAliasDivergence(declared) {
 export const HIDDEN_FORCED_VALUES = Object.freeze({
   'plan.dir': '.effective-flow/plan',
   'concept.dir': '.effective-flow/concept',
+  'system.dir': '.effective-flow/system',
   'tracker.mode': 'local',
   'delivery.prReview': 'off',
   'delivery.branchPrefix': '',
@@ -998,7 +1026,7 @@ async function locateHidden(context, roots, diagnostics) {
 // Same-named runtime-state files below a linked checkout root are never configuration.
 async function reportLinkedRootFiles(context, roots, diagnostics) {
   if (!roots.git || roots.checkoutRoot === roots.runtimeStateRoot) return;
-  for (const relative of [LOCAL_SETUP_FILE, ...TRANSITIONAL_FILES]) {
+  for (const relative of [LOCAL_SETUP_FILE, ...TRANSITIONAL_CONFIG_PATHS]) {
     const target = path.join(roots.checkoutRoot, relative);
     if (await exists(context, target)) {
       diagnostics.push({ code: 'ignored-linked-root-file', path: target });
@@ -1120,7 +1148,7 @@ async function locateByScan(context, checkoutRoot, diagnostics) {
 // Locator step 3: transitional JSON
 
 async function locateTransitional(context, runtimeStateRoot, diagnostics) {
-  for (const relative of TRANSITIONAL_FILES) {
+  for (const relative of TRANSITIONAL_CONFIG_PATHS) {
     const file = await readRuntimeStateFile(context, runtimeStateRoot, relative, 3);
     if (!file) continue;
     let parsed;
@@ -1271,6 +1299,77 @@ function structureVersionOf(entry) {
   return Number(entry.raw);
 }
 
+// One role's label name, or null when it is none. A comma separates labels in the
+// table's list form, and the prefixed names belong to Effective Flow's other labels, so a role may
+// take only its own older name among them.
+function roleLabelName(entry, legacy) {
+  const name = typeof entry.value === 'string' ? entry.value.trim() : '';
+  if (name === '' || name.length > MAX_LABEL_LENGTH || /[,\p{Cc}\p{Cf}]/u.test(name)) return null;
+  return /^(?:effective-flow|firmo|sf)-/i.test(name) && name !== legacy ? null : name;
+}
+
+// The resolved names of the label roles, or null when any of them is unusable. An unset or `null`
+// row takes the default. Effective names and accepted aliases of different roles must be distinct
+// without case so no caller writes a label that another role can claim.
+function resolveTrackerLabels(values, diagnostics) {
+  const labels = {};
+  let usable = !Object.hasOwn(values, 'tracker.labels');
+  const reject = (key, reason) => {
+    const entry = values[key];
+    if (entry.state === 'set') {
+      diagnostics.push({ code: 'invalid-value', key, raw: entry.raw, reason });
+      Object.assign(entry, { state: 'invalid', value: null, items: [] });
+    }
+    usable = false;
+  };
+  for (const key of Object.keys(values)) {
+    const role = key.startsWith(TRACKER_LABELS_PREFIX) && key.slice(TRACKER_LABELS_PREFIX.length);
+    if (key === 'tracker.labels') reject(key, 'not-a-role');
+    else if (role !== false && !Object.hasOwn(TRACKER_LABEL_ROLES, role)) reject(key, 'not-a-role');
+  }
+  for (const [role, { fallback, legacy }] of Object.entries(TRACKER_LABEL_ROLES)) {
+    const key = `${TRACKER_LABELS_PREFIX}${role}`;
+    const entry = values[key];
+    if (entry === undefined || (entry.state === 'set' && entry.value === null)) {
+      labels[role] = fallback;
+      continue;
+    }
+    labels[role] = entry.state === 'set' ? roleLabelName(entry, legacy) : null;
+    if (labels[role] === null) reject(key, 'label-name');
+  }
+  const namesByRole = Object.keys(labels).map((role) => [
+    role,
+    roleLabelNames(labels, role).map((name) => name.toLowerCase()),
+  ]);
+  for (const [role, name] of Object.entries(labels)) {
+    if (name === null) continue;
+    const folded = name.toLowerCase();
+    const shared = namesByRole.some(([other, names]) => other !== role && names.includes(folded));
+    if (!shared) continue;
+    usable = false;
+    if (values[`${TRACKER_LABELS_PREFIX}${role}`]?.state === 'set') {
+      reject(`${TRACKER_LABELS_PREFIX}${role}`, 'duplicate-label');
+    }
+  }
+  return usable ? labels : null;
+}
+
+// Every name a guard accepts for one role: the resolved one and the older one it replaced.
+export function roleLabelNames(labels, role) {
+  const name = labels[role];
+  const { legacy } = TRACKER_LABEL_ROLES[role];
+  return [name, name?.toLowerCase() === legacy?.toLowerCase() ? null : legacy].filter(
+    (label) => typeof label === 'string',
+  );
+}
+
+// Whether a label list carries one of `names`: the whole name, never a part of it, without case,
+// because GitHub attaches an existing `In-Progress` label for the name `in-progress`.
+export function carriesLabel(labels, names) {
+  const wanted = names.map((name) => name.toLowerCase());
+  return labels.some((label) => wanted.includes(label.toLowerCase()));
+}
+
 // The keys whose rules this resolver owns. No other key is validated here.
 function validateOwnedKeys(values, rows, diagnostics) {
   const fast = values[FAST_PROFILE_KEY];
@@ -1308,6 +1407,33 @@ function validateOwnedKeys(values, rows, diagnostics) {
       diagnostics.push({ code: 'invalid-value', key: STRUCTURE_VERSION_KEY, raw: structure.raw });
       Object.assign(structure, { state: 'invalid', value: null, items: [] });
     } else structure.version = version;
+  }
+
+  const initialization = values[STRUCTURE_INITIALIZATION_KEY];
+  if (
+    initialization?.state === 'set' &&
+    // A JSON list `["greenfield"]` flattens to the same raw text, so the value must be the string.
+    !(
+      typeof initialization.value === 'string' &&
+      STRUCTURE_INITIALIZATION_VALUES.includes(initialization.value)
+    )
+  ) {
+    diagnostics.push({
+      code: 'invalid-value',
+      key: STRUCTURE_INITIALIZATION_KEY,
+      raw: initialization.raw,
+    });
+    Object.assign(initialization, { state: 'invalid', value: null, items: [] });
+  }
+
+  const activationTarget = values[STRUCTURE_ACTIVATION_TARGET_KEY];
+  if (activationTarget?.state === 'set' && !isActivationTarget(activationTarget.value)) {
+    diagnostics.push({
+      code: 'invalid-value',
+      key: STRUCTURE_ACTIVATION_TARGET_KEY,
+      raw: activationTarget.raw,
+    });
+    Object.assign(activationTarget, { state: 'invalid', value: null, items: [] });
   }
 
   // The structural `visibility` diagnostics come from `buildValues`; only the domain check is here.
@@ -1502,6 +1628,7 @@ async function resolveValidated({ cwd: cwdInput, tool, mode }, deps) {
   }
   const { values, retired: retiredKeys } = buildValues(rows, located?.source ?? null, diagnostics);
   validateOwnedKeys(values, rows, diagnostics);
+  const trackerLabels = resolveTrackerLabels(values, diagnostics);
   if (hidden) applyForcedValues(values, diagnostics);
   const retired = classifyRetiredRows(rows, retiredKeys, tool, mode, diagnostics);
 
@@ -1520,6 +1647,7 @@ async function resolveValidated({ cwd: cwdInput, tool, mode }, deps) {
       rows: located?.document ? allRows.map((row) => ({ key: row.key, line: row.line })) : null,
     },
     values,
+    trackerLabels,
     retired,
     diagnostics,
   };
@@ -1608,6 +1736,11 @@ export function isSafeBaseRef(value) {
   return value
     .split('/')
     .every((component) => !component.startsWith('.') && !component.endsWith('.lock'));
+}
+
+// A literal remote-tracking branch, without Git's symbolic origin/HEAD alias.
+export function isActivationTarget(value) {
+  return typeof value === 'string' && value.startsWith('origin/') && isSafeBaseRef(value.slice(7));
 }
 
 // The fixed allowlist of guarded row sets, one per operation; never a caller-supplied prefix.
@@ -1721,6 +1854,7 @@ class BaseSourceUnprovable extends Error {}
 // would follow or reject it and the base side cannot tell which.
 function baseCommitReader(context, root, commit) {
   const listings = new Map();
+  const blobs = new Map();
   const listing = async (oid) => {
     if (listings.has(oid)) return listings.get(oid);
     const output = baseOutcome(
@@ -1751,10 +1885,17 @@ function baseCommitReader(context, root, commit) {
     async blobText(relative) {
       const found = await entry(relative);
       if (!found || found.kind !== 'file') return null;
-      return baseOutcome(
-        [...catBlobArgs, found.oid],
-        await runGit(context, root, [...catBlobArgs, found.oid]),
-      );
+      // A located source is read again for its rows; one object id is fetched once per reader.
+      if (!blobs.has(found.oid)) {
+        blobs.set(
+          found.oid,
+          baseOutcome(
+            [...catBlobArgs, found.oid],
+            await runGit(context, root, [...catBlobArgs, found.oid]),
+          ),
+        );
+      }
+      return blobs.get(found.oid);
     },
     async treeNames(relative) {
       const found = await entry(relative);
@@ -1810,12 +1951,33 @@ async function locateInBase(reader, checkoutRoot) {
   return null;
 }
 
+// Locator steps 1 and 2 at one commit of the repository `root` (the checkout root of the call),
+// through the same reader and locator the base comparison uses, for a caller that reads a
+// configuration row at a commit (`system-state-core.mjs`). Returns `{ state: 'located', path,
+// rows }` with the checkout-relative source path and its decoded rows, `{ state: 'none' }` when
+// the commit locates no source through those steps (step 3 is never in a commit), or
+// `{ state: 'unprovable' }` when a symlink or submodule on a path the locator consults leaves the
+// selection unprovable. A Git failure throws GIT_FAILED.
+export async function locateConfigurationAtCommit({ root, commit }, deps = {}) {
+  const context = makeContext(deps);
+  const reader = baseCommitReader(context, root, commit);
+  try {
+    const relative = await locateInBase(reader, root);
+    if (relative === null) return { state: 'none' };
+    const rows = decodeSourceText({ source: 'adr' }, await reader.blobText(relative));
+    return { state: 'located', path: relative, rows: rows ?? [] };
+  } catch (error) {
+    if (error instanceof BaseSourceUnprovable) return { state: 'unprovable' };
+    throw error;
+  }
+}
+
 // Whether the base selects the step-3 file at `relative`: it locates nothing through steps 1 and 2,
 // and no transitional file ranked before it exists in the base, because the working locator stops
 // at the first one present, whatever it holds.
 async function baseSelectsTransitional(reader, checkoutRoot, relative) {
   if ((await locateInBase(reader, checkoutRoot)) !== null) return false;
-  for (const candidate of TRANSITIONAL_FILES) {
+  for (const candidate of TRANSITIONAL_CONFIG_PATHS) {
     if (candidate === relative) return true;
     if ((await reader.entry(candidate)) !== null) return false;
   }

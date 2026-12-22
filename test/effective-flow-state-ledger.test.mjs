@@ -909,11 +909,11 @@ function modeledLedgerBytes(fixture, groups, branchLength) {
   return Buffer.byteLength(serializeLedger(ledger));
 }
 
-// Many selected files with very long paths so that the ledger approaches LEDGER_MAX_BYTES; the
-// last file's name length (BIG_TUNER) and the directory length (BIG_DIR_PAD) are the adjustments. Returns the delivery fixture and its one group.
+// Build the large ledger with more endpoints at shorter paths so both the source and linked
+// worktree stay within macOS PATH_MAX. The last file tunes the serialized size to the boundary.
 async function bigDelivery(t) {
-  const directory = ['d1', 'd2', 'd3', 'd4']
-    .map((name, index) => name.padEnd(index === 3 ? 240 + BIG_DIR_PAD : 240, 'x'))
+  const directory = ['d1', 'd2', 'd3']
+    .map((name, index) => name.padEnd(index === 0 ? 192 : 191, 'x'))
     .join('/');
   const names = Array.from(
     { length: BIG_FILES },
@@ -926,9 +926,8 @@ async function bigDelivery(t) {
   const fixture = await delivery(t, { files });
   return { fixture, group: Object.keys(files) };
 }
-const BIG_FILES = 72;
-const BIG_TUNER = 45;
-const BIG_DIR_PAD = 8;
+const BIG_FILES = 108;
+const BIG_TUNER = 127;
 
 // Invariant (size bound): `ledger init` bounds the ledger's worst case (every group committed with
 // a 64-hex OID). A ledger whose worst case is exactly LEDGER_MAX_BYTES is written, accepts the

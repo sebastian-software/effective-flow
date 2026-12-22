@@ -25,6 +25,24 @@ function eager(body, context = 'test') {
   });
 }
 
+test('approval offer rescans at the advanced delta pin and stops once its shared retry is spent', () => {
+  const offer = shared('plan-overlap-offer').replace(/\s+/g, ' ');
+  assert.match(
+    offer,
+    /successful delta precheck at a different OID than the advisory requires a repeat of the advisory then final view at that OID/,
+  );
+  assert.match(
+    offer,
+    /Allow one such repeat across the whole offer, including after reconfirmation\. Further movement ends the offer with the same retry instruction, even when the retry's inventory was unavailable/,
+  );
+  assert.match(
+    offer,
+    /If refreshed matches contain any new displayed overlap, show the update before recording the decision\. Explicitly ask again about the pending decision with the same digest/,
+  );
+  assert.match(offer, /After reconfirmation repeat the final sequence/);
+  assert.match(offer, /end the offer and tell the person to rerun `review <plan>`/);
+});
+
 function closure() {
   const seen = new Set();
   // The router embeds the session-title checkpoints eagerly in every tool run, so they belong to
@@ -84,7 +102,7 @@ const QUESTION_INVENTORY = Object.freeze(
       ],
       [
         'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
-        '- **Unresolvable path:** `ambiguous` → ask or error message; note that',
+        '- **Unresolvable path:** `ambiguous` → ask or error message; point to `<plan.dir>/` for direct lookup.',
       ],
       [
         'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
@@ -178,7 +196,15 @@ const QUESTION_INVENTORY = Object.freeze(
     'shared/next-steps.md': [
       [
         'not-a-site: selects the terminal open-points recommendation without asking a question',
-        'If `plan` Phase 7 or a returned file-mode plan review requires clarification, select its',
+        'If `plan` Phase 7 or a returned plan review requires clarification, select its',
+      ],
+      [
+        'not-a-site: names the own clarification record as next-step evidence; it asks nothing',
+        'its clarification and decomposition records under the author rule of',
+      ],
+      [
+        'not-a-site: recommends the issue clarification tool without invoking it or asking a question',
+        'established tracker is explicitly retained for clarification, recommend',
       ],
       [
         'not-a-site: describes when the terminal open-points recommendation applies',
@@ -200,13 +226,73 @@ const QUESTION_INVENTORY = Object.freeze(
       ['P-TRK', '```ask'],
       ['P-TRK', 'header: Tracker'],
     ],
-    'shared/plan-input-gateway.md': [
-      ['P-GW', '```ask'],
+    'shared/issue-planning-input.md': [
       [
-        'P-GW',
-        '3. If Stage A returns `issue-reference`, ask below only for exactly one parsed forge reference',
+        'not-a-site: describes reading the plan-issue clarification record; it asks nothing',
+        '- **Clarification record:** take its clarified decisions as maintainer input and its open questions',
       ],
-      ['P-GW', 'header: Plan target'],
+      [
+        'not-a-site: the update basis of plan-issue, which planning never runs',
+        'clarification and the decomposition record as their update basis and never creates a second one',
+      ],
+    ],
+    'shared/runner-comment-records.md': [
+      [
+        'not-a-site: a table row naming the clarification comment marker; it asks nothing',
+        '| `<!-- effective-flow-clarification -->` | clarified decisions and open questions |',
+      ],
+    ],
+    'shared/remote-tracker-operations.md': [
+      [
+        'not-a-site: an operation-reference row for the plan-issue clarification comment builder',
+        '| `clarification-comment-build`        | local          | `comment.body` or `body`                                                                 | `visibility`                                                                                        | `kind`, `marker`, `body`, `openQuestions`                                                       | refuses `hidden`; exactly the two sections; secret boundary                          |',
+      ],
+    ],
+    'shared/tracker-target.md': [
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        '- **Byte-identical identity keys.** `<!-- effective-flow-clarification -->`,',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        '| create a comment                  | status, clarification and decomposition comments                                            |',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        '| update a comment by its ID        | the idempotent update of one own clarification or decomposition comment                     |',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        'capability, and leaves clarification available. It never falls back',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        'clarification comment cannot stay single, and one without description search, where',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        'display name and stable value. A gated run may use that value for this run only after confirmation;',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        'heuristically: ask the user to split the call by target.',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        'leftover forge issue or a shorthand of the external tool. Ask instead of guessing.',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        'run may use that value for this run only after confirmation; only `{{SKILL:setup}}` persists it. A',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        'to enable a write an operator is about to authorize, and observation asks nothing and writes nothing;',
+      ],
+      [
+        'not-a-site: an external target loads only on the interactive external-issue path the envelope never reaches',
+        'two systems, and degrading to a local report would hide work the user asked to publish. Ask the',
+      ],
     ],
     'shared/plan-issue-local-source.md': [
       [
@@ -224,6 +310,75 @@ const QUESTION_INVENTORY = Object.freeze(
       [
         'P-VAL',
         'fall back to evaluating these rules by hand. The clarification gate treats the plan as **not',
+      ],
+    ],
+    'shared/plan-approval.md': [
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        "- **Forgejo:** only a self-confirmation comment by the runner's own proven login whose raw record",
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        '### Forge confirmation',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        '```ask',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        '`approval-view-missing` asks for the leading view to be added, `approval-view-ambiguous` for',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        'view must be narrowed, and a plan may be split; `approval-view-invalid-character` asks for the',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        '1. Run `view`. When `offer` is `blocked`, print its `blocker` and skip the confirmation:',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        '2. Ask whether the person approves this view, naming the digest prefix. For a concept ask once',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        'delegated or non-interactive run never asks, never writes a receipt and treats no answer as',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        'header: Approval',
+      ],
+      [
+        'not-a-site: migration approval describes helper inputs and never offers a decision in an unattended planning run',
+        'inputs for `view`, `offer-check`, `receipt-write` and `verify`. Confirmation uses the full',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        'plan carries this view. `withdraw-intent <digest>` withdraws it. A runner verifies the confirmation',
+      ],
+      [
+        'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
+        'refused (`reason: approval-comment-update`), and a run never asks an agent to post it or offers to',
+      ],
+    ],
+    'shared/plan-overlap-offer.md': [
+      ...[
+        'identity, shared IDs and capability keys, disregarding head OIDs and display order. Track asked',
+        'refresh at the last successful delta OID when present, otherwise ask the inventory for the live',
+        'changed, display a fresh eligible view and ask for approval of that digest. If the digest is the',
+        'decision. Explicitly ask again about the pending decision with the same digest, even if the',
+        'approval view stayed identical. For a hint after `Not now`, obtain confirmation of the displayed',
+        '`review <plan>`. Never repeat a prompt for an already asked digest and displayed match set.',
+      ].map((line) => [
+        'not-a-site: overlap reconfirmation is part of interactive plan approval only',
+        line,
+      ]),
+    ],
+    'shared/plan-contract.md': [
+      [
+        'not-a-site: a pointer to the approval contract, which asks nothing in an unattended run',
+        'it is added. Offer, receipt, forge confirmation and the decision: `shared/plan-approval.md`.',
       ],
     ],
     'shared/plan-publication.md': [
@@ -248,6 +403,10 @@ const QUESTION_INVENTORY = Object.freeze(
       [
         'P-PUB',
         'Then confirm the draft, because Forgejo can ignore the work-in-progress prefix a draft request',
+      ],
+      [
+        'not-a-site: names the approval digest publication reports; it asks nothing',
+        'digest as `approvalDigest` beside `commitOid` for the confirmation `shared/plan-approval.md` owns.',
       ],
     ],
     'shared/plan-reference-routing.md': [
@@ -321,6 +480,28 @@ const QUESTION_INVENTORY = Object.freeze(
       [
         'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
         'header: PR review',
+      ],
+    ],
+    'shared/requirement-deltas.md': [
+      [
+        'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
+        'and `rollback`. Repeat the exact chosen action after confirmation with the returned version as',
+      ],
+      [
+        'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
+        'confirmation with the returned version as `confirmVersion`. An unverified owner keeps the lock in place.',
+      ],
+      [
+        'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
+        "undone and that the workflow no longer merges the PR, and obtain the user's explicit confirmation.",
+      ],
+      [
+        'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
+        'commit in cleanup and obtain confirmation that it contains the whole recorded delivery.',
+      ],
+      [
+        'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
+        'Supply that exact OID as `reconcileCommit` in the cleanup replay preview and confirmation. A changed',
       ],
     ],
     'shared/review-depth.md': [
@@ -406,33 +587,22 @@ const QUESTION_INVENTORY = Object.freeze(
     'tools/plan-review.md': [
       [
         'R-IN',
-        'If the mode or reference is missing or ambiguous, ask for the specific plan file or return to the',
+        'If the reference is missing or ambiguous, ask for the specific plan file. Never heuristically pick',
       ],
-      [
-        'R-LNG',
-        'In issue mode, confirm it agrees with the concrete language in the delegation receipt. If the',
-      ],
-      [
-        'R-LNG',
-        'artifact is mixed or unclear, clarify before editing; do not infer language from the marker.',
-      ],
+      ['R-LNG', 'the artifact is mixed or unclear, clarify before editing.'],
       [
         'R-STA',
         'implemented, ask whether it should be reviewed retrospectively, reopened for a follow-up',
       ],
       [
         'R-DEC',
-        'risk, or later implementation. Clarify it in Phase 3. In file mode, reopen a qualifying deferral',
+        'risk, or later implementation. Clarify it in Phase 3. Reopen a qualifying deferral only if the',
       ],
       ['R-DEC', '### Phase 3: Clarify decisions'],
       ['R-DEC', '5. If a harness ask format supports only three choice options, the'],
       ['R-RUL', '- Ask instead of guessing when a decision significantly affects the later'],
     ],
     'tools/plan.md': [
-      [
-        'P-GW',
-        'description: "Writes actionable local implementation plans without generating code. For a single forge issue outside hidden mode, asks whether to plan on the issue via {{SKILL:plan-issue}} or write a local plan from it; in hidden mode, writes the local plan from it directly. Records the recommended implementation workflow in the plan header."',
-      ],
       [
         'P-RUL',
         'Recognize the unattended envelope before the gateway; its contract overrides interactive asks and the ordinary argument path.',
@@ -707,7 +877,7 @@ test('the envelope lists every control and fail-closed abort, and rejects misord
   );
   assert.match(
     entry,
-    /Never load `plan-input-gateway` or delegate to `\{\{SKILL:plan-issue\}\}`.*even when it is malformed/,
+    /Never load `plan-input-gateway` for a recognized envelope, even when it is malformed/,
   );
   assert.match(
     entry,
@@ -832,7 +1002,7 @@ test('readiness requires all R1-R4, treats doubt and labels correctly, and tags 
     'R3:',
     'R4:',
     'Doubt counts as `not-ready`',
-    'label `effective-flow-needs-planning`',
+    '`needsPlanning` role label',
     'Verdict: ready|not-ready',
     'Failed: <R-ids or none>',
     'Reason: <one line, at most 160 characters, in language.workflow>',
@@ -840,7 +1010,7 @@ test('readiness requires all R1-R4, treats doubt and labels correctly, and tags 
     includesLiteral(readiness, literal);
   assert.match(
     readiness.replace(/\s+/g, ' '),
-    /ordering only and never satisfies a criterion or proves readiness/,
+    /`needsPlanning` role label never satisfies a criterion or proves readiness/,
   );
   const examples = [...readiness.matchAll(/^\|\s*(ready|not-ready)\s*\|([^|]+)\|([^|]+)\|/gm)];
   for (const verdict of ['ready', 'not-ready']) {
@@ -858,7 +1028,11 @@ test('Issue metadata is bilingual-neutral, conditional and the last header field
   assert.match(plan, /\*\*Issue:\*\* #<N>/);
   assert.match(
     plan,
-    /<!-- For the local issue source or the unattended single-issue path: -->\n\*\*Issue:\*\* #<N>/,
+    /<!-- For the local issue source or the unattended single-issue path, or `\*\*External issue:\*\* <id>`: -->\n\*\*Issue:\*\* #<N>/,
+  );
+  assert.match(
+    shared('plan-contract'),
+    /^\| External issue\s*\| `\*\*External issue:\*\*`\s*\| `\*\*External issue:\*\*`\s*\|$/m,
   );
   assert.match(
     shared('plan-contract'),

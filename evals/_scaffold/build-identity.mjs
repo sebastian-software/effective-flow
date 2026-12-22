@@ -39,11 +39,9 @@
 // covers them. A runtime script the gate *executes* is the opposite case and does need one: nothing
 // inlines it and no pointer names it, so `scripts/delegation-envelope.mjs` and its `-core.mjs` half
 // are seeded explicitly beside the delegation targets.
-// Neither `scripts/remote-tracker.mjs` nor its `-core.mjs` half is a member: `scaffold.mjs`
-// overwrites that exact path in the copied tree with the stub before any run, and the stub is
-// already hashed separately as the `instrument` part, so no sandbox run ever loads the shipped
-// helper's content and none ever reaches the core module it imports. That exclusion turns on the
-// stub, not on the file extension — the envelope helper carries no stub and is hashed as shipped.
+// The shipped `scripts/remote-tracker.mjs` is excluded: `scaffold.mjs` overwrites that path with
+// the stub, which is hashed as instrument. The preflight can still load its core through the
+// activation proof's dependencies, so the gate's module graph includes that core as shipped.
 //
 // Deriving rather than listing keeps the set from drifting as fragments are added, and it keeps the
 // property the binding exists for: any change to the text the gate itself executes still invalidates
@@ -141,7 +139,7 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import process from 'node:process';
-import { relative, resolve } from 'node:path';
+import { posix, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 const REPOSITORY_ROOT = resolve(import.meta.dirname, '..', '..');
@@ -149,6 +147,13 @@ const REPOSITORY_ROOT = resolve(import.meta.dirname, '..', '..');
 // A marker rather than a plausible hash, so a tree built for an eval cannot be mistaken for one
 // built for release if it ever escapes the sandbox.
 const EVAL_GIT_HASH = 'eval';
+
+export const STRUCTURE_GATE_ENTRY = 'scripts/structure-gate.mjs';
+export const STRUCTURE_GATE_SEEDS = Object.freeze([
+  STRUCTURE_GATE_ENTRY,
+  'scripts/structure-gate-core.mjs',
+  'scripts/structure-gate-activation.json',
+]);
 
 // The stub replaces `scripts/remote-tracker.mjs` inside the copied tree, the scaffold writes the
 // configuration ADR the gate reads, and `sandbox.mjs` decides where all of it lands — including the
@@ -251,6 +256,27 @@ export function applyScenarioSkillOverlay(suite, scenario, skillRoot) {
 // a re-round scenario reachability would have spared.
 const LOAD_POINTER_RE = /\*\*Load on demand:\*\* Read `shared\/([^`\n]+)\.md`/g;
 
+// Node loads the gate's static module graph before deciding which proof provider will run.
+// Include those modules from the built skill, including modules the tracker CLI stub does not
+// replace. Operation-specific dynamic imports in those libraries are outside the preflight.
+const LOCAL_STATIC_IMPORT_RE =
+  /(?:^|[\n;}])\s*(?:(?:import|export)\b[^'";()]*\bfrom\s*|import\s*)['"](\.[^'"\n]+)['"]/g;
+
+function structureGateModules(skillRoot) {
+  const modules = new Set([STRUCTURE_GATE_ENTRY]);
+  for (const module of modules) {
+    const source = readFileSync(resolve(skillRoot, module), 'utf8');
+    for (const [, specifier] of source.matchAll(LOCAL_STATIC_IMPORT_RE)) {
+      const dependency = posix.join(posix.dirname(module), specifier);
+      if (!dependency.startsWith('scripts/')) {
+        throw new Error(`structure gate module ${module} imports outside scripts/: ${specifier}`);
+      }
+      modules.add(dependency);
+    }
+  }
+  return modules;
+}
+
 // Follows the seeds' own load pointers through the built tree, transitively, and returns the
 // relative paths a `merge-gate` run reads. Every seed is scanned rather than the gate tool alone,
 // because a delegation target carries load pointers of its own. The `.mjs` seeds are scanned with
@@ -273,6 +299,9 @@ function deriveLoadSet(skillRoot, seeds) {
   for (const seed of seeds) {
     if (existsSync(resolve(skillRoot, seed))) continue;
     throw new Error(`load-set seed missing from the built skill at ${skillRoot}: ${seed}`);
+  }
+  if (set.has(STRUCTURE_GATE_ENTRY)) {
+    for (const module of structureGateModules(skillRoot)) set.add(module);
   }
   const pending = [...seeds];
   while (pending.length > 0) {

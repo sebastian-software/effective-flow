@@ -97,7 +97,7 @@ function near(first, second, span = 300) {
 }
 
 const CHECKPOINTS = 'src/shared/session-title-checkpoints.md';
-const SILENT_TOOLS = ['version', 'setup', 'cleanup', 'open-plans', 'retro', 'focus', 'overview'];
+const SILENT_TOOLS = ['version', 'setup', 'cleanup', 'retro', 'focus', 'overview'];
 
 function silentToolsOf(fragment) {
   const silent = fragment.match(/(`version`[\s\S]*?) stay silent/);

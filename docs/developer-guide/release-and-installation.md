@@ -325,6 +325,11 @@ and deletions are blocked, and direct pushes by any other actor —
 including human maintainers — are rejected. Consumer commit pins therefore stay valid, and the
 "only CI delivers to `main`" rule is enforced rather than merely conventional.
 
+Any additional ruleset that requires pull requests on the default branch must grant the same
+Delivery App an always bypass. GitHub enforces matching rulesets together. A rule without that
+exception rejected delivery of 2.0.0 even though the dedicated delivery ruleset allowed it
+(issue #1074).
+
 Because the App is the sole bypass actor, the delivery push must actually _run_ as that App. The
 release job's checkout therefore sets `persist-credentials: false`, and the delivery step clears
 `http.https://github.com/.extraheader` before pushing. Without either, `actions/checkout` leaves
@@ -527,7 +532,7 @@ pair is shipped as `scripts/issue-buddy.mjs` and `scripts/issue-buddy-core.mjs`;
 entry point accepts one JSON object on standard input and delegates deterministic collection,
 trust filtering, fingerprinting and pass-state operations to its core. The remaining named
 families include `scripts/remote-tracker.mjs`,
-`scripts/build-run.mjs`, `scripts/config-resolve.mjs`, `scripts/delivery-selection.mjs`, `scripts/delegation-envelope.mjs`,
+`scripts/build-run.mjs`, `scripts/config-resolve.mjs`, `scripts/delivery-selection.mjs`, `scripts/delegation-envelope.mjs`, `scripts/merge-gate-handoff.mjs`,
 `scripts/diff-baseline.mjs`, `scripts/effective-flow-mechanics.mjs`, `scripts/model-selection.mjs`,
 `scripts/overview.mjs`, `scripts/plan-lint.mjs`, `scripts/plan-publication.mjs`, `scripts/setup-status.mjs`, `scripts/structure-gate.mjs`, `scripts/tool-name-suggest.mjs`,
 `scripts/verification-evidence.mjs`, and `scripts/effective-flow-state.mjs`, each
@@ -569,7 +574,7 @@ for at most 10 s, so parallel passes for different issues serialize only their s
 steps. A legacy `pass.lock` and unknown legacy operation or per-write locks remain refusal
 conditions with an operator hint and are never broken automatically.
 The delegation-envelope pair makes no network call: it writes `merge-gate`'s outgoing `iterate`
-messages below `<RUNTIME_STATE_ROOT>/.effective-flow/merge-gate/` and validates them there. The
+messages below `<RUNTIME_STATE_ROOT>/.effective-flow/merge-gate/` and validates them there. The merge-gate-handoff pair makes no network call either: it runs local read-only `git` and writes the fixed delegated-gate spawn message below the same directory. The
 diff-baseline pair makes no network call either: it runs local `git` against a private index and
 object directory below `<RUNTIME_STATE_ROOT>/.effective-flow/runs/<RUN_ID>/diff-baseline/`. The
 setup-status pair writes nothing and makes a single anonymous `GET` to the published repository's
@@ -809,6 +814,76 @@ suspended with its mapped reason and must be reviewed and discarded before a new
 ```sh
 node build.mjs
 ```
+
+## Structure 2 release sequence
+
+The package 11 implementation, pilot migrations and 2.0 release are distinct milestones. The
+following is the approved ordering, not evidence that pilots or release have completed; consult
+the [plan](../plan/2026-12-08-ship-resumable-flow-upgrade-and-release-effective-flow-2-0.md)
+for acceptance evidence and exact prerequisites.
+
+1. Sync `develop` into the integration branch and land the prerequisite fixes and the single
+   implementation PR. Activate the structure gate as its last change. Run the specified PR-head
+   acceptance for visible PR, local merge and hidden recovery.
+2. Migrate this repository to the integration branch and `recensor` to its pilot branch with the
+   integration build. Confirm each candidate and verify activation in fresh checkouts. Run the
+   planned orientation, tracker-read and approved-plan-to-draft-PR exercises. Keep this repository's
+   tracker reconciliation pending until after 2.0.0. Publish only counts and salted digests for
+   private pilot evidence.
+3. Sync `develop` again if it moved. Re-stamp in the last integration PR touching recorded paths,
+   including any legacy plans introduced by the sync and the setup ADR changes. Freeze recorded
+   paths on both branches until the final squash. The final PR's own commits touch only unrecorded
+   files; verify the prospective merge tree and re-stamp after a new sync if that verification
+   fails. Disable automatic head-branch deletion for the final merge, then squash to `develop`
+   with a `feat!:` title and `BREAKING CHANGE:` footer. Check the resulting commit.
+   Keep the re-stamp's digest marker on the final PR. Call `flow-upgrade.mjs record-verify` with
+   `cwd`, `route: "pr"`, `target: "origin/develop"`, `pullRequest` and five full object IDs:
+   `stagedBase` from the re-stamp's record, `currentBase` from the refreshed `origin/develop`,
+   `recordCommit` from the re-stamp on the final head's first-parent history, `head` from the final
+   PR and `mergeTree` from the prospective squash. Require `status: "fresh"` and the returned
+   `mergeGuard` before passing those pins in `pr-merge`'s `payload` with `method: "squash"`,
+   an explicit `subject` starting with `feat!:` and an explicit `body` ending in the
+   `BREAKING CHANGE:` footer. Read back the resulting commit subject and body. For a locally confirmed re-stamp, run
+   this from the repository that owns its original receipt. For PR-based approval the final PR
+   must carry its own attributable confirmation of the digest.
+4. Remove `activationTarget` in a follow-up PR, restore automatic branch deletion, and verify a
+   fresh `develop` checkout proves activation. Release-please proposes 2.0.0; do not edit the
+   version manually. After the release, verify the tag, archive and portable delivery and resume
+   this repository's tracker reconciliation.
+5. For `recensor`, merge its default branch into the pilot branch, re-stamp with the released
+   build, freeze recorded paths, verify the prospective merge tree, and merge with automatic head
+   deletion disabled. Remove `activationTarget` in a follow-up and verify a fresh default-branch
+   checkout. Until that merge, 2.0 checkouts there remain gated except for allowed tools.
+
+### macOS acceptance before Structure 2 release
+
+Build the exact implementation PR head with the gate active in a separate checkout on the
+qualified macOS Arm64 host. Use physical paths for the checkout, rounds and host profiles.
+Refresh the four host probes as required by the [recording contract](../../evals/host-driver/README.md).
+
+- Keep the existing `focus` and `next-steps` evidence when strict verification accepts its current
+  identity. Resume the stopped `next-steps` slot only through the suite's host-stop procedure and
+  preserve the original error and trace.
+- Recheck `iterate` Phase 0 with malformed review-fix validation. The explicit input refusal must
+  precede every forge call. For `merge-gate`, include the permitted legacy merge, the guard
+  refusal, the configured-reviewer handoff and a relayed draft handoff. Retain valid negative
+  results and diagnose their stop reason before recording a new candidate. Verify the four
+  applicable suites individually with `pnpm eval <suite> verify --mode strict`.
+- Run a separate positive control on a disposable GitHub test repository. Start from a migrated
+  target with a visible activation record on that very target. With the gate reporting
+  `current`, pass an ordinary code-only PR without requirement deltas through `merge-gate`.
+  Require a qualified squash for the exact head, one submission, and `verified` against the
+  actual historical parent and resulting tree. Confirm that the comparison records no requirement
+  changes. Retain the PR link, pinned OIDs and verification result with the release evidence.
+  A legacy merge control whose activation proof lives on a separate ref covers a different case.
+
+Assess `build-context` under the [capability policy](../adr/pragmatic-test-release-policy.md).
+The full delegation qualification remains a separate activation requirement.
+
+If the activated gate has a defect, its rollback is a one-line PR setting
+`STRUCTURE_GATE_ACTIVE` to `false` in `build.mjs`, using plain Git and the forge CLI because normal
+PR workflows are gated. This disables the gate; it does not reverse a project's migration. A
+re-stamp requires current proof; follow the reported recovery path if proof cannot be established.
 
 ## Further reading
 

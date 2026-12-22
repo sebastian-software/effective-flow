@@ -6,7 +6,7 @@ loop, poll an output file or a log, or replace a missing supported wait with a b
 | Wait kind                    | Caller position                     | Host                                                      | Mechanism                                                                                                                                                                                            |
 | ---------------------------- | ----------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Pull-request checks or bot   | Top level or delegated orchestrator | T3 Code                                                   | Follow `host-pr-watch`. Only the owning thread starts or awaits a watch or wake. Apply its no-wake stop when no approved transport can wake the run.                                                 |
-| Checks helper                | Any position admitted by the site   | Non-T3 hosts                                              | Foreground `pr-checks-wait`, one 8-minute slice at a time under "Foreground waits".                                                                                                                  |
+| Checks helper                | Any position admitted by the site   | Non-T3 hosts                                              | Foreground `pr-checks-wait`, in bounded slices under "Foreground waits".                                                                                                                             |
 | Bot wait                     | Any position admitted by the site   | Non-T3 hosts                                              | One foreground sleep under "Foreground waits", followed by the site's re-read.                                                                                                                       |
 | Capacity backoff             | Any position admitted by the site   | Any                                                       | One foreground wait under "Foreground waits", only within the existing retry budget.                                                                                                                 |
 | Post-merge issue observation | Any position admitted by the site   | Any                                                       | Use the bounded foreground grace period in `issue-post-merge-observation`.                                                                                                                           |
@@ -28,13 +28,16 @@ loop, poll an output file or a log, or replace a missing supported wait with a b
 Claude Code Bash defaults to 120000 ms and allows at most 600000 ms. Pass
 `timeout: 600000` for the prescribed foreground waits. On another host use its verified foreground
 limit and leave time for startup and cleanup. A bounded equivalent may run only when the host can
-return its result within that bound. The native Codex foreground limit and long-command completion
-wake are unverified. An exec session ID alone establishes neither.
+return its result within that bound. Native Codex has no verified long-command completion wake.
+An exec session ID does not establish foreground completion.
 
-- **Checks.** Pass `payload.sliceMinutes: 8` or a smaller supported slice when needed. Continue
-  only on `result.resume: true`, passing `result.cursor` as `payload.cursor` with the original
-  pull-request identity and slice. Use the same overall deadline and wait budget. A tool timeout,
-  failure, missing cursor or unsupported blocking form ends the wait without a passing result.
+- **Checks.** Pass `payload.sliceMinutes: 8` when the verified foreground limit fits. For the native
+  Codex shell tool with a 30-second `yield_time_ms` limit, use `payload.sliceSeconds: 20` and
+  `yield_time_ms: 30000` so there is time to return the helper result. Use exactly one slice field.
+  Continue only on `result.resume: true`, passing `result.cursor` as
+  `payload.cursor` with the original pull-request identity and slice. Use the same overall deadline
+  and wait budget. A tool timeout, session handle, failure, missing cursor or unsupported blocking
+  form ends the wait without a passing result.
 - **Bot.** Use one `sleep` of `min(mergeGate.botWaitMinutes, 9) * 60` seconds, at most
   `sleep 540`. Report a configured value above nine minutes and the cap once per top-level
   `merge-gate` or `iterate` invocation, including waits made by its delegated rounds. Keep the

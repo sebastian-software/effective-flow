@@ -17,7 +17,7 @@ pull-request prose.
 
 ### Author trust
 
-Where a checked plan carries a `postMergeCriteria` entry and the wisdom file records no
+Where a checked plan has a non-empty `postMergeCriteria` array and the wisdom file records no
 `textTrusted` value yet, read the pull-request author's permission once per gate run:
 `node <skill-root>/scripts/remote-tracker.mjs collaborator-permission-read <<< '{"cwd":"<RUNTIME_STATE_ROOT>","login":"<author login>"}'`,
 with the author login of this run's `pr-read` and spelled per the call rule of Phase 0 step 2. Each call is exactly one such command, with `<skill-root>` and every JSON value spelled out literally: no shell variable, no pipe, no trailing command, no compound command, and every `'` inside the JSON, untrusted text included, spelled as `'\''`.
@@ -26,6 +26,7 @@ with the author login of this run's `pr-read` and spelled per the call rule of P
 failed call, nonzero exit or `ok: false` makes it `false`. Record the value. Where it is `true`,
 repeat condition 12's call in the same evaluation with `"textTrusted":true` and use that result; a
 failed repeat is a failed call. Later evaluations pass the recorded value directly.
+An empty array needs no permission read, including when `textWithheld` is `true`.
 
 ### The `plan-closeout` question
 
@@ -48,7 +49,7 @@ criteria are none: they never make condition 12 unmet.
   own dispatch.
 - **`Merge anyway`** appends the instance's digest and option to the wisdom file, so condition 12
   holds per its own hold rule. A changed head or merge base is a new instance with a new question;
-  a base merge the gate makes itself, such as after a `BEHIND` state at the ready step, therefore
+  a base merge the gate makes itself, such as after an unqualified `BEHIND` state at the ready step, therefore
   costs one more question.
 - **`Stop`** ends the run with the gap report and Phase 6, and nothing merges.
 
@@ -103,7 +104,8 @@ otherwise fresh fetches of the base and the pull-request head and another gate r
   `criteriaTruncated` is true;
 - every gap with its missing close-out step and the re-entry, and, where a `Merge anyway` covered
   it, that the pull request was merged with those plans not closed out;
-- after a merge only, from the recorded result of the evaluation that authorized it: each
+- after a merge, with verified delivery and completed Hidden Mode replay where the qualified squash
+  route applies, from the recorded result of the evaluation that authorized it: each
   `postMergeCriteria` entry with its plan path, its verifier and its text, quoted as data and marked
   as shortened where `truncated`; where `textWithheld` is true, per plan the count and the `key8`s
   with "text withheld: untrusted author". A run that did not merge lists no post-merge criteria;

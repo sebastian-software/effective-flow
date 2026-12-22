@@ -8,7 +8,7 @@
   "pullRequest": 42,
   "linkedIssue": 17,
   "repository": {
-    "host": "github.com",
+    "host": "github.example.invalid",
     "owner": "example",
     "repository": "flow",
     "provider": "github"
@@ -69,7 +69,7 @@
         "operation": "repository-resolve",
         "provider": "github",
         "data": {
-          "host": "github.com",
+          "host": "github.example.invalid",
           "owner": "example",
           "repository": "flow",
           "slug": "example/flow",
@@ -93,7 +93,7 @@
             "kind": "pull-request",
             "number": 42,
             "repository": {
-              "host": "github.com",
+              "host": "github.example.invalid",
               "owner": "example",
               "repository": "flow",
               "provider": "github"
@@ -112,7 +112,7 @@
         "provider": "github",
         "data": {
           "repository": {
-            "host": "github.com",
+            "host": "github.example.invalid",
             "owner": "example",
             "repository": "flow",
             "slug": "example/flow",
@@ -151,7 +151,7 @@
         "merged_at": "2026-09-08T11:20:00Z",
         "merge_commit_sha": "0a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3",
         "body": "## Summary\n\nPhase 5.5 now reads the canonical planning comment of every still-open linked issue and reports\nits recorded open points. The report names the observation once per assessed issue.\n\n> The gate keeps the observation \"report-only\": it stays out of the completion verdict, and it's\n> never a merge blocker.\n\nEscapes stay as written: a Windows path `C:\\flow\\merge-gate`, a doubled `\\\\` and a quoted `\\\"`.\n\n## Issue implementation lifecycle\n\n<!-- effective-flow-issue-lifecycle:v1 {\"target\":\"forge\",\"repository\":\"example/flow\",\"externalTool\":null,\"items\":[{\"issue\":\"#17\",\"relationship\":\"refs\",\"container\":null,\"containerMechanism\":null}]} -->\n",
-        "html_url": "https://github.com/example/flow/pull/42",
+        "html_url": "https://github.example.invalid/example/flow/pull/42",
         "labels": [],
         "head": {
           "ref": "effective-flow/build/post-merge-issue-open-points",
@@ -185,8 +185,9 @@
             "updatedAt": "2026-09-08T11:20:00.000Z",
             "state": "closed",
             "mergedAt": "2026-09-08T11:20:00.000Z",
+            "mergeCommit": "0a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3",
             "labels": [],
-            "url": "https://github.com/example/flow/pull/42",
+            "url": "https://github.example.invalid/example/flow/pull/42",
             "repository": "example/flow",
             "head": "effective-flow/build/post-merge-issue-open-points",
             "base": "develop",
@@ -212,7 +213,13 @@
           },
           "command": {
             "executable": "gh",
-            "args": ["api", "--include", "repos/example/flow/pulls/42"],
+            "args": [
+              "api",
+              "--hostname",
+              "github.example.invalid",
+              "--include",
+              "repos/example/flow/pulls/42"
+            ],
             "includesHeaders": true
           },
           "conditionalWriteAvailable": false
@@ -239,7 +246,7 @@
           },
           "command": {
             "executable": "gh",
-            "args": ["api", "user"]
+            "args": ["api", "--hostname", "github.example.invalid", "user"]
           },
           "conditionalWriteAvailable": false
         },
@@ -256,7 +263,7 @@
             "pullRequest": {
               "number": 42,
               "title": "feat: report the recorded open points of a linked issue after the merge",
-              "url": "https://github.com/example/flow/pull/42",
+              "url": "https://github.example.invalid/example/flow/pull/42",
               "state": "MERGED",
               "isDraft": false,
               "mergeable": "UNKNOWN",
@@ -278,7 +285,7 @@
                               "name": "ci",
                               "status": "COMPLETED",
                               "conclusion": "SUCCESS",
-                              "detailsUrl": "https://github.com/example/flow/actions/runs/1",
+                              "detailsUrl": "https://github.example.invalid/example/flow/actions/runs/1",
                               "isRequired": true,
                               "databaseId": 49608812347,
                               "startedAt": "2026-09-08T10:01:10Z",
@@ -324,7 +331,7 @@
             "baseRef": "develop",
             "mergeState": "UNKNOWN",
             "mergeable": "UNKNOWN",
-            "url": "https://github.com/example/flow/pull/42",
+            "url": "https://github.example.invalid/example/flow/pull/42",
             "checksReported": true,
             "checkCount": 1,
             "supersededCheckCount": 0,
@@ -333,7 +340,7 @@
                 "name": "ci",
                 "status": "COMPLETED",
                 "conclusion": "SUCCESS",
-                "url": "https://github.com/example/flow/actions/runs/1",
+                "url": "https://github.example.invalid/example/flow/actions/runs/1",
                 "required": true,
                 "startedAt": "2026-09-08T10:01:10.000Z",
                 "completedAt": "2026-09-08T10:04:32.000Z",
@@ -343,7 +350,7 @@
           },
           "command": {
             "executable": "gh",
-            "args": ["api", "graphql", "--input", "-"],
+            "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
             "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){number title url state isDraft mergeable mergeStateStatus baseRefName headRefOid commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion detailsUrl isRequired(pullRequestNumber:$number) databaseId startedAt completedAt checkSuite{databaseId app{slug} workflowRun{databaseId event workflow{databaseId}}}} ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number) createdAt}}}}}}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
           },
           "conditionalWriteAvailable": false
@@ -361,7 +368,7 @@
       "provider": [
         {
           "bucket": "pass",
-          "link": "https://github.com/example/flow/actions/runs/1",
+          "link": "https://github.example.invalid/example/flow/actions/runs/1",
           "name": "ci",
           "state": "SUCCESS"
         }
@@ -383,7 +390,7 @@
                 "name": "ci",
                 "status": "COMPLETED",
                 "conclusion": "SUCCESS",
-                "url": "https://github.com/example/flow/actions/runs/1"
+                "url": "https://github.example.invalid/example/flow/actions/runs/1"
               }
             ]
           },
@@ -395,7 +402,7 @@
                 "checks",
                 "42",
                 "--repo",
-                "example/flow",
+                "github.example.invalid/example/flow",
                 "--watch",
                 "--interval",
                 "10"
@@ -409,7 +416,7 @@
                 "checks",
                 "42",
                 "--repo",
-                "example/flow",
+                "github.example.invalid/example/flow",
                 "--json",
                 "bucket,link,name,state"
               ],
@@ -434,7 +441,7 @@
               "login": "flow-gate",
               "type": "User"
             },
-            "html_url": "https://github.com/example/flow/pull/42#issuecomment-900001",
+            "html_url": "https://github.example.invalid/example/flow/pull/42#issuecomment-900001",
             "created_at": "2026-09-08T09:30:00Z"
           }
         ]
@@ -453,13 +460,20 @@
                 "isBot": false,
                 "authorType": "human"
               },
-              "url": "https://github.com/example/flow/pull/42#issuecomment-900001",
+              "url": "https://github.example.invalid/example/flow/pull/42#issuecomment-900001",
               "createdAt": "2026-09-08T09:30:00.000Z"
             }
           ],
           "command": {
             "executable": "gh",
-            "args": ["api", "--paginate", "--slurp", "repos/example/flow/issues/42/comments"]
+            "args": [
+              "api",
+              "--hostname",
+              "github.example.invalid",
+              "--paginate",
+              "--slurp",
+              "repos/example/flow/issues/42/comments"
+            ]
           },
           "conditionalWriteAvailable": false
         },
@@ -474,7 +488,7 @@
         [
           {
             "id": 700001,
-            "html_url": "https://github.com/example/flow/pull/42#pullrequestreview-700001",
+            "html_url": "https://github.example.invalid/example/flow/pull/42#pullrequestreview-700001",
             "user": {
               "login": "casey-reviewer",
               "type": "User"
@@ -494,7 +508,7 @@
           "result": [
             {
               "id": 700001,
-              "url": "https://github.com/example/flow/pull/42#pullrequestreview-700001",
+              "url": "https://github.example.invalid/example/flow/pull/42#pullrequestreview-700001",
               "author": {
                 "login": "casey-reviewer",
                 "isBot": false,
@@ -510,6 +524,8 @@
             "executable": "gh",
             "args": [
               "api",
+              "--hostname",
+              "github.example.invalid",
               "--paginate",
               "--slurp",
               "repos/example/flow/pulls/42/reviews?per_page=100"
@@ -544,7 +560,7 @@
           "result": [],
           "command": {
             "executable": "gh",
-            "args": ["api", "graphql", "--input", "-"],
+            "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
             "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved path line startLine diffSide comments(first:100){nodes{id databaseId url body path line originalLine startLine originalStartLine createdAt author{__typename login}}pageInfo{hasNextPage endCursor}}}pageInfo{hasNextPage endCursor}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
           },
           "steps": [
@@ -552,7 +568,7 @@
               "step": "threads-page",
               "command": {
                 "executable": "gh",
-                "args": ["api", "graphql", "--input", "-"],
+                "args": ["api", "--hostname", "github.example.invalid", "graphql", "--input", "-"],
                 "stdin": "{\"query\":\"query($owner:String!,$repo:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved path line startLine diffSide comments(first:100){nodes{id databaseId url body path line originalLine startLine originalStartLine createdAt author{__typename login}}pageInfo{hasNextPage endCursor}}}pageInfo{hasNextPage endCursor}}}}}\",\"variables\":{\"owner\":\"example\",\"repo\":\"flow\",\"number\":42}}\n"
               }
             }
@@ -579,7 +595,7 @@
             "name": "effective-flow-issue-done"
           }
         ],
-        "html_url": "https://github.com/example/flow/issues/17",
+        "html_url": "https://github.example.invalid/example/flow/issues/17",
         "pull_request": null
       },
       "envelope": {
@@ -598,7 +614,7 @@
               },
               "state": "open",
               "labels": ["effective-flow-issue-in-progress", "effective-flow-issue-done"],
-              "url": "https://github.com/example/flow/issues/17",
+              "url": "https://github.example.invalid/example/flow/issues/17",
               "repository": "example/flow"
             },
             "outcome": "open",
@@ -610,18 +626,153 @@
           "commands": [
             {
               "executable": "gh",
-              "args": ["api", "--include", "repos/example/flow/issues/17"],
+              "args": [
+                "api",
+                "--hostname",
+                "github.example.invalid",
+                "--include",
+                "repos/example/flow/issues/17"
+              ],
               "includesHeaders": true,
               "timeoutMs": 30000
             },
             {
               "executable": "gh",
-              "args": ["api", "--include", "repos/example/flow/issues/17"],
+              "args": [
+                "api",
+                "--hostname",
+                "github.example.invalid",
+                "--include",
+                "repos/example/flow/issues/17"
+              ],
               "includesHeaders": true,
               "timeoutMs": 30000
             }
           ],
           "conditionalWriteAvailable": false
+        },
+        "dryRun": false
+      }
+    },
+    "pr-merged-plan-evidence": {
+      "input": {
+        "number": 42,
+        "issues": [17],
+        "planDir": "docs/plan",
+        "hiddenMode": false,
+        "cwd": "/tmp"
+      },
+      "providers": [
+        {
+          "number": 42,
+          "title": "feat: report the recorded open points of a linked issue after the merge",
+          "state": "closed",
+          "draft": false,
+          "merged": true,
+          "merged_at": "2026-09-08T11:20:00Z",
+          "merge_commit_sha": "0a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3",
+          "body": "## Summary\n\nPhase 5.5 now reads the canonical planning comment of every still-open linked issue and reports\nits recorded open points. The report names the observation once per assessed issue.\n\n> The gate keeps the observation \"report-only\": it stays out of the completion verdict, and it's\n> never a merge blocker.\n\nEscapes stay as written: a Windows path `C:\\flow\\merge-gate`, a doubled `\\\\` and a quoted `\\\"`.\n\n## Issue implementation lifecycle\n\n<!-- effective-flow-issue-lifecycle:v1 {\"target\":\"forge\",\"repository\":\"example/flow\",\"externalTool\":null,\"items\":[{\"issue\":\"#17\",\"relationship\":\"refs\",\"container\":null,\"containerMechanism\":null}]} -->\n",
+          "html_url": "https://github.example.invalid/example/flow/pull/42",
+          "labels": [],
+          "head": {
+            "ref": "effective-flow/build/post-merge-issue-open-points",
+            "sha": "7c2e9a41b6d8f0e3a5c7b9d1f3e5a7c9b1d3f5e7",
+            "repo": {
+              "id": 4201,
+              "full_name": "example/flow"
+            }
+          },
+          "base": {
+            "ref": "develop",
+            "repo": {
+              "id": 4201,
+              "full_name": "example/flow"
+            }
+          },
+          "user": {
+            "login": "flow-gate",
+            "type": "User"
+          },
+          "created_at": "2026-09-08T08:00:00Z",
+          "updated_at": "2026-09-08T11:20:00Z",
+          "changed_files": 1
+        },
+        {
+          "permission": "write",
+          "user": {
+            "login": "flow-gate"
+          }
+        },
+        [
+          {
+            "filename": "src/shared/merge-gate-issue-observation.md",
+            "status": "modified",
+            "additions": 12,
+            "deletions": 2,
+            "changes": 14
+          }
+        ]
+      ],
+      "envelope": {
+        "ok": true,
+        "operation": "pr-merged-plan-evidence",
+        "provider": "github",
+        "data": {
+          "result": {
+            "outcome": "evaluated",
+            "pullRequest": {
+              "number": 42,
+              "mergeCommit": "0a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3",
+              "base": "develop",
+              "sameRepository": true,
+              "author": "flow-gate",
+              "changedFiles": 1
+            },
+            "trust": {
+              "trusted": true,
+              "reason": "trusted",
+              "authorPermission": "write"
+            },
+            "issues": [
+              {
+                "number": 17,
+                "plans": []
+              }
+            ],
+            "rejected": [],
+            "truncated": []
+          },
+          "commands": [
+            {
+              "executable": "gh",
+              "args": [
+                "api",
+                "--hostname",
+                "github.example.invalid",
+                "--include",
+                "repos/example/flow/pulls/42"
+              ],
+              "includesHeaders": true
+            },
+            {
+              "executable": "gh",
+              "args": [
+                "api",
+                "--hostname",
+                "github.example.invalid",
+                "repos/example/flow/collaborators/flow-gate/permission"
+              ]
+            },
+            {
+              "executable": "gh",
+              "args": [
+                "api",
+                "--hostname",
+                "github.example.invalid",
+                "repos/example/flow/pulls/42/files?per_page=100&page=1"
+              ]
+            }
+          ]
         },
         "dryRun": false
       }
@@ -643,7 +794,7 @@
             "name": "effective-flow-issue-done"
           }
         ],
-        "html_url": "https://github.com/example/flow/issues/17",
+        "html_url": "https://github.example.invalid/example/flow/issues/17",
         "pull_request": null
       },
       "envelope": {
@@ -657,7 +808,7 @@
             "body": "The merge gate should surface what a linked issue still has open once its pull request is merged.\n\n## Acceptance criteria\n\n- The post-merge observation reads the canonical planning comment of every still-open linked issue.\n- The report names the recorded open points once per assessed issue.\n\n## Notes\n\nThe child issue tracking the external-target half is still open.",
             "state": "open",
             "labels": ["effective-flow-issue-in-progress", "effective-flow-issue-done"],
-            "url": "https://github.com/example/flow/issues/17",
+            "url": "https://github.example.invalid/example/flow/issues/17",
             "repository": "example/flow",
             "author": {
               "isBot": null,
@@ -666,7 +817,13 @@
           },
           "command": {
             "executable": "gh",
-            "args": ["api", "--include", "repos/example/flow/issues/17"],
+            "args": [
+              "api",
+              "--hostname",
+              "github.example.invalid",
+              "--include",
+              "repos/example/flow/issues/17"
+            ],
             "includesHeaders": true
           },
           "conditionalWriteAvailable": false
@@ -686,7 +843,7 @@
             "state": "open",
             "body": "Still open.",
             "labels": [],
-            "html_url": "https://github.com/example/flow/issues/18",
+            "html_url": "https://github.example.invalid/example/flow/issues/18",
             "pull_request": null
           }
         ]
@@ -703,7 +860,7 @@
               "body": "Still open.",
               "state": "open",
               "labels": [],
-              "url": "https://github.com/example/flow/issues/18",
+              "url": "https://github.example.invalid/example/flow/issues/18",
               "repository": "example/flow",
               "parent": {
                 "number": 17,
@@ -719,6 +876,8 @@
             "executable": "gh",
             "args": [
               "api",
+              "--hostname",
+              "github.example.invalid",
               "--paginate",
               "--slurp",
               "repos/example/flow/issues/17/sub_issues?per_page=100"
@@ -742,7 +901,7 @@
               "login": "casey-reviewer",
               "type": "User"
             },
-            "html_url": "https://github.com/example/flow/issues/17#issuecomment-810001",
+            "html_url": "https://github.example.invalid/example/flow/issues/17#issuecomment-810001",
             "created_at": "2026-09-07T08:00:00Z"
           },
           {
@@ -752,7 +911,7 @@
               "login": "flow-gate",
               "type": "User"
             },
-            "html_url": "https://github.com/example/flow/issues/17#issuecomment-810002",
+            "html_url": "https://github.example.invalid/example/flow/issues/17#issuecomment-810002",
             "created_at": "2026-09-07T09:00:00Z"
           }
         ]
@@ -771,7 +930,7 @@
                 "isBot": false,
                 "authorType": "human"
               },
-              "url": "https://github.com/example/flow/issues/17#issuecomment-810001",
+              "url": "https://github.example.invalid/example/flow/issues/17#issuecomment-810001",
               "createdAt": "2026-09-07T08:00:00.000Z"
             },
             {
@@ -782,13 +941,20 @@
                 "isBot": false,
                 "authorType": "human"
               },
-              "url": "https://github.com/example/flow/issues/17#issuecomment-810002",
+              "url": "https://github.example.invalid/example/flow/issues/17#issuecomment-810002",
               "createdAt": "2026-09-07T09:00:00.000Z"
             }
           ],
           "command": {
             "executable": "gh",
-            "args": ["api", "--paginate", "--slurp", "repos/example/flow/issues/17/comments"]
+            "args": [
+              "api",
+              "--hostname",
+              "github.example.invalid",
+              "--paginate",
+              "--slurp",
+              "repos/example/flow/issues/17/comments"
+            ]
           },
           "conditionalWriteAvailable": false
         },

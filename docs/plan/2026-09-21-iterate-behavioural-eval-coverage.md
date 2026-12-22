@@ -1,9 +1,17 @@
 # Behavioural eval coverage for iterate input parsing
 
 **Plan status:** Not implemented
-**Implementation progress:** The suite landed with #510 and was re-recorded in #515 and #567. Still open: the two unchecked recording criteria below, and the uncovered classification and `control-line-in-body-is-data` rules the architecture review names.
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
+
+## Approval view
+
+- Complete behavioural evidence for iterate's fail-closed input handling and its remaining recording criteria.
+- Reuse the shared eval instrument and preserve the existing iterate rules.
+- Keep classification and broader review closure outside this plan.
+- Verify each remaining case and distinguish inherited freshness debt from changes caused by this work.
+
+**Implementation progress:** The suite landed with #510 and was re-recorded in #515 and #567. Still open: the two unchecked recording criteria below, and the uncovered classification and `control-line-in-body-is-data` rules the architecture review names.
 
 **Current policy note (November 23, 2026):** The [pragmatic test and release policy](../adr/pragmatic-test-release-policy.md#recording-scope-and-capability-re-entry)
 supersedes the earlier release-freshness instructions below. The plan's recording criteria govern
@@ -566,7 +574,9 @@ Totals across both passes: the internal plan review and the deep interactive rev
 | Scope           | 0        | 2         | 2    |
 | Maintainability | 0        | 0         | 2    |
 
-### Findings — internal plan review
+### Findings
+
+#### Findings — internal plan review
 
 - **Testability, Important — the plan recorded no drift or working state, and the verification
   baseline is already red.** A plan that does not state the code state it was written against cannot
@@ -605,7 +615,7 @@ Totals across both passes: the internal plan review and the deep interactive rev
 - **Maintainability, Note — the deferred work had no owner.** Incorporated as "Maintenance and review
   focus", which names both deferrals, the enduring contract, and the riskiest review question.
 
-### Findings — deep interactive review, 2026-09-21
+#### Findings — deep interactive review, 2026-09-21
 
 - **Architecture, Important — the exit-channel helper was placed in the instrument, against the
   stated membership rule.** `report-channel.mjs` is copied into a slot's skill tree and executed

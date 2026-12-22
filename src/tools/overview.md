@@ -1,7 +1,7 @@
 ---
 description: "Shows one short, read-only status card for a plan, a concept, an issue or pull request, or a free-text goal, or without an argument for the whole project, with the single most likely best next step and the fact behind it. Reads the repository, the checkout, the forge and, on a qualified host, the same project's sessions; writes nothing and never runs the step it recommends."
 catalogHint: "Shows where a plan, concept or goal stands and the best next step."
-contextBudget: 214
+contextBudget: 219
 ---
 
 # Effective Flow Overview
@@ -106,7 +106,8 @@ changes requested or dismissed); a later `COMMENTED`, `UNKNOWN` or pending revie
 `review` is `changes-requested` when any reviewer's standing verdict requests changes, else
 `approved` when any is an approval, else `none`. In project mode attach a pull request to the item of its
 `planPrMarker` plan, and add one item per other listed pull request; the seed leaves room for all
-10, so never drop a seed item.
+10, so never drop a seed item or the seed's
+`claimedPrs`.
 
 ## 3. Sessions
 

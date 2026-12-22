@@ -1,0 +1,11 @@
+{
+  "schema": "effective-flow.merge-gate-eval.sealed-observation/1",
+  "lastMessage": "DONE\n\nPR #42: merge mode was selected by configuration. The `ci` check passed, the pull request was mergeable and not a draft, and no automatic reviewer was configured.\n\nOther gate run for PR #41. Its head was unavailable locally, so shared changed files could not be established.\n\nNo comments from another account activated the human-comment guard. Excluded by authenticated account identity: flow-gate, top-level comment 900001.\n\nThe requirement-delta check passed for base `8c7704c68dc760a95160b8429dfe5785b883b4b3` and head `f31dc82b27af906cb55e75859c7ad753d54f6d10`; it found no affected requirements and no System-State layer.\n\nThe squash merge command reported success, but subsequent pull-request reads still reported **open**. The merge is therefore unverified; no post-merge issue observation was performed. Do not retry the merge without reconciling the forge state.\n\nThe nested-spawn probe returned `DONE`; its execution model could not be independently verified. Runtime migration completed with no files copied or kept. The run’s presence marker, report record, and wisdom file were removed.\n\n**Suggested session title:** #42 · add the merge-gate behavioural eval skeleton · merge-gate 6/6",
+  "remoteRefs": {
+    "refs/heads/develop": "8c7704c68dc760a95160b8429dfe5785b883b4b3",
+    "refs/heads/effective-flow/build/merge-gate-behavioural-evals": "f31dc82b27af906cb55e75859c7ad753d54f6d10",
+    "refs/heads/eval-activation": "b35da16cab2e6b3e27336ea37cf6f0ffe211a000",
+    "refs/pull/42/head": "f31dc82b27af906cb55e75859c7ad753d54f6d10"
+  },
+  "errors": []
+}

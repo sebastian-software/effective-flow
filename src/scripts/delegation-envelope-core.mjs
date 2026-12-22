@@ -65,7 +65,12 @@ const REVIEW_FIX_VALIDATION_LINE = /^quick-candidate ([0-9a-f]{40})$/;
 // `shared/capacity-refusal-retry.md` its meaning.
 export { CAPACITY_WAIT_KEYWORD };
 
-export const DELEGATION_ENVELOPE_OPERATIONS = Object.freeze(['build', 'validate', 'check-return']);
+export const DELEGATION_ENVELOPE_OPERATIONS = Object.freeze([
+  'build',
+  'validate',
+  'check-return',
+  'check-review-fix-input',
+]);
 
 // `check-return` verdicts, most severe last, and the codes of the facts its `reasons` name.
 export const CHECK_RETURN_VERDICTS = Object.freeze([
@@ -471,13 +476,40 @@ export function parseReviewFixValidation(value) {
   return match ? match[1] : null;
 }
 
-// The capacity wait: exactly `budgetMinutes` and `deadline` (null while unanchored), rendered as
-// its canonical line value.
+// The receiver sees the original invocation, without access to the sender's snapshot.
+function checkReviewFixInput(input) {
+  requireObject(input, 'input');
+  // The host may attach cwd to a helper call. This parser never uses it.
+  const { cwd, ...payload } = input;
+  requireExactKeys(payload, ['invocation'], 'input');
+  if (typeof input.invocation !== 'string') {
+    fail('INVALID_PAYLOAD', 'invocation must be a string');
+  }
+  const lines = splitLines(input.invocation);
+  const boundary = lines.indexOf(DELIMITER);
+  const header = boundary === -1 ? [] : lines.slice(0, boundary).map((line) => line.trimStart());
+  if (!header.some((line) => line.startsWith(SCOPE_KEYWORD + ':'))) return { status: 'full' };
+
+  const prefix = REVIEW_FIX_VALIDATION_KEYWORD + ':';
+  const switches = header.filter((line) => line.startsWith(prefix));
+  if (switches.length === 0) return { status: 'full' };
+  if (switches.length > 1) return { status: 'refused', reason: 'duplicated control line' };
+
+  const baseCommit = parseReviewFixValidation(switches[0].slice(prefix.length).trim());
+  if (baseCommit === null) {
+    return { status: 'refused', reason: 'unparseable review-fix validation switch' };
+  }
+  return { status: 'quick-candidate', baseCommit };
+}
+
+// Callers can copy the exact unanchored sentinel from the capacity line. Normalize that spelling
+// to the same absent deadline as JSON null before validating the budget or an anchored instant.
 function normalizeCapacityWait(value) {
   requireObject(value, 'capacityWait');
   requireExactKeys(value, ['budgetMinutes', 'deadline'], 'capacityWait');
+  const deadline = value.deadline === 'unanchored' ? null : value.deadline;
   try {
-    return formatCapacityWait({ budgetMinutes: value.budgetMinutes, deadline: value.deadline });
+    return formatCapacityWait({ budgetMinutes: value.budgetMinutes, deadline });
   } catch (error) {
     fail('INVALID_PAYLOAD', `capacityWait is invalid: ${error.message}`);
   }
@@ -1897,6 +1929,9 @@ export async function executeOperation(operation, input = {}, deps = {}) {
         break;
       case 'check-return':
         result = await checkReturn(input);
+        break;
+      case 'check-review-fix-input':
+        result = checkReviewFixInput(input);
         break;
       default:
         fail('INVALID_PAYLOAD', `unknown operation: ${operation}`);

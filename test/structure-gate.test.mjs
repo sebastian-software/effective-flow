@@ -12,10 +12,19 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 
-import { executeOperation as resolveConfig } from '../src/scripts/config-resolve-core.mjs';
+import {
+  executeOperation as resolveConfig,
+  resolveConfiguration,
+} from '../src/scripts/config-resolve-core.mjs';
+import { readActivationProof } from '../src/scripts/flow-upgrade-activation-core.mjs';
+import {
+  ACTIVATION_RECORD_BASENAME,
+  formatActivationRecord,
+} from '../src/scripts/flow-upgrade-record-core.mjs';
+import { createProcessRunner } from '../src/scripts/process-runner.mjs';
 import {
   BASE_STRUCTURE_GATE_ALLOWLIST,
   CURRENT_STRUCTURE_VERSION,
@@ -117,7 +126,7 @@ function snapshot(root) {
   return { files, status: git(root, 'status', '--porcelain', '--ignored') };
 }
 
-// A test-only evidence provider; package 0 ships none.
+// A test-only evidence provider for isolated outcome tests.
 function provider(status, { slot = 'activation-record', seen = [] } = {}) {
   return {
     id: `test-${slot}-${status}`,
@@ -134,7 +143,7 @@ async function preflight(cwd, tool, deps = {}) {
   const envelope = await executeOperation(
     'preflight',
     { cwd, tool },
-    { activation: ACTIVE, ...deps },
+    { activation: ACTIVE, runner: createProcessRunner(), ...deps },
   );
   assert.equal(envelope.ok, true, JSON.stringify(envelope));
   return envelope.data;
@@ -192,7 +201,13 @@ test('an existing product without any Flow history yields migration-required', a
 // Invariant: a version value alone is never proof of activation.
 test('a current version value without evidence yields migration-required', async (t) => {
   const { root } = repository(t, [['structure.version', String(CURRENT_STRUCTURE_VERSION)]]);
-  assert.deepEqual(SHIPPED_EVIDENCE_PROVIDERS, [], 'package 0 ships no evidence producer');
+  assert.deepEqual(
+    SHIPPED_EVIDENCE_PROVIDERS.map(({ id, slot }) => ({ id, slot })),
+    [
+      { id: 'greenfield-setup', slot: 'setup-proof' },
+      { id: 'activation-record', slot: 'activation-record' },
+    ],
+  );
   const shipped = await preflight(root, 'build');
   assert.equal(shipped.outcome, 'migration-required');
   assert.equal(shipped.reason, 'activation-evidence-absent');
@@ -202,6 +217,214 @@ test('a current version value without evidence yields migration-required', async
     { slot: 'activation-record', provider: 'test-activation-record-absent', status: 'absent' },
   ]);
   assert.equal(absent.decision, 'stop');
+});
+
+const RECORD = 'docs/system/' + ACTIVATION_RECORD_BASENAME;
+const RECORDED_FILE = 'docs/system/index.md';
+
+function migrationRepository(t, rows = []) {
+  return repository(t, [['structure.version', '2'], ...rows]);
+}
+
+function recordMigration(root, route = 'pr', edit = (value) => value, systemDir = 'docs/system') {
+  const recordPath = systemDir + '/' + ACTIVATION_RECORD_BASENAME;
+  const systemEntry = systemDir + '/index.md';
+  write(root, systemEntry, '# Migrated structure\n');
+  const blob = git(root, 'hash-object', systemEntry);
+  const text = formatActivationRecord(
+    {
+      schema: 1,
+      structureVersion: 2,
+      route,
+      target: 'origin/main',
+      objectFormat: 'sha1',
+      view: 'Confirm migration.',
+      withheld: null,
+      files: [{ path: systemEntry, blob }],
+      decisions: [],
+      details: [],
+    },
+    {
+      recordPath,
+      confinement: { directories: [systemDir], files: [] },
+      ...(route === 'local-merge' ? { confirmation: 'a'.repeat(64) } : {}),
+    },
+  );
+  write(root, recordPath, edit(text));
+  git(root, 'add', '-A');
+  git(root, 'commit', '-qm', 'Migration');
+  return text;
+}
+
+function setRemoteRef(root, branch = 'main', at = 'HEAD') {
+  git(root, 'update-ref', 'refs/remotes/origin/' + branch, at);
+}
+
+test('visible proof ignores the candidate branch until the remote-tracking base has its record', async (t) => {
+  const { root } = migrationRepository(t);
+  setRemoteRef(root);
+  recordMigration(root);
+  const before = snapshot(root);
+  const unmerged = await preflight(root, 'build');
+  assert.equal(unmerged.outcome, 'migration-required');
+  assert.match(unmerged.recoveryHint, /fetch, or merge the migration/);
+  setRemoteRef(root);
+  const merged = await preflight(root, 'build');
+  assert.equal(merged.outcome, 'current');
+  assert.equal(merged.decision, 'proceed');
+  assert.deepEqual(snapshot(root), before);
+});
+
+test('visible proof asks for a re-stamp when the target record has a mismatched digest', async (t) => {
+  const { root } = migrationRepository(t);
+  recordMigration(root, 'pr', (record) => record.replace('origin/main', 'origin/wrong'));
+  setRemoteRef(root);
+  const result = await preflight(root, 'build');
+  assert.equal(result.outcome, 'migration-required');
+  assert.match(result.recoveryHint, /re-stamp or rebuild/);
+});
+
+test('the configured layout and local origin default determine the record path and target', async (t) => {
+  const { root } = migrationRepository(t, [['system.dir', 'handbook/architecture']]);
+  recordMigration(root, 'pr', undefined, 'handbook/architecture');
+  setRemoteRef(root, 'develop');
+  git(root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/develop');
+  assert.equal((await preflight(root, 'build')).outcome, 'current');
+});
+
+test('the local-merge route proves from the local base first, then its remote-tracking counterpart', async (t) => {
+  const { root } = migrationRepository(t, [
+    ['delivery.baseBranch', 'origin/main'],
+    ['delivery.completion', 'merge'],
+  ]);
+  recordMigration(root, 'local-merge');
+  setRemoteRef(root, 'main', 'HEAD^');
+  const configuration = await resolveConfiguration({ cwd: root, tool: 'setup' });
+  const runner = createProcessRunner();
+  const calls = [];
+  assert.deepEqual(
+    await readActivationProof(configuration, {
+      runner(call) {
+        calls.push(call);
+        return runner(call);
+      },
+    }),
+    { status: 'proved' },
+  );
+  assert.equal(
+    calls.some(({ args }) => args.some((arg) => arg.includes('refs/remotes/origin/main'))),
+    false,
+  );
+  git(root, 'switch', '-qc', 'candidate');
+  git(root, 'branch', '-f', 'main', 'HEAD^');
+  setRemoteRef(root);
+  assert.equal((await preflight(root, 'build')).outcome, 'current');
+  setRemoteRef(root, 'main', 'HEAD^');
+  const stale = await preflight(root, 'build');
+  assert.equal(stale.outcome, 'migration-required');
+  assert.match(stale.recoveryHint, /fast-forward the local `main`/);
+});
+
+test('a configured activation target takes priority and a deleted target falls back to the delivery base', async (t) => {
+  const { root } = migrationRepository(t, [
+    ['delivery.baseBranch', 'origin/main'],
+    ['structure.activationTarget', 'origin/pilot'],
+  ]);
+  setRemoteRef(root);
+  recordMigration(root);
+  setRemoteRef(root, 'pilot');
+  rmSync(join(root, RECORD));
+  assert.equal((await preflight(root, 'build')).outcome, 'current');
+  git(root, 'update-ref', '-d', 'refs/remotes/origin/pilot');
+  const missing = await preflight(root, 'build');
+  assert.equal(missing.outcome, 'evidence-unavailable');
+  assert.match(missing.recoveryHint, /origin\/pilot/);
+  setRemoteRef(root);
+  assert.equal((await preflight(root, 'build')).outcome, 'current');
+});
+
+test('malformed activation target configuration blocks even the migration tool', async (t) => {
+  const { root } = migrationRepository(t, [['structure.activationTarget', 'local/pilot']]);
+  const result = await preflight(root, 'flow-upgrade');
+  assert.equal(result.outcome, 'unsupported');
+  assert.equal(result.decision, 'stop');
+});
+
+test('a working record with a missing target requires fetch or unshallow', async (t) => {
+  const { root } = migrationRepository(t, [['delivery.baseBranch', 'origin/main']]);
+  recordMigration(root);
+  const result = await preflight(root, 'build');
+  assert.equal(result.outcome, 'evidence-unavailable');
+  assert.match(result.recoveryHint, /fetch, or unshallow/);
+});
+
+test('visible proof ignores a working record when the resolved configuration is hidden', async (t) => {
+  const { root } = migrationRepository(t);
+  recordMigration(root);
+  setRemoteRef(root);
+  write(
+    root,
+    LOCAL_SETUP,
+    setupDocument([
+      ['visibility', 'hidden'],
+      ['structure.version', '2'],
+    ]),
+  );
+  const result = await preflight(root, 'build');
+  assert.equal(result.visibility, 'hidden');
+  assert.equal(result.outcome, 'migration-required');
+});
+
+test('later changes require history when the current target tree differs from the record', async (t) => {
+  const { base, root } = migrationRepository(t);
+  recordMigration(root);
+  write(root, RECORDED_FILE, 'A later edit');
+  git(root, 'commit', '-qam', 'Edit after migration');
+  setRemoteRef(root);
+  assert.equal((await preflight(root, 'build')).outcome, 'current');
+  const shallow = join(base, 'shallow');
+  git(base, 'clone', '-q', '--depth=1', pathToFileURL(root).href, shallow);
+  const result = await preflight(shallow, 'build');
+  assert.equal(result.outcome, 'evidence-unavailable');
+  assert.match(result.recoveryHint, /fetch, or unshallow/);
+});
+
+test('visible proof uses partial-clone tree IDs and never lazily fetches a missing object', async (t) => {
+  const { base, root } = migrationRepository(t);
+  const record = recordMigration(root);
+  git(root, 'config', 'uploadpack.allowFilter', 'true');
+  const partial = join(base, 'partial');
+  git(
+    base,
+    'clone',
+    '-q',
+    '--no-checkout',
+    '--filter=blob:none',
+    pathToFileURL(root).href,
+    partial,
+  );
+  write(partial, SETUP_ADR, readFileSync(join(root, SETUP_ADR)));
+  write(partial, RECORD, record);
+  const before = snapshot(partial);
+  const configuration = await resolveConfiguration({ cwd: partial, tool: 'setup' });
+  const runner = createProcessRunner();
+  const proof = () =>
+    readActivationProof(configuration, {
+      runner(call) {
+        assert.equal(call.env.GIT_NO_LAZY_FETCH, '1');
+        assert.equal(call.env.GIT_ALLOW_PROTOCOL, '');
+        assert.ok(
+          ['rev-parse', 'cat-file', 'ls-tree', 'log'].includes(
+            call.args[2] === '--literal-pathspecs' ? call.args[3] : call.args[2],
+          ),
+        );
+        return runner(call);
+      },
+    });
+  assert.equal((await proof()).status, 'unreadable');
+  git(partial, 'hash-object', '-w', RECORD);
+  assert.deepEqual(await proof(), { status: 'proved' });
+  assert.deepEqual(snapshot(partial), before);
 });
 
 test('an old version yields migration-required; malformed, ambiguous or future metadata yields unsupported', async (t) => {
@@ -280,6 +503,38 @@ test('a provider read that never settles times out as evidence-unavailable', asy
   assert.equal(data.decision, 'stop');
 });
 
+test('the CLI runner bounds evidence subprocesses and preserves the sanitized environment', async (t) => {
+  const { root } = repository(t, [['structure.version', '2']]);
+  let timed;
+  let oversized;
+  let environment;
+  const provider = {
+    id: 'cli-runner-probe',
+    slot: 'activation-record',
+    async read(_input, { runner }) {
+      const call = { executable: process.execPath, cwd: root, env: {} };
+      timed = await runner({ ...call, args: ['-e', 'setTimeout(() => {}, 400)'], timeoutMs: 100 });
+      oversized = await runner({
+        ...call,
+        args: ['-e', 'process.stdout.write("over budget")'],
+        acceptOutput: () => false,
+      });
+      const probe = 'Object.hasOwn(process.env, "PATH") ? process.exit(1) : process.exit(0)';
+      environment = await runner({ ...call, args: ['-e', probe] });
+      return { status: 'unreadable' };
+    },
+  };
+  const envelope = await main(['preflight'], {
+    input: { cwd: root, tool: 'build' },
+    stdout: { write() {} },
+    deps: { activation: ACTIVE, providers: [provider] },
+  });
+  assert.equal(envelope.data.outcome, 'evidence-unavailable');
+  assert.equal(timed?.signal, 'SIGTERM');
+  assert.equal(oversized?.outputLimited, true);
+  assert.equal(environment?.status, 0);
+});
+
 test('the test-only provider proves activation: current proceeds', async (t) => {
   const { root } = repository(t, [['structure.version', '2']]);
   const seen = [];
@@ -290,14 +545,103 @@ test('the test-only provider proves activation: current proceeds', async (t) => 
   assert.equal(data.active, true);
   assert.equal(data.decision, 'proceed');
   assert.equal(data.wouldBlock, false);
-  assert.deepEqual(seen, [
-    {
-      checkoutRoot: root,
-      runtimeStateRoot: root,
-      visibility: 'standard',
-      structureVersion: 2,
-    },
+  assert.equal(seen.length, 1);
+  const { values, ...roots } = seen[0];
+  assert.deepEqual(roots, {
+    checkoutRoot: root,
+    runtimeStateRoot: root,
+    visibility: 'standard',
+    structureVersion: 2,
+    source: { path: join(root, SETUP_ADR), step: 2 },
+  });
+  // The provider sees the resolved values, frozen so a read can change nothing.
+  assert.equal(values['structure.version'].version, 2);
+  assert.ok(Object.isFrozen(seen[0]) && Object.isFrozen(seen[0].source));
+  assert.ok(Object.isFrozen(values['structure.version']));
+});
+
+// ---------------------------------------------------------------------------------------------
+// The greenfield setup proof (setup-proof slot)
+
+// Invariant: the shipped provider proves activation exactly for a valid
+// `structure.initialization | greenfield` row; an unset row is absent, an invalid one unreadable.
+test('the greenfield setup proof is proved, absent or unreadable by its row', async (t) => {
+  const current = String(CURRENT_STRUCTURE_VERSION);
+  const cases = [
+    [[['structure.initialization', 'greenfield']], 'proved', 'current', 'activation-proved'],
+    [[], 'absent', 'migration-required', 'activation-evidence-absent'],
+    [
+      [['structure.initialization', 'brownfield']],
+      'unreadable',
+      'evidence-unavailable',
+      'activation-evidence-unreadable',
+    ],
+  ];
+  for (const [rows, status, outcome, reason] of cases) {
+    const { root } = repository(t, [['structure.version', current], ...rows]);
+    const data = await preflight(root, 'build');
+    assert.deepEqual(data.evidence, [
+      { slot: 'setup-proof', provider: 'greenfield-setup', status },
+      { slot: 'activation-record', provider: 'activation-record', status: 'absent' },
+    ]);
+    assert.equal(data.outcome, outcome, status);
+    assert.equal(data.reason, reason, status);
+    assert.equal(data.decision, outcome === 'current' ? 'proceed' : 'stop');
+  }
+});
+
+// Invariant: the proof never rescues a structure version that is not current.
+test('the greenfield row without the current version is not proof', async (t) => {
+  for (const [rows, outcome] of [
+    [[['structure.initialization', 'greenfield']], 'migration-required'],
+    [
+      [
+        ['structure.version', '1'],
+        ['structure.initialization', 'greenfield'],
+      ],
+      'migration-required',
+    ],
+  ]) {
+    const { root } = repository(t, rows);
+    const data = await preflight(root, 'build');
+    assert.equal(data.outcome, outcome);
+    assert.deepEqual(data.evidence, []);
+  }
+});
+
+// Invariant: with the gate forced active, a greenfield repository is admitted to every tool and a
+// repository without the proof row stops.
+test('active gate: a greenfield repository proceeds, one without the row stops', async (t) => {
+  const current = String(CURRENT_STRUCTURE_VERSION);
+  const greenfield = repository(t, [
+    ['structure.version', current],
+    ['structure.initialization', 'greenfield'],
   ]);
+  const plain = repository(t, [['structure.version', current]]);
+  for (const tool of ['build', 'plan', 'concept']) {
+    const admitted = await preflight(greenfield.root, tool, { activation: ACTIVE });
+    assert.equal(admitted.outcome, 'current');
+    assert.equal(admitted.decision, 'proceed');
+    const stopped = await preflight(plain.root, tool, { activation: ACTIVE });
+    assert.equal(stopped.outcome, 'migration-required');
+    assert.equal(stopped.decision, 'stop');
+  }
+});
+
+test('hidden mode: the greenfield proof in the local configuration proves activation', async (t) => {
+  const { root } = repository(t, null);
+  write(
+    root,
+    LOCAL_SETUP,
+    setupDocument([
+      ['visibility', 'hidden'],
+      ['structure.version', String(CURRENT_STRUCTURE_VERSION)],
+      ['structure.initialization', 'greenfield'],
+    ]),
+  );
+  const data = await preflight(root, 'build');
+  assert.equal(data.visibility, 'hidden');
+  assert.equal(data.outcome, 'current');
 });
 
 test('each non-current outcome carries its own code and recovery hint', () => {
@@ -392,22 +736,25 @@ const TOOL_SOURCES = readdirSync(join(ROOT, 'src', 'tools'))
   .map((file) => file.slice(0, -3))
   .sort();
 
-// Invariant: only setup, version, cleanup and the read-only chat tool focus run under every
-// outcome; every other tool stops.
+// Invariant: the base tools run under every outcome, and flow-upgrade admits only repairable
+// migration and evidence outcomes.
 const ALWAYS_ADMITTED = ['setup', 'version', 'cleanup', 'focus'];
-test('setup, version, cleanup and focus run under every outcome; every other tool stops', () => {
+test('flow-upgrade is the only extension to the every-outcome allowlist', () => {
   assert.deepEqual(
     STRUCTURE_GATE_ALLOWLIST.map(({ tool }) => tool),
-    ALWAYS_ADMITTED,
+    [...ALWAYS_ADMITTED, 'flow-upgrade'],
   );
-  assert.deepEqual(STRUCTURE_GATE_ALLOWLIST_EXTENSIONS, []);
+  assert.deepEqual(STRUCTURE_GATE_ALLOWLIST_EXTENSIONS, [
+    { tool: 'flow-upgrade', outcomes: ['migration-required', 'evidence-unavailable'] },
+  ]);
   for (const outcome of NON_CURRENT) {
     for (const tool of TOOL_SOURCES) {
-      const allowed = ALWAYS_ADMITTED.includes(tool);
+      const exempt = ALWAYS_ADMITTED.includes(tool);
+      const allowed = exempt || (tool === 'flow-upgrade' && outcome !== 'unsupported');
       const result = decide({ tool, outcome, active: true });
       assert.equal(result.decision, allowed ? 'proceed' : 'stop', `${tool} under ${outcome}`);
       assert.equal(result.wouldBlock, !allowed);
-      assert.equal(isExemptTool(tool), allowed);
+      assert.equal(isExemptTool(tool), exempt);
     }
   }
   for (const tool of TOOL_SOURCES) {
@@ -434,7 +781,7 @@ test('the migration hint and the fragment list the allowlist tools', () => {
   const hint = /until then only (.+) run\.$/.exec(RECOVERY_HINTS['migration-required']);
   assert.ok(hint, RECOVERY_HINTS['migration-required']);
   assert.deepEqual(hint[1].split(/, | and /), toolsAdmittedUnder('migration-required'));
-  assert.deepEqual(toolsAdmittedUnder('migration-required'), ALWAYS_ADMITTED);
+  assert.deepEqual(toolsAdmittedUnder('migration-required'), [...ALWAYS_ADMITTED, 'flow-upgrade']);
 });
 
 test('an alias is gated as the tool it forwards to', async (t) => {
@@ -518,7 +865,8 @@ test('no input field, argument, environment variable or configuration key activa
   }
   const build = readFileSync(join(ROOT, 'build.mjs'), 'utf8');
   const declarations = build.match(/\bSTRUCTURE_GATE_ACTIVE\s*=.*$/gm);
-  assert.deepEqual(declarations, ['STRUCTURE_GATE_ACTIVE = false;']);
+  assert.equal(declarations?.length, 1);
+  assert.match(declarations[0], /^STRUCTURE_GATE_ACTIVE = (?:true|false);$/);
 });
 
 test('a missing or malformed activation projection fails closed with exit 3', async (t) => {
@@ -549,24 +897,16 @@ test('a missing or malformed activation projection fails closed with exit 3', as
   }
 });
 
-// Invariant: the inactive build lets a run in this still unmigrated repository proceed, while the
-// outcome is still computed and reported.
-test('the inactive build lets a run in this unmigrated repository proceed', async (t) => {
-  const build = readFileSync(join(ROOT, 'build.mjs'), 'utf8');
-  assert.match(build, /^const STRUCTURE_GATE_ACTIVE = false;$/m);
-
-  // This repository's own configuration and marker, in a fresh checkout.
-  const { root } = repository(t, null);
-  write(root, SETUP_ADR, readFileSync(join(ROOT, SETUP_ADR), 'utf8'));
-  write(root, 'AGENTS.md', readFileSync(join(ROOT, 'AGENTS.md'), 'utf8'));
+// Invariant: the inactive build reports when migration is required and lets the run proceed.
+test('the inactive build lets a run in an unmigrated repository proceed', async (t) => {
+  const { root } = repository(t);
   const data = await preflight(root, 'build', { activation: INACTIVE });
   assert.equal(data.outcome, 'migration-required');
   assert.equal(data.wouldBlock, true);
   assert.equal(data.decision, 'proceed');
 
-  // The checkout itself: whatever its outcome, the inactive gate never blocks.
+  // The checkout itself may already have migrated. The inactive gate still lets the run proceed.
   const own = await preflight(ROOT, 'build', { activation: INACTIVE });
-  assert.notEqual(own.outcome, 'current');
   assert.equal(own.decision, 'proceed');
 });
 

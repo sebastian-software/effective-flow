@@ -42,6 +42,7 @@ Active
 | worktree.enabled | ${worktree ? 'true' : 'false'} |
 ${scenario === 'worktree-base-difference' ? `| worktree.baseDir | ${CONFIGURED_BASE} |\n` : ''}| delivery.baseBranch | origin/develop |
 | delivery.prReview | ask |
+| structure.version | 2 |
 `,
   };
 }

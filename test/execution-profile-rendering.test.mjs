@@ -540,7 +540,8 @@ test('the pilot fragments render their own build target and measure portable run
 // and the handoff-anchor clause of the mandate in every worker, and the worker-edit-path paragraph
 // in every worker with `Edit` or `Write` (in the merge-conflict resolver at its own position),
 // and the full-suite limits in the code validator and test writer with the time label in the
-// code validator and merge-conflict resolver;
+// code validator and merge-conflict resolver, and the `<system.dir>/` write-boundary exception of
+// the embedded doc categories in the docs writer and marketing writer;
 // any other configuration change or body change fails; the one declared added worker has no
 // base sidecar and any other base-worker membership change fails.
 // The pinned stdout names each delta and exactly the workers showing it.
@@ -610,7 +611,9 @@ test('the executable baseline proof preserves every Quality native configuration
       'Expected delta test-writer-fix-targeted-validation: effective-flow-test-writer\n' +
       'Expected delta code-validator-full-suite-limits: effective-flow-code-validator\n' +
       'Expected delta test-writer-full-suite-limits: effective-flow-test-writer\n' +
-      'Expected delta merge-conflict-resolver-time-label: effective-flow-merge-conflict-resolver\n',
+      'Expected delta merge-conflict-resolver-time-label: effective-flow-merge-conflict-resolver\n' +
+      'Expected delta merge-conflict-resolver-requirement-deltas: effective-flow-merge-conflict-resolver\n' +
+      'Expected delta doc-categories-system-state-exception: effective-flow-docs-writer, effective-flow-marketing-writer\n',
   );
 });
 

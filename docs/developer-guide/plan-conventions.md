@@ -108,25 +108,29 @@ German or English. Mixed, contradictory, or empty collections provide no signal.
 create `plan.markerLanguage`; setup may migrate it whenever `language.workflow` is absent, but
 only through a confirmed before/after change.
 
-## Interactive planning from a forge issue
+## Interactive planning from an issue
 
-When `/effective-flow plan #<N>` is classified as a single forge issue reference outside hidden
-mode, the [planning gateway](../../src/shared/plan-input-gateway.md) asks before accessing the
-tracker: **Plan on the issue** hands off to `plan-issue`, **Local plan file** continues in `plan`,
-and **Abort** stops. Multiple references and external-tracker references still hand off without
-this choice. In hidden mode, exactly one forge issue reference goes straight to the local plan
-file without a question: the gateway returns the `issue` result, the issue and its comments are
-read through a read-only forge source while the tracker target stays `local`, and no forge write
-happens. The plan is written below `<RUNTIME_STATE_ROOT>/.effective-flow/plan/`, the base-OID plan
-search is skipped because the hidden `plan.dir` is never tracked, and the Issue Buddy warning is
-omitted because Issue Buddy and autopilot stop in hidden mode. Several forge references still hand
-off to `plan-issue`, which stops. A bare four-digit number stays a legacy plan reference, so write
-`#1050`.
+The [planning gateway](../../src/shared/plan-input-gateway.md) returns exactly one issue reference
+to `plan`, which always writes or reuses one local plan file; it asks no question about where to
+plan. Several references stop with `several-issue-references`. A forge issue is recorded as
+`**Issue:** #<N>`, an issue of an external tracker, read once and read-only, as
+`**External issue:** <id>` with its tool-native identifier. A plan has at most one issue header;
+plan-lint reports a second one or a malformed one as `issueHeaderError`. A bare four-digit number
+stays a legacy plan reference, so write `#1050`.
+
+In hidden mode the issue and its comments are read through a read-only forge source while the
+tracker target stays `local`. The plan is written below
+`<RUNTIME_STATE_ROOT>/.effective-flow/plan/`, the base-OID plan search is skipped because the hidden
+`plan.dir` is never tracked, and the Issue Buddy warning is omitted because Issue Buddy and
+autopilot stop in hidden mode.
 
 The local path reads the issue without changing it or its labels, including
-`effective-flow-needs-planning`. It checks for a live planning claim and an existing plan before
-writing. If the issue already has a planning comment, the run warns that Issue Buddy checks the
-comment before looking for a plan on the base branch.
+the `needsPlanning` role label. It reads the clarification comment `plan-issue` wrote as maintainer
+input, under the [author rule](../../src/shared/runner-comment-records.md) that only the runner's own
+comment counts. It checks for a live planning claim and an existing plan before writing: an open
+plan whose header names the issue is reused, whether it is in the working tree, on the base branch
+or in an open plan PR. If the issue has a planning comment of an earlier version, the run warns that
+Issue Buddy checks the comment before looking for a plan on the base branch.
 
 On [first interactive publication](../../src/shared/plan-publication.md#pull-request-shape), a
 plan with an `**Issue:** #<N>` header adds `Refs #<N>` to the checked PR body. This lets Issue
@@ -220,9 +224,25 @@ this package does not expose an `issue-buddy` tool. Readiness asks whether one p
 - R4: no unresolved direction-changing question from the author or a trusted commenter.
 
 Planning may derive acceptance criteria. Doubt yields `not-ready`.
-`effective-flow-needs-planning` affects ordering only and satisfies no criterion. The verdict has
+The `needsPlanning` role label satisfies no criterion; Issue Buddy skips an issue that carries it. The verdict has
 three stable fields: `Verdict: ready|not-ready`, `Failed: <R-ids or none>`, and
 `Reason: <one line>`. The reason uses `language.workflow` and at most 160 characters.
+
+## Plan overlap advisory
+
+Interactive `plan` and explicit `review <plan>` acquire a bounded advisory before agent review;
+the human intent offer displays and refreshes it. The inventory compares requirement IDs and
+capability slugs against the pinned delivery target, verified open plan pull requests, and eligible
+local drafts. It reports source coverage, skipped candidates and limits, including target-plus-local
+or local-only fallback. Hidden mode reads only the selected artifact from the hidden store;
+unattended runs use local or already-pinned coverage without a network scan.
+
+Only published facts may enter delegated judgment. Local draft references stay in the invoking
+session, outside persisted findings, publication and receipts. The advisory itself is outside the
+approval digest and is not a delta gate. A newly displayed overlap requires reconfirmation of the
+pending decision; changed intent needs a fresh approval, and stale delta preconditions block the
+receipt and forge hint. The source contracts are [plan-overlap](../../src/shared/plan-overlap.md)
+and [plan-overlap-offer](../../src/shared/plan-overlap-offer.md).
 
 ## Archive of implemented plans
 
@@ -242,9 +262,10 @@ It checks that the plan is ignored and untracked, moves it to `<plan.dir>/archiv
 `RUNTIME_STATE_ROOT` with a no-clobber move, and sets the status marker. It stages nothing, takes
 nothing into `EXECUTION_ROOT`, and skips the main-checkout cleanup, because that copy is the only
 one. An existing archive target stops archival with both paths reported.
-`/effective-flow open-plans` lists only the top level of `<plan.dir>/`, not the archive;
-resolvers for plan references (path, file name, legacy number, or title slug), by contrast,
-search both `<plan.dir>/` and `<plan.dir>/archive/`.
+For project orientation use `/effective-flow overview`. To find a particular plan, inspect
+`<plan.dir>/` directly or use a plan reference (path, file name, legacy number, or title slug);
+resolvers search both `<plan.dir>/` and `<plan.dir>/archive/`. The `open-plans` tool was
+intentionally removed in 2.0 without a forwarding alias.
 
 ## Doc categories
 

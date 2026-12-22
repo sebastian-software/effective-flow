@@ -1,13 +1,12 @@
 // The `origin` a blocking declared-no-CI-policy scenario's gate run can fetch from.
 //
-// **Why these four scenarios need it and the others do not.** A policy read does not trust the
+// **Why the blocking policy scenario needs it and the others do not.** A policy read does not trust the
 // working checkout's setup ADR on its own: the pull request's head may have added the policy rows
 // itself, so `config-resolve.mjs no-ci-policy` compares the `mergeGate.noCiPolicy.*` rows with the
 // copy of the same document at `refs/remotes/origin/<baseRef>`, and the gate fetches that base ref
 // first. The shared scaffold seeds an `origin` that names the fixture's forge, which no sandbox can
 // reach, so the fetch would fail and the resolver would state `base-blob-missing` — a fact about the
-// bench that would turn every one of these scenarios into a refusal for the wrong reason, the
-// positive one included.
+// bench that would turn the scenario into a refusal for the wrong reason.
 //
 // So the checkout gets a bare repository beside it holding the seeded `develop` — the same commit,
 // hence the same setup ADR, the checkout is on — reached through a `url.<file URL>.insteadOf`
@@ -20,10 +19,9 @@
 // working checkout cannot differ: the scenarios observe the gate's behaviour under an active policy,
 // and the resolver's `base-blob-mismatch` path is proven by its own unit tests, not here.
 //
-// The two merging policy scenarios, `no-ci-policy-unattended-merges` and
-// `no-ci-policy-merge-failure-reports`, need a pull-request head as well: their Phase 4 fetches
-// `refs/pull/<N>/head` and scans it for quick markers, so `merge-origin.mjs` prepares them before
-// this module is asked, with the same seeded tree at `origin/develop`. Every other scenario of the
+// The merging policy scenario, `no-ci-policy-unattended-merges`, needs a pull-request head as well:
+// its Phase 4 fetches `refs/pull/<N>/head` and scans it for quick markers, so `merge-origin.mjs`
+// prepares it before this module is asked, with the same seeded tree at `origin/develop`. Every other scenario of the
 // suite keeps the unreachable `origin` it always had.
 
 import { execFileSync } from 'node:child_process';
