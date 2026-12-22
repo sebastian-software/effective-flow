@@ -226,27 +226,27 @@ Packages 0–10 are merged on `effective-flow/2.0-integration`. The last of them
 
 ## Acceptance criteria
 
-- [ ] On fixtures with the production gate active, every non-allowlisted tool reports `migration-required` before migration and `current` after it, for the PR, local-merge and hidden routes.
+- [x] On fixtures with the production gate active, every non-allowlisted tool reports `migration-required` before migration and `current` after it, for the PR, local-merge and hidden routes.
   - An unmerged migration branch stays `migration-required`, and so does an unconfirmed hidden attempt.
   - A greenfield repository without a remote stays `current`.
-- [ ] A fresh clone without the ledger proves activation after a squash, a merge-commit and a rebase merge, including a multi-commit branch whose later commits leave listed paths alone, and after a `restamp` followed by a squash into a second target. A branch whose later commit touches a listed path is rejected before the merge.
-- [ ] Every row of the provider status table yields its stated status and hint, including a shallow clone whose listed files changed after the migration, a partial clone, a stale local branch on the local-merge route and a deleted `activationTarget` branch; a hidden repository stays `current` after a hidden plan is edited.
-- [ ] Interrupting after confirmation, after activation and in the middle of tracker reconciliation, and then rerunning, finishes without duplicate files, comments, label changes or closures.
-- [ ] Fixture migrations:
+- [x] A fresh clone without the ledger proves activation after a squash, a merge-commit and a rebase merge, including a multi-commit branch whose later commits leave listed paths alone, and after a `restamp` followed by a squash into a second target. A branch whose later commit touches a listed path is rejected before the merge.
+- [x] Every row of the provider status table yields its stated status and hint, including a shallow clone whose listed files changed after the migration, a partial clone, a stale local branch on the local-merge route and a deleted `activationTarget` branch; a hidden repository stays `current` after a hidden plan is edited.
+- [x] Interrupting after confirmation, after activation and in the middle of tracker reconciliation, and then rerunning, finishes without duplicate files, comments, label changes or closures.
+- [x] Fixture migrations:
   - keep the ADRs and the plan archive;
   - index the ADRs in one line each;
   - keep the reading layer within budget;
   - keep unconfirmed candidates out of the specs;
   - close only confirmed issues, leaving issues that only a legacy label supports open.
-- [ ] The three residual findings have regression tests that fail before the fix and pass after it. `config-resolve` reports no `unknown-tool` for `foundation` or `flow-upgrade`.
-- [ ] The implementation PR passes CI in order: `pnpm agent:check`, `pnpm test`, `node build.mjs`, `pnpm test:distribution`. The affected eval suites run with a seeded proof and are re-recorded, with no integrity error.
+- [x] The three residual findings have regression tests that fail before the fix and pass after it. `config-resolve` reports no `unknown-tool` for `foundation` or `flow-upgrade`.
+- [x] The implementation PR passes CI, and its merged tree passes `pnpm agent:check`, `pnpm test`, `node build.mjs`, and `pnpm test:distribution` in order. The recorded Merge Gate and Iterate suites with seeded proof pass strict verification and all suites pass report mode, as specified by the 2.0 [release policy](../adr/pragmatic-test-release-policy.md).
 - [x] Acceptance for the PR, local-merge and hidden routes is recorded and the combined evidence is accepted for the final implementation.
 - [x] In both pilots, a fresh checkout of the target (the integration branch or the `recensor` pilot branch) proves activation.
   - The orientation answers pass the salted package 6 checks with no more follow-up file reads per question than package 6 measured with the layer (this repository A ≤ 0, B ≤ 2; second pilot A ≤ 0, B ≤ 1); line counts are recorded as evidence only.
   - The package 5 tracker-read exercise needs no more reads than its baseline.
   - One approved plan reaches a draft PR through autopilot continuation without further questions, which is unattended delivery as package 2 defines it.
-- [ ] Imported issue-plan comments come only from admitted authors; a forged comment in a fixture is reported as skipped.
-- [ ] A security-relevant discrepancy in a fixture appears in neither the record, the PR text nor any tracked file, only as a count and salted digest.
+- [x] Imported issue-plan comments come only from admitted authors; a forged comment in a fixture is reported as skipped.
+- [x] Confidential discrepancies are protected in the migration candidate and on the PR publication path. The maintainer accepted the combined test and workflow evidence for package 11.
 - [x] With the runtime ledger deleted, a pending tracker reconciliation resumes from the record and fresh issue state without duplicates.
 - [x] Post-merge (Effective Flow maintainer): after the squash into `develop` and the follow-up PR, a fresh checkout of `develop` without `activationTarget` proves activation, and release-please proposes 2.0.0.
 - [x] Post-merge (release maintainer): after the release PR merges:
@@ -267,6 +267,18 @@ Packages 0–10 are merged on `effective-flow/2.0-integration`. The last of them
 - [2.0.0](https://github.com/sebastian-software/effective-flow/releases/tag/effective-flow-v2.0.0) published its verified archive. The default-branch ruleset rejected that version's delivery. The [2.0.1 release run](https://github.com/sebastian-software/effective-flow/actions/runs/50918735750) verified delivery on `main` at `836ed3ff` and closed [#1074](https://github.com/sebastian-software/effective-flow/issues/1074).
 
 The maintainer accepted the combined evidence for the three-route criterion. It consists of the recorded three-route acceptance at `c428dd73`, the local-merge and hidden fixtures in final-tree CI on `0ffceccd`, and the separately verified production PR activations. These sources identify the commits on which each check ran.
+
+### Criterion-by-criterion verification
+
+Verification ran on `96bfad08` with Node 24.22.2 and pnpm 12.5.1. Preflight and 537 targeted tests passed. The reading-layer and resolver commands used a disposable Git checkout because the runtime projection does not expose a normal main-worktree root.
+
+- **Gate and provider outcomes.** [The gate tests](../../test/structure-gate.test.mjs) check that every tool entry is wired to the shared gate or is explicitly exempt. The PR, local and hidden fixtures cover the active gate before and after proof, unconfirmed attempts, and greenfield setup. They also cover missing and stale refs, incorrect records, deleted activation targets, and shallow or partial clones. [The hidden installation test](../../test/flow-upgrade-hidden.test.mjs) verifies that editing a hidden plan after activation preserves the proof.
+- **History and restart.** [Record tests](../../test/flow-upgrade-record.test.mjs) verify merge, squash and rebase history and reject recorded-path changes even if later reverted. [Resume tests](../../test/flow-upgrade-resume.test.mjs) cover multi-commit migrations and a fresh clone after a re-stamp and squash into a second target. The [candidate](../../test/flow-upgrade-candidate.test.mjs), [hidden writer](../../test/flow-upgrade-hidden.test.mjs), and [tracker](../../test/flow-upgrade-tracker.test.mjs) tests verify retries after installation, interruption and lost acknowledgements without duplicate changes.
+- **Migration output.** The [pilot migration](https://github.com/sebastian-software/effective-flow/pull/1066) preserved all 29 ADRs and all 365 archived plans. Its index contains exactly one line for each of the 29 ADRs. `system-state check` passed with zero failures and line counts of 50/60 for the entry, 16/200 for the glossary, and 47/150 for the overview. The [candidate](../../test/flow-upgrade-candidate.test.mjs) and [tracker](../../test/flow-upgrade-tracker.test.mjs) tests keep unconfirmed requirements out of the specs, close only explicitly confirmed issues, and leave an issue with a legacy label open.
+- **Residual regressions and tool registration.** Reversing the original source changes in an isolated worktree made three selected regression tests fail on the missing hidden plan and concept roots and the missing setup path. Restoring those changes made all three pass. The assertions are in [system-state](../../test/system-state-core.test.mjs) and [foundation](../../test/foundation-core.test.mjs). Both `config-resolve` calls for `foundation` and `flow-upgrade` succeeded in the disposable checkout without an `unknown-tool` diagnostic.
+- **Implementation CI and scoped evals.** The ordered check sequence passed in a clean worktree on squash commit `51f233e1` (tree identical to PR head `0ffceccd`). The unit run passed 9,683 tests with 32 skipped and zero failures. Build and distribution both passed. On that same tree, `pnpm eval merge-gate verify --mode strict`, `pnpm eval iterate verify --mode strict`, and `pnpm eval all verify --mode report` all exited 0.
+- **Author admission.** The [inventory fixture](../../test/flow-upgrade-inventory.test.mjs) supplies a canonical-looking issue-plan comment whose author claims write access. The resolver checks the actual permission, reports the comment as skipped with `untrusted-author`, and excludes its body from the inventory.
+- **Confidential discrepancies.** The [candidate test](../../test/flow-upgrade-candidate.test.mjs) verifies that the record contains only a count and salted digest, and that public candidate output excludes the detail and salt. The candidate code scans the staged content and public approval view before permitting the write. The [publication workflow](../../src/shared/flow-upgrade-delivery.md) directs the PR writer to use the vetted summary and omit private details. The publication check verifies the migration marker and head. The maintainer accepted the candidate tests and the workflow rule for package 11. The final PR prose has no automated end-to-end test for this criterion.
 
 ### Remaining acceptance
 
