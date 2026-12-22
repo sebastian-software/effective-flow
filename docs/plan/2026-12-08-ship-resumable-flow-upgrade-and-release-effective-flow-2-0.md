@@ -240,7 +240,7 @@ Packages 0–10 are merged on `effective-flow/2.0-integration`. The last of them
   - close only confirmed issues, leaving issues that only a legacy label supports open.
 - [ ] The three residual findings have regression tests that fail before the fix and pass after it. `config-resolve` reports no `unknown-tool` for `foundation` or `flow-upgrade`.
 - [ ] The implementation PR passes CI in order: `pnpm agent:check`, `pnpm test`, `node build.mjs`, `pnpm test:distribution`. The affected eval suites run with a seeded proof and are re-recorded, with no integrity error.
-- [ ] The acceptance run on the PR head is recorded for the PR, local-merge and hidden routes.
+- [x] Acceptance for the PR, local-merge and hidden routes is recorded and the combined evidence is accepted for the final implementation.
 - [x] In both pilots, a fresh checkout of the target (the integration branch or the `recensor` pilot branch) proves activation.
   - The orientation answers pass the salted package 6 checks with no more follow-up file reads per question than package 6 measured with the layer (this repository A ≤ 0, B ≤ 2; second pilot A ≤ 0, B ≤ 1); line counts are recorded as evidence only.
   - The package 5 tracker-read exercise needs no more reads than its baseline.
@@ -266,9 +266,10 @@ Packages 0–10 are merged on `effective-flow/2.0-integration`. The last of them
 - Tracker reconciliation on that target returned `complete`. It mirrored [#587](https://github.com/sebastian-software/effective-flow/issues/587#issuecomment-7947267653) and [#668](https://github.com/sebastian-software/effective-flow/issues/668#issuecomment-7947290614), migrated four labels, and had no closures or pending re-stamps.
 - [2.0.0](https://github.com/sebastian-software/effective-flow/releases/tag/effective-flow-v2.0.0) published its verified archive. The default-branch ruleset rejected that version's delivery. The [2.0.1 release run](https://github.com/sebastian-software/effective-flow/actions/runs/50918735750) verified delivery on `main` at `836ed3ff` and closed [#1074](https://github.com/sebastian-software/effective-flow/issues/1074).
 
+The maintainer accepted the combined evidence for the three-route criterion. It consists of the recorded three-route acceptance at `c428dd73`, the local-merge and hidden fixtures in final-tree CI on `0ffceccd`, and the separately verified production PR activations. These sources identify the commits on which each check ran.
+
 ### Remaining acceptance
 
-- The three-route criterion calls for a recorded acceptance on the implementation PR head. The earlier acceptance at `c428dd73` exercised all three routes. Final-tree CI covers local and hidden activation through fixtures, and the production PR activations are verified separately. Decide whether this combined evidence satisfies the criterion or repeat the three routes on the exact final implementation tree and capture the resulting proof for each. The criterion remains unchecked until that decision or run.
 - Strict all-suite behavioural verification on `7b3aa446` exited 1 with evidence debt. The [release policy](../adr/pragmatic-test-release-policy.md) treats full strict acceptance as capability qualification. Retain the package CI result and track fresh capability recordings separately. Known Merge Gate evidence work includes [#975](https://github.com/sebastian-software/effective-flow/issues/975) and [#954](https://github.com/sebastian-software/effective-flow/issues/954).
 
 ## Validation plan
