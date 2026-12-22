@@ -1,34 +1,42 @@
 # Cross-family review panel member
 
-**Concept status:** Draft
+**Concept status:** Elaborated
 **Source:** /effective-flow concept
 
 ## Approval view
 
-- **Outcome.** On a host that can start a task on another provider, a code review can add one
-  read-only reviewer from a different model family. Its findings enter the same triage as every
-  other reviewer's findings.
-- **Evidence first.** A measurement on already merged pull requests comes before any product
-  change. It compares a cross-family reviewer with a second same-family reviewer. The Effective
-  Flow maintainer decides go or no-go from the result; the threshold is open.
-- **First version.** One review site, one additional member, opt-in and off by default, on T3 Code
-  only. Without an eligible second family the review runs as it does today and says so in one line.
-- **Completion stays finding-based.** The member adds findings to the chosen site's existing
-  handling and never a score threshold. Which bounds apply depends on the site, which is open.
-- **Decisions taken.** The member is additive: it never replaces a reviewer, an implementer or a
-  tier. It is read-only and a leaf, and it must not write to the forge. The orchestrator selects it;
-  no worker picks its own model.
-- **Decisions open.** Which site comes first, the go threshold, which models may serve as
-  members, how the read-only and forge boundaries are enforced on a task that runs on another
-  provider, and where the opt-in lives.
-- **Risks.** Token cost on a second subscription. A read-only boundary that is only prose on the
-  delegated task. Evidence that binds one host version and one provider pair. A member that
-  over-reports and inflates rounds.
-- **Expected checks.** The measurement result with its counts. An acceptance run on T3 Code that
-  records the member's start, its executed model and its read-only behaviour. Unchanged output for
-  every run with the option off.
-- **Scope.** No score gate, no consensus loop, no routing of implementation work to another
-  provider, no member on hosts other than T3 Code, no more than one member.
+- **Outcome.** On T3 Code, a user who runs `review` from a Claude session can add one read-only
+  reviewer on Codex with a flag. Its findings pass the same filters as every other reviewer's.
+- **Evidence first.** A measurement comes before any product change. It uses merged pull requests
+  that a later fix or revert repaired, and asks whether the reviewer flags the defect that was
+  later fixed. A cross-family reviewer is compared with a second same-family reviewer. The
+  threshold is fixed before the first run.
+- **Three outcomes.** Go, no-go, or "a second same-family reviewer does as well", which needs no
+  second provider. The Effective Flow maintainer decides.
+- **First version.** One site (`review`), one member, one direction (Claude orchestrator, Codex
+  member), a per-invocation flag and no project key. Without an eligible Codex instance the review
+  runs as today and says so in one line.
+- **Completion stays finding-based.** `review` runs once; the member adds findings and never a
+  score threshold or a loop.
+- **Decisions taken.** The member is additive and never replaces a reviewer, an implementer or a
+  tier. It is read-only and a leaf, and it must not write to the forge. It runs on the model and
+  effort Codex uses for `deep`. The orchestrator selects it. A scoped exception in the transport
+  ADR authorizes it; lifting the rejection in general is a separate question (#1064).
+- **Data.** Project code goes to the second provider. A provider set up in T3 Code counts as
+  agreed; the flag on each run is the only switch. No project-level ban exists.
+- **Decisions open, none blocking.** Whether the member is a delegated task or a thread, how its
+  read-only boundary is enforced or checked, which build targets carry it, and how a review split
+  across many directories uses one member. A host probe and the exception settle them.
+- **Not in the first version.** Unattended delivery and the pull request loop. The loop's reviews
+  run in a delegated orchestrator, where the transport is not allowed today. Autopilot's reviews
+  run in its own session, so that site is within reach later; it is left out to keep one site.
+- **Risks.** Token cost on a second subscription. A read-only boundary that is prose only. Client
+  code or untracked files reaching a second provider. Evidence that binds one host version.
+- **Expected checks.** The measurement table against its pre-set threshold. A host probe record.
+  An acceptance run that records the member's start, executed model and read-only behaviour.
+  Contract tests showing unchanged `review` output without the flag.
+- **Scope.** No score gate, no consensus loop, no implementation work on another provider, no
+  second direction, no second member.
 
 ## Problem and motivation
 
@@ -57,7 +65,7 @@ start a task on the other.
 
 ### Verified context
 
-Effective Flow (this repository, `origin/develop` at release 1.93.0):
+Effective Flow (this repository, `origin/develop` at release 2.0.1, checked on 2026-12-22):
 
 - The merge gate bounds a whole run with `mergeGate.maxRounds` (default 10); the counter is never
   reset (`src/shared/merge-gate-delegated-run.md`).
@@ -65,19 +73,41 @@ Effective Flow (this repository, `origin/develop` at release 1.93.0):
   (`valid_out_of_scope` in `src/tools/iterate.md`).
 - Reviewers are separate read-only workers; routed review sites take their model from the role's
   tier (`src/shared/model-tiers.md`, sites such as `review/quality-review`).
-- No existing site combines all three mechanisms. The merge gate produces no review findings of
-  its own and hands the notes of configured automatic reviewers to `iterate`
-  (`src/tools/merge-gate.md`). The design-decision filter belongs to `review`, which runs once and
-  fixes nothing (`src/tools/review.md`).
-- One panel site exists: `backlog-audit/panel`. A panel member runs beside the primary assessor on
-  a model from `PANEL_MODEL_ALLOWLIST`, which must differ from the harness's `deep` model. The
-  member stays within the orchestrator's harness (`docs/adr/per-spawn-model-tiers.md`, "Scoped
-  exception: the panel site").
-- T3 Code's `delegate_task` is a delegation transport for worker leaves in the portable target
-  only. A task on another provider instance was rejected as an alternative, because the tier
-  mapping and the settings checks assume the caller's provider. The leaf boundary of a transport
-  child is prose only, and its forge writes are a recorded residual risk
-  (`docs/adr/t3-delegate-task-transport.md`).
+- The merge gate produces no review findings of its own and hands the notes of configured automatic
+  reviewers to `iterate`. Its caller runs only Phase 0; every later phase and every `iterate` round
+  runs in a delegated run (`src/tools/merge-gate.md`).
+- Autopilot runs the implementing workflow inline in its own session, and `build` follows its
+  phases inline because its delegated run is not activated (`src/tools/autopilot.md`,
+  `src/tools/build.md`). The reviews of an autopilot run therefore belong to a top-level
+  orchestrator when autopilot itself runs top-level. The runs `apply` starts per issue are
+  delegated (`src/shared/model-tiers.md`, `apply-issues/issue-delegation`).
+- The structure gate is active since 2.0. It stops `review` in a checkout without the current
+  structure version, which every commit before 2.0 is (`src/shared/structure-gate.md`).
+- `docs/system/` holds the current system state. Its entry summarizes the transport decision as
+  delegating "within the selected provider instance", and `review` adds a Note for a domain term
+  the glossary lacks (`docs/system/index.md`, `src/tools/review.md`).
+- `review` runs in the session the user invokes it in. Its Phase 2 starts parallel streams, and its
+  Phase 3 drops findings below confidence 80, removes duplicates and applies the design-decision
+  filter. It runs once and fixes nothing. A merged pull request is reviewed read-only
+  (`src/tools/review.md`).
+- `review` takes no snapshot of tracked state around its reviewers; orchestrators of writing
+  workers do (`docs/adr/t3-delegate-task-transport.md`, "Accepted risk: leaf boundaries are
+  prose-only").
+- One panel site exists: `backlog-audit/panel`, switched on with `--panel[=<models>]` or a
+  `backlogAudit.panel` list. A panel member runs beside the primary assessor on a model from
+  `PANEL_MODEL_ALLOWLIST`, which is validated against the orchestrator's own harness and must
+  differ from its `deep` model (`src/tools/backlog-audit.md`, `docs/adr/per-spawn-model-tiers.md`).
+- T3 Code's `delegate_task` is a delegation transport for worker leaves, with three limits that
+  matter here (`src/shared/t3-delegation-transport.md`, `docs/adr/t3-delegate-task-transport.md`):
+  - Only a top-level orchestrator may use it. A delegated orchestrator treats it as unavailable,
+    because the acceptance runs left open whether a nested task is woken after its turn ends.
+  - It is eligible only when no native spawn tool is available or permitted, and its pins exist
+    only in the portable target's contract.
+  - The target must be the inherited provider instance. A task on another provider was rejected,
+    because the tier mapping and the settings checks assume the caller's provider.
+- The Fast pilot fixed its adoption gates before measuring, as exact ratios with minimum sample
+  sizes and a cost gate (`docs/developer-guide/model-tiering-pilot-protocol.md`).
+- `review` has no behavioural eval suite (`evals/`).
 
 T3 Code (observed in one session on 2026-12-18, not an acceptance record):
 
@@ -86,52 +116,65 @@ T3 Code (observed in one session on 2026-12-18, not an acceptance record):
 
 ## Target users and use cases
 
-- **Maintainer who runs unattended delivery and holds two subscriptions.** Wants a pull request to
-  need attention only when it is ready to merge, and accepts extra tokens on the second
-  subscription for a higher chance of that. Turns the member on for a project.
-- **Maintainer reviewing a risky change.** Asks for the member on one review of a security-relevant
-  or deletion-heavy change, without changing the project default.
+- **Maintainer reviewing a risky change.** Runs `review` on a security-relevant or deletion-heavy
+  change from a Claude session and adds the Codex member for that one run.
 - **Maintainer of Effective Flow.** Needs evidence before adding a second provider to a review
   path, and a way to see afterwards what the member contributed.
+- **Later, not in the first version: maintainer who runs unattended delivery.** Wants a pull
+  request to need attention only when it is ready to merge. Autopilot's own reviews are within
+  reach of a top-level orchestrator, but an unattended run has no per-run flag from a person, and
+  the pull request loop behind it is delegated. This use case waits for a later decision.
 
 ## Solution sketch
 
 The capability comes in two steps, and the first decides whether the second happens.
 
-**Measurement.** A fixed set of already merged pull requests is reviewed again by two additional
-reviewers with the same brief: one from the other family, one from the orchestrator's own family as
-control. A person classifies each finding as valid or not and marks whether the original review had
-it. The result is a small table: valid findings unique to the cross-family reviewer, unique to the
-control, and common to both, each split by whether the original review had the finding, with the
-token cost of each reviewer. The Effective Flow maintainer decides go or no-go from that table.
+**Measurement.** The sample is a fixed set of merged pull requests of this repository that a later
+fix or revert commit repaired. For each, the defect that was later fixed is the ground truth. Two
+additional reviewers review the pull request as it was merged, on the same brief: a Codex reviewer
+started from a Claude session, and a second Claude reviewer as control. Both must see the code as
+it was merged and must not see the later fix; the protocol settles how (see "Risks and open
+questions"). The first question per pull request is whether each reviewer flagged the later-fixed
+defect. A person then classifies the remaining findings as valid or not, without seeing which
+reviewer raised them.
 
-**Member.** If the maintainer decides go, a review can add one cross-family member. The
-orchestrator of the chosen site starts it with the same scope as its other reviewers and a review
-brief. The member reads the change, may read the repository, and returns findings in the
-reviewers' finding form. From there the site's existing handling applies and the member adds no
-mechanism of its own. Two placements are candidates, and they differ in what bounds the member:
+The go criterion is a hit-rate difference: across K pull requests the cross-family reviewer catches
+at least M more of the later-fixed defects than the control. The maintainer fixes K, M and a cost
+bound before the first run, as the Fast pilot did. The result has three branches:
 
-- As one more reviewer inside a single-pass review, its findings pass the design-decision filter
-  and land in the review report. No loop exists there, so no round limit is needed.
-- As one more note source in the pull request loop, its findings are classified by `iterate`,
-  out-of-scope items are deferred, and `mergeGate.maxRounds` bounds the run.
+- **Go.** The cross-family reviewer meets the criterion.
+- **Same-family member suffices.** The control catches about as many defects as the cross-family
+  reviewer, and both catch more than the original review did. A second same-family reviewer then
+  needs no exception, no second provider and no T3 Code. This concept ends and a smaller one starts.
+- **No-go.** Neither reviewer adds enough.
 
-The report names the member, its model and how many of its findings were kept, so its contribution
-stays visible over time.
+**Member.** On go, `review` gets one more parallel stream in Phase 2. With the flag set, the
+orchestrator starts one Codex member for the run, with the review scope and a review brief. The
+member reads the change, may read the repository, and returns findings in the reviewers' finding
+form. From there nothing is new: Phase 3 applies the confidence gate, the duplicate removal and the
+design-decision filter to the member's findings as to all others.
 
-When no second family is available, when the host is not T3 Code, or when the member fails to
-start, the review continues without it and states that in one line. The member never blocks a
-review.
+The report names the member, its model, and three counts: findings raised, findings kept that no
+other reviewer had, and findings kept that another reviewer also had. Only the second count shows
+what the member added.
+
+When no Codex instance is eligible, when the host is not T3 Code, when the orchestrator is not a
+Claude session, or when the member fails to start, the review continues without it and states that
+in one line. The member never blocks a review.
 
 ## Scope
 
 ### In scope (first version)
 
-- The measurement on merged pull requests, with a recorded result and a go or no-go decision.
-- One additional read-only review member from another model family at one review site.
-- An opt-in that is off by default, per project and per invocation.
-- Selection of the member's model and effort by the orchestrator from a build-owned list.
-- A visible line in the review report: member, model, findings raised, findings kept.
+- The measurement protocol with its sample rule and a threshold fixed before the first run.
+- A host probe that records what T3 Code allows for a task on another provider.
+- The measurement itself, with a recorded table and the maintainer's decision.
+- A scoped exception in the transport ADR for one additive read-only review member.
+- One Codex member as an additional stream in `review`, started by a Claude orchestrator.
+- A per-invocation flag on `review`, modelled on `--panel` of `backlog-audit`.
+- Selection of the member's model and effort by the orchestrator: the model and effort Codex uses
+  for `deep`, from a build-owned list keyed by the orchestrator's harness.
+- The report line with member, model and the three counts.
 - A clean fallback to today's behaviour whenever the member is unavailable.
 - An acceptance run on T3 Code as the evidence the contract rests on.
 
@@ -140,12 +183,19 @@ review.
 - A score threshold as completion condition: Effective Flow already ends its loops by finding
   classification and a round limit, and a second completion condition would compete with them. The
   field report itself prefers a score to "until no feedback remains", provided a round limit exists.
-- A loop that runs until all reviewers agree: the round limit stays the only loop bound.
+- A loop that runs until all reviewers agree: `review` runs once.
+- The pull request loop as a site: it runs in a delegated orchestrator, where the transport is not
+  allowed, and the merge gate has no reviewers of its own.
+- Unattended delivery as a site: the first version proves the member at one site that a person
+  starts with a flag.
+- A Codex orchestrator with a Claude member: a second direction needs its own pins and its own
+  acceptance run.
+- A project-level key: the first version is switched on per run only.
 - More than one additional member: cost grows per member and the first version has to show that
   one pays off.
 - Implementation, correction or validation on another provider: the member reviews, nothing else.
-- Replacing a tier or a routed reviewer with a cross-family model: the rejected alternative of the
-  transport decision stays rejected for worker leaves.
+- Replacing a tier or a routed reviewer with a cross-family model, or lifting the rejection of
+  tasks on another provider in general: that question is #1064.
 - Hosts other than T3 Code and providers beyond Claude and Codex: no other host offers the
   mechanism today.
 - A reviewer persona without knowledge of its role, or custom rating lenses such as "would a named
@@ -154,73 +204,210 @@ review.
 
 ## Technical direction
 
-- **Platform.** T3 Code only. The member is a task on the other provider, started through the
-  host's delegation tool. Native Claude Code and native Codex without T3 Code have no such
-  mechanism and keep today's behaviour.
-- **Coarse architecture.** The panel concept is the starting point: an additional member beside a
-  primary, selected by the orchestrator, never moved between tiers, skipped without retry when it
-  cannot start. The new element is that the member's provider differs from the orchestrator's.
+- **Platform.** T3 Code only, from a Claude session. Native Claude Code and native Codex without
+  T3 Code have no mechanism to start a task on another provider and keep today's behaviour.
+- **Coarse architecture.** The panel concept is the starting point: an additional member beside
+  the primary reviewers, selected by the orchestrator, never moved between tiers, skipped without
+  retry when it cannot start. The new element is that the member's provider differs from the
+  orchestrator's. The panel allowlist itself does not fit: it validates against the orchestrator's
+  own harness and excludes that harness's `deep` model.
 - **New runtime component.** The member is a second entry point to the same review rules.
-  - Runtime: a delegated task on the other provider instance in T3 Code. Open.
-  - Call path: review orchestrator, model selection, host delegation tool, member, findings back to
-    the orchestrator. Open.
-  - Owning component: the review orchestrator of the chosen site owns the start, the brief and the
-    triage; `model-selection` owns the member's model and effort. Open.
-- **Model selection.** Candidates: extend the existing panel allowlist with entries of the other
-  harness, or add a separate cross-family list. The existing transport selection derives the
-  harness from the inherited provider instance, so a cross-provider target needs its own path
-  either way.
-- **Targets.** Candidate: all targets when the host is T3 Code, since the member is additive and
-  does not replace a native spawn. The transport decision limits `delegate_task` to the portable
-  target for worker leaves; whether that limit carries over is open.
-- **Configuration.** Candidate: a default-off key in the project-setup configuration, as the Fast
-  pilot has, plus a per-invocation flag, which would be new.
+  - Runtime: open. Candidates are a delegated task on the Codex instance and a top-level thread on
+    it; they differ in how the orchestrator is woken and how the result is linked.
+  - Call path: open in its mechanism, decided in its ends. The `review` orchestrator starts the
+    member and receives its findings; what sits between them follows the runtime.
+  - Owning component: decided. The `review` orchestrator owns the start, the brief and the
+    filtering; `model-selection` owns the member's model and effort.
+- **Model selection.** A new build-owned list keyed by the orchestrator's harness names the other
+  harness's `deep` model and effort. The existing transport selection derives the harness from the
+  inherited provider instance, so the member needs its own selection path that targets the other
+  instance. Codex model identifiers are T3 Code catalog identifiers already.
+- **Transport rules to change.** The scoped exception has to change three rules for the member
+  alone: the target may be another provider instance, a native spawn tool no longer makes the
+  transport ineligible, and the selection data must exist wherever the member is offered.
+- **Targets.** Open: the portable target only, as the transport is today, or every target when
+  the host is T3 Code. The second touches the contract validator, which rejects pins on a native
+  contract.
+- **Read-only boundary.** Open in its enforcement. Candidates: a restricting runtime mode of the
+  host, if the probe finds one, and a tracked-state snapshot around the member, which `review`
+  does not take today. The brief forbids writes and forge tools in every case.
+- **Configuration.** One flag on `review`. No configuration key and no setup block.
 - **Data outline.** The member receives the review scope, the change and a brief. It returns
-  findings. The report keeps member, model and counts. The measurement keeps its table as
-  developer documentation. Source code leaves for a second provider. Assumption: the user already
-  works with that provider through the same host; a user with one provider has no member.
+  findings. The report keeps member, model and counts. The measurement keeps its protocol and its
+  table as developer documentation. Source code goes to the second provider; the member may read
+  the repository, untracked files in the checkout included.
 
 ## Risks and open questions
 
-- **Value is unproven.** The field report's numbers are self-scores. The measurement may show no
-  advantage over a second same-family reviewer; then the concept ends there.
-- **Measurement design.** How many pull requests, which ones, and who classifies the findings
-  decide how much the result can carry. A sample of 10 to 15 is a proposal, not a derived number.
-- **Read-only boundary.** A delegated task on another provider has no enforced leaf or read-only
-  boundary; the transport decision records this as accepted risk for worker leaves. Whether the
-  host offers a restricting runtime mode for the member is open.
-- **Supersession.** The transport decision rejects tasks on another provider. This concept needs
-  either a scoped exception for an additive review member or a superseding decision. ADR candidate:
-  the cross-family member as a second scoped exception beside the panel site.
-- **Evidence scope.** A record binds one host version and one provider pair. Cross-provider option
-  handling and model compliance are unverified.
-- **Over-reporting.** A member at very high reasoning effort may raise many low-value findings and
-  consume rounds. Effort is a selection decision; the field report lowered it by one step.
-- **Cost.** The member adds a full review per round on a second subscription. Whether it runs in
-  every round or only in the first is open.
-- **First site.** The two placements in the solution sketch are the candidates. The pull request
-  loop is where "ready to merge" is decided and where rounds are bounded, but the merge gate has no
-  reviewers of its own today. The single-pass review is the smaller change, without a loop.
-- **Go threshold.** "Some unique valid findings" is not a criterion. How many, of which severity,
-  at what token cost, is undecided.
-- **Comparison base.** Many merged pull requests have no recorded Effective Flow review to compare
-  against; the sample has to be chosen with that in mind.
-- **Unattended runs.** Whether autopilot may use the member without a per-run request is open.
-- **Privacy.** A project may not want its code sent to a second provider. The opt-in covers this
-  only if it is explicit about what it enables.
+- **Value is unproven.** The field report's numbers are scores the models gave, not a comparison
+  of families. The measurement may end in no-go or in "a same-family member suffices".
+- **Sample availability.** The measurement needs enough merged pull requests with a later fix or
+  revert that can be traced to them. If too few exist, the protocol has to widen the sample rule
+  before the threshold is fixed, not after.
+- **Leaking the answer.** The current checkout contains the later fix, and so may comments and
+  issues linked to the pull request. A reviewer that reads them no longer finds the defect, it
+  reads it. A checkout of the merged state avoids that, but `review` stops there at the structure
+  gate for every pull request merged before 2.0. The protocol has to choose: reviews started from
+  a current checkout that read code only at the merged commit, or a reviewer brief run outside
+  `review`.
+- **Variance.** One run per reviewer cannot separate a family effect from run-to-run variance. The
+  protocol decides whether to repeat runs.
+- **Cost reading.** Whether token use is readable per task on T3 Code is unverified. Without it,
+  the cost bound has to use another measure.
+- **Read-only boundary.** A task on another provider has no enforced leaf or read-only boundary.
+  A write by the member to the checkout would go unnoticed in `review` today. Open until the host
+  probe and the exception settle the enforcement.
+- **Runtime.** Whether the member is a delegated task or a thread is open until the host probe.
+- **Targets.** Portable only or every target is open until the exception.
+- **Data.** Accepted by decision: a provider set up in T3 Code counts as agreed, and no project
+  can forbid the member. Client code and untracked files such as local environment files can
+  reach the second provider when the flag is set. The flag's description has to say that code
+  goes to Codex.
+- **Evidence scope.** A record binds one host version and one direction. Option handling across
+  providers and model compliance of the member are unverified.
+- **Over-reporting.** A member at high effort may raise many low-value findings. In `review` they
+  cost filtering, not rounds; the report's counts make the ratio visible.
+- **Large scopes.** `review` splits reviewers by bucket and directory above 30 files. Whether the
+  one member reviews the whole scope, a part of it, or is skipped above a size is open.
+- **Cost.** The member adds one full review per flagged run on a second subscription.
+- **Later sites.** Autopilot's inline reviews need a rule for switching the member on without a
+  person's flag, and for sending code to a second provider unattended. Delegated sites, the pull
+  request loop included, additionally depend on whether a sub-agent on T3 Code can start a task on
+  another provider and wait for it. The host probe records that, without committing to a site.
+- **ADR candidate.** The scoped exception for an additive read-only review member on another
+  provider, in the transport decision, beside the panel site's exception: it changes who may
+  receive project code and which transport rules bind.
+- **ADR candidate.** The measurement-before-capability rule with a pre-set threshold for a
+  capability that adds a provider: it repeats the Fast pilot's pattern and may deserve one shared
+  statement.
 
 ## Roadmap and work packages
 
-- Not elaborated yet (see `/effective-flow review <concept-file>`).
+1. **Measurement protocol with a pre-set threshold**
+   - Goal: a measurement that can carry a go or no-go decision.
+   - Scope: a protocol in the developer guide. It states the sample rule (merged pull requests with
+     a traceable later fix or revert), how both reviewers see the merged state without the later
+     fix, the two reviewers and the direction, the brief, who runs
+     the reviews and who classifies, the blinded classification of the remaining findings, whether
+     runs are repeated, how cost is read, and the criterion with K, M and the cost bound. It also
+     states the three outcome branches.
+   - Done when: the protocol is merged and the maintainer has fixed K, M and the cost bound in it
+     before any run.
+   - Dependencies: none.
+   - Handoff: `/effective-flow plan "Work package 1 of docs/concept/2026-12-18-cross-family-review-panel-member.md: write the measurement protocol for the cross-family review member in docs/developer-guide/ (escaped-defect sample rule, Codex reviewer versus second Claude reviewer on the merged state without access to the later fix, given that review stops at the structure gate in a pre-2.0 checkout, blinded classification, cost reading, go criterion with K, M and cost bound fixed before the first run, three outcome branches), following the pattern of docs/developer-guide/model-tiering-pilot-protocol.md"`
+2. **Host probe on T3 Code**
+   - Goal: replace assumptions about the host with observed behaviour.
+   - Scope: from a top-level Claude session, whether a task on the Codex instance is accepted and
+     which model and options it reports; whether a thread on the Codex instance is a workable
+     alternative; whether the host offers a restricting runtime mode; whether token use is readable
+     per task; and whether a sub-agent can start such a task and wait for it. The run follows the
+     rules for acceptance runs on T3 Code.
+   - Done when: a record under `docs/developer-guide/` answers each question and names the host
+     version.
+   - Dependencies: none; runs in parallel with 1.
+   - Handoff: `/effective-flow plan "Work package 2 of docs/concept/2026-12-18-cross-family-review-panel-member.md: run and record a host probe on T3 Code for a read-only review task on the Codex provider instance started from a Claude session (acceptance of the cross-provider target, reported model and options, thread alternative, restricting runtime mode, per-task token use, start and wait from a sub-agent), per docs/developer-guide/t3-acceptance-runs.md and in the form of docs/developer-guide/t3-delegation-transport-acceptance.md"`
+3. **Run the measurement and decide**
+   - Goal: one of the three outcomes, recorded.
+   - Scope: manual runs on T3 Code with no product change, the classification, the result table,
+     and the maintainer's decision against the pre-set criterion.
+   - Done when: the table and the decision are recorded beside the protocol.
+   - Dependencies: 1, 2.
+   - Handoff: `/effective-flow plan "Work package 3 of docs/concept/2026-12-18-cross-family-review-panel-member.md: run the cross-family review measurement per the protocol from work package 1 and the host record from work package 2, record the result table and the maintainer's go, no-go or same-family decision in docs/developer-guide/"`
+4. **Scoped exception in the transport decision** (on go only)
+   - Goal: authorize the member and settle what the probe left open.
+   - Scope: a scoped-exception section in `docs/adr/t3-delegate-task-transport.md` for one additive
+     read-only review member from a Claude orchestrator to Codex at the `review` site. It states
+     the three changed transport rules, the runtime, the targets, the enforcement or check of the
+     read-only boundary, the flag-only opt-in and the accepted data rule. The rejection for worker
+     leaves stays, with a pointer to #1064. The transport decision's summary line in
+     `docs/system/index.md` names the exception.
+   - Done when: the section and the summary line are merged and consistent with the host record and
+     the measurement.
+   - Dependencies: 3.
+   - Handoff: `/effective-flow plan "Work package 4 of docs/concept/2026-12-18-cross-family-review-panel-member.md: add a scoped exception to docs/adr/t3-delegate-task-transport.md for one additive read-only review member on the Codex provider started by a Claude review orchestrator (changed transport rules, runtime, targets, read-only boundary, flag-only opt-in, accepted data rule), using the host record from work package 2 and the measurement result from work package 3, updating the decision's summary line in docs/system/index.md, and leaving the general rejection to issue 1064"`
+5. **Cross-family model selection path**
+   - Goal: the orchestrator selects the member's model and effort.
+   - Scope: the build-owned list keyed by the orchestrator's harness, its contract field and
+     validator, the selection path that targets the other provider instance, the result check for
+     the member, and tests.
+   - Done when: the build guards and unit tests pass, and existing selections and contract digests
+     change only as the exception allows.
+   - Dependencies: 4.
+   - Handoff: `/effective-flow plan "Work package 5 of docs/concept/2026-12-18-cross-family-review-panel-member.md: add the cross-family model selection path (build-owned list from the orchestrator's harness to the other harness's deep model and effort, contract field and validator, model-selection select path targeting the other provider instance, result check, tests) within the scoped exception from work package 4"`
+6. **Member stream and flag in `review`**
+   - Goal: the member at its site.
+   - Scope: the additional Phase 2 stream and its spawn site, the flag, the brief with the write
+     and forge ban, the one-line fallback, the report line with the three counts, the read-only
+     check the exception names, the rule for large scopes, and the glossary entry for the member in
+     `docs/system/glossary.md`. Contract tests on the built `review`
+     source show unchanged output without the flag.
+   - Done when: the build guards and contract tests pass for every target the exception names.
+   - Dependencies: 5.
+   - Handoff: `/effective-flow plan "Work package 6 of docs/concept/2026-12-18-cross-family-review-panel-member.md: add the cross-family member as an opt-in Phase 2 stream of review (flag modelled on backlog-audit --panel, brief with write and forge ban, one-line fallback, report line with raised, kept-unique and kept-shared counts, read-only check, large-scope rule, glossary entry in docs/system/glossary.md, contract tests for unchanged output without the flag) on the selection path from work package 5"`
+7. **Acceptance and activation**
+   - Goal: evidence for activation.
+   - Scope: an acceptance run on T3 Code from a Claude session that records the member's start,
+     executed model, read-only behaviour and the fallback, plus the user documentation of the flag
+     with its statement that code goes to Codex.
+   - Done when: the record exists and activation is decided under the pragmatic test and release
+     policy.
+   - Dependencies: 6.
+   - Handoff: `/effective-flow plan "Work package 7 of docs/concept/2026-12-18-cross-family-review-panel-member.md: run and record the acceptance of the cross-family review member on T3 Code (start, executed model, read-only behaviour, fallback) per docs/developer-guide/t3-acceptance-runs.md, document the flag for users, and decide activation under docs/adr/pragmatic-test-release-policy.md"`
 
 ## Concept review
 
-**Result:** Not reviewed in depth yet
+**Result:** Approved
+
+| Area                  | Result                                                                                                     |
+| --------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Product fit           | First version narrowed to the user-invoked review; unattended delivery named as later; three outcomes      |
+| Scope                 | One site, one member, one direction, flag only; approval view, body and open points brought into agreement |
+| Technical feasibility | Pull request loop ruled out by today's transport; three transport rules to change named; runtime open      |
+| Data and security     | Data rule decided and its residual risk recorded; read-only enforcement open and assigned                  |
+| Risks                 | Sample, variance, cost reading, large scopes and evidence scope named                                      |
+| Roadmap               | Seven packages; measurement and host probe gate every product change                                       |
+
+Findings, round 1:
+
+- **Important — the pull request loop cannot host the member with today's transport:** decision:
+  the first site is a stream in `review`; the loop became a non-goal.
+- **Important — an additive member conflicts with three transport rules:** named under "Transport
+  rules to change" and assigned to work package 4.
+- **Important — the first site does not serve the unattended-delivery use case:** moved out of the
+  first version. The reason first given here, that all its reviews are delegated, was wrong; see
+  round 2.
+- **Important — approval view, body and open points disagreed:** brought into agreement; the
+  transport exception, targets, privacy and boundary enforcement now appear in each.
+- **Important — the runtime was marked open but stated as decided:** marked open consistently,
+  with the thread alternative named.
+- **Important — the measurement could not carry a decision:** decision: escaped-defect sample with
+  a criterion fixed before the first run; blinding, variance and cost reading assigned to the
+  protocol.
+- **Important — no compensating check for the read-only boundary in `review`:** recorded as open,
+  with the snapshot and a restricting runtime mode as candidates.
+- **Important — the data assumption did not establish consent:** decision: a provider set up in
+  T3 Code counts as agreed and the flag is the only switch; the residual risk is recorded.
+- **Important — both directions need their own acceptance:** decision: Claude orchestrator with a
+  Codex member only.
+- **Important — exception or supersession of the transport decision:** decision: a scoped
+  exception now; the general question is #1064.
+- **Notes:** the same-family outcome branch, the panel allowlist's unfitting rules, the existing
+  `--panel` flag as precedent, the attribution rule for kept findings, one member against the
+  directory split, and a named check for unchanged output were incorporated. Model and effort were
+  decided as the other harness's `deep`.
+
+Findings, round 2 (comparison with release 2.0.1):
+
+- **Important — the reason for leaving out unattended delivery was wrong:** autopilot reviews in its
+  own session, already in 1.93.0. Corrected in the approval view, the verified context, the use
+  cases, the non-goals and the risks. The decision for one site in `review` is unchanged.
+- **Important — the measurement could leak the later fix, and `review` stops in a pre-2.0
+  checkout:** recorded as a risk and assigned to work package 1.
+- **Note — the system state names the transport's one-provider limit:** updating its summary line
+  and the glossary assigned to work packages 4 and 6.
+- **Checked and unchanged:** the transport's limits, the merge gate's delegation and round limit,
+  the panel site, the flow of `review`, and the missing behavioural eval suite for `review`.
 
 ## Open points
 
-- First site: single-pass review or pull request loop (decides which bounds apply).
-- Go threshold of the measurement, and the sample it runs on.
-- Scoped exception to, or supersession of, the transport decision's rejection of tasks on another
-  provider.
-- Member models and effort, and where the opt-in lives.
+- No open points.
