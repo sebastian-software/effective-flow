@@ -570,7 +570,7 @@ test('a transport selection resolves an implementer to its deep-fast values per 
   const request = { site: 'apply-issues/nodejs-implementer', role: 'nodejs-implementer' };
   const claude = await transportSelect(transportRequest(request));
   assert.equal(claude.tier, 'deep-fast');
-  assert.deepEqual(claude.expected, { model: 'claude-opus-5-5', effort: 'medium' });
+  assert.deepEqual(claude.expected, { model: 'claude-opus-5-6', effort: 'medium' });
   const codex = await transportSelect(transportRequest(request, codexProjection()));
   assert.equal(codex.tier, 'deep-fast');
   assert.deepEqual(codex.expected, { model: 'gpt-6.2-sol', effort: 'medium' });
@@ -1216,14 +1216,14 @@ test('percent evidence fields remain structurally UNVERIFIED ahead of an earlier
 
 const T3_PINS = Object.freeze({
   haiku: 'claude-haiku-5-5',
-  sonnet: 'claude-sonnet-5-5',
-  opus: 'claude-opus-5-5',
+  sonnet: 'claude-sonnet-5-6',
+  opus: 'claude-opus-5-6',
   fable: 'claude-fable-5-2',
 });
 const T3_CONTRACT = Object.freeze({
   ...CONTRACT,
   target: 'portable',
-  panelModels: { claude: ['fable'], codex: ['gpt-6-astra'] },
+  panelModels: { claude: ['fable'], codex: ['gpt-6.3-astra'] },
   fast: {
     mappings: {
       claude: { model: 'sonnet', effort: 'medium' },
@@ -1317,12 +1317,12 @@ test('a transport selection targets the inherited instance with the pinned catal
   assert.deepEqual(selection.spawn, {
     target: {
       providerInstanceId: CLAUDE_INSTANCE,
-      model: 'claude-opus-5-5',
+      model: 'claude-opus-5-6',
       options: { effort: 'high' },
     },
   });
   // The pinned catalog ID is the expected model, so a compliance check compares like with like.
-  assert.deepEqual(selection.expected, { model: 'claude-opus-5-5', effort: 'high' });
+  assert.deepEqual(selection.expected, { model: 'claude-opus-5-6', effort: 'high' });
   assert.equal(selection.expected.model, selection.spawn.target.model);
   assert.match(selection.contractDigest, /^[a-f0-9]{64}$/);
   assert.deepEqual(
@@ -1334,8 +1334,8 @@ test('a transport selection targets the inherited instance with the pinned catal
 
 test('a transport selection resolves each tier through its own pin', async () => {
   for (const [site, role, tier, model, effort] of [
-    ['apply-issues/issue-analysis', undefined, 'standard', 'claude-sonnet-5-5', 'medium'],
-    ['apply-issues/nodejs-reviewer', 'nodejs-reviewer', 'deep', 'claude-opus-5-5', 'high'],
+    ['apply-issues/issue-analysis', undefined, 'standard', 'claude-sonnet-5-6', 'medium'],
+    ['apply-issues/nodejs-reviewer', 'nodejs-reviewer', 'deep', 'claude-opus-5-6', 'high'],
   ]) {
     const selection = await transportSelect(transportRequest({ site, ...(role ? { role } : {}) }));
     assert.equal(selection.tier, tier);
@@ -1403,7 +1403,7 @@ test('the request echoes the complete transport input and no derived harness', a
   assert.equal(Object.hasOwn(selection.request, 'harness'), false);
   assert.equal(selection.defaultTier, 'standard');
   assert.equal(selection.tier, 'deep');
-  assert.equal(selection.spawn.target.model, 'claude-opus-5-5');
+  assert.equal(selection.spawn.target.model, 'claude-opus-5-6');
 
   const fallback = transportRequest({
     fallback: true,
@@ -1415,11 +1415,11 @@ test('the request echoes the complete transport input and no derived harness', a
 test('a role-only transport selection takes the role default and applies the tier rules unchanged', async () => {
   const selection = await transportSelect(transportRequest({ role: 'nodejs-reviewer' }));
   assert.equal(selection.defaultTier, 'deep');
-  assert.equal(selection.spawn.target.model, 'claude-opus-5-5');
+  assert.equal(selection.spawn.target.model, 'claude-opus-5-6');
 
   const documenter = await transportSelect(transportRequest({ role: 'code-documenter' }));
   assert.equal(documenter.defaultTier, 'standard');
-  assert.equal(documenter.spawn.target.model, 'claude-sonnet-5-5');
+  assert.equal(documenter.spawn.target.model, 'claude-sonnet-5-6');
 
   const unknown = await executeOperation(
     'select',
@@ -1443,7 +1443,7 @@ test('a transport fallback needs its reason and no site or role, as in a plain s
     transportRequest({ fallback: true, reason: 'Unmarked commit workflow handoff' }),
   );
   assert.equal(selection.defaultTier, 'standard');
-  assert.equal(selection.spawn.target.model, 'claude-sonnet-5-5');
+  assert.equal(selection.spawn.target.model, 'claude-sonnet-5-6');
   for (const extra of [
     { fallback: true },
     { fallback: true, reason: 'x', site: 'apply-issues/issue-analysis' },
@@ -1469,11 +1469,11 @@ test('a panel transport selection resolves panelModel through its pin or passes 
 
   const codexPanel = await transportSelect(
     transportRequest(
-      { site: 'backlog-audit/panel', panelModel: 'gpt-6-astra' },
-      codexProjection([codexOffer('gpt-6.2-sol'), codexOffer('gpt-6-astra')]),
+      { site: 'backlog-audit/panel', panelModel: 'gpt-6.3-astra' },
+      codexProjection([codexOffer('gpt-6.2-sol'), codexOffer('gpt-6.3-astra')]),
     ),
   );
-  assert.equal(codexPanel.spawn.target.model, 'gpt-6-astra');
+  assert.equal(codexPanel.spawn.target.model, 'gpt-6.3-astra');
 
   // The panel member resolves on the same instance, else it is unavailable under its pinned ID.
   await assertUnavailable(
@@ -1504,7 +1504,7 @@ test('fastMode false is set exactly where the model offers it, and Fast is never
     transportRequest(
       { site: 'apply-issues/nodejs-reviewer', role: 'nodejs-reviewer' },
       claudeProjection([
-        claudeOffer('claude-opus-5-5', [
+        claudeOffer('claude-opus-5-6', [
           optionOf('effort', CLAUDE_EFFORTS),
           optionOf('fastMode', [false, true]),
         ]),
@@ -1537,27 +1537,27 @@ test('a model the inherited instance does not advertise is unavailable, with the
   const input = transportRequest({ site: 'apply-issues/issue-analysis' });
   // Short list without the pinned Claude model.
   const withoutSonnet = claudeProjection(
-    CLAUDE_OFFERS.filter((offer) => offer.id !== 'claude-sonnet-5-5'),
+    CLAUDE_OFFERS.filter((offer) => offer.id !== 'claude-sonnet-5-6'),
   );
   await assertUnavailable({ ...input, capabilities: withoutSonnet }, 'model-not-advertised', {
-    model: 'claude-sonnet-5-5',
+    model: 'claude-sonnet-5-6',
   });
   // The bare alias is no catalog ID: only the pin matches.
   await assertUnavailable(
     { ...input, capabilities: claudeProjection([claudeOffer('sonnet')]) },
     'model-not-advertised',
-    { model: 'claude-sonnet-5-5' },
+    { model: 'claude-sonnet-5-6' },
   );
   // Another instance advertising the model offers the inherited instance nothing.
   await assertUnavailable(
     {
       ...input,
       capabilities: claudeProjection([
-        offerOf('claude-sonnet-5-5', CODEX_INSTANCE, [optionOf('effort', CLAUDE_EFFORTS)]),
+        offerOf('claude-sonnet-5-6', CODEX_INSTANCE, [optionOf('effort', CLAUDE_EFFORTS)]),
       ]),
     },
     'model-not-advertised',
-    { model: 'claude-sonnet-5-5' },
+    { model: 'claude-sonnet-5-6' },
   );
   // A Codex model is looked up under its own ID.
   await assertUnavailable(
@@ -1573,10 +1573,10 @@ test('a model the inherited instance does not advertise is unavailable, with the
 test('a repeated select with the search-result projection finds a pin the short list lacked', async () => {
   const input = transportRequest(
     { site: 'apply-issues/issue-analysis' },
-    claudeProjection(CLAUDE_OFFERS.filter((offer) => offer.id !== 'claude-sonnet-5-5')),
+    claudeProjection(CLAUDE_OFFERS.filter((offer) => offer.id !== 'claude-sonnet-5-6')),
   );
   const first = await assertUnavailable(input, 'model-not-advertised', {
-    model: 'claude-sonnet-5-5',
+    model: 'claude-sonnet-5-6',
   });
   // The repeat carries the identical input except `capabilities`, and never `retry: true`.
   const searched = {
@@ -1585,7 +1585,7 @@ test('a repeated select with the search-result projection finds a pin the short 
   };
   assert.equal(Object.hasOwn(searched, 'retry'), false);
   const found = await transportSelect(searched);
-  assert.equal(found.spawn.target.model, 'claude-sonnet-5-5');
+  assert.equal(found.spawn.target.model, 'claude-sonnet-5-6');
   assert.deepEqual(found.spawn.target.options, { effort: 'medium' });
   assert.deepEqual(found.request, searched);
   assert.equal(found.tier, 'standard');
@@ -1594,7 +1594,7 @@ test('a repeated select with the search-result projection finds a pin the short 
   await assertUnavailable(
     { ...input, capabilities: claudeProjection([]) },
     'model-not-advertised',
-    { model: 'claude-sonnet-5-5' },
+    { model: 'claude-sonnet-5-6' },
   );
 });
 
@@ -1604,14 +1604,14 @@ test('a model that does not offer the tier effort is unavailable', async () => {
   await assertUnavailable(
     transportRequest(
       input,
-      claudeProjection([claudeOffer('claude-opus-5-5', [optionOf('effort', ['low', 'medium'])])]),
+      claudeProjection([claudeOffer('claude-opus-5-6', [optionOf('effort', ['low', 'medium'])])]),
     ),
     'effort-not-offered',
   );
   // No effort option at all, or only the other harness's effort option, is the same refusal.
   for (const options of [[], [optionOf('reasoningEffort', ['high'])]]) {
     await assertUnavailable(
-      transportRequest(input, claudeProjection([claudeOffer('claude-opus-5-5', options)])),
+      transportRequest(input, claudeProjection([claudeOffer('claude-opus-5-6', options)])),
       'effort-not-offered',
     );
   }
@@ -1630,12 +1630,12 @@ test('an offer on another provider instance only is rejected, never adopted', as
     transportRequest(
       { site: 'apply-issues/issue-analysis' },
       claudeProjection([
-        offerOf('claude-sonnet-5-5', CODEX_INSTANCE, [optionOf('effort', CLAUDE_EFFORTS)]),
+        offerOf('claude-sonnet-5-6', CODEX_INSTANCE, [optionOf('effort', CLAUDE_EFFORTS)]),
         codexOffer('gpt-6.1-terra'),
       ]),
     ),
     'model-not-advertised',
-    { model: 'claude-sonnet-5-5' },
+    { model: 'claude-sonnet-5-6' },
   );
 });
 
@@ -1745,7 +1745,7 @@ test('invalid input and a tier-policy refusal precede every TRANSPORT_UNAVAILABL
       'portable contract, no matching offer',
       noOffer,
       T3_OPTIONS,
-      ['model-not-advertised', { model: 'claude-sonnet-5-5' }],
+      ['model-not-advertised', { model: 'claude-sonnet-5-6' }],
       [...invalid, ...panelRefused],
     ],
     [
@@ -1850,13 +1850,13 @@ test('the capabilities projection rejects raw envelopes, wrong types and every u
   const base = { site: 'apply-issues/issue-analysis' };
   const repeated = (count, make) => Array.from({ length: count }, (_, index) => make(index));
   const ok = (overrides) => claudeProjection(CLAUDE_OFFERS, overrides);
-  const model = (overrides) => ({ ...claudeOffer('claude-sonnet-5-5'), ...overrides });
+  const model = (overrides) => ({ ...claudeOffer('claude-sonnet-5-6'), ...overrides });
   for (const [name, capabilities] of Object.entries({
     'an extra top-level field (raw envelope)': { ...ok(), providerDetails: {} },
     'an inherited instance that is not a string': ok({ inheritedProviderInstanceId: 5 }),
     'an over-long inherited instance': ok({ inheritedProviderInstanceId: 'x'.repeat(129) }),
     'providers not an array': ok({ providers: { providerInstanceId: CLAUDE_INSTANCE } }),
-    'models not an array': ok({ models: 'claude-sonnet-5-5' }),
+    'models not an array': ok({ models: 'claude-sonnet-5-6' }),
     'too many providers': ok({
       providers: repeated(33, (index) => ({
         providerInstanceId: `p${index}`,
@@ -2015,12 +2015,12 @@ test('verify on a transport selection still checks handles, selection integrity 
   assert.equal(badEvidence.error.code, 'INVALID_INPUT');
   // A tampered target is not the recomputed selection.
   const tampered = structuredClone(selection);
-  tampered.spawn.target.model = 'claude-opus-5-5';
+  tampered.spawn.target.model = 'claude-opus-5-6';
   const tamperedEnvelope = await executeOperation('verify', { selection: tampered }, T3_OPTIONS);
   assert.equal(tamperedEnvelope.error.code, 'INVALID_SELECTION');
   // A selection recorded under other pins no longer matches: the digest covers the pins.
   const repinned = {
-    contract: { ...T3_CONTRACT, t3Pins: { ...T3_PINS, sonnet: 'claude-sonnet-5-6' } },
+    contract: { ...T3_CONTRACT, t3Pins: { ...T3_PINS, sonnet: 'claude-sonnet-5-7' } },
   };
   const stale = await executeOperation('verify', { selection }, repinned);
   assert.equal(stale.error.code, 'INVALID_SELECTION');
@@ -2058,13 +2058,13 @@ test('the CLI reports TRANSPORT_UNAVAILABLE with its reason, the model and exit 
       transportRequest({ site: 'apply-issues/issue-analysis' }, claudeProjection([])),
       T3_OPTIONS,
       'model-not-advertised',
-      { model: 'claude-sonnet-5-5' },
+      { model: 'claude-sonnet-5-6' },
     ],
     [
       'effort not offered',
       transportRequest(
         { site: 'apply-issues/issue-analysis' },
-        claudeProjection([claudeOffer('claude-sonnet-5-5', [])]),
+        claudeProjection([claudeOffer('claude-sonnet-5-6', [])]),
       ),
       T3_OPTIONS,
       'effort-not-offered',

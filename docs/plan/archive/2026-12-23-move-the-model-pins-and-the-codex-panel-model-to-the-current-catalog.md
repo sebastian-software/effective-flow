@@ -1,6 +1,6 @@
 # Move the model pins and the Codex panel model to the current catalog
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
@@ -142,3 +142,30 @@ Gap analysis and plan review ran as one delegated judgment. All findings are inc
 ## Open points
 
 - No open points.
+
+## Build completion
+
+Completed on 2026-12-23 with `effective-flow build` on the plan's own pull request.
+
+- **Requirement:** the T3 pins and the Codex panel entry name the current catalog versions.
+- **Architecture decisions:** none new. Tier mappings, Fast mapping, efforts, pilot protocol and harness qualification are unchanged.
+- **Affected files:** `build.mjs`, the four planned test files, both planned ADRs and the getting-started guide. No deviation from the plan.
+- **Implementation details:** `sonnet` is pinned to `claude-sonnet-5-6` and `opus` to `claude-opus-5-6`; the Codex panel entry is `gpt-6.3-astra`. The re-pinned digest case uses `claude-sonnet-5-7` and still expects `INVALID_SELECTION`.
+- **Test results:** `pnpm agent:check`, `pnpm test` (9684 passed, 0 failed, 32 skipped), `node build.mjs` and `pnpm test:distribution` exited 0 on the final candidate.
+- **Built contracts:** all three carry the new panel list; the portable one carries exactly the four pins.
+- **Catalog check:** with a projection of the T3 catalog read on 2026-12-23, the built helper selected `claude-sonnet-5-6` for a `standard` site, `claude-opus-5-6` for a `deep` site and `gpt-6.3-astra` for the panel, and rejected `gpt-6-astra` with `TIER_POLICY`. This proves advertisement, not execution.
+- **Remaining old IDs:** only dated observations, observed-model fixtures, deliberately invalid or differing test values, the vendored file name and the ADR's migration note.
+- **Eval evidence:** `pnpm eval all verify` reports the same states as on the base commit, so no suite became newly stale. `next-steps`, `focus` and `build-context` already carried debt.
+- **Pending post-merge criteria:** none.
+
+## Review findings
+
+**Date:** 2026-12-23
+**Reviewer:** `nodejs-reviewer`
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     1 |
+| Open / Not implemented |     0 |

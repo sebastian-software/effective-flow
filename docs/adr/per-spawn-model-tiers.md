@@ -188,7 +188,7 @@ which the build validates and ships in the model-selection contract; `model-sele
 accepts `panelModel` only at a panel site and rejects a model outside the allowlist or equal to the
 harness's `deep` model. The effort comes from the `deep` mapping. Workflow prose still names only
 tiers: the panel line renders "the `model-selection` panel model", and the provider-name guard
-covers the allowlist. In v1 the Claude list names `fable` and the Codex list `gpt-6-astra`; each
+covers the allowlist. The Claude list names `fable` and the Codex list `gpt-6.3-astra`; each
 differs from its harness's `deep` model.
 
 ## Alternatives and tradeoffs
@@ -366,6 +366,18 @@ fourth tier and on a changed `deep` identity.
   because a tier-escalated Quality packet runs on `deep`; a generation persisted under `1.3.0`
   (v1.77.0 to v1.85.0) is suspended once with `quality-mapping-changed`. Final packets carry
   `tierEscalation` (record schema 4), and runs report the escalation count.
+
+**2026-12-23: model pins and the Codex panel model move to the current catalog.** No
+tier mapping changes, so this triggers no review of this decision; a changed pin is a review trigger
+of the [T3 transport decision](./t3-delegate-task-transport.md). This note records the values.
+
+- **Changed:** the T3 pins `opus` to `claude-opus-5-6` and `sonnet` to `claude-sonnet-5-6`, and the
+  Codex panel entry to `gpt-6.3-astra`.
+- **Checked against the T3 catalog and kept:** the T3 pins `haiku` (`claude-haiku-5-5`) and `fable`
+  (`claude-fable-5-2`), and the Codex tier models `gpt-6.2-sol`, `gpt-6.1-terra` and `gpt-6-luna`.
+- **Unchanged:** tiers, efforts, the tier mappings and the pilot identity.
+- **Configured panel members:** a `gpt-6-astra` panel member or `--panel` value must be changed to
+  `gpt-6.3-astra`; until then the member is visibly skipped.
 
 ## References
 

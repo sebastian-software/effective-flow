@@ -148,22 +148,26 @@ shape the contract:
   inherited. [] or {} clears.", so an option the helper does not set is inherited from the parent. A
   parent's `fastMode: true` could therefore carry over to a child model whose projection lists no
   `fastMode`, and the run would then end `unverified`, not `MODEL_MISMATCH`. This is untested: the
-  #834 confirmation run did not exercise inheritance, and its model offered no `fastMode`.
+  #834 confirmation run did not exercise inheritance, and its model offered no `fastMode`. The
+  catalog no longer offers `fastMode` for the pinned Opus, so the helper sends no `fastMode` for
+  Claude `deep` and `deep-fast` workers, and this untested case now covers them too.
 - **Model compliance is a single read.** `task_status` reports `executedModel` and options only
   when the host provides them. An absent field is no contradiction, and `verify` stays `UNVERIFIED`.
 - **Questions arrive as notifications.** `task_status.hasPendingQuestion` stayed `false` while a
   child waited on a question, so the contract recognizes a question by its notification or
   `t3_pending_request`, and cancels the task rather than answering.
-- **Pin evidence differs per alias.** `claude-sonnet-5-5` is confirmed as an explicitly requested
-  `delegate_task` target: the settings run of the acceptance record started a child with it, and
-  the child reported it as `executedModel`. `claude-haiku-5-5` is observed as the model of T3 Code
-  delegated tasks and `claude-opus-5-5` as the model of a session inside T3 Code
-  ([focus host evidence](../developer-guide/focus-host-evidence.md),
-  [Per-spawn model tiers](./per-spawn-model-tiers.md)). The `claude-fable-5-2` pin, the Claude panel
-  model, has no repository evidence: it comes from the current Claude API model table. No pin was
-  checked against the catalog `orchestrator_capabilities` lists. A wrong or unadvertised pin is not
-  silent: the selection returns `TRANSPORT_UNAVAILABLE` with `model-not-advertised`, one `search`
-  round follows, and a second miss takes the no-mechanism path.
+- **Pin evidence differs per alias.** On 2026-12-23 all four pins (`claude-haiku-5-5`,
+  `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-fable-5-2`) were found in the catalog
+  `orchestrator_capabilities` advertises. Advertised is not confirmed as an executed target. The
+  settings run of the acceptance record confirmed `claude-sonnet-5-5`, not the current Sonnet pin,
+  as an explicitly requested `delegate_task` target: the child reported it as `executedModel`. That
+  evidence does not carry over to `claude-sonnet-5-6` or `claude-opus-5-6`, and no run of the
+  `claude-fable-5-2` pin, the Claude panel model, is recorded. `claude-haiku-5-5` is
+  observed as the model of T3 Code delegated tasks and `claude-opus-5-5` as the model of a session
+  inside T3 Code ([focus host evidence](../developer-guide/focus-host-evidence.md),
+  [Per-spawn model tiers](./per-spawn-model-tiers.md)). A wrong or unadvertised pin is not silent:
+  the selection returns `TRANSPORT_UNAVAILABLE` with `model-not-advertised`, one `search` round
+  follows, and a second miss takes the no-mechanism path.
 
 A record binds the host version and provider it names, so a later T3 Code or provider version needs
 its own record before a contract change relies on it. If a later #834 result downgraded the
@@ -208,7 +212,7 @@ implementation and return to the maintainer.
 Review this decision when T3 Code changes `delegate_task`, `task_status` or
 `orchestrator_capabilities` semantics, when a re-run settles the nested wake, option inheritance or
 `fastMode`, when `child-04` enables flat Issue Buddy planning through the transport, when a
-pin not yet checked against T3 Code's advertised catalog is checked, or when a child is observed
+pin changes or is not yet checked against T3 Code's advertised catalog, or when a child is observed
 acting outside its brief.
 
 ## References
