@@ -74,7 +74,7 @@ workflow with the most expensive model and maximum reasoning.
 For Codex, add this profile to your Codex configuration:
 
 ```toml
-model = "gpt-5.6"
+model = "gpt-6.1-terra"
 model_reasoning_effort = "medium"
 ```
 

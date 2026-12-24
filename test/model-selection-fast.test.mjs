@@ -53,7 +53,7 @@ const CONTRACT = Object.freeze({
     },
   ],
   fast: { mappings: FAST, sites: [SITE] },
-  t3Pins: { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5' },
+  t3Pins: { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-6', opus: 'claude-opus-5-6' },
 });
 const record = (harnessFamily, overrides = {}) => ({
   installKind: 'portable',

@@ -8160,10 +8160,10 @@ test('validateT3ModelPins rejects a missing pin, an unused pin and an invalid ca
 // only in the portable contract JSON, never in prose.
 test('findProviderModelNames flags a pinned T3 catalog ID in prose once the pins join the name list', () => {
   const pinNames = Object.values(T3_MODEL_PINS);
-  const prose = 'Use claude-sonnet-5-5 for the worker.\nThen claude-fable-5-2.';
+  const prose = 'Use claude-sonnet-5-6 for the worker.\nThen claude-fable-5-2.';
   assert.deepEqual(findProviderModelNames(prose, { modelNames: ['sonnet', 'fable'] }), []);
   assert.deepEqual(findProviderModelNames(prose, { modelNames: ['sonnet', ...pinNames] }), [
-    { line: 1, name: 'claude-sonnet-5-5' },
+    { line: 1, name: 'claude-sonnet-5-6' },
     { line: 2, name: 'claude-fable-5-2' },
   ]);
   assert.deepEqual(
@@ -8173,13 +8173,13 @@ test('findProviderModelNames flags a pinned T3 catalog ID in prose once the pins
       mappings: MODEL_TIER_MAPPINGS,
     }),
     [
-      { line: 1, name: 'claude-sonnet-5-5' },
+      { line: 1, name: 'claude-sonnet-5-6' },
       { line: 2, name: 'claude-fable-5-2' },
     ],
   );
   // Only a whole catalog ID counts: a longer ID that merely starts with a pin is another name.
   assert.deepEqual(
-    findProviderModelNames('claude-sonnet-5-5-preview', { modelNames: pinNames }),
+    findProviderModelNames('claude-sonnet-5-6-preview', { modelNames: pinNames }),
     [],
   );
 });

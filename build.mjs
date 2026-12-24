@@ -391,15 +391,15 @@ const MODEL_TIER_MAPPINGS = Object.freeze({
 // from that harness's deep model.
 const PANEL_MODEL_ALLOWLIST = Object.freeze({
   claude: Object.freeze(['fable']),
-  codex: Object.freeze(['gpt-6-astra']),
+  codex: Object.freeze(['gpt-6.3-astra']),
 });
 // The T3 Code catalog ID of every Claude alias in MODEL_TIER_MAPPINGS and PANEL_MODEL_ALLOWLIST,
 // for the T3 delegation transport (src/shared/t3-delegation-transport.md). Only the portable
 // contract carries them, as `t3Pins`; Codex model IDs are T3 catalog IDs already.
 const T3_MODEL_PINS = Object.freeze({
   haiku: 'claude-haiku-5-5',
-  sonnet: 'claude-sonnet-5-5',
-  opus: 'claude-opus-5-5',
+  sonnet: 'claude-sonnet-5-6',
+  opus: 'claude-opus-5-6',
   fable: 'claude-fable-5-2',
 });
 const ROUTE_PROFILE_CLASSIFICATION_ENTRIES = Object.freeze([

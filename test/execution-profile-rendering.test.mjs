@@ -991,14 +991,14 @@ test('a missing, unused or invalid T3 pin and a pinned catalog ID in prose fail 
   assertMutatedBuildFails(
     'invalid-t3-pin',
     (checkout) =>
-      replaceOnce(join(checkout, 'build.mjs'), "opus: 'claude-opus-5-5',", "opus: 'claude opus',"),
+      replaceOnce(join(checkout, 'build.mjs'), "opus: 'claude-opus-5-6',", "opus: 'claude opus',"),
     /T3 model pin "opus" holds an invalid catalog ID/,
   );
   assertMutatedBuildFails(
     'pinned-catalog-id-in-prose',
     (checkout) =>
-      appendFileSync(join(checkout, 'src/tools/version.md'), '\nPrefer claude-sonnet-5-5.\n'),
-    /foreign provider-model guard: codex file effective-flow\/tools\/version\.md names claude-sonnet-5-5/,
+      appendFileSync(join(checkout, 'src/tools/version.md'), '\nPrefer claude-sonnet-5-6.\n'),
+    /foreign provider-model guard: codex file effective-flow\/tools\/version\.md names claude-sonnet-5-6/,
   );
 });
 
