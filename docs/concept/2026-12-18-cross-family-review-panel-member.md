@@ -23,7 +23,8 @@
   effort Codex uses for `deep`. The orchestrator selects it. A scoped exception in the transport
   ADR authorizes it; lifting the rejection in general is a separate question (#1064).
 - **Data.** Project code goes to the second provider. A provider set up in T3 Code counts as
-  agreed; the flag on each run is the only switch. No project-level ban exists.
+  agreed; the flag on each run is the only switch. No project-level ban exists. Untracked and
+  secret files are excluded from the member's read boundary.
 - **Decisions open, none blocking.** Whether the member is a delegated task or a thread, how its
   read-only boundary is enforced or checked, which build targets carry it, and how a review split
   across many directories uses one member. A host probe and the exception settle them.
@@ -31,7 +32,8 @@
   run in a delegated orchestrator, where the transport is not allowed today. Autopilot's reviews
   run in its own session, so that site is within reach later; it is left out to keep one site.
 - **Risks.** Token cost on a second subscription. A read-only boundary that is prose only. Client
-  code or untracked files reaching a second provider. Evidence that binds one host version.
+  code reaching a second provider, with secret-file exclusion enforcement still open. Evidence
+  that binds one host version.
 - **Expected checks.** The measurement table against its pre-set threshold. A host probe record.
   An acceptance run that records the member's start, executed model and read-only behaviour.
   Contract tests showing unchanged `review` output without the flag.
@@ -234,8 +236,11 @@ in one line. The member never blocks a review.
 - **Configuration.** One flag on `review`. No configuration key and no setup block.
 - **Data outline.** The member receives the review scope, the change and a brief. It returns
   findings. The report keeps member, model and counts. The measurement keeps its protocol and its
-  table as developer documentation. Source code goes to the second provider; the member may read
-  the repository, untracked files in the checkout included.
+  table as developer documentation. Source code goes to the second provider. The member may read
+  the tracked files of the repository at the reviewed state. Untracked and ignored files and known
+  secret files (such as `.env*` files, credential files and key files) are outside its read
+  boundary. A clean export that holds only the review inputs is the candidate way to enforce this;
+  a host restriction is the other, if the host probe finds one.
 
 ## Risks and open questions
 
@@ -260,9 +265,11 @@ in one line. The member never blocks a review.
 - **Runtime.** Whether the member is a delegated task or a thread is open until the host probe.
 - **Targets.** Portable only or every target is open until the exception.
 - **Data.** Accepted by decision: a provider set up in T3 Code counts as agreed, and no project
-  can forbid the member. Client code and untracked files such as local environment files can
-  reach the second provider when the flag is set. The flag's description has to say that code
-  goes to Codex.
+  can forbid the member. Client code can reach the second provider when the flag is set. The
+  flag's description has to say that code goes to Codex. Untracked files such as local
+  environment files are excluded from the member's read boundary, because they can hold
+  credentials unrelated to the review. How that exclusion is enforced stays open until the host
+  probe and the exception settle it. The residual risk is a secret committed to a tracked file.
 - **Evidence scope.** A record binds one host version and one direction. Option handling across
   providers and model compliance of the member are unverified.
 - **Over-reporting.** A member at high effort may raise many low-value findings. In `review` they
