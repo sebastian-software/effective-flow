@@ -306,10 +306,10 @@ plan's pull request, you comment `approve-intent <digest> <commit>` (withdraw wi
 pull request exists, the run prints that exact line, with the full digest and the publication
 commit, for you to post; it never posts it. GitHub accepts the comment, or a native approving
 review of that commit, from a human account with write access, and the comment must be unedited.
-Forgejo accepts only an unedited self-confirmation by the runner's own login as weaker evidence,
+Gitea accepts only an unedited self-confirmation by the runner's own login as weaker evidence,
 and anything else is `forge-approval-unsupported`. A withdrawal on the pull request also revokes
 your local receipt, and a later comment of yours that was edited blocks it until you confirm
-again. With a plan pull request, a forge read that fails, for example on Forgejo without the
+again. With a plan pull request, a forge read that fails, for example on Gitea without the
 `gt api` transport or with an unauthenticated `gh`, blocks even a valid local receipt: the
 receipt never stands in for an unread forge.
 Effective Flow never posts that syntax for you. An agent that calls a forge CLI directly with your
@@ -365,7 +365,7 @@ answer, publishes nothing.
 On **Publish**, `plan` commits the plan file alone in a temporary Effective Flow worktree (a sibling
 worktree in a Claude Code or Codex worktree session), pushes the branch
 `<delivery.branchPrefix>/<workflow>/<slug>`, and opens the draft through `/effective-flow pr`. It
-then reads the new pull request back and claims a draft only when the forge states one: Forgejo can
+then reads the new pull request back and claims a draft only when the forge states one: Gitea can
 ignore the work-in-progress prefix a draft rests on, and a pull request that is not confirmed as a
 draft is reported as a failure at `pr`, because the implementing run accepts only a draft. Before
 the commit, `plan` checks that only the plan is staged, comparing Git's NUL-separated path list
@@ -614,7 +614,7 @@ A security-relevant issue gets a fixed neutral notice. The notice names a privat
 when `SECURITY.md` or `.github/SECURITY.md` provides one. The local report and chat retain the verdict
 and name any open Issue Buddy plan pull requests.
 
-**Targets and modes:** GitHub and Forgejo. Hidden mode, or a runner without proven write
+**Targets and modes:** GitHub and Gitea. Hidden mode, or a runner without proven write
 permission, gives a report-only run that offers no tracker write; a local or unset tracker stops with
 a hint to `/effective-flow setup`; an external tracker is not supported yet. Finished reports hold
 third-party logins and permission flags; [`/effective-flow cleanup`](tools-setup.md#effective-flow-cleanup)
@@ -633,7 +633,7 @@ or with `/effective-flow plan-issue #<issue>` while questions remain.
 
 ## `/effective-flow issue-buddy`
 
-**Purpose:** Reviews a bounded set of trusted GitHub, Forgejo or Gitea issues and turns eligible issues into
+**Purpose:** Reviews a bounded set of trusted GitHub or Gitea issues and turns eligible issues into
 implementation plans. The default mode is a local dry run: it records readiness and planning
 decisions without creating plan files, branches, commits, or pull requests. Add `--publish` to
 publish draft, plan-only pull requests for ready issues.
@@ -647,7 +647,7 @@ publish draft, plan-only pull requests for ready issues.
 ```
 
 The pass runs from any checkout of the repository – the primary checkout or a linked or harness
-worktree, on any branch, clean or not – and requires the configured remote tracker to be GitHub, Forgejo or Gitea (a host the tracker cannot classify stops and names `tracker.remoteToolOverride`).
+worktree, on any branch, clean or not – and requires the configured remote tracker to be GitHub or Gitea (a host the tracker cannot classify stops and names `tracker.remoteToolOverride`).
 It plans from the fetched tip of the resolved remote base branch (the configured
 `delivery.baseBranch`, else `origin/HEAD`, else `origin/main`) in a planning worktree of its own,
 so your checkout is never touched.
@@ -666,7 +666,7 @@ and publishes it as written when the project names no Markdown formatter. A name
 cannot be called directly stops the pass before planning (`FORMATTER_UNAVAILABLE`); install a
 formatter that your host instructions allow to be called directly.
 An issue counts as trusted when its author has write access (`write`, `maintain`, `admin` or
-`owner`). On Forgejo and Gitea a runner without admin rights may be refused the permission of
+`owner`). On Gitea a runner without admin rights may be refused the permission of
 another user: that issue is skipped as `author-permission-unreadable` and never trusted, so run the
 pass as a repository admin. A comment whose author's permission is refused is dropped like an
 untrusted one, and the report states how many comments were dropped (`unreadable-comments`).
@@ -674,7 +674,7 @@ An issue labelled `needs-planning` is skipped as `lifecycle-label` until `plan-i
 has cleared its open questions, and a parent with an active split as `plan-issue-comment`. The
 clarification comment is part of the planning input; Effective Flow's own split and status comments
 are not. A comment that copies one of these markers under another account is ignored and reported.
-Publication is allowed only for a public repository. On Forgejo and Gitea, `public` needs an
+Publication is allowed only for a public repository. On Gitea, `public` needs an
 anonymous check through the optional `curl` ([details](remote-tracker.md#issue-buddy-and-repository-visibility)).
 Private and unknown repositories remain
 dry-run-only; the one exception is a run that you start with
@@ -770,7 +770,7 @@ unavailable is reported as skipped and never replaces the primary verdict.
    comment. Confirming posts the reason and closes the forge issue as not planned. An external
    connector without this path shows the close as unavailable.
 
-**Targets:** GitHub and Forgejo issues, or an external tracker through the connection you already
+**Targets:** GitHub and Gitea issues, or an external tracker through the connection you already
 have (see [Remote tracker](remote-tracker.md)). With `tracker.mode` local, unset or hidden, or when
 write permission cannot be proven, the run says why and falls back to a run that audits plans only
 and writes nothing, which is stricter than the `--plans-only` flag; `--issues-only` or `--label`

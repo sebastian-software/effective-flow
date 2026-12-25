@@ -165,7 +165,7 @@ changes nothing on the forge. The revision, archive and planning-claim questions
 issue planning still apply. A bare four-digit number is a legacy plan reference, so write `#1050`. You can also plan from
 pasted issue text with `/effective-flow plan "<text>"`.
 
-An interactive Capture request can create issues on the GitHub or Forgejo repository behind
+An interactive Capture request can create issues on the GitHub or Gitea repository behind
 `origin`. Capture shows the authenticated account and previews each issue before you approve
 it. This action uses the forge for that Capture run. The configured tracker stays `local`.
 
@@ -409,21 +409,21 @@ already-open pull request to merge-readiness and, if allowed, merges it.
 `conflictValidation` for its single attempt to resolve a conflict with the base before delivery.
 There `off` skips the attempt and `ask` counts as the attempt, because an unattended run cannot ask.
 
-| Key                     | Values                                | Default   | Meaning                                                                                                                        |
-| ----------------------- | ------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `completion`            | `ask` / `merge` / `report` / `null`   | `ask`     | May the run merge at the end, or only report merge-readiness                                                                   |
-| `conflictResolution`    | `off` / `ask` / `auto`                | `auto`    | May the run resolve a conflict between the head branch and its base                                                            |
-| `conflictValidation`    | `full` / `quick`                      | `full`    | How the run validates its own conflict-resolution commit; `quick` defers the test command to CI                                |
-| `requireAllChecks`      | `true` / `false`                      | `true`    | Require every check's latest run green, not only the forge-required ones                                                       |
-| `checkWaitMinutes`      | Positive integer                      | `20`      | Timeout, in minutes, for one wait on pending checks, including Forgejo helper polling; on T3 Code only for the background wake |
-| `maxRounds`             | Positive integer                      | `10`      | Upper bound on check-gate rounds for the whole run; repair attempts are tracked separately; repairs still use rounds           |
-| `botWaitMinutes`        | Positive integer                      | `10`      | Timeout, in minutes, for one wait after triggering an automatic reviewer; on T3 Code only for the background wake              |
-| `bots`                  | Comma list of logins                  | `(empty)` | Automatic reviewers (e.g. Greptile) the gate waits for and answers                                                             |
-| `bots.<login>.trigger`  | Literal trigger comment text          | `(unset)` | Comment posted when the reviewer has not started or its verdict is stale                                                       |
-| `bots.<login>.check`    | Commit-status or check-run context    | `(unset)` | Check that proves whether that reviewer is running or has run                                                                  |
-| `botAccounts`           | Comma list of logins                  | `(empty)` | Non-reviewer bots (e.g. `codecov-commenter`) whose comments and threads never block                                            |
-| `noCiPolicy.bases`      | Comma list of exact base branch names | `(unset)` | Base branches of a repository that intentionally runs no CI; the declared no-CI policy applies to them                         |
-| `noCiPolicy.unattended` | `true` / `false`                      | `false`   | Lets a non-interactive run merge on the policy too; only a literal `true` grants it                                            |
+| Key                     | Values                                | Default   | Meaning                                                                                                                      |
+| ----------------------- | ------------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `completion`            | `ask` / `merge` / `report` / `null`   | `ask`     | May the run merge at the end, or only report merge-readiness                                                                 |
+| `conflictResolution`    | `off` / `ask` / `auto`                | `auto`    | May the run resolve a conflict between the head branch and its base                                                          |
+| `conflictValidation`    | `full` / `quick`                      | `full`    | How the run validates its own conflict-resolution commit; `quick` defers the test command to CI                              |
+| `requireAllChecks`      | `true` / `false`                      | `true`    | Require every check's latest run green, not only the forge-required ones                                                     |
+| `checkWaitMinutes`      | Positive integer                      | `20`      | Timeout, in minutes, for one wait on pending checks, including Gitea helper polling; on T3 Code only for the background wake |
+| `maxRounds`             | Positive integer                      | `10`      | Upper bound on check-gate rounds for the whole run; repair attempts are tracked separately; repairs still use rounds         |
+| `botWaitMinutes`        | Positive integer                      | `10`      | Timeout, in minutes, for one wait after triggering an automatic reviewer; on T3 Code only for the background wake            |
+| `bots`                  | Comma list of logins                  | `(empty)` | Automatic reviewers (e.g. Greptile) the gate waits for and answers                                                           |
+| `bots.<login>.trigger`  | Literal trigger comment text          | `(unset)` | Comment posted when the reviewer has not started or its verdict is stale                                                     |
+| `bots.<login>.check`    | Commit-status or check-run context    | `(unset)` | Check that proves whether that reviewer is running or has run                                                                |
+| `botAccounts`           | Comma list of logins                  | `(empty)` | Non-reviewer bots (e.g. `codecov-commenter`) whose comments and threads never block                                          |
+| `noCiPolicy.bases`      | Comma list of exact base branch names | `(unset)` | Base branches of a repository that intentionally runs no CI; the declared no-CI policy applies to them                       |
+| `noCiPolicy.unattended` | `true` / `false`                      | `false`   | Lets a non-interactive run merge on the policy too; only a literal `true` grants it                                          |
 
 `mergeGate.completion: ask` (or an unset key) poses the entry question exactly once, at the start of
 a gated run; a non-interactive delegation cannot be asked and behaves as `report`. Telling your
@@ -443,7 +443,7 @@ with a report after the second ineffective repair of the same blocking reviewer 
 repair outside the authorized scope (the pull request's changed paths plus test files the run adds)
 is committed – or, if one was committed anyway, right after it. Both rules are fixed and have
 **no configuration key**. CI repair attempts are reported but never stop the run, and findings the
-gate cannot match reliably (review-body findings, outdated or left-side anchors, every Forgejo
+gate cannot match reliably (review-body findings, outdated or left-side anchors, every Gitea
 thread) stay `uncertain`, so `maxRounds` remains their bound. Each invocation starts with fresh
 counters. See
 [Repair attempts and when the gate stops repairing](tools-deliver.md#repair-attempts-and-when-the-gate-stops-repairing).
@@ -481,7 +481,7 @@ person's comment must be answered or resolved instead.
 The gate already brings a branch that has merely fallen _behind_ its base forward with a merge
 commit – and does the same, once per run, for a behind head with a failing check, whatever merge
 state the forge reports, and for a conflict its local merge proof finds where the forge states no
-merge state (Forgejo, drafts included, with or without CI); this key covers the case where that
+merge state (Gitea, drafts included, with or without CI); this key covers the case where that
 same merge does not apply cleanly.
 
 - `auto` (the default) hands the conflicted files to the gate's dedicated resolver, has the resolved
@@ -562,10 +562,10 @@ reported one after trimming a trailing `[bot]` from each, so one entry covers bo
 do not need to list a reviewer twice. **That trim applies only to an account the forge reports as a
 bot.** A reported login the forge does not type as a bot has to match your configured spelling
 exactly, so an ordinary user or organization named `greptile-apps` is never taken for the reviewer
-`greptile-apps[bot]`. On a forge that states no account type at all (Forgejo), only the exact
+`greptile-apps[bot]`. On a forge that states no account type at all (Gitea), only the exact
 spelling matches: a bare login configured as `greptile-apps[bot]` then counts as a reviewer that has
-not run, which the gate reports rather than merges past. **Spell a Forgejo entry as the bare login**
-for that reason — since a Forgejo gate can merge, a suffixed entry there blocks the merge on that
+not run, which the gate reports rather than merges past. **Spell a Gitea entry as the bare login**
+for that reason — since a Gitea gate can merge, a suffixed entry there blocks the merge on that
 reviewer permanently rather than only making the report noisier. If a project already lists both spellings, they now count as
 one reviewer — one round, one mention, one wait — and the gate reports the collapse so the redundant
 row can be removed. The first of the two rows in `mergeGate.bots` order is the one whose `.trigger`
@@ -847,7 +847,7 @@ directory) wins over `baseDir` and `applyReview.worktree.baseDir`; see
 
 ## Block `tracker`
 
-Controls where issue-shaped work lives: in local Markdown reports, in GitHub/Forgejo issues, or in
+Controls where issue-shaped work lives: in local Markdown reports, in GitHub/Gitea issues, or in
 an external project-management tool. See [Remote tracker](./remote-tracker.md) for target
 selection, CLI requirements, and what an external target sends to a third party.
 
@@ -863,6 +863,8 @@ selection, CLI requirements, and what an external target sends to a third party.
 | `labels.planned`       | Label name                       | `planned`        | A plan for the issue is published                                               |
 | `labels.approved`      | Label name                       | `approved`       | The merge of the plan is approved                                               |
 | `labels.inProgress`    | Label name                       | `in-progress`    | Implementation has started                                                      |
+
+`remoteToolOverride: forgejo` is the value for Gitea, whose provider keeps that identifier.
 
 The `labels.*` rows map the four plan-status roles to labels your project already uses. A name has at
 most 50 characters and no comma, two roles never share one, and the prefixes `effective-flow-`,
@@ -1082,7 +1084,7 @@ setup change is merged and pulled into the main checkout, or setup runs there.
 With no argument, or with the explicit `profile` argument, setup asks **Chat** and then
 **Profile** before it resolves later conditional gates. Fully local, Forge issues and development,
 and External issues and forge development map to the transient overlays above. The two forge-backed
-profiles require an identifiable GitHub or Forgejo `origin` and a repository-derived base. The
+profiles require an identifiable GitHub or Gitea `origin` and a repository-derived base. The
 external profile may then ask the additional tool, exact connection-context, and lifecycle-state
 questions needed for valid issue routing. Issue-backed planning follows the resulting tracker; a
 natural-language `/effective-flow plan "…"` request without an issue reference still creates a

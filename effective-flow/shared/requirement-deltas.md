@@ -157,7 +157,7 @@ The helper resolves and checks the private runtime root from either entry. Keep 
   leaves the unbound attempt for lookup. Report it locally and preserve the delivery evidence.
 - In hidden condition 13 use `pending-check` with `{cwd, tool, number, expectedHead, expectedTarget}`.
   Take `headSha` and the forge's unqualified `baseRef` branch from the same verified PR batch.
-  For qualified GitHub squash use "Qualified GitHub squash" below. On the existing route a passing
+  For qualified forge squash use "Qualified forge squash" below. On the existing route a passing
   delta precheck is a pending delivery and takes the manual handback. Only `status: no-delta`
   admits the existing merge checks. Before reporting readiness, re-read with `pending-check`.
   At the Phase-5 apply boundary use `pending-merge` with the same fields and the resolved
@@ -239,8 +239,8 @@ handed-over key, then push. A Forgejo PR merged on the forge after the handover 
 (`merge-target-unverified`), and a PR merged on the forge after a refused squash cannot be
 replayed (`reason: squash-refused`); both need manual reconciliation.
 
-The qualified GitHub squash route merges pending deltas under its guarded attempt. The other
-forge routes hand back a PR with pending deltas before a merge preview or mutation.
+On GitHub the qualified forge squash route merges pending deltas under its guarded attempt. Every
+other forge route hands back a PR with pending deltas before a merge preview or mutation.
 After a manual merge, replay requires evidence binding the merge commit to its actual target
 branch at merge time, verified delivery lineage and a fresh local precheck. For GitHub use the
 verified PR's historical merge event and compare its commit and merge ref. A current PR base
@@ -317,7 +317,7 @@ Reject a shallow repository, an inherited grafts override, a grafts file at
 Then require each OID to resolve to itself as a commit before using ancestry. For a fresh
 `state: open` read, exit 1 from `git --no-replace-objects merge-base --is-ancestor <target OID>
 <head OID>` confirms behind even when checks are green and Forgejo reports clean mergeability.
-Apply the GitHub squash route below before selecting repair. On the existing route, confirmed
+Apply "Qualified forge squash" below where eligible before selecting repair. On the existing route, confirmed
 behind returns once to a new Phase-2 round under the whole-run limit. Carry the open status and
 pinned proof into trigger (a), which verifies ancestry again. If repair is unavailable or the
 budget is exhausted, hand back with the reason. After an existing-route Phase-5 error, require
@@ -336,10 +336,21 @@ merge preview or mutation, even under strict up-to-date protection. Include any 
 own code and repair. An atomic route would need to atomically compare the exact head and target
 OIDs and preserve the checked tree. A status read or branch-policy check does not supply the atomic guarantee.
 
-##### Qualified GitHub squash
+##### Qualified forge squash
 
-Only a repository identified by the forge adapter as GitHub on `github.com`, with
-`delivery.mergeMethod: squash`, can use this route. Gitea/Forgejo and the other merge methods keep their existing routes. At
+Only `delivery.mergeMethod: squash` can use this route, on a repository the tracker resolves as
+GitHub on `github.com` or as provider `forgejo` whose authenticated server version the strict
+parser reads as Gitea 1.16 or later. Any other provider or version string, a Forgejo `+gitea-`
+version included, is `provider-unsupported`, Gitea below 1.16 is `head-guard-unproven`, and a failed
+version read is `version-unreadable`; the other merge methods keep their existing routes.
+On Gitea the route qualifies only a batch without delta changes, and its verdict rests on
+reachability of the result from the claimed target tip (`targetEvidence: reachability`). Only
+GitHub's merge event supplies historical target proof, and no route delivers approved affected
+deltas without it. A Gitea precheck blocked with `affected-deltas-unqualified-provider`, or in
+Hidden Mode with `hidden-deltas-unqualified-provider`, hands back at condition 13 before any
+merge preview or mutation: this forge has no verified merge route for approved requirement
+deltas, and a manual forge merge stays unverified because Gitea supplies no historical target
+proof. In Hidden Mode name the local-merge handover above (`pending-record`, `pending-merge`). At
 Phase 2 repair and loop exit where behind is the issue, and at condition 13 before any ready
 action, call
 `forge-squash-precheck` with `{cwd, tool: "merge-gate", artifactDir, number, expectedHead, expectedTarget}`.
@@ -356,7 +367,7 @@ affected route before repair or ready actions. The ordinary route may repair a s
 branch only with evidence that its range is unaffected and System-State is absent: if needed,
 use "Publication recheck" on the pinned tips to prove both. A failed affected-delta check
 requires its stated repair before any merge. Overlap or missing approval requires that repair
-before a base sync can authorize delivery. Hidden Mode uses this route for qualified pending deltas and keeps
+before a base sync can authorize delivery. On GitHub, Hidden Mode uses this route for qualified pending deltas and keeps
 `pending-check` / `pending-merge` for the established no-delta route.
 
 At the Phase-5 boundary call `forge-squash-merge` with the same fields and `mergeSubject` set to

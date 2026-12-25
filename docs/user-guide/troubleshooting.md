@@ -10,14 +10,14 @@ installed and authenticated CLI:
 
 - **GitHub** (host `github.com`): install [`gh`](https://cli.github.com/), then
   `gh auth login` or `gh auth status` to check.
-- **Forgejo/Gitea** (any other host): install `gt`, the [Gitea CLI](https://gitea.com/gitea/cli/releases)
+- **Gitea** (any other host): install `gt`, the [Gitea CLI](https://gitea.com/gitea/cli/releases)
   (2.1.0 or newer), then log in once per instance with `gt auth login --host <instance URL>` and
   check with `gt auth status`. Only the active account of a host that has an available credential
   counts; with several accounts, select one with `gt auth switch`.
 
 **Upgrading from `tea`:** Effective Flow no longer uses `tea` and does not take over its logins.
 Install `gt` and log in once per instance; project configuration stays unchanged
-(`tracker.remoteToolOverride` is still `auto`, `github` or `forgejo`).
+(`tracker.remoteToolOverride` is still `auto`, `github` or `forgejo`, which is the value for Gitea).
 
 If the CLI is missing or not authenticated, Effective Flow deliberately aborts **clearly** instead of
 silently falling back to local mode – so you are never left in the dark about whether a
@@ -38,7 +38,7 @@ take a release from [gitea.com/gitea/cli/releases](https://gitea.com/gitea/cli/r
 the run again. The check runs at the start of a remote run, so you find out before implementation
 instead of at the delivery point.
 
-The Forgejo merge-gate operations do **not** raise that floor. They ride on `gt api`, and the flags
+The Gitea merge-gate operations do **not** raise that floor. They ride on `gt api`, and the flags
 they need (`--include`, `--method`, `--input`) are probed rather than versioned: a `gt` without them
 reports `pr-status-read`, `pr-reviews-read`, `pr-merge`, `viewer-read`, `issue-close`, `issue-comments-read` and `issue-state-wait` as
 `UNSUPPORTED_CAPABILITY` instead of failing the version check, so `gt` 2.1.0 stays the minimum for
@@ -453,7 +453,7 @@ Running an ordinary tool never creates configuration or touches Git. To persist 
 Chat question. Use `/effective-flow setup express` explicitly when you intentionally want the
 safe-base-plus-existing-values path after one before/after confirmation. Use
 `/effective-flow setup guided` when you need per-key configuration, including an explicit
-GitHub/Forgejo provider override or base that Profile mode cannot verify without guessing.
+GitHub/Gitea provider override or base that Profile mode cannot verify without guessing.
 
 If a convention-file marker exists but points to a missing ADR, Effective Flow reports the stale
 marker and continues through the default-path scan and other fallbacks. Run setup to correct the

@@ -71,15 +71,15 @@ source, ADR-convention, or topology question:
 2. **Profile** — choose one of the following topologies. Each option shows a
    [fit score](glossary.md#fit-score) (`n/10 – <reason>`). The scores rest on a read-only
    classification of the checkout: no Git repository (every reason then says that setup will stop
-   at the preflight), none (no `origin` remote), GitHub, Forgejo, or other, and unknown if the
+   at the preflight), none (no `origin` remote), GitHub, Gitea, or other, and unknown if the
    lookup fails. The classification fetches nothing and changes nothing; the later topology
    preflight still decides whether the chosen profile can proceed.
 
-| Profile                               | Issue-backed planning and tracking | Development and completion                                                                  |
-| ------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------- |
-| Fully local                           | Local Markdown artifacts           | Local branch, local merge, and no GitHub or Forgejo issue or pull-request operations        |
-| Forge issues and development          | GitHub or Forgejo issues           | Pull request on the verified `origin`, using the repository-derived default branch          |
-| External issues and forge development | External project-management tool   | Pull request on the verified GitHub or Forgejo `origin` and repository-derived default base |
+| Profile                               | Issue-backed planning and tracking | Development and completion                                                                |
+| ------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------- |
+| Fully local                           | Local Markdown artifacts           | Local branch, local merge, and no GitHub or Gitea issue or pull-request operations        |
+| Forge issues and development          | GitHub or Gitea issues             | Pull request on the verified `origin`, using the repository-derived default branch        |
+| External issues and forge development | External project-management tool   | Pull request on the verified GitHub or Gitea `origin` and repository-derived default base |
 
 The selected profile is a transient overlay, not a saved preset: no `setup.profile` or equivalent
 row is written. Every profile owns `tracker.mode`, `delivery.completion`, and the base required
@@ -92,7 +92,7 @@ external-tracker values stay in the ADR when their mode is inactive.
 The fully local profile uses the current named local branch as its base and keeps work local even
 when an `origin` exists; with `delivery.completion: merge` and that local base,
 [`deliver`](./tools-deliver.md#local-merge-completion) merges locally without a forge. It does so
-only from the checkout that has the base checked out, or when no checkout has it. The two forge-backed profiles require an identifiable GitHub or Forgejo
+only from the checkout that has the base checked out, or when no checkout has it. The two forge-backed profiles require an identifiable GitHub or Gitea
 `origin` and a repository-derived base; setup never guesses a provider or silently falls back to a
 local topology. If that preflight is ambiguous, use `/effective-flow setup guided` to make the
 necessary provider or base choice explicitly.

@@ -33,7 +33,7 @@ New to Effective Flow? Read in this order:
      consent, review, retention, deletion, and publication boundaries.
    - [Worktree and delivery](worktree-and-delivery.md) – parallel work in
      Git worktrees, delivery branch, pull request/merge/branch completion.
-   - [Remote tracker](remote-tracker.md) – keep issue-backed work on GitHub/Forgejo or an
+   - [Remote tracker](remote-tracker.md) – keep issue-backed work on GitHub/Gitea or an
      external planning tool instead of locally.
    - [Skill discovery](skill-discovery.md) – how Effective Flow detects host skills and how
      to control that.

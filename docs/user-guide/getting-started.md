@@ -74,7 +74,7 @@ workflow with the most expensive model and maximum reasoning.
 For Codex, add this profile to your Codex configuration:
 
 ```toml
-model = "gpt-5.6"
+model = "gpt-6.1-terra"
 model_reasoning_effort = "medium"
 ```
 
@@ -265,18 +265,18 @@ three common topologies. The standard Profile flow asks only **Chat** and then *
 its normal confirmation and any conditional safety questions:
 
 - **Fully local** keeps issue-shaped work in local Markdown, develops on local Git branches, and
-  completes by local merge. It neither creates GitHub/Forgejo issues nor opens pull requests.
-- **Forge issues and development** uses GitHub or Forgejo for issue-backed planning and tracking,
+  completes by local merge. It neither creates GitHub/Gitea issues nor opens pull requests.
+- **Forge issues and development** uses GitHub or Gitea for issue-backed planning and tracking,
   and delivers development through a pull request on that forge.
 - **External issues and forge development** uses an external project-management tool such as
   Linear for issue-backed planning and tracking, while branches and pull requests stay on GitHub or
-  Forgejo.
+  Gitea.
   This profile can ask additional questions for the configured external connection, its exact
   workspace/team/project context, and valid started/done states.
 
 The selected profile is not stored as a preset. Setup writes the resulting tracker, completion,
 and base-branch settings only after showing their exact before/after changes. The forge-backed
-profiles require a verifiable GitHub or Forgejo `origin`; setup never guesses the provider or
+profiles require a verifiable GitHub or Gitea `origin`; setup never guesses the provider or
 downgrades silently. Use `/effective-flow setup guided` when you need provider overrides or other
 per-setting control, and `/effective-flow setup express` when you deliberately want the
 safe-default path without the profile questions. Later, `/effective-flow setup <free text>` changes
@@ -344,7 +344,7 @@ For new functionality or a larger change, this is the usual three-step process:
    directly. One unambiguous affirmative request for `pr`, `merge`, or `branch` in the current
    invocation overrides that setting for the run and is reported as an override. A left-standing
    clean branch whose intended changes are already committed can be published afterwards with
-   **`/effective-flow pr`** on GitHub (`gh`) or Forgejo (`gt`), including a title and description
+   **`/effective-flow pr`** on GitHub (`gh`) or Gitea (`gt`), including a title and description
    derived from the commits.
 
 In Codex the syntax is identical – only the prefix changes from `/effective-flow` to

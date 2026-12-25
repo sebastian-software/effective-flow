@@ -17,7 +17,7 @@ Cleanup is its reconciler and the only writer of a discard. It never edits a pla
   cursor stay unchecked, and advance nothing. Report every page's `failures`; they stay for the next
   run, an issue-tied one as a stored entry revisited each run, an `issue-not-found` one (deleted on
   GitHub) never. An issue with plans for several target branches is in several groups. Report `unreadable` and
-  `ignoredPullRequests`. A blocked guarded GitHub squash keeps the affected issue available for
+  `ignoredPullRequests`. A blocked guarded forge squash with approved deltas keeps the affected issue available for
   reconciliation across cursor advancement even if its plan already appears implemented. An
   unreadable attempt store blocks discovery and advancement. Linked worktrees with the same
   verified runtime root share the store. Then run `plan` once per group, on an external target with each entry's

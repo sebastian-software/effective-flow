@@ -1,12 +1,15 @@
-// GitHub's direct squash admission and historical delivery proof. All Git mutations here
-// populate the object database only. The merge request is the only forge write.
+// The qualified forge squash route: provider-neutral admission, the guarded attempt claim, and
+// verification of the merged result. Provider specifics live in one adapter per tracker provider:
+// GitHub (`-github-core.mjs`, historical target proof) and Gitea (`-forgejo-core.mjs`, reachability
+// evidence, no-delta batches only). All Git mutations here populate the object database only. The
+// merge request is the only forge write.
 import { lstat } from 'node:fs/promises';
 import { devNull } from 'node:os';
 import path from 'node:path';
 import { decodeCell, isSafeBaseRef, locateConfigurationAtCommit } from './config-resolve-core.mjs';
 import { assertPinnedMergePair, originalObjectRunner } from './pr-delivery-git-core.mjs';
 import * as deltas from './requirement-deltas-core.mjs';
-import { parseRemoteLocation } from './remote-tracker-core.mjs';
+import { parseRemoteLocation, resolveOriginRepository } from './remote-tracker-core.mjs';
 import { mergeSubject } from './remote-tracker-shared-core.mjs';
 import {
   classifySystemDir,
@@ -16,23 +19,16 @@ import {
   resolveSystemLayout,
 } from './system-state-core.mjs';
 import { forgeAttemptStore, isForgeOid } from './requirement-deltas-forge-attempt-core.mjs';
+import { githubForgeAdapter } from './requirement-deltas-forge-squash-github-core.mjs';
+import { giteaForgeAdapter } from './requirement-deltas-forge-squash-forgejo-core.mjs';
 
 export const FORGE_SQUASH_OPERATIONS = Object.freeze([
   'forge-squash-precheck',
   'forge-squash-merge',
   'forge-squash-verify',
+  'forge-squash-eligibility',
 ]);
 
-const OBSERVE_MERGED = `query($id: ID!) {
-  node(id: $id) { ... on PullRequest {
-    id number merged mergeCommit { oid } headRefOid headRefName
-    repository { databaseId nameWithOwner }
-    timelineItems(first: 2, itemTypes: [MERGED_EVENT]) {
-      pageInfo { hasNextPage }
-      nodes { ... on MergedEvent { mergeRefName commit { oid } } }
-    }
-  } }
-}`;
 const validNumber = (value) => Number.isSafeInteger(value) && value > 0;
 const subjectPattern = /^[a-z][a-z0-9-]*(?:\([^()\r\n]+\))?!?: \S[^\r\n]*$/;
 const validPath = (value) =>
@@ -47,10 +43,11 @@ function badInput(message) {
 }
 
 function validate(operation, input) {
-  const verify = operation === 'forge-squash-verify';
+  const eligibility = operation === 'forge-squash-eligibility';
+  const verify = operation === 'forge-squash-verify' || eligibility;
   const fields = [
     'cwd',
-    'runtimeRoot',
+    ...(eligibility ? [] : ['runtimeRoot']),
     'tool',
     'number',
     ...(verify ? [] : ['artifactDir', 'expectedHead', 'expectedTarget', 'mergeSubject', 'mode']),
@@ -84,118 +81,6 @@ function validate(operation, input) {
     );
 }
 
-const bodyOf = (text) => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-};
-
-function forgeClient(input, deps, origin) {
-  const { host, slug } = origin;
-  const endpoint = `repos/${slug}/pulls/${input.number}`;
-  function api(args, payload) {
-    return deps.runner({
-      cwd: input.cwd,
-      executable: 'gh',
-      timeoutMs: 20_000,
-      args: ['api', '--hostname', host, ...args],
-      ...(payload === undefined ? {} : { stdin: JSON.stringify(payload) }),
-    });
-  }
-  async function read() {
-    const response = await api([endpoint]);
-    if (response?.status !== 0 || response.error || response.timedOut) return null;
-    const pr = bodyOf(String(response.stdout));
-    const baseRepository = pr?.base?.repo;
-    if (
-      pr?.number !== input.number ||
-      baseRepository?.full_name?.toLowerCase() !== slug ||
-      !validNumber(baseRepository?.id) ||
-      typeof pr.node_id !== 'string' ||
-      pr.node_id === '' ||
-      !['open', 'closed'].includes(pr.state) ||
-      typeof pr.merged !== 'boolean' ||
-      (pr.merged && pr.state !== 'closed')
-    )
-      return null;
-    return {
-      number: pr.number,
-      nodeId: pr.node_id,
-      repositoryId: baseRepository.id,
-      sameRepository:
-        pr.head?.repo?.id === baseRepository.id && pr.head?.repo?.full_name?.toLowerCase() === slug,
-      head: pr.head?.sha,
-      branch: pr.head?.ref,
-      target: pr.base.ref,
-      base: pr.base.sha,
-      state: pr.state,
-      merged: pr.merged,
-      draft: pr.draft,
-      mergeState: pr.mergeable_state,
-      title: pr.title,
-      resultOid: pr.merge_commit_sha,
-    };
-  }
-  return {
-    read,
-    async merge(claim, subject) {
-      const result = await api(['--include', '-X', 'PUT', `${endpoint}/merge`, '--input', '-'], {
-        sha: claim.head,
-        merge_method: 'squash',
-        commit_title: mergeSubject({ subject }, 'squash'),
-      });
-      if (!result || result.error || result.timedOut || result.signal) return null;
-      const raw = String(result.stdout);
-      const divider = /\r?\n\r?\n/.exec(raw);
-      const status = Number(/^HTTP\/\S+ (\d{3})(?: |\r?\n)/.exec(raw)?.[1]);
-      if (!divider || !Number.isInteger(status)) return null;
-      const body = bodyOf(raw.slice(divider.index + divider[0].length));
-      if (result.status === 0 && status === 200 && body?.merged === true && isForgeOid(body.sha))
-        return { status: 'acknowledged', resultOid: body.sha };
-      // A transport failure, rate limit, malformed reply or server error is ambiguous. Only an
-      // explicit API response for this request can reopen the PR mutation claim.
-      if (
-        [403, 405, 409, 422].includes(status) &&
-        typeof body?.message === 'string' &&
-        !/rate limit|abuse/i.test(body.message)
-      )
-        return { status: 'refused', httpStatus: status };
-      return null;
-    },
-    async history(pr) {
-      const response = await api(['graphql', '--input', '-'], {
-        query: OBSERVE_MERGED,
-        variables: { id: pr.nodeId },
-      });
-      if (response?.status !== 0 || response.error || response.timedOut) return null;
-      const body = bodyOf(String(response.stdout));
-      const node = body?.data?.node;
-      const events = node?.timelineItems;
-      const event = events?.nodes?.[0];
-      if (
-        body?.errors !== undefined ||
-        node?.id !== pr.nodeId ||
-        node.number !== pr.number ||
-        node.repository?.nameWithOwner?.toLowerCase() !== slug ||
-        node.repository?.databaseId !== pr.repositoryId ||
-        node.merged !== true ||
-        node.mergeCommit?.oid !== pr.resultOid ||
-        events?.pageInfo?.hasNextPage !== false ||
-        events?.nodes?.length !== 1 ||
-        event?.commit?.oid !== pr.resultOid ||
-        typeof event?.mergeRefName !== 'string'
-      )
-        return null;
-      const target = event.mergeRefName.replace(/^refs\/heads\//, '');
-      return isSafeBaseRef(target)
-        ? { target, head: node.headRefOid, branch: node.headRefName }
-        : null;
-    },
-  };
-}
-
 function gitClient(input, deps) {
   const { cwd } = input;
   const runner = originalObjectRunner(deps.runner);
@@ -209,11 +94,20 @@ function gitClient(input, deps) {
   }
   return {
     origin: () => text(['remote', 'get-url', 'origin']),
-    async tip(branch) {
+    objectFormat: () => text(['rev-parse', '--show-object-format']),
+    // The branch `refs/remotes/origin/HEAD` points at, or null when it is unset or unreadable.
+    async originHead() {
+      const result = await git(['symbolic-ref', '-q', 'refs/remotes/origin/HEAD']);
+      const ref = clean(result) ? String(result.stdout).trim() : '';
+      return ref.startsWith('refs/remotes/origin/') ? ref.slice(20) || null : null;
+    },
+    // `accept` widens the object-name check only for the read-only eligibility probe, which must
+    // read a SHA-256 tip to tell `not-needed` from `object-format-unsupported`.
+    async tip(branch, accept = isForgeOid) {
       const ref = `refs/heads/${branch}`;
       const line = await text(['ls-remote', '--exit-code', '--refs', 'origin', ref]);
       const [oid, name, extra] = line.split('\t');
-      if (!isForgeOid(oid) || name !== ref || extra !== undefined)
+      if (!accept(oid) || name !== ref || extra !== undefined)
         throw new Error('The exact forge target tip could not be read');
       return oid;
     },
@@ -306,7 +200,9 @@ function gitClient(input, deps) {
         .map((line) => line.slice(7));
       if (!isForgeOid(tree) || !parents.every(isForgeOid))
         throw new Error('The original squash commit is unreadable');
-      return { tree, parents };
+      const divider = output.indexOf('\n\n');
+      const subject = divider === -1 ? null : output.slice(divider + 2).split('\n', 1)[0];
+      return { tree, parents, subject };
     },
   };
 }
@@ -351,7 +247,8 @@ async function trackedSystemAbsent(cwd, commits, deps) {
 }
 
 const blocked = (reason, extra = {}) => ({ status: 'blocked', reason, ...extra });
-const evidence = ({ status, target, head, base, verdict, response, generation }) => ({
+// Schema-2 evidence names its target-evidence kind; a schema-1 verdict implies `historical`.
+const evidence = ({ schema, status, target, head, base, verdict, response, generation }) => ({
   status,
   expectedTarget: target,
   expectedHead: head,
@@ -363,6 +260,7 @@ const evidence = ({ status, target, head, base, verdict, response, generation })
   failures: verdict?.failures ?? [],
   changes: verdict?.changes ?? [],
   attempt: generation,
+  ...(schema === 2 ? { targetEvidence: 'reachability' } : {}),
 });
 
 function matchOpen(pr, input) {
@@ -399,6 +297,100 @@ async function currentVerdict(claim, cwd, deps) {
   return observed;
 }
 
+// Schema-2 verification without a historical target event. `verified` needs every proof below:
+// the same merged PR on the claimed target and branch, a single-parent result reachable from the
+// fresh claimed target tip, a tree rebuilt from that parent plus the claimed head, the checked
+// subject, and no requirement delta from parent to result. A moved reread head alone is no
+// mismatch: a push after a correct merge moves it, and the rebuild proves which head was merged.
+async function verifyReachability({ input, deps, store, forge, git, claim }) {
+  const pr = await forge.read().catch(() => null);
+  if (
+    !pr ||
+    pr.identity !== claim.pullRequestId ||
+    pr.repositoryId !== claim.repositoryId ||
+    pr.number !== claim.number ||
+    !pr.merged ||
+    !isForgeOid(pr.resultOid)
+  ) {
+    if (claim.response?.status !== 'acknowledged') return evidence(claim);
+    return { ...evidence(claim), status: 'unverified', reason: 'merged-pr-evidence-unavailable' };
+  }
+  const verdict = { ...defaultVerdict(), resultOid: pr.resultOid };
+  const publish = async () => {
+    await store.verdict(claim, verdict);
+    const latest = (await store.list()).at(-1);
+    return verdict.status === 'verified' && latest.verdict?.resultOid === verdict.resultOid
+      ? evidence(latest)
+      : currentVerdict(latest, input.cwd, deps);
+  };
+  if (claim.response?.resultOid != null && claim.response.resultOid !== pr.resultOid) {
+    verdict.reason = 'contradictory-merge-result';
+    return publish();
+  }
+  if (!pr.sameRepository || pr.target !== claim.target || pr.branch !== claim.branch) {
+    verdict.reason = 'merged-pr-target-or-branch-differs';
+    return publish();
+  }
+  try {
+    if (!(await resultReachable(git, claim.target, pr.resultOid))) {
+      verdict.reason = 'result-not-reachable';
+      return publish();
+    }
+    const result = await git.result(pr.resultOid);
+    const parent = result.parents[0];
+    if (result.parents.length !== 1) {
+      verdict.reason = 'unexpected-result-parents';
+      return publish();
+    }
+    await git.require(parent, claim.head);
+    if (!(await git.ancestor(claim.base, parent))) {
+      verdict.reason = 'result-parent-unrelated';
+      return publish();
+    }
+    verdict.parent = parent;
+    const rebuilt = await git.tree(parent, claim.head);
+    if (rebuilt.status !== 'clean' || rebuilt.oid !== result.tree) {
+      verdict.reason = 'result-tree-not-corroborated';
+      return publish();
+    }
+    if (result.subject !== claim.subject) {
+      verdict.status = 'mismatch';
+      verdict.reason = 'result-subject-differs';
+      verdict.failures = [
+        { code: 'result-subject-differs', expected: claim.subject, actual: result.subject },
+      ];
+      return publish();
+    }
+    const check = await (deps.checkForgeSquashIntegration ?? deltas.checkForgeSquashIntegration)(
+      {
+        cwd: input.cwd,
+        runtimeRoot: input.runtimeRoot,
+        artifactDir: claim.artifactDir,
+        base: parent,
+        candidate: pr.resultOid,
+        head: claim.head,
+        pullRequest: claim.number,
+        approvedPlans: [],
+      },
+      deps,
+    );
+    verdict.failures = check.failures ?? [];
+    verdict.changes = check.changes ?? [];
+    if (check.passed !== true || check.affected !== false) {
+      const unreadable = verdict.failures.some(({ code }) => /unreadable|unproven/.test(code));
+      verdict.status = unreadable || verdict.failures.length === 0 ? 'unverified' : 'mismatch';
+      verdict.reason = unreadable ? 'result-deltas-unreadable' : 'result-deltas-differ';
+      return publish();
+    }
+    verdict.status = 'verified';
+    return publish();
+  } catch {
+    verdict.reason = 'result-git-evidence-unavailable';
+    verdict.status = 'unverified';
+    return publish();
+  }
+}
+
 async function verifyAttempt({ input, deps, store, forge, git, claim }) {
   if (!claim) return { status: 'absent' };
   if (claim.status === 'verified') return currentVerdict(claim, input.cwd, deps);
@@ -411,6 +403,7 @@ async function verifyAttempt({ input, deps, store, forge, git, claim }) {
           retryAllowed: true,
         }
       : evidence(claim);
+  if (claim.schema === 2) return verifyReachability({ input, deps, store, forge, git, claim });
   const pr = await forge.read().catch(() => null);
   if (
     !pr ||
@@ -518,28 +511,146 @@ async function verifyAttempt({ input, deps, store, forge, git, claim }) {
   }
 }
 
-export async function executeForgeSquash(operation, input, deps) {
-  validate(operation, input);
-  const git = gitClient(input, deps);
-  const origin = await git.origin();
+// The adapter of the origin, chosen from the tracker's own provider resolution, or the reason none
+// qualifies. GitHub qualifies only on `github.com` (an Enterprise host needs its own integration
+// proof); the tracker provider `forgejo` selects the Gitea adapter, whose server version is judged
+// separately. The store key is the origin `host/slug`, so an origin it cannot represent, such as a
+// forge served under a sub-path, is `origin-unsupported`.
+async function selectForge(input, deps, origin) {
   let location;
   try {
     location = parseRemoteLocation(origin);
   } catch {
     // A local mirror or an unrecognizable URL supplies no qualified provider identity.
-    location = null;
+    return { reason: 'origin-unsupported' };
   }
-  const host = location?.host;
-  const slug = location?.slug.toLowerCase();
-  // GitHub.com is the first qualified provider. Enterprise hosts need their own integration proof.
-  if (host !== 'github.com' || !/^[a-z0-9._-]+\/[a-z0-9._-]+$/.test(slug))
+  const host = location.host;
+  const slug = location.slug.toLowerCase();
+  if (!/^[a-z0-9.-]+$/.test(host) || !/^[a-z0-9._-]+\/[a-z0-9._-]+$/.test(slug))
+    return { reason: 'origin-unsupported' };
+  let repository;
+  try {
+    repository = await resolveOriginRepository(origin, deps.runner);
+  } catch {
+    return { reason: 'provider-unsupported' };
+  }
+  const forgeOrigin = { host, slug, repository };
+  if (repository.provider === 'github' && host === 'github.com')
+    return { repository: `${host}/${slug}`, forge: githubForgeAdapter(input, deps, forgeOrigin) };
+  if (repository.provider === 'forgejo')
+    return { repository: `${host}/${slug}`, forge: giteaForgeAdapter(input, deps, forgeOrigin) };
+  return { reason: 'provider-unsupported' };
+}
+
+// The configured merge method; an unset key is the documented default `squash`. A resolver that
+// supplies no configuration (an injected layout proof) leaves the default in force.
+function configuredMergeMethod(config) {
+  const entry = config?.values?.['delivery.mergeMethod'];
+  if (entry === undefined) return 'squash';
+  return entry.state === 'set' ? entry.value : null;
+}
+
+function unproven(reason, message) {
+  throw new deltas.RequirementDeltasError('ELIGIBILITY_UNPROVEN', message, { reason });
+}
+
+const isSha256Oid = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+// Read-only Phase 0 eligibility of the qualified forge squash route. It computes no deltas, claims
+// nothing and writes no attempt or state file; condition 13 and `forge-squash-precheck` stay
+// authoritative. `not-needed`: no tracked System-State at the freshly read target tip, for every
+// provider and merge method. `qualified`: squash on GitHub or on Gitea 1.16 or later. Otherwise
+// `unsupported` with its reason. A failed version read, target read or System-State proof is a
+// failed call, from which the caller draws no early verdict.
+async function eligibility(input, deps, git) {
+  const unsupported = (reason) => ({ status: 'unsupported', reason });
+  const resolver = deps.resolveForgeSquashLayout ?? resolveSystemLayout;
+  const context = makeContext(deps);
+  const { config, layout, stop } = await resolver(context, {
+    cwd: input.cwd,
+    tool: input.tool,
+    oid: null,
+  });
+  if (stop || !layout) unproven('layout-unproven', 'The System-State layout could not be resolved');
+  const selected = await selectForge(input, deps, await git.origin());
+  // The PR's own target where the adapter reads it, otherwise the configured delivery base, and
+  // with none configured the origin's default branch.
+  let target;
+  if (selected.forge) target = (await selected.forge.read().catch(() => null))?.target;
+  else {
+    const base = config?.values?.['delivery.baseBranch'];
+    if (base?.state === 'set') target = String(base.value).replace(/^origin\//, '');
+    else if (base === undefined || base.state === 'unset') target = await git.originHead();
+  }
+  if (!isSafeBaseRef(target)) unproven('target-unresolved', 'The merge target could not be read');
+  const format = await git.objectFormat();
+  if (!['sha1', 'sha256'].includes(format))
+    unproven('object-format-unreadable', 'The repository object format could not be read');
+  let state;
+  try {
+    const tip = await git.tip(target, format === 'sha256' ? isSha256Oid : isForgeOid);
+    await git.require(tip);
+    if (layout.hidden === true) {
+      state = (await trackedSystemAbsent(input.cwd, [tip], deps)) ? 'absent' : 'unproven';
+    } else {
+      const atTip = await resolver(context, {
+        cwd: input.cwd,
+        tool: input.tool,
+        oid: tip,
+        oidField: 'oid',
+      });
+      state =
+        atTip.stop === null &&
+        atTip.layout?.commit === tip &&
+        atTip.layout.hidden !== true &&
+        typeof atTip.layout.present === 'boolean'
+          ? atTip.layout.present
+            ? 'present'
+            : 'absent'
+          : 'unproven';
+    }
+  } catch {
+    unproven('target-unreadable', 'The freshly fetched target tip could not be read');
+  }
+  if (state === 'unproven')
+    unproven('system-state-unproven', 'System-State at the target tip is unproven');
+  if (state === 'absent') return { status: 'not-needed' };
+  if (format === 'sha256') return unsupported('object-format-unsupported');
+  if (selected.reason) return unsupported(selected.reason);
+  if (configuredMergeMethod(config) !== 'squash') return unsupported('merge-method-unsupported');
+  const { forge } = selected;
+  if (forge.schema !== 2) return { status: 'qualified', provider: forge.provider };
+  const version = await forge.version();
+  if (version.status === 'version-unreadable')
+    unproven('version-unreadable', 'The forge server version could not be read');
+  if (version.status !== 'gitea') return unsupported(version.status);
+  return {
+    status: 'qualified',
+    provider: forge.provider,
+    flavor: 'gitea',
+    version: version.version,
+  };
+}
+
+export async function executeForgeSquash(operation, input, deps) {
+  validate(operation, input);
+  const git = gitClient(input, deps);
+  if (operation === 'forge-squash-eligibility') return eligibility(input, deps, git);
+  const origin = await git.origin();
+  const selected = await selectForge(input, deps, origin);
+  if (selected.reason)
     return operation === 'forge-squash-verify'
-      ? { status: 'unresolved', reason: 'unsupported-provider' }
-      : blocked('unsupported-provider');
-  const repository = `${host}/${slug}`;
+      ? { status: 'unresolved', reason: selected.reason }
+      : blocked(selected.reason);
+  const { repository, forge } = selected;
   const store = await forgeAttemptStore({ ...input, repository }, deps);
-  const forge = forgeClient(input, deps, { host, slug });
   const previous = (await store.list()).at(-1);
+  // Verification dispatches on the stored provider. An origin that now resolves to another tracker
+  // provider cannot reread the original attempt, so it stays unresolved rather than misread.
+  if (previous && previous.provider !== forge.provider)
+    return operation === 'forge-squash-verify'
+      ? { status: 'unresolved', reason: 'provider-mismatch' }
+      : blocked('provider-mismatch');
   const verify = () => verifyAttempt({ input, deps, store, forge, git, claim: previous });
   if (operation === 'forge-squash-verify') return verify();
   if (previous && previous.status !== 'refused') return verify();
@@ -575,6 +686,11 @@ export async function executeForgeSquash(operation, input, deps) {
             deps,
           );
       const hasPlans = check.plans?.length > 0;
+      // Only GitHub's merge event supplies the historical target proof approved deltas need. The
+      // shared checker's receipt evidence accepts only GitHub, so an affected plan on another
+      // provider fails that check; it is answered here, before an approval repair that cannot
+      // qualify the pull request is suggested.
+      if (hasPlans && forge.schema !== 1) return blocked('affected-deltas-unqualified-provider');
       if (check.passed !== true || !Array.isArray(check.plans) || check.affected !== hasPlans) {
         return blocked('prospective-deltas', check);
       }
@@ -596,36 +712,30 @@ export async function executeForgeSquash(operation, input, deps) {
         ...(hidden ? {} : { plans: checked.plans }),
       };
 
-    // The last PR read rechecks retargeting and merge state. A behind head by itself does not
-    // prove strict branch policy. The direct merge endpoint enforces the actual branch rules.
-    // Recheck one advance internally, without repeatedly waiting for a quiet target.
-    const latest = await forge.read();
-    if (
-      !matchOpen(latest, input) ||
-      latest.branch !== pr.branch ||
-      latest.nodeId !== pr.nodeId ||
-      latest.repositoryId !== pr.repositoryId
-    )
+    // The last PR read rechecks retargeting and merge state through the adapter's policy
+    // predicate. Recheck one advance internally, without repeatedly waiting for a quiet target.
+    const unchanged = (read) =>
+      matchOpen(read, input) &&
+      read.branch === pr.branch &&
+      read.identity === pr.identity &&
+      read.repositoryId === pr.repositoryId;
+    const read = await forge.read();
+    if (!unchanged(read)) return blocked('pull-request-changed');
+    const admitted = await forge.admit(read, input.mergeSubject);
+    if (admitted.changed || (admitted.pr && !unchanged(admitted.pr)))
       return blocked('pull-request-changed');
-    if (
-      latest.draft !== false ||
-      latest.title !== input.mergeSubject ||
-      !['behind', 'clean', 'has_hooks', 'unstable'].includes(latest.mergeState)
-    )
-      return blocked('forge-policy', { mergeState: latest.mergeState ?? null });
+    if (admitted.blocked) return blocked('forge-policy', admitted.blocked);
+    const latest = admitted.pr;
     const finalBase = await git.tip(latest.target);
     if (finalBase !== checked.base) {
       checked = await checkAt(finalBase);
       if (checked.status !== 'qualified') return checked;
     }
 
-    const claim = {
-      schema: 1,
-      provider: 'github',
+    const shared = {
       method: 'squash',
       repository,
       repositoryId: pr.repositoryId,
-      nodeId: pr.nodeId,
       number: pr.number,
       generation: (previous?.generation ?? 0) + 1,
       branch: pr.branch,
@@ -634,15 +744,35 @@ export async function executeForgeSquash(operation, input, deps) {
       base: checked.base,
       candidate: checked.candidate,
       artifactDir: input.artifactDir,
-      plans: checked.plans.map(({ original, file, digest, ids }) => ({
-        original,
-        file,
-        digest,
-        ids,
-      })),
-      hiddenKey: hidden?.key ?? null,
-      hiddenAttempt: hidden?.attemptId ?? null,
     };
+    // GitHub keeps the schema-1 record exactly; a Gitea claim is schema 2, without plans.
+    const claim =
+      forge.schema === 2
+        ? {
+            schema: 2,
+            provider: forge.provider,
+            ...shared,
+            pullRequestId: pr.pullRequestId,
+            subject: input.mergeSubject,
+            plans: [],
+            hiddenKey: null,
+            hiddenAttempt: null,
+            targetEvidence: 'reachability',
+          }
+        : {
+            schema: 1,
+            provider: 'github',
+            ...shared,
+            nodeId: pr.nodeId,
+            plans: checked.plans.map(({ original, file, digest, ids }) => ({
+              original,
+              file,
+              digest,
+              ids,
+            })),
+            hiddenKey: hidden?.key ?? null,
+            hiddenAttempt: hidden?.attemptId ?? null,
+          };
     // Persist the claim before submission. The server independently guards the head and enforces
     // branch rules, including a required update or merge queue.
     if (!(await store.claim(claim))) return { status: 'unresolved', reason: 'concurrent-attempt' };
@@ -658,20 +788,29 @@ export async function executeForgeSquash(operation, input, deps) {
     return response.status === 'refused'
       ? blocked('forge-policy', {
           httpStatus: response.httpStatus,
-          mergeState: latest.mergeState,
+          ...(response.class === undefined ? {} : { class: response.class }),
+          ...forge.refusalContext(latest),
           mutationMayHaveSucceeded: false,
         })
       : { status: 'acknowledged', resultOid: response.resultOid, attempt: claim.generation };
   };
 
   const resolver = deps.resolveForgeSquashLayout ?? resolveSystemLayout;
-  const { layout, stop } = await resolver(makeContext(deps), {
+  const { config, layout, stop } = await resolver(makeContext(deps), {
     cwd: input.cwd,
     tool: input.tool,
     mode: input.mode,
     oid: null,
   });
   if (stop || !layout) return blocked('layout-unproven');
+  if (configuredMergeMethod(config) !== 'squash') return blocked('merge-method-unsupported');
+  if (forge.schema === 2) {
+    // The head guard is a precondition: a failed version read fails closed.
+    const version = await forge.version();
+    if (version.status !== 'gitea') return blocked(version.status);
+    // Hidden squash reconciliation stays GitHub-only; pending deltas hand back first.
+    if (layout.hidden === true) return blocked('hidden-deltas-unqualified-provider');
+  }
   if (layout.hidden !== true) return qualify();
   if (typeof deps.authorizeHiddenSquash !== 'function')
     return blocked('hidden-qualification-unavailable');

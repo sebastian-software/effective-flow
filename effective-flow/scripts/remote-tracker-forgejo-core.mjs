@@ -55,6 +55,42 @@ export const WORK_IN_PROGRESS_PREFIX = /^(?:WIP:|\[WIP\])/i;
 // The prefix `gt pr create --draft` writes, and the one `pr-update-title` with `keepDraft` restores.
 export const DRAFT_TITLE_PREFIX = 'WIP: ';
 
+// The authenticated server version read, `GET /api/v1/version` through the selected login. It is
+// the precondition read of the qualified forge squash route; `parseForgeServerVersion` judges it.
+export function buildForgejoVersionReadPlan(repository) {
+  return gtApiReadPlan(repository, 'version', { timeoutMs: REPOSITORY_READ_TIMEOUT_MS });
+}
+
+// The first Gitea API surface that honours `head_commit_id` in the merge body.
+const HEAD_GUARD_MINIMUM = [1, 16];
+
+// Strict, unlike the diagnostic `forgeFlavor`: only a plain `MAJOR.MINOR.PATCH` is Gitea. At 1.16
+// or later it proves the head guard (`status: 'gitea'`), below it `head-guard-unproven`. Every
+// other string — a Forgejo `<semver>+gitea-<semver>`, a development build, a prerelease, a
+// non-string — is `provider-unsupported`.
+export function parseForgeServerVersion(value) {
+  const match =
+    typeof value === 'string' ? /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(value) : null;
+  if (!match) return { status: 'provider-unsupported' };
+  const [major, minor] = [Number(match[1]), Number(match[2])];
+  const guarded =
+    major > HEAD_GUARD_MINIMUM[0] ||
+    (major === HEAD_GUARD_MINIMUM[0] && minor >= HEAD_GUARD_MINIMUM[1]);
+  return { status: guarded ? 'gitea' : 'head-guard-unproven', flavor: 'gitea', version: value };
+}
+
+// The one classification of a Forgejo/Gitea `pr-merge` answer, shared by the executor's `pr-merge`
+// branch and the qualified squash adapter. 409 is a moved head (`stale-head`). A 5xx is the one
+// rejection the server did not choose and may have applied (`outcome-unstated`). Every other
+// status outside 2xx is a deliberate refusal, and so is a 2xx carrying a body: an accepted merge
+// answers 200 with an **empty** body. `bodyPresent` is consulted only for a 2xx, so a caller may
+// pass a lazy reading that never runs for the other statuses.
+export function classifyForgejoMergeStatus(status, bodyPresent) {
+  if (status === 409) return 'stale-head';
+  if (status < 200 || status >= 300) return status >= 500 ? 'outcome-unstated' : 'refused';
+  return (typeof bodyPresent === 'function' ? bodyPresent() : bodyPresent) ? 'refused' : 'accepted';
+}
+
 // The title as a draft title: every stacked default prefix and the whitespace after it removed,
 // then exactly one `WIP: ` prepended. A title that is nothing but prefixes is refused, because the
 // edit would leave an empty title behind the prefix.
@@ -564,9 +600,11 @@ export function buildForgejoCommandPlan(operation, input, repository) {
         // helpfully-normalized `merge_title_field` would never bind and the subject would be
         // dropped without a word on every squash merge. That is exactly the failure pinning the
         // subject exists to prevent: a squash subject that is not a Conventional Commit drops the
-        // change from the changelog silently. Verify against Forgejo before "tidying" this body —
-        // upstream go-gitea/gitea has since tagged every field of the same struct, and reading the
-        // Gitea source instead is the way to arrive confidently at the broken spelling.
+        // change from the changelog silently. Verify against the forge before "tidying" this body.
+        // Released Gitea (up to `release/v1.25`) leaves the same fields untagged; Gitea `main` tags
+        // them but keeps a custom `UnmarshalJSON` that still accepts `Do`, `MergeTitleField`,
+        // `MergeMessageField` and `MergeCommitID`, so this one spelling binds on both. Reading only
+        // the tagged struct on Gitea `main` is the way to arrive confidently at a broken spelling.
         {
           Do: method,
           head_commit_id: expectedHeadSha(payload),
