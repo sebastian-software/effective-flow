@@ -10,6 +10,8 @@ Guidance for coding agents in this repository.
 
 **Sister project:** [skills](https://github.com/sebastian-software/skills.sebastian-software.com) develops the central `effective-*` domain skills (`effective-writing`, `effective-product`, `effective-engineering`, …). Effective Flow is the glue code around them: it owns orchestration (routing, plan and review state, tracker, agent selection, worktrees, delivery); domain craft stays in those skills. A playbook from there belongs there, not in `src/` (see "Skill discovery").
 
+**Supported forges:** GitHub and Gitea are first-class: design, test and document every forge-facing change for both. Forgejo is no longer considered. The provider identifier `forgejo` stays as the name of the Gitea adapter ([ADR](docs/adr/supported-forges.md)).
+
 ## What this repo is
 
 A source-to-dist build: `build.mjs` turns Markdown under `src/` plus a dependency-free Node.js runtime into one skill set (`/effective-flow <tool>`) for Claude Code and Codex — two harness-native targets and one harness-neutral portable target under `dist/`. **Edit `src/`, never `dist/`** (generated, gitignored).

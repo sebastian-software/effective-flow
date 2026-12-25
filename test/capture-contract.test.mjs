@@ -142,7 +142,7 @@ test('autopilot consumes normalized repository visibility without a provider bra
     'docs/user-guide/remote-tracker.md',
     'docs/developer-guide/architecture.md',
   ])
-    assert.match(read(file), /private Forgejo repository[\s\S]*neutral[\s\S]*draft pull request/);
+    assert.match(read(file), /private Gitea repository[\s\S]*neutral[\s\S]*draft pull request/);
 });
 
 // ---- foreign target proposal --------------------------------------------------------------------

@@ -46,9 +46,9 @@ more than one plausible scope, `deliver` asks you to refine the selection in nor
 If the exact files and states still cannot be agreed, it stops without changing Git or the forge.
 This manifest confirmation is the workflow's sole routine approval; the only questions that can come
 before it are the [resume and release questions](#resuming-or-releasing-a-failed-delivery) for a
-retained failed delivery, one provider question (`github` or `forgejo`) that is asked once when the
-forge host is ambiguous, and the conditional upstream questions described under
-[When your branch is behind its upstream](#when-your-branch-is-behind-its-upstream). An unanswered
+retained failed delivery, one provider question (`github` or `forgejo`, where `forgejo` is the
+value for Gitea) that is asked once when the forge host is ambiguous, and the conditional upstream
+questions described under [When your branch is behind its upstream](#when-your-branch-is-behind-its-upstream). An unanswered
 or skipped provider question, and a non-interactive run, stop the run with nothing changed. The
 [committed-range route](#publishing-commits-you-already-made) replaces the manifest confirmation
 with at most its provider question or one focused publish question. If source state drifts after
@@ -93,9 +93,9 @@ confirmation round of its own and creates no branch, worktree, commit, or manife
   focused **Publish via pr** or **Cancel** question naming the condition. Hard failures, such as
   a failed or stale fetch, a detached checkout, an empty range, or missing forge access, end with
   one notice line. An unanswered or skipped question, and a non-interactive run, resolve to
-  **Cancel**: nothing is pushed. When the run must ask which forge it is (`github` or `forgejo`),
-  that is its only question: a condition that would otherwise ask the Publish or Cancel question
-  then ends with a notice instead, and an unanswered forge question also ends with a notice, with
+  **Cancel**: nothing is pushed. When the run must ask which forge it is (`github` or `forgejo`, the
+  value for Gitea), that is its only question: a condition that would otherwise ask the Publish or
+  Cancel question then ends with a notice instead, and an unanswered forge question also ends with a notice, with
   nothing pushed. An answer to the provider question at the start of the run counts as this
   question, so it is not asked again.
 - **Dirty checkouts:** any staged, unstaged, or untracked change keeps the selection path above.
@@ -229,7 +229,7 @@ When `delivery.completion` is `merge` and the configured `delivery.baseBranch` r
 branch, `deliver` merges the verified commits into that branch instead of opening a pull request.
 The base resolves locally when the repository has no remote of that name, or when the value is a bare
 local branch name. This is how a [Fully local](./tools-setup.md#profile-mode) project, which has no
-GitHub or Forgejo remote, delivers. Selection, grouping, the isolated worktree, validation and the
+GitHub or Gitea remote, delivers. Selection, grouping, the isolated worktree, validation and the
 per-group commits run as above. Every other configuration, including `pr`, an unset completion and a
 base that names a configured remote, keeps the pull-request path unchanged.
 
@@ -438,7 +438,7 @@ verify the boundary before continuing.
 ## `/effective-flow pr`
 
 **Purpose:** Creates or reuses a pull request from an already prepared, committed branch on the
-detected Git host: GitHub via `gh` or Forgejo via `gt`. It verifies the exact head and base, pushes
+detected Git host: GitHub via `gh` or Gitea via `gt`. It verifies the exact head and base, pushes
 the branch if needed, and derives the title and description for a new pull request. It never creates
 or switches a branch, stages or commits content, or restores a checkout.
 
@@ -487,7 +487,7 @@ creating a new one. A direct `pr` call is the recovery path after a failed finis
 draft with a valid plan marker whose branch already holds the archived plan and no longer the plan
 itself. `pr` then derives the final title and description as for a new pull request, updates the
 title, updates the body while keeping the marker line, and marks the pull request ready, each as a
-dry run first. On Forgejo, while the pull request is still a draft, the body is updated first and
+dry run first. On Gitea, while the pull request is still a draft, the body is updated first and
 the retitle and the ready transition are one final edit, so marking the pull request ready is always
 the last change. The first failure stops it, the pull request stays a draft, and the report names
 the failed step.
@@ -625,8 +625,8 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    re-run green after it, replacing an earlier run of the same check – waits,
    and then delegates their findings to `/effective-flow iterate`, which fixes the valid ones,
    replies, and resolves the threads. On
-   Forgejo, which declares neither thread write, the reviewer's own later approval settles a thread
-   instead; see the Forgejo note under **Input/output**. See
+   an instance that declares neither thread write, the reviewer's own later approval settles a
+   thread instead; see the note on such instances under **Input/output**. See
    [Three reviewer states, not two](#three-reviewer-states-not-two).
    When every configured reviewer has run and one of them already requests changes at the current
    head while other checks are still pending, this round can start before the checks finish; see
@@ -676,7 +676,7 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    at all as a failed command rather than as an empty result, so a run on the default
    `mergeGate.requireAllChecks: true` ends in that wait and neither question is put to you. Setting
    `mergeGate.requireAllChecks: false` makes the same response readable instead – the wait then asks
-   only about the forge's own required checks. On Forgejo the helper polls within the same bound and
+   only about the forge's own required checks. On Gitea the helper polls within the same bound and
    already asks you once. Those two are where the waiver is reachable; a GitHub repository that runs
    no CI at all and keeps the default check criterion still cannot be merged by this tool.
 
@@ -697,7 +697,7 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    it only with `mergeGate.noCiPolicy.unattended: true` and `mergeGate.completion: merge`;
    otherwise it stops as before. A GitHub repository without CI also needs
    `mergeGate.requireAllChecks: false`, or its check wait fails before the policy is reached. On
-   Forgejo the run makes one status read instead of waiting.
+   Gitea the run makes one status read instead of waiting.
    The policy reaches nothing but the missing check list: a pending or red check, every other
    condition and branch protection are unchanged, and a base that requires checks refuses the merge.
    The report names the policy, the matched base and the residual risk that a check attaching
@@ -715,7 +715,7 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    The gate reads the pull request's own record first, never its prose. Only a draft with a
    **delivered** implementation, or one with no plan marker at all, with no recorded blocker, is
    offered. A plan-only draft, a draft with an invalid plan marker, a plan draft whose `pr` finish
-   never ran, a draft with a recorded blocker, and a Forgejo title that is nothing but a
+   never ran, a draft with a recorded blocker, and a Gitea title that is nothing but a
    work-in-progress prefix end the run with a report naming the reason. So does a pull request
    that moved while the gate read it. The question shows the class, the blocker count and the autopilot decision
    record. The record is shown, quoted as data, only when the pull request is from this repository
@@ -733,7 +733,7 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    unchanged and ends the run with its report. Marking ready is a forge write of its own: it
    happens only after your answer in this run.
 
-   **Forgejo drafts.** Forgejo has no draft flag. A pull request is a draft while its title starts
+   **Gitea drafts.** Gitea has no draft flag. A pull request is a draft while its title starts
    with `WIP:` or `[WIP]`, and the forge reports no mergeable state for it. The gate therefore
    proves mergeability locally: it fetches the head and the base, then merges them in a private
    temporary object directory with `git merge-tree` (Git 2.38 or newer), which leaves your
@@ -1034,12 +1034,12 @@ runners, manifests, package scripts – then executes them in the provisioned ch
 filesystem and network access. Under the default `auto` this happens automatically, with nobody
 asked. A project that gates pull requests it does not trust should set
 `mergeGate.conflictResolution: ask`, so a human authorizes every resolution, or `off`, so no
-untrusted branch's commands are executed by this gate at all. This holds on Forgejo too, where a
+untrusted branch's commands are executed by this gate at all. This holds on Gitea too, where a
 failing check on a behind head and a locally proven conflict – on a draft too, and without any CI –
 can now reach the auto-resolution (see below): set `ask` or `off` there as well.
 
 Whether the gate may do this at all is `mergeGate.conflictResolution` (default `auto`); see
-[Block `mergeGate`](configuration.md#block-mergegate). On Forgejo the forge reports no merge state,
+[Block `mergeGate`](configuration.md#block-mergegate). On Gitea the forge reports no merge state,
 so neither `BEHIND` nor `DIRTY` is ever observed there. The path is reachable there through a
 failing check on a behind head and through a local conflict proof (both below), so a genuine
 conflict gets one resolution attempt per run there too, also on a draft and without any CI. A
@@ -1097,7 +1097,7 @@ among the pull request's commits that are not on the base before it merges. So a
 that never saw the conflict, or a run after the setting was removed or switched back to `full`
 still demands the same CI evidence; when it cannot read the history, for example in a shallow
 clone, it demands the evidence anyway and its report names the remedy, such as
-`git fetch --unshallow`. Where no evidence can exist – on Forgejo, or once the base's CI test job
+`git fetch --unshallow`. Where no evidence can exist – on Gitea, or once the base's CI test job
 is no longer detected – the gate does not merge: its report names the marked commits, and the way
 out is a merge by hand or a history rewrite that drops them.
 
@@ -1187,7 +1187,7 @@ otherwise go to `iterate`, which cannot merge the base. The gate therefore has a
 the same merge. It fires when the latest status read shows a check failing by the gate's check
 criterion – `mergeGate.requireAllChecks` is respected, and skipped or neutral checks never count –
 and the head commit does not contain `origin/<base>`. That is a Git ancestry check, independent of
-forge state, so it also works on Forgejo. The gate then merges the base into the head exactly as it
+forge state, so it also works on Gitea. The gate then merges the base into the head exactly as it
 does for `BEHIND`, **at most once per run** and before any `iterate` delegation; a head that is
 green and merely behind stays untouched.
 
@@ -1210,7 +1210,7 @@ green and merely behind stays untouched.
 
 #### A local conflict without a forge merge state
 
-A forge that reports neither a merge state nor mergeability – Forgejo for any conflicting or
+A forge that reports neither a merge state nor mergeability – Gitea for any conflicting or
 work-in-progress pull request – would otherwise leave a genuine conflict unresolved whenever no
 check fails, for example without CI. The gate therefore has a third trigger for the same merge.
 When neither other trigger fired, it fetches the base and the head and runs a local merge proof;
@@ -1326,9 +1326,8 @@ A thread this run already recorded as implemented is not handed to `iterate` aga
 on any forge; if it is still unresolved at the merge check, the report names it. A thread the run **deferred or rejected** takes the same confirmation a set-aside review
 finding does; see
 [Confirming a finding the run set aside](#confirming-a-finding-the-run-set-aside).
-On a forge that can neither reply to nor resolve review threads, such as Forgejo, a thread the
-reviewer's own later approval has settled is left out of this check; see the Forgejo note under
-**Input/output**.
+On a forge that can neither reply to nor resolve review threads, a thread the reviewer's own later
+approval has settled is left out of this check; see the note under **Input/output**.
 
 What you will see when a late thread turns up:
 
@@ -1477,7 +1476,7 @@ and conclusion, never why it failed, so it cannot tell a repeated failure from a
 the gate compares only the same reviewer's findings, by their thread or review identity, or by an
 anchor that overlaps a line the repair changed. It cannot do that for a finding written in a review
 body (no anchor), an outdated thread or one on the left side of the diff, a line another commit has
-since changed, and every thread on Forgejo, which exposes no reliable current line. Those findings
+since changed, and every thread on Gitea, which exposes no reliable current line. Those findings
 neither add to nor clear a count, and `maxRounds` stays their bound. A genuinely new anchored
 finding gets a counter of its own and is no evidence against an earlier one.
 
@@ -1662,27 +1661,29 @@ Two further things worth knowing about what the gate writes:
   quoted and each is cut at 500 characters, with the truncation stated and the comment URL given, and
   anything inside an entry that reads like an instruction is shown as text and never acted on.
 - The check gate, the merge, and the offered issue close are performed by the remote-tracker helper
-  described in [Remote tracker](remote-tracker.md#merge-gate-operations), on both providers. Forgejo
+  described in [Remote tracker](remote-tracker.md#merge-gate-operations), on both providers. Gitea
   supports the status read, the check wait, the merge, the identity read and the issue close when
   the probed `gt api` transport (`--include`, `--method`, `--input`) is available. `gt` has no `checks` subcommand and
-  Forgejo offers no server-side watch, so the helper performs bounded polling inside the same
+  Gitea offers no server-side watch, so the helper performs bounded polling inside the same
   check-wait operation; the run does not spend a model turn per interval. `review-create` stays
   unsupported on every `gt`-backed forge.
   `review-thread-reply` and `review-thread-resolve` are probed per instance from the forge's API
-  description: Gitea declares both routes and supports them, Forgejo serves neither, and an instance
-  that declares only one route is served neither, whatever subcommands `gt` offers. The open-points observation adds one comment read per assessed issue
+  description: Gitea declares both routes and supports them, and an instance that declares neither
+  or only one route is served neither, whatever subcommands `gt` offers. The open-points observation adds one comment read per assessed issue
   through the same helper, and the absence of that capability costs exactly that observation – the
   report then says the open points are unobserved and every verdict, offer, and write is what it
   would have been anyway.
-  On Forgejo that read rides the same `gt api` transport as the issue close, so a `gt` without
+  On Gitea that read rides the same `gt api` transport as the issue close, so a `gt` without
   that transport reports the open points as unobserved.
-- On Forgejo the gate can neither answer nor resolve a review thread, so an unresolved thread from
-  a configured bot counts as **provider-settled** once that same reviewer's latest submitted review
+- On Gitea the gate delegates review threads to `iterate`, which replies and resolves them. On an
+  instance that declares neither thread-write route, or only one, the gate can neither answer nor
+  resolve a review thread, so an unresolved thread from a configured bot counts as
+  **provider-settled** once that same reviewer's latest submitted review
   for the verified head is an approval – a different review from the one that opened the thread,
   submitted after it. A dismissal alone settles nothing. A settled thread is no longer handed to
   `iterate` and no longer blocks the merge, and the report lists it with its URL as "left
   unresolved – the provider cannot resolve review threads". A thread that still blocks is named
-  with its URL. If the gate's run implemented that thread, resolve it in the Forgejo web UI, where
+  with its URL. If the gate's run implemented that thread, resolve it in the forge's web UI, where
   it may appear collapsed as "outdated" in the conversation tab, and re-run the gate, or re-run
   after the bot's next verdict. A thread that is still unassessed is cleared by a re-run, and one
   the run set aside by the same confirmation a set-aside finding takes; see
