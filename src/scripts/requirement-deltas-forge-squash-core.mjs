@@ -686,11 +686,14 @@ export async function executeForgeSquash(operation, input, deps) {
             deps,
           );
       const hasPlans = check.plans?.length > 0;
+      // Only GitHub's merge event supplies the historical target proof approved deltas need. The
+      // shared checker's receipt evidence accepts only GitHub, so an affected plan on another
+      // provider fails that check; it is answered here, before an approval repair that cannot
+      // qualify the pull request is suggested.
+      if (hasPlans && forge.schema !== 1) return blocked('affected-deltas-unqualified-provider');
       if (check.passed !== true || !Array.isArray(check.plans) || check.affected !== hasPlans) {
         return blocked('prospective-deltas', check);
       }
-      // Only GitHub's merge event supplies the historical target proof approved deltas need.
-      if (hasPlans && forge.schema !== 1) return blocked('affected-deltas-unqualified-provider');
       if (!hasPlans && check.forgeSystemState !== 'present') {
         return blocked('no-delta-squash-not-qualified', check);
       }

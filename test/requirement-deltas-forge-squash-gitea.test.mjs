@@ -587,6 +587,40 @@ test('approved deltas on Gitea are blocked before any request', async (t) => {
   assert.equal(f.state.calls, 0);
 });
 
+test("affected deltas on Gitea are answered before the shared checker's receipt failure", async (t) => {
+  const f = giteaFixture(t);
+  // The real shared checker verifies receipt evidence, which only GitHub supplies: an affected
+  // plan on Gitea comes back with `passed: false` and a receipt blocker.
+  f.state.semantic = () => ({
+    passed: false,
+    affected: true,
+    forgeSystemState: 'unproven',
+    code: 'delta-approval-mismatch',
+    failures: [
+      {
+        code: 'delta-approval-mismatch',
+        id: null,
+        blocker: 'receipt-required',
+        ids: ['BILL-001'],
+      },
+    ],
+    plans: [
+      {
+        original: 'docs/plan/2026-12-25-plan.md',
+        file: 'docs/plan/archive/2026-12-25-plan.md',
+        digest: 'c'.repeat(64),
+        ids: ['BILL-001'],
+      },
+    ],
+  });
+  for (const run of [f.check, f.merge])
+    assert.deepEqual(await run(), {
+      status: 'blocked',
+      reason: 'affected-deltas-unqualified-provider',
+    });
+  assert.equal(f.state.calls, 0);
+});
+
 test('the recorded Gitea refusals are classified as refused and accepted in schema-2 records', async (t) => {
   const cases = [
     ['s3-merge-stale', 409, 'stale-head'],
