@@ -125,8 +125,10 @@ when: Entry step 4 has validated the fresh snapshot, before Entry step 5 or the 
 ```
 
 5. **Completion source.** Except in observer-only mode, read `mergeGate.completion` yourself and
-   apply Phase 0 step 3. A `no-merge` limit resolves `report` there before anything else in this
-   step, so neither the configuration conflict nor a missing `Completion answer:` returns `ABORT`.
+   apply Phase 0 step 3. A `no-merge` limit, which the caller also passes when its forge squash
+   eligibility resolved `report`, resolves `report` there before anything else in this step and
+   skips the eligibility call; so does an `unsupported` eligibility of this run's own call. Neither
+   the configuration conflict nor a missing `Completion answer:` then returns `ABORT`.
    A configured `merge` or `report` together with a passed `Completion answer:`
    returns `ABORT completion answer conflicts with configuration`. Under `ask` or an unset key, a
    `relayed` run takes `Merge` as `merge` and `No merge` as `report`, returns `ABORT` without that
@@ -940,10 +942,10 @@ run can push an unbounded number of commits onto someone's pull request.
 
 ```lazy-include
 requirement-deltas
-when: Phase 2 assesses a behind GitHub squash head for repair or loop exit
+when: Phase 2 assesses a behind forge squash head for repair or loop exit
 ```
 
-For provider-identified GitHub.com squash, evaluate "Qualified GitHub squash" against the fresh head
+For an eligible forge squash, evaluate "Qualified forge squash" against the fresh head
 and base when considering behind-only repair and loop exit. A clean prospective integration
 with unrelated target advances needs no change to the head branch. On qualified evidence
 skip the behind-only triggers (a) and (b), and accept that evidence with forge-reported
@@ -1154,7 +1156,7 @@ when: Phase 2 step 2 needs the foreground checks wait outside the host-pr-watch 
    1's ancestry check against that read's
    `headSha` and `baseRef`. Where it states "behind" outside the qualified squash route,
    delegate nothing and end the round under "A round runs forward only": the next round's step 1
-   fires trigger (b). For an eligible GitHub.com squash, apply the precheck to that read before
+   fires trigger (b). For an eligible forge squash, apply the precheck to that read before
    selecting this return. A qualified result preserves the ordinary failed-check delegation. An undetermined ancestry
    check does not hold the delegation back. Where that read reports `BEHIND` or `DIRTY` and the
    wisdom file holds the base-merge-unavailable record, delegate nothing and apply step 1's
@@ -1508,7 +1510,7 @@ the draft-ready path, including a new batch after marking ready.
     failed call, nonzero exit or `ok: false` leaves it unmet.
 
 13. the requirement-delta merge check passes at the pinned target and verified head. In hidden mode
-    evaluate the delivery against the local evidence under "Hidden delivery". Apply "Qualified GitHub
+    evaluate the delivery against the local evidence under "Hidden delivery". Apply "Qualified forge
     squash" where eligible in either visibility mode. A failed or unknown check leaves this
     condition unmet.
 
@@ -1567,7 +1569,7 @@ its pushed merge commit, any bot trigger Phase 3 posted, and the delegated `{{SK
 of the earlier phases have already happened, and the run ends by reporting whether the pull request
 is merge-ready and what a merge run would still need.
 
-For the qualified route, run `forge-squash-merge` then `forge-squash-verify` under "Qualified GitHub
+For the qualified route, run `forge-squash-merge` then `forge-squash-verify` under "Qualified forge
 squash". Retain both results for Phase 6, including a failure before a claim. Only a verified
 outcome continues to Phase 5.5. Any other outcome ends at Phase 6, with no fallthrough or duplicate
 request. Report a definitive policy refusal as policy, even when the verifier reports no delivery.
@@ -1592,10 +1594,10 @@ that Phase 0 selected observer-only mode. That read is a `pr-read` with `receipt
 
 ```lazy-include
 requirement-deltas
-when: Phase 5.5 starts for a PR on the verified GitHub.com repository or for a Hidden Mode delivery
+when: Phase 5.5 starts for a PR on a verified repository eligible for forge squash or for a Hidden Mode delivery
 ```
 
-Before any replay or issue access, apply "Qualified GitHub squash" verification for GitHub.com PRs,
+Before any replay or issue access, apply "Qualified forge squash" verification for eligible PRs,
 including observer-only re-entry. Reconcile a verified hidden delivery under "Hidden delivery"
 and require completed replay before the issue-receipt allowlist. Report a merge awaiting replay
 as partial delivery. With no guarded attempt preserve manual reconciliation. A verified no-delta receipt has no changes
@@ -1737,8 +1739,9 @@ when: Phase 6 step 1 is about to remove this run's temporary files on a final ex
      was loaded, its "Phase 6 report lines";
    - condition 13's checked OID pair, affected status and System-State classification, failure
      and repair, or its local evidence outcome. For a qualified squash report the durable verdict
-     and facts under "Qualified GitHub squash", including a known merge even when delivery is
-     blocked. Name a forge policy refusal as policy, and a route refusal as `unqualified-merge-route`.
+     and facts under "Qualified forge squash", including a known merge even when delivery is
+     blocked. Name a forge policy refusal as policy, and a route refusal as `unqualified-merge-route`;
+     a Gitea delta block states that no verified merge route exists for approved deltas.
    - after a confirmed merge, the lifecycle receipt result — absent (with the outcome of
      `merge-gate-issue-references` where it ran), invalid, unavailable (with its reason), changed
      (the Phase 5.5 entry read no longer shows the `valid` Phase 0 receipt or the Phase 0 fallback

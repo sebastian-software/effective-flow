@@ -2299,6 +2299,72 @@ async function squashFixture(t) {
   return { f, ...forge, recorded, gate, expected, squash, head, local };
 }
 
+test('a Gitea origin with system state present and no deltas qualifies at the squash precheck', async (t) => {
+  const s = await squashFixture(t);
+  s.f.git('remote', 'set-url', 'origin', 'https://forge.example/owner/repo.git');
+  // A gt api answer states its status line on stderr; the login makes the tracker resolve the
+  // origin as provider forgejo, and the PR read mirrors the GitHub fixture's open PR.
+  const answered = (body) => ({
+    status: 0,
+    stdout: JSON.stringify(body),
+    stderr: 'HTTP/2.0 200 OK\n\n',
+  });
+  const repo = { id: 24, full_name: 'owner/repo' };
+  const forgeRunner = async (call) => {
+    if (call.executable === 'git') return s.runner(call);
+    if (call.executable === 'gt' && call.args[0] === 'auth')
+      return {
+        status: 0,
+        stdout: JSON.stringify([
+          { host: 'forge.example', user: 'user', active: true, credential_available: true },
+        ]),
+        stderr: '',
+      };
+    if (call.executable === 'gt' && call.args.some((arg) => /version/.test(arg)))
+      return answered({ version: '28.1.0' });
+    if (call.executable === 'gt' && call.args.includes('repos/owner/repo/pulls/7'))
+      return answered({
+        id: 642,
+        number: 7,
+        state: 'open',
+        merged: false,
+        draft: false,
+        mergeable: true,
+        title: s.state.title,
+        head: { ref: 'feature', sha: s.head, repo },
+        base: { ref: 'main', sha: s.state.base.sha, repo },
+      });
+    return { status: 1, stdout: '', stderr: 'not available in this test' };
+  };
+  const run = command(s.f, forgeRunner, {
+    resolveForgeSquashLayout: async () => ({ stop: null, layout: { hidden: false } }),
+    checkForgeSquashIntegration: async () => ({
+      passed: true,
+      affected: false,
+      plans: [],
+      forgeSystemState: 'present',
+    }),
+  });
+  const result = await run('forge-squash-precheck', { ...s.gate, ...s.expected });
+  assert.equal(result.data?.status, 'qualified', JSON.stringify(result));
+});
+
+test('a github.com origin with system state absent and no deltas stays blocked as no-delta-squash-not-qualified', async (t) => {
+  const s = await squashFixture(t);
+  const run = command(s.f, s.runner, {
+    resolveForgeSquashLayout: async () => ({ stop: null, layout: { hidden: false } }),
+    checkForgeSquashIntegration: async () => ({
+      passed: true,
+      affected: false,
+      plans: [],
+      forgeSystemState: 'absent',
+    }),
+  });
+  const result = await run('forge-squash-precheck', { ...s.gate, ...s.expected });
+  assert.equal(result.data?.status, 'blocked', JSON.stringify(result));
+  assert.equal(result.data.reason, 'no-delta-squash-not-qualified', JSON.stringify(result));
+});
+
 test('a refused forge squash permits the handover and an unresolved one does not', async (t) => {
   await t.test('a refused squash', async (t) => {
     const s = await squashFixture(t);

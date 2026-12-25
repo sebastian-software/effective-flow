@@ -22,9 +22,18 @@
 //
 //   forge-squash-precheck / forge-squash-merge
 //     {cwd, tool:"merge-gate", artifactDir, number, expectedHead, expectedTarget, mergeSubject?}
-//     qualify or submit a direct, head-guarded GitHub squash. Merge requires the checked subject.
+//     qualify or submit a direct, head-guarded squash on GitHub (github.com) or Gitea 1.16+
+//     (tracker provider forgejo, batches without delta changes only). Merge requires the
+//     checked subject.
 //   forge-squash-verify {cwd, tool:"merge-gate", number}
-//     reconciles the original durable attempt and verifies its historical Git result.
+//     reconciles the original durable attempt and verifies its Git result: historical target
+//     proof on GitHub, reachability evidence (targetEvidence: "reachability") on Gitea.
+//   forge-squash-eligibility {cwd, tool:"merge-gate", number}
+//     read-only Phase 0 route eligibility; writes no attempt or state file. Data status:
+//     "not-needed" (no System-State at the fetched target tip), "qualified", or "unsupported"
+//     with reason provider-unsupported, merge-method-unsupported, head-guard-unproven,
+//     origin-unsupported or object-format-unsupported. A failed version read, target read or
+//     unproven System-State fails the call (ELIGIBILITY_UNPROVEN).
 //
 // Hidden-mode operations also take {cwd, tool, mode?}. They return private data.
 //   pending-record {artifactDir, file, planCwd?, supersedes?}

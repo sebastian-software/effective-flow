@@ -1792,8 +1792,13 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   explains its delivery boundaries. `requirement-deltas-hidden-core.mjs` owns the private
   pending records and replay journal for hidden deliveries. `requirement-deltas-delivery-core.mjs`
   supplies fresh delivery evidence and invokes the guarded delivery operations.
-  `requirement-deltas-forge-squash-core.mjs` qualifies and verifies GitHub squash delivery, and
-  `requirement-deltas-forge-attempt-core.mjs` holds the PR-scoped attempt and verdict across sessions. The
+  `requirement-deltas-forge-squash-core.mjs` is the provider-neutral qualified squash route
+  (qualification, attempt claim, verification and `forge-squash-eligibility`). Each provider has an
+  adapter: `requirement-deltas-forge-squash-github-core.mjs` (historical target proof from the
+  `MergedEvent`) and `requirement-deltas-forge-squash-forgejo-core.mjs` (Gitea, named after the
+  tracker provider `forgejo`; it reuses the tracker's transport and verifies by reachability).
+  `requirement-deltas-forge-attempt-core.mjs` holds the PR-scoped attempt and verdict across
+  sessions: schema 1 records GitHub attempts, schema 2 Gitea attempts. The
   `plan-approval.mjs` entry injects the core's precheck into `view`. `canonical-json-core.mjs` is
   the serialization `plan-approval-core.mjs` and `capability-specs-core.mjs` share. The runtime
   modules are in `RUNTIME_SCRIPT_FILES` and pinned by the distribution smoke suite.

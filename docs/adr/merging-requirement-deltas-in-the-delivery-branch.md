@@ -36,10 +36,11 @@ repair. On the ordinary forge route a confirmed behind head returns to bounded b
 checks are green. After an uncertain outcome on that route, repair requires a fresh read proving
 the PR is open and unmerged.
 
-For GitHub squash, first require a clean prospective integration of the exact PR head with the
-fresh target, and check approved affected deltas against that candidate. On a target with
+For GitHub and Gitea squash, first require a clean prospective integration of the exact PR head with the
+fresh target. On GitHub, check approved affected deltas against that candidate. On a target with
 System-State, the same route admits a clean candidate that proves there are no delta changes.
-The verification repeats that comparison against the historical parent and actual result. Unrelated target
+On GitHub the verification repeats that comparison against the historical parent and actual
+result; Gitea qualifies no deltas and verifies against the actual parent (see below). Unrelated target
 advances can pass without changing the PR head or invalidating its approval. The forge still
 enforces strict up-to-date policy. The direct merge request checks the head SHA and uses the
 validated PR title as the squash subject. Effective Flow persists a guarded attempt before the
@@ -50,11 +51,48 @@ A wrong target, delta mismatch or unknown result blocks closeout, issue mirrorin
 replay. Issue-state reconciliation checks the same attempt, including from linked worktrees that
 share the runtime root and when the only delivery evidence available is an implemented archive.
 
+Gitea (tracker provider `forgejo`, plain semver 1.16 or later, which proves the `head_commit_id`
+guard) uses the same route for a PR without requirement deltas on a target with System-State.
+Any other version string, including Forgejo's `<semver>+gitea-<semver>`, is `provider-unsupported`.
+Gitea has no historical target proof: a merged PR's base cannot be changed, but its `merge_pull`
+timeline event binds neither a commit nor a ref, so no server record ties the merge commit to the
+target at merge time. Verification therefore rests on reachability of the result from the claimed
+target tip (`targetEvidence: reachability`), and approved deltas have no verified route on Gitea.
+Such a PR hands back with "no verified merge route for approved requirement deltas; a manual
+forge merge stays unverified". Hidden Mode names the local-merge handover (`pending-record`,
+`pending-merge`) instead.
+
 Other forge routes require an unaffected check and proven System-State absence at both commits
 and every possible forward target in the checked head's history. Intermediate commits must also
-be clear of delta plan changes that the head reverses. Gitea/Forgejo and other merge methods hand
+be clear of delta plan changes that the head reverses. Other merge methods and providers hand
 back with `unqualified-merge-route` when the check finds deltas, System-State or cannot prove
 its absence. A status read or up-to-date rule cannot pin the target and result tree.
+
+Before the completion question, `merge-gate` asks `forge-squash-eligibility`. Without System-State
+at the target the answer is `not-needed` and nothing changes. With System-State, an `unsupported`
+answer (`provider-unsupported`, `merge-method-unsupported`, `head-guard-unproven`,
+`origin-unsupported` or `object-format-unsupported`) runs the gate as `report`, names a manual
+merge and, for `merge-method-unsupported`, `delivery.mergeMethod: squash`. This holds on GitHub
+as well.
+
+The Gitea evidence comes from the maintainer's own Gitea, version 28.1.0 (SHA-1, protocol v2):
+
+- **Head guard holds.** A stale `head_commit_id` returns 409 `head out of date` and the PR stays
+  open and unmerged. The existing `pr-merge` body binds; no flavor-specific body is needed.
+- **Responses.** Success is HTTP 200 with an empty body, so `merge_commit_sha` comes only from the
+  PR reread. Refusals are 409 for a stale head, 405 for a conflict or a work-in-progress title, and
+  404 for a closed PR; the attempt store accepts all of them. A `PATCH` of a merged PR's base
+  answers 201 but leaves the base unchanged.
+- **Target proof is partial.** The base is immutable after the merge, but no event records the
+  merge commit against the target (see above). There is no follow-up tier that adds one.
+- **Result shape holds.** In the fast, three-way-after-target-advance and merge-right-after-push
+  cases the result has one parent, its tree equals the local `merge-tree` rebuild, subject and
+  body equal `MergeTitleField` and `MergeMessageField`, and no trailers are added. Head, parent
+  and result can be fetched by object ID. A later push moves the reread `head.sha`, while
+  `merge_commit_sha` stays.
+- **Mergeability is not stable.** Right after a push, a reread can report `mergeable: false`
+  before `true`, identical to a real conflict. One bounded reread is therefore required, and a
+  second `false` is forge policy. A work-in-progress title reads as `draft: true`.
 
 Both local delivery and direct worktree completion check the exact fast-forward or merge candidate
 against the actual target's expected old tip, including `delivery.returnBranch`. The target update
@@ -71,13 +109,14 @@ attempt continues to require independently verified merge lineage.
 ## Consequences
 
 The checked pair binds the approval and spec comparison to the proposed local integration.
-A target or head change requires new evidence. A code-only GitHub squash on a target with
-System-State uses the guarded route. Other forge routes still hand back when their System-State
-absence check cannot pass.
+A target or head change requires new evidence. A code-only GitHub or Gitea squash on a
+target with System-State uses the guarded route; approved deltas qualify only on GitHub. Other
+forge routes still hand back when their System-State absence check cannot pass.
 
 ## Review triggers
 
-Review this decision when another forge route can supply equivalent historical proof, or a
+Review this decision when another forge route can supply equivalent historical proof (for
+Gitea, a server record that binds the merge commit to the target), or a
 forge can atomically enforce both OIDs and preserve the checked tree. The
 [system-state concept](../concept/2026-12-08-living-system-state-and-lightweight-approval.md)
 records the broader outcome.
