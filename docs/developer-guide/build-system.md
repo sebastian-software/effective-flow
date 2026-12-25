@@ -2216,7 +2216,7 @@ verify` itself on the plan the ledger records (entry: a plan pull request at its
   `scored-decisions` "Recognition".
 
 Unit tests exercise remote-tracker parsing, payloads, provider plans, redaction, capabilities,
-compatibility, and stale writes with fake runners and fixtures. Forgejo capabilities are derived
+compatibility, and stale writes with fake runners and fixtures. Gitea capabilities are derived
 once per run from the `gt auth status` account JSON (the active account with an available
 credential per host) plus documented `gt ... --help` command/flag surfaces, with one `gt api --help`
 probe for `--include`, `--method` and `--input`; the two review-thread writes additionally require
@@ -2224,7 +2224,7 @@ both of their `POST` routes in the instance's `/swagger.v1.json`, read anonymous
 HTTPS from the selected account's instance URL because `gt api` refuses URLs outside `/api/v1`,
 and one route alone enables neither. Absent commands or routes become `UNSUPPORTED_CAPABILITY` before mutation. GitHub reads
 retain ETags for diagnostics, but body writes are reported as non-atomic because GitHub does not
-support conditional requests for these unsafe endpoints. Forgejo list reads page until an empty
+support conditional requests for these unsafe endpoints. Gitea list reads page until an empty
 page. Issues are created through `gt api` with resolved label ids, pull requests through
 `gt pr create --json number,url`; both results are validated as a reference of this repository and
 kind, and a create that may have landed – any stated number or URL, a response without the sent

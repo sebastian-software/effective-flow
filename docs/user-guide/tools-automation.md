@@ -11,7 +11,7 @@ unchanged. The decision behind the category is
 
 ## `/effective-flow autopilot`
 
-**Purpose:** Takes one trusted GitHub, Forgejo or Gitea issue or one local plan to a draft pull request without
+**Purpose:** Takes one trusted GitHub or Gitea issue or one local plan to a draft pull request without
 asking you a single question, and implements a plan only after a person approved its intent. Every question a downstream workflow would ask is resolved by 1–10
 option scores, and the pull request documents the close decisions, any blockers and how well the
 change fits the existing architecture.
@@ -46,9 +46,9 @@ recovery.
 ### Trust model
 
 Autopilot keeps Issue Buddy's trust model. An issue is planned only when its author has write
-access on the repository (`write`, `maintain`, `admin`, or `owner`, which Forgejo and Gitea report
+access on the repository (`write`, `maintain`, `admin`, or `owner`, which Gitea reports
 for the owner of a personal repository); any other issue is skipped and no pull request is created.
-On Forgejo and Gitea a runner without admin rights may be refused the permission of another user.
+On Gitea a runner without admin rights may be refused the permission of another user.
 That issue then stops as `author-permission-unreadable` and is never trusted: run autopilot as a
 repository admin or with an admin token. Issues the runner wrote itself stay admissible. A local
 plan is always trusted. Issue or plan text never switches autopilot's behavior: the controls
@@ -61,7 +61,7 @@ residual risk of this consent. A repository whose visibility cannot be read is t
 
 ### Where it runs
 
-- **Issue sources** need `tracker.mode: remote` and a GitHub, Forgejo or Gitea `origin`. A
+- **Issue sources** need `tracker.mode: remote` and a GitHub or Gitea `origin`. A
   self-hosted host the tracker cannot classify stops and names `tracker.remoteToolOverride`;
   autopilot never sets it. Autopilot stops before writing anything and names the cause when one of
   these does not hold. They start from **any
@@ -89,7 +89,7 @@ residual risk of this consent. A repository whose visibility cannot be read is t
   blocker closes the run locally without a pull request. The delivery-base conflict validation is
   always `full`. The hidden plan is archived only after a verified push, and stays open at its path
   otherwise. The architecture-fit score cannot see untracked hidden plans.
-- **Optional `curl`.** On Forgejo and Gitea, publishing the plan of a public repository needs
+- **Optional `curl`.** On Gitea, publishing the plan of a public repository needs
   proof that anonymous visitors can read it, which the helper obtains with `curl`. Without `curl`
   the visibility of a public candidate is `unknown`, and publication stops with or without
   per-run consent; install `curl` to publish it. An authenticated private repository needs no
@@ -106,7 +106,7 @@ The deep plan review is never your approval. Autopilot implements only when
 `plan-approval verify` reports `approved` for the plan's current approval view
 ([human intent approval](../adr/human-intent-approval.md)): a local receipt from an interactive
 `plan` or `review` run on the same machine, or a maintainer's `approve-intent <digest> <commit>`
-comment on the plan pull request (on Forgejo only from the runner's own login). Autopilot checks it
+comment on the plan pull request (on Gitea only from the runner's own login). Autopilot checks it
 when the run starts and again on the exact head it is about to deliver. Every other state –
 `absent`, `stale`, `invalid` or `blocked` – stops the run before any implementation, writes nothing
 to the forge and names the state and its blocker. A withdrawn approval, a changed approval view or
@@ -263,9 +263,9 @@ pull request discloses. `mergeGate.conflictValidation` sets the validation mode.
 the step itself – a failed fetch or base check, a failed `merge --abort`, an unverified quick
 marker – is a blocker, handled as above without an implementation pull request.
 
-For a plan source, visibility is read for both GitHub and Forgejo (see the
-[remote tracker guide](remote-tracker.md#issue-buddy-and-repository-visibility) for how Forgejo
-proves `public`). On a private Forgejo repository
+For a plan source, visibility is read for both GitHub and Gitea (see the
+[remote tracker guide](remote-tracker.md#issue-buddy-and-repository-visibility) for how Gitea
+proves `public`). On a private Gitea repository
 a security blocker becomes a neutral appendix on a draft pull request instead of withholding the
 push, just as on private GitHub. The wording does not mention security; unavailable or unknown
 visibility is treated as public.

@@ -2,17 +2,17 @@
 
 [`/effective-flow review`](./tools-quality.md) and the review processing in
 [`/effective-flow apply`](./tools-implement.md) can keep findings in three ways: locally as a
-Markdown report, remotely as issues on GitHub or Forgejo, or in an external project-management
+Markdown report, remotely as issues on GitHub or Gitea, or in an external project-management
 tool your team already uses. This guide explains all three targets and how you switch between
 them; the field reference is in [Configuration](./configuration.md#block-tracker).
 
 The target is the place that owns issue identity for a run. `tracker.mode` selects it:
 
-| `tracker.mode` | Target                                                        |
-| -------------- | ------------------------------------------------------------- |
-| `local`        | Markdown report under `.effective-flow/review/` (default)     |
-| `remote`       | the issue tracker of your `origin` remote (GitHub or Forgejo) |
-| `external`     | the tool named by `tracker.externalTool`                      |
+| `tracker.mode` | Target                                                      |
+| -------------- | ----------------------------------------------------------- |
+| `local`        | Markdown report under `.effective-flow/review/` (default)   |
+| `remote`       | the issue tracker of your `origin` remote (GitHub or Gitea) |
+| `external`     | the tool named by `tracker.externalTool`                    |
 
 In [hidden mode](#hidden-mode) the target is always `local`.
 
@@ -51,24 +51,30 @@ continue to work.
 
 ### Tool detection
 
-For the forge target, Effective Flow does not distinguish between GitHub and Forgejo itself, but
+For the forge target, Effective Flow does not distinguish between GitHub and Gitea itself, but
 reads your repository's `origin` remote:
 
 - host exactly `github.com` → tool `gh`
-- any other host → tool `gt`, the Gitea CLI (Forgejo/Gitea)
+- any other host → tool `gt`, the Gitea CLI
 
 For an ambiguous host (e.g. self-hosted GitHub Enterprise), you force the tool via
-`tracker.remoteToolOverride: github` or `forgejo`; in the default `auto`, automatic detection
-decides. The prerequisite in every case is a Git repository with an `origin` remote as well as
-an installed and authenticated CLI (`gh auth status` or `gt auth status`) – if one
-of these is missing, Effective Flow aborts with a clear error message instead of silently
-falling back to `local` (see [Troubleshooting](./troubleshooting.md)).
+`tracker.remoteToolOverride: github` or `forgejo`, where `forgejo` is the value for Gitea; in the
+default `auto`, automatic detection decides. The prerequisite in every case is a Git repository
+with an `origin` remote as well as an installed and authenticated CLI (`gh auth status` or
+`gt auth status`) – if one of these is missing, Effective Flow aborts with a clear error message
+instead of silently falling back to `local` (see [Troubleshooting](./troubleshooting.md)).
+
+GitHub and Gitea are the supported forges, and both are first-class. Gitea runs through the
+provider whose identifier is `forgejo`, a name it keeps for historical reasons, so the `forgejo`
+value above selects Gitea. Forgejo is no longer considered: a Forgejo instance may still work
+through the shared adapter, but it is neither tested nor are problems specific to it fixed. See
+[Supported forges](../adr/supported-forges.md).
 
 Minimum versions: `gh` 2.0.0 and `gt` 2.1.0. Effective Flow checks them once at the start of a
 remote run, so an unsupported CLI surfaces before any work is done rather than at the delivery
 point. `gt` is the Gitea project's CLI ([releases](https://gitea.com/gitea/cli/releases)); 2.1.0
 is the version it was verified with, and there is no fallback to an older release or to another
-Forgejo CLI. It was verified against a Gitea instance, not against a Forgejo one. Another program
+client. It was verified against a Gitea instance. Another program
 named `gt` first in `PATH` (for example Graphite's CLI) is recognized and refused. Logins
 that `tea` created are not taken over: install `gt` and log in once per instance (see
 [Troubleshooting](./troubleshooting.md#gh-command-not-found-or-gt-command-not-found)). Three of the
@@ -77,7 +83,7 @@ operations behind the `merge-gate` tool need a higher `gh` floor of their own; s
 
 `tracker.remoteToolOverride` is a forge setting. It is ignored while the target is `external`.
 
-**Forgejo/Gitea capabilities are probed from `gt --help`.** Each capability needs these flags,
+**Gitea capabilities are probed from `gt --help`.** Each capability needs these flags,
 which Effective Flow checks once per run and reports as `UNSUPPORTED_CAPABILITY` when one is
 missing:
 
@@ -118,12 +124,11 @@ recorded its own addition.
 
 **Label creation reads before it writes.** Creating a label is two commands, not one: Effective
 Flow lists the repository's labels and only then creates the ones that are missing. That read is
-what makes repeated runs safe. Neither forge offers an idempotent create, and Forgejo in
-particular accepts a second label with the same name, so an unconditional create used to add
-another copy of every lifecycle label on each run. When a name exists more than once, an issue gets
+what makes repeated runs safe. Neither forge offers an idempotent create, and an unconditional
+create through `gt` used to add another copy of every lifecycle label on each run. When a name exists more than once, an issue gets
 one label: the repository's own before one of your organization, which is used only for a name the
 repository does not have. The read costs one extra `gh` call on GitHub
-and two extra `gt` calls on Forgejo per label, which is the price of not producing duplicates.
+and two extra `gt` calls on Gitea per label, which is the price of not producing duplicates.
 
 The consequence to know about: if that read cannot run, Effective Flow **aborts instead of
 creating**. Label creation is the first tracker write of `/effective-flow review` and of the
@@ -136,7 +141,7 @@ things can trigger it, each with its own error code rather than a silent workaro
   `--json`, `--color`, and `--description`. All of them exist in `gt` 2.1.0, the minimum version
   named above, so this only appears on an installation that reports a new enough version but is
   patched or replaced. Install an official `gt` 2.1.0 or newer.
-- **The forge failed the label read.** Reported as `COMMAND_FAILED`, marked retryable. On Forgejo,
+- **The forge failed the label read.** Reported as `COMMAND_FAILED`, marked retryable. On Gitea,
   a failed `gt label list` exits nonzero, and an empty list is accepted only as the page past the
   end, never as the answer to a failed read, because trusting it would create the duplicates this
   pre-check exists to prevent. On GitHub the read fails outright and stops the run in the same
@@ -145,7 +150,7 @@ things can trigger it, each with its own error code rather than a silent workaro
   availability and your CLI account (`gh auth status` or `gt auth status`), then run the command again.
 
 Labels that a previous version already duplicated are **not** cleaned up; the pre-check stops the
-growth but removes nothing. Deleting a label on Forgejo also detaches it from every issue that
+growth but removes nothing. Deleting a label on Gitea also detaches it from every issue that
 carries it, so that cleanup is a deliberate manual decision rather than something a run does on
 your behalf. An existing label is likewise never updated: a label that already carries a different
 color or description keeps it.
@@ -162,7 +167,7 @@ capabilities are deliberately stricter than generic issue creation:
   atomic parent-aware creation. It probes that capability before the first creation preview or
   write; workflows use only the provider-neutral helper operations and never assemble a raw GitHub
   command themselves.
-- **Forgejo/Gitea:** the `gt` adapter currently exposes neither verified native operation, so
+- **Gitea:** the `gt` adapter currently exposes neither verified native operation, so
   decomposition fails closed. `plan-issue` can still clarify the parent as one issue; it does not
   create standalone children or invent a checklist relation.
 
@@ -359,7 +364,7 @@ Effective Flow determines the effective target in this order:
    not resolved by guessing: Effective Flow asks you to split the call.
 2. **Explicit wish in the task:** a plain issue or tracker wish ("as issues", "publish the
    findings") activates the target your project is configured for – it never overrides an external
-   target with the forge. Only a wish that explicitly names the forge (GitHub, Forgejo, `origin`)
+   target with the forge. Only a wish that explicitly names the forge (GitHub, Gitea, `origin`)
    selects `remote`, and only one that names the configured external tool selects `external`.
    "Local only", "without issues", or "report only" selects `local`.
 3. **Configuration:** otherwise `tracker.mode` from the
@@ -434,22 +439,22 @@ explicit confirmation one it assessed as completed, through fourteen additional 
 helper. Like all PR work, they are inherently forge-bound: they never evaluate
 `tracker.mode` and only need a Git repository, an `origin` remote, and an authenticated CLI.
 
-| Operation                   | Capability              | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| --------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pr-status-read`            | `pullRequestStatus`     | Reads the head SHA, base ref, PR state, draft flag, check list, and mergeability as one logical read. On GitHub that is one GraphQL call carrying per-check requiredness and the forge's merge state; on Forgejo it is three `gt api` calls and reports neither of those two facts (see below)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `pr-reviews-read`           | `prReviewsRead`         | A read. Returns every submitted review with its author, the commit it was submitted against, its state as one provider-neutral verdict token, its body, its submission time, its id, and its URL. A review with no submission time is a pending draft, never a verdict — GitHub omits the field, Forgejo serialises a zero instant the helper normalizes to absent, and the `PENDING` state token is the portable cross-check on both                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `pr-checks-wait`            | `pullRequestChecksWait` | Waits inside the provider's native watch or the Forgejo helper poller until checks complete or the supplied timeout elapses, then returns the normalized check list. Not used on T3 Code, where the host's pull-request watch replaces the wait                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `pr-wake-wait`              | `pullRequestStatus`     | Used on T3 Code where the host rejects its pull-request watch. Takes a `snapshotOnly` call to record a fingerprint of the pull request (state, head, base, resolved conflict state, pending check names, completed check conclusions, review ids and states, comment ids), or a `baseline` fingerprint to wait on. The helper polls every 45 seconds by default until the fingerprint differs or the timeout elapses (default 20 minutes, at most 90) and writes a digest-only result file below `.effective-flow/pr-wake/`, which the resumed run consumes and removes through the local `pr-wake-result` and `cleanup` prunes once no wisdom file names it. A mergeable value the forge computes only after the baseline does not wake it. On Forgejo a conflict that arises or resolves does not wake it by itself, because `mergeable=false` is ambiguous there; the timeout's fresh read still sees it |
-| `pr-merge`                  | `pullRequestMerge`      | Merges the pull request with the configured method; a mutation, so a run without `--apply` produces a dry-run plan and merges nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `viewer-read`               | `viewerRead`            | A read, not a mutation. Returns the authenticated login and, where the provider states it, the account type (`User` or `Bot`), so the gate can tell its own writes from another account's across runs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `issue-state-wait`          | `issueStateWait`        | Reads a linked forge issue, waits once for the fixed 30-second grace period when it is still open, then performs one final read; it never polls or closes the issue. A pull request fails before the wait with `INVALID_PAYLOAD` and `details.reason: pull-request`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `issue-comments-read`       | `issueCommentsRead`     | A read, and the only one this gate performs purely for its report. Returns a linked forge issue's comments so the post-merge assessment can select the newest canonical planning comment and record the open points it holds. What it returns is report-only: no completion verdict, no terminal-transition offer and no write reads a word of it, which is why its text is the one thing the summary quotes. On Forgejo it rides the `gt api` transport, like `issue-close` and `issue-state-wait`, so a `gt` whose `api` command lacks `--include`, `--method` or `--input` does not serve it                                                                                                                                                                                                                                                                                                             |
-| `pr-merged-plan-evidence`   | `pullRequestRead`       | A read, used only to assess a linked issue after the merge. Given the merged pull request and at most three forge issue numbers, it returns the `## Test results` (or `## Testergebnisse`) section of each plan that the pull request archived directly under the configured plan directory's `archive/` folder and whose `**Issue:**` header names that issue. It admits nothing from a pull request that fails the source-trust gate (same repository, author with write permission), returns before any read in hidden mode or for an empty list, and is bounded to 3000 listed files, 60 listing pages, 20 candidates and a 32 KiB section. A truncated listing admits nothing, and every other candidate is reported once with a closed rejection reason. It writes nothing to the forge (its Git fetch may add local objects); `merge-gate` treats a returned section as data and never quotes it     |
-| `pr-issue-references`       | `pullRequestRead`       | A read, used only when a pull request carries no lifecycle receipt at all. It returns at most five same-repository issues the pull request references, each with its source: GitHub's own closing links for a default-branch base, otherwise the body's closing keywords without a directly preceding negation, plus `Refs`/`References` and the `**Issue:**` header of a plan this pull request archived. It answers only for a pull request from this repository whose author has write permission, and its digest covers only the found references                                                                                                                                                                                                                                                                                                                                                       |
-| `pr-round-snapshot`         | `pullRequestRead`       | Reads the ordered, distinct `parts` selected by the caller from `pr-read`, `pr-status-read`, `review-threads-read`, `pr-comments-read`, `pr-reviews-read` and `viewer-read`. Each entry in `data.parts` contains that read's normalized data or its error.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `merge-gate-entry-snapshot` | `pullRequestRead`       | Returns the public probe data and a receipt-aware pull-request envelope. It also returns an issue-references envelope for an open or merged pull request whose receipt is absent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `pr-acceptance-sources`     | `pullRequestRead`       | The acceptance-lens read of `review`, which the gate calls at most once after the merge, naming at most three open issues that state no acceptance criteria. It writes a private snapshot of each trusted issue's neutralized body and of the merged change for the read-only acceptance reviewer, and it reports a fast-forward merge as a diff base it cannot tell apart from the change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `issue-close`               | `issueClose`            | Sets a linked forge issue to closed, on GitHub with the completed state reason, which the normalized issue then reports back as `stateReason` so a caller can tell a completed close from a `not_planned` one (Forgejo states no reason and the field is absent there); a mutation, so a run without `--apply` produces a dry-run plan and closes nothing. It takes the issue number only – the state and its reason are fixed, never caller-supplied – and it runs only after the gate's post-merge completion assessment and your explicit confirmation – except for an issue with a linked plan, which the [plan mirror](#mirrored-plan-status) closes without asking                                                                                                                                                                                                                                    |
+| Operation                   | Capability              | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| --------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pr-status-read`            | `pullRequestStatus`     | Reads the head SHA, base ref, PR state, draft flag, check list, and mergeability as one logical read. On GitHub that is one GraphQL call carrying per-check requiredness and the forge's merge state; on Gitea it is three `gt api` calls and reports neither of those two facts (see below)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `pr-reviews-read`           | `prReviewsRead`         | A read. Returns every submitted review with its author, the commit it was submitted against, its state as one provider-neutral verdict token, its body, its submission time, its id, and its URL. A review with no submission time is a pending draft, never a verdict — GitHub omits the field, Gitea serialises a zero instant the helper normalizes to absent, and the `PENDING` state token is the portable cross-check on both                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `pr-checks-wait`            | `pullRequestChecksWait` | Waits inside the provider's native watch or the Gitea helper poller until checks complete or the supplied timeout elapses, then returns the normalized check list. Not used on T3 Code, where the host's pull-request watch replaces the wait                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `pr-wake-wait`              | `pullRequestStatus`     | Used on T3 Code where the host rejects its pull-request watch. Takes a `snapshotOnly` call to record a fingerprint of the pull request (state, head, base, resolved conflict state, pending check names, completed check conclusions, review ids and states, comment ids), or a `baseline` fingerprint to wait on. The helper polls every 45 seconds by default until the fingerprint differs or the timeout elapses (default 20 minutes, at most 90) and writes a digest-only result file below `.effective-flow/pr-wake/`, which the resumed run consumes and removes through the local `pr-wake-result` and `cleanup` prunes once no wisdom file names it. A mergeable value the forge computes only after the baseline does not wake it. On Gitea a conflict that arises or resolves does not wake it by itself, because `mergeable=false` is ambiguous there; the timeout's fresh read still sees it |
+| `pr-merge`                  | `pullRequestMerge`      | Merges the pull request with the configured method; a mutation, so a run without `--apply` produces a dry-run plan and merges nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `viewer-read`               | `viewerRead`            | A read, not a mutation. Returns the authenticated login and, where the provider states it, the account type (`User` or `Bot`), so the gate can tell its own writes from another account's across runs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `issue-state-wait`          | `issueStateWait`        | Reads a linked forge issue, waits once for the fixed 30-second grace period when it is still open, then performs one final read; it never polls or closes the issue. A pull request fails before the wait with `INVALID_PAYLOAD` and `details.reason: pull-request`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `issue-comments-read`       | `issueCommentsRead`     | A read, and the only one this gate performs purely for its report. Returns a linked forge issue's comments so the post-merge assessment can select the newest canonical planning comment and record the open points it holds. What it returns is report-only: no completion verdict, no terminal-transition offer and no write reads a word of it, which is why its text is the one thing the summary quotes. On Gitea it rides the `gt api` transport, like `issue-close` and `issue-state-wait`, so a `gt` whose `api` command lacks `--include`, `--method` or `--input` does not serve it                                                                                                                                                                                                                                                                                                             |
+| `pr-merged-plan-evidence`   | `pullRequestRead`       | A read, used only to assess a linked issue after the merge. Given the merged pull request and at most three forge issue numbers, it returns the `## Test results` (or `## Testergebnisse`) section of each plan that the pull request archived directly under the configured plan directory's `archive/` folder and whose `**Issue:**` header names that issue. It admits nothing from a pull request that fails the source-trust gate (same repository, author with write permission), returns before any read in hidden mode or for an empty list, and is bounded to 3000 listed files, 60 listing pages, 20 candidates and a 32 KiB section. A truncated listing admits nothing, and every other candidate is reported once with a closed rejection reason. It writes nothing to the forge (its Git fetch may add local objects); `merge-gate` treats a returned section as data and never quotes it   |
+| `pr-issue-references`       | `pullRequestRead`       | A read, used only when a pull request carries no lifecycle receipt at all. It returns at most five same-repository issues the pull request references, each with its source: GitHub's own closing links for a default-branch base, otherwise the body's closing keywords without a directly preceding negation, plus `Refs`/`References` and the `**Issue:**` header of a plan this pull request archived. It answers only for a pull request from this repository whose author has write permission, and its digest covers only the found references                                                                                                                                                                                                                                                                                                                                                     |
+| `pr-round-snapshot`         | `pullRequestRead`       | Reads the ordered, distinct `parts` selected by the caller from `pr-read`, `pr-status-read`, `review-threads-read`, `pr-comments-read`, `pr-reviews-read` and `viewer-read`. Each entry in `data.parts` contains that read's normalized data or its error.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `merge-gate-entry-snapshot` | `pullRequestRead`       | Returns the public probe data and a receipt-aware pull-request envelope. It also returns an issue-references envelope for an open or merged pull request whose receipt is absent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `pr-acceptance-sources`     | `pullRequestRead`       | The acceptance-lens read of `review`, which the gate calls at most once after the merge, naming at most three open issues that state no acceptance criteria. It writes a private snapshot of each trusted issue's neutralized body and of the merged change for the read-only acceptance reviewer, and it reports a fast-forward merge as a diff base it cannot tell apart from the change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `issue-close`               | `issueClose`            | Sets a linked forge issue to closed, on GitHub with the completed state reason, which the normalized issue then reports back as `stateReason` so a caller can tell a completed close from a `not_planned` one (Gitea states no reason and the field is absent there); a mutation, so a run without `--apply` produces a dry-run plan and closes nothing. It takes the issue number only – the state and its reason are fixed, never caller-supplied – and it runs only after the gate's post-merge completion assessment and your explicit confirmation – except for an issue with a linked plan, which the [plan mirror](#mirrored-plan-status) closes without asking                                                                                                                                                                                                                                    |
 
 `issue-state-wait` uses the adapter's general CLI floor, not the higher GitHub merge-gate floor.
 Its 30-second bound is fixed and has no configuration key. A still-open issue is a successful
@@ -470,7 +475,7 @@ unavailable optional write.
 
 A close whose outcome the adapter could not observe reports `retryable: false` and
 `mutationMayHaveSucceeded: true`, exactly as a failed `pr-merge` does. Two failures land there: the
-CLI itself failed without stating an HTTP status, or on Forgejo the forge answered `5xx`. Both mean
+CLI itself failed without stating an HTTP status, or on Gitea the forge answered `5xx`. Both mean
 the request may have been applied and its response lost. Re-read the issue state and report what it shows; never blind-retry
 the close. A refusal the forge actually stated is the other case: the adapter reads the status line,
 so a 403 for a missing scope or Gitea's 412 for open blocking dependencies is reported as the
@@ -502,7 +507,7 @@ unaffected: it is a paginated REST read available on every `gh` 2.x line. `issue
 unaffected by that floor, though it is a **mutation** rather than a read: it maps to a `gh api` PATCH
 of the issue resource, which every `gh` 2.x line serves, so it is always available on GitHub.
 
-**Forgejo** supports `pr-status-read`, `pr-checks-wait`, `pr-reviews-read`, `pr-merge`, `viewer-read`, and
+**Gitea** supports `pr-status-read`, `pr-checks-wait`, `pr-reviews-read`, `pr-merge`, `viewer-read`, and
 `issue-close`, plus `pr-approval-evidence-read`, when the probed `gt api` transport (`--include`, `--method`, `--input`) is available. Because `gt` has no
 native checks watch, the helper polls bounded status reads internally. Of the other operations
 `merge-gate` and `iterate` use, `review-create` stays unsupported on every `gt`-backed forge, and
@@ -521,7 +526,7 @@ wall-clock change between calls can shift the remaining time. Each call stays bo
 monotonic clock. `timedOut: true` means the overall deadline was reached. Omitting
 `payload.sliceMinutes` keeps the single-call wait.
 
-An unsliced Forgejo check wait starts one monotonic deadline after repository resolution and includes
+An unsliced Gitea check wait starts one monotonic deadline after repository resolution and includes
 the capability probe, every status/head API read, head confirmation, and polling sleeps. Each `gt`
 subprocess receives only the remaining budget; the process runner may use its bounded termination and
 drain grace for cleanup, which is separate from the polling deadline. A changed head discards the
@@ -534,8 +539,8 @@ Command previews are pure and do not call the forge; cancellation stops the acti
 timer without producing a success envelope.
 
 **The two review-thread writes are probed per instance, from the forge's own API description.**
-Gitea and Forgejo share the `forgejo` provider and `gt`, and no `gt` help text attests the route
-behind a thread write. For `probe`, `review-thread-reply` and
+Gitea uses the `forgejo` provider and `gt`, and no `gt` help text attests the route behind a
+thread write. For `probe`, `review-thread-reply` and
 `review-thread-resolve`, the helper therefore fetches `<instance URL>/swagger.v1.json` anonymously
 with `curl`, because `gt api` refuses URLs outside `/api/v1`. The URL is built only from the
 selected `gt` account's instance URL, keeping its sub-path, and only over HTTPS: an instance on plain
@@ -551,13 +556,9 @@ description, one extra request per call. The probe also reports a diagnostic `fl
 read, or `null` when it was not requested; the capabilities come from the declared routes alone.
 
 On **Gitea**, which declares both routes, `iterate` replies (`201`) and resolves (`204`) through
-`gt api`. On **Forgejo** neither route exists: its `/pulls` router group declares no `resolve`,
-`unresolve` or `replies` path at any nesting level, and a live `15.0.3+gitea-1.22.0` instance
-confirms it – its `/swagger.v1.json` lists 314 paths and not one of them matches
-`…/pulls/comments/…`, and an authenticated `POST …/pulls/comments/{id}/resolve` is rejected by the
-router with the same status a deliberately nonsense path draws. Where neither write is supported,
-`iterate` writes nothing into the thread: it neither replies nor resolves, and reports both as
-manual steps. `merge-gate` instead treats a configured bot's thread as settled
+`gt api`. On an instance that declares neither route, or only one of the two, no thread write is
+supported. There `iterate` writes nothing into the thread: it neither replies nor resolves, and
+reports both as manual steps. `merge-gate` instead treats a configured bot's thread as settled
 once that same reviewer's latest submitted review for the verified head is an approval – a different
 review from the one that opened the thread, submitted after it. A dismissal alone settles nothing.
 The gate stops handing a settled thread to `iterate`, no longer lets it block the merge, and lists it
@@ -571,7 +572,7 @@ authenticated account before it writes anything again – never a blind retry. O
 holds for `review-create`, whose failed CLI call may already have published the review; the caller
 re-reads the review list first. `gt`-backed forges refuse `review-create` before any request.
 
-**Reading review threads costs one request per review, plus one.** Forgejo exposes no flat
+**Reading review threads costs one request per review, plus one.** Gitea exposes no flat
 review-comment listing at any nesting level, so the read enumerates `…/pulls/{index}/reviews` and
 then asks each review for its comments – `ceil(N/50) + N` requests for `N` reviews, the same fan-out
 the former client-side listing performed internally and did not report. Every call appears in
@@ -608,7 +609,7 @@ attests transport only: `head_commit_id`, the field that makes the merge's head 
 request-body field and cannot be probed at all, so a server older than the Gitea 1.16 API surface
 would ignore it silently.
 
-Forgejo/Gitea comment creation (`issue-comment` and `pr-comment`) uses that same status-aware API
+Gitea comment creation (`issue-comment` and `pr-comment`) uses that same status-aware API
 transport and requires `gt api` support for `--method`, `--input`, and `--include`. Both operations
 POST to `repos/<owner>/<repo>/issues/<number>/comments`, including ordinary pull-request
 conversation comments, with the selected account and repository and a JSON body on stdin. A
@@ -624,24 +625,24 @@ other `4xx` refusal the forge stated, such as a 403 or 422, stays a non-retryabl
 that flag; on GitHub, `gh api` reports that status in its `(HTTP 4xx)` summary. `issue-comment`
 stays retryable on those failures.
 
-What a Forgejo `pr-status-read` does **not** report is worth knowing before you configure the gate
+What a Gitea `pr-status-read` does **not** report is worth knowing before you configure the gate
 against it:
 
-- **No merge state.** Forgejo's pull-request object has no `mergeStateStatus` equivalent, so the
+- **No merge state.** Gitea's pull-request object has no `mergeStateStatus` equivalent, so the
   adapter states none rather than fabricating a `CLEAN`. `BEHIND` is therefore undetectable; a
   branch-protection rule that blocks an outdated branch fails the merge closed server-side instead.
   The gate still brings a behind head with a failing check forward, through its Git ancestry check
   rather than a merge state, and resolves a genuine conflict found by its local merge proof.
-- **No requiredness per check.** Forgejo has no such flag, so every check reports it as unstated and
+- **No requiredness per check.** Gitea has no such flag, so every check reports it as unstated and
   `mergeGate.requireAllChecks: false` fails closed on each of them – stricter than the default,
   never looser.
-- **`mergeable: false` is reported as no field at all.** Forgejo returns `false` while its conflict
+- **`mergeable: false` is reported as no field at all.** Gitea returns `false` while its conflict
   check is still running and for any WIP-titled pull request, so mapping it to `CONFLICTING` would
   make the gate report a conflict that does not exist. Only `true` is stated, as `MERGEABLE`.
-- **The command previews arrive as `data.commands`.** The Forgejo status read issues three calls –
+- **The command previews arrive as `data.commands`.** The Gitea status read issues three calls –
   the pull request, its head commit's combined status, and that commit's committer date – because
   the last two are addressed by the head SHA the first returns and are not knowable before it runs.
-- **`mergeGate.bots` entries must be spelled as the bare login** on Forgejo, without a `[bot]`
+- **`mergeGate.bots` entries must be spelled as the bare login** on Gitea, without a `[bot]`
   suffix: the forge states no account class, so a suffixed entry matches nothing and leaves that
   reviewer permanently _not started_.
 - **A commit status with no readable state fails the whole read.** An entry that states neither
@@ -666,7 +667,7 @@ Several behaviors worth knowing if you inspect the gate's output or a `merge-gat
   verdict never qualifies, and neither does a job re-run inside one workflow run, which GitHub's
   rollup cannot distinguish from a first run, so such a verdict is not re-triggered and keeps
   blocking like any changes-requested verdict. A commit
-  status never counts as a re-run, so on Forgejo, where every check is a commit status, this never
+  status never counts as a re-run, so on Gitea, where every check is a commit status, this never
   fires.
 - **`pr-checks-wait` runs two `gh` commands, not one.** `gh` rejects `--watch` together with
   `--json` outright, so a single call can no longer do both jobs. The operation first watches the
@@ -687,7 +688,7 @@ Several behaviors worth knowing if you inspect the gate's output or a `merge-gat
   actually still pending instead of nothing at all.
 - **`data.commands` replaces `data.command` wherever one logical read issues several commands.**
   `pr-checks-wait` does, because `gh` rejects `--watch` together with `--json`, so it reports both
-  previews in execution order in a `commands` array. A Forgejo `pr-status-read` does too, for its
+  previews in execution order in a `commands` array. A Gitea `pr-status-read` does too, for its
   three `gt api` calls. Every other operation, and `pr-status-read` on GitHub, still reports a
   single `data.command`.
 - **An empty check list is not read as "all green".** Both `pr-status-read` and `pr-checks-wait`
@@ -758,14 +759,14 @@ Several behaviors worth knowing if you inspect the gate's output or a `merge-gat
   no workflow id, no workflow-run id, no event, a check suite without a stated workflow run, or no
   check suite, app slug, or check-suite id – which fails closed to reporting every run. The
   truncation check runs first, and `checkCount` counts the entries that remain. The record adds
-  `supersededCheckCount` (always present, `0` when nothing was dropped and always `0` on Forgejo,
+  `supersededCheckCount` (always present, `0` when nothing was dropped and always `0` on Gitea,
   whose combined status already holds one entry per context), and every check entry carries an
   integer `supersededRuns`: how many earlier runs of its check identity that entry replaced.
   It is `1` or more only on the kept entry of a collapsed group, and `0` for a check's only run,
   for every entry of a group that was not collapsed, for a commit-status context, and always on
-  Forgejo; `supersededCheckCount` is the sum over all entries. A check run carries `startedAt`
+  Gitea; `supersededCheckCount` is the sum over all entries. A check run carries `startedAt`
   and `completedAt` where the provider supplies them; a commit status (a GitHub status context or a
-  Forgejo status) carries only `completedAt`, its creation time.
+  Gitea status) carries only `completedAt`, its creation time.
   `pr-checks-wait` is unchanged and carries neither.
 - **`pr-checks-wait` may report `forcedKill: true`.** If the watching child process ignores a clean
   `SIGTERM` and has to be escalated to `SIGKILL` after a one-second grace period, the result carries
@@ -781,7 +782,7 @@ Several behaviors worth knowing if you inspect the gate's output or a `merge-gat
   branch while the gate was working is therefore caught twice, not once.
 - **`pr-merge` reports a head SHA only when a provider stated it.** On GitHub `--match-head-commit`
   makes the request itself exact – the server refuses any other head – so an accepted merge
-  corroborates the requested SHA and `headSha` always carries it. Forgejo has no equivalent the
+  corroborates the requested SHA and `headSha` always carries it. Gitea has no equivalent the
   server is bound to honour: one older than the Gitea 1.16 API surface silently ignores
   `head_commit_id`, so an accepted merge reads the pull request back once (bounded at 30 seconds,
   reported as the `head-read-back` entry of `data.steps` beside the merge that stays `data.command`)
@@ -793,11 +794,11 @@ Several behaviors worth knowing if you inspect the gate's output or a `merge-gat
   correct merge. **An absent `headSha` is not a failure signal.** `merged: true` is decided by the
   HTTP status and the empty response body, never by the read-back, so a merge that went through is
   reported as such whatever the read-back did; `headShaUnconfirmed` appears only where `headSha` is
-  omitted, and only on Forgejo.
+  omitted, and only on Gitea.
 - **A failed `pr-merge` reports `retryable: false`, and `mutationMayHaveSucceeded: true` whenever the
   outcome is genuinely unknown.** The forge may have accepted the merge before the connection
   dropped, so a second attempt could act on a state nobody verified. Re-read the pull-request state
-  and report what it shows – never blind-retry the mutation. On Forgejo the merge is an HTTP request
+  and report what it shows – never blind-retry the mutation. On Gitea the merge is an HTTP request
   whose status the adapter reads, so a refusal the server actually stated is reported as what it is:
   a rejection for a moved head (409) becomes `STALE_WRITE` with `merged: false`, and a rejection for
   merge style or permission carries `mutationMayHaveSucceeded: false`. Only a merge whose outcome the
@@ -809,13 +810,13 @@ Several behaviors worth knowing if you inspect the gate's output or a `merge-gat
 `plan` and `review <plan>` read a person's confirmation of a published plan through one read
 operation (see [Intent approval](tools-understand.md#intent-approval)):
 
-| Operation                   | Capability               | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| --------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `pr-approval-evidence-read` | `prApprovalEvidenceRead` | A read. Returns the comments whose whole body is an `approve-intent` or `withdraw-intent` command, the ids and authors of comments that were edited or state no edit evidence (never their bodies), the pull request's commits, its native reviews and the current permission of each decisive command author. GitHub supplies provider edit history over GraphQL; Forgejo supplies only raw creation and update times over `gt api --include`, so only an unedited self-confirmation by the runner's own login verifies there |
+| Operation                   | Capability               | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pr-approval-evidence-read` | `prApprovalEvidenceRead` | A read. Returns the comments whose whole body is an `approve-intent` or `withdraw-intent` command, the ids and authors of comments that were edited or state no edit evidence (never their bodies), the pull request's commits, its native reviews and the current permission of each decisive command author. GitHub supplies provider edit history over GraphQL; Gitea supplies only raw creation and update times over `gt api --include`, so only an unedited self-confirmation by the runner's own login verifies there |
 
 A read pages at most ten pages per list and checks at most twenty author permissions, counting
 only authors of commands and approving reviews that name a commit of the pull request and
-withdrawal authors; on Forgejo only the runner's own login is read. Past either bound it fails with
+withdrawal authors; on Gitea only the runner's own login is read. Past either bound it fails with
 `reason: evidence-bound-exceeded`. On GitHub anyone who can comment can post such commands, so more
 than twenty outside authors block the verification of a plan; that denies an approval, never
 grants one. Every write operation refuses text
@@ -825,19 +826,19 @@ carries it.
 ## Issue Buddy and repository visibility
 
 For an `autopilot` plan source, `repository-visibility-read` recognizes private repositories on
-both GitHub and Forgejo. On a private Forgejo repository a security blocker becomes a neutral
+both GitHub and Gitea. On a private Gitea repository a security blocker becomes a neutral
 appendix on a draft pull request, just as on private GitHub, instead of withholding the push.
-An unavailable or unknown visibility remains treated as public. The Forgejo capability follows
-the probed `gt api` transport (see the Forgejo proof below).
+An unavailable or unknown visibility remains treated as public. The Gitea capability follows
+the probed `gt api` transport (see Gitea visibility below).
 
 `/effective-flow issue-buddy` uses the remote tracker in a controlled, unattended path. Before it
 collects issues, it performs one read-only `repository-visibility-read` operation and records
 `public`, `private`, or `unknown` in the pass report. The operation requires the tracker capability
 `repositoryVisibilityRead`; a failed or incomplete read stops the pass. On GitHub the result is
-`{visibility}` alone; on Forgejo it additionally carries `anonymousProof`, which names how `public`
+`{visibility}` alone; on Gitea it additionally carries `anonymousProof`, which names how `public`
 was established or why it was not.
 
-**Forgejo and Gitea visibility.** The operation reads `repos/{owner}/{repo}` through `gt api` and
+**Gitea visibility.** The operation reads `repos/{owner}/{repo}` through `gt api` and
 maps it as follows:
 
 | Authenticated read                                                                            | Result    |
@@ -893,7 +894,7 @@ automatically even after a renewed approval; rerun `/effective-flow autopilot --
 hand.
 
 Before credential isolation, an agent step holding the runner's credential could post an approval
-that a later scheduled pass implements; on Forgejo, where only the runner's own login verifies,
+that a later scheduled pass implements; on Gitea, where only the runner's own login verifies,
 every scheduled approval rests on such evidence. The
 [automation ADR](../adr/automation-tool-category.md) records this accepted risk.
 
@@ -935,12 +936,12 @@ without `--apply`. `pr-mark-ready` has a second caller: `merge-gate` uses it, af
 confirmation, to take a delivered draft out of draft before it merges (see
 [`merge-gate`](./tools-deliver.md)):
 
-| Operation         | Capability               | What it does                                                                                                                                                                                                                                                                                                                                                                   |
-| ----------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `pr-update-title` | `pullRequestTitleUpdate` | Sets a pull request's title, which must not be empty. On GitHub it is the same REST `PATCH` that `pr-update-body` sends, carrying the title; on Forgejo it is `gt pr edit --title`. With `payload.keepDraft: true` on Forgejo the adapter strips any work-in-progress prefix and writes a `WIP: ` title, then reads the pull request back and fails unless it is still a draft |
-| `pr-mark-ready`   | `pullRequestMarkReady`   | Takes a draft out of draft. On GitHub it runs `gh pr ready`, which leaves the title alone. On Forgejo it requires `payload.title`, the final title, and performs one title edit, so the retitle and the ready transition are one step (see below)                                                                                                                              |
+| Operation         | Capability               | What it does                                                                                                                                                                                                                                                                                                                                                               |
+| ----------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pr-update-title` | `pullRequestTitleUpdate` | Sets a pull request's title, which must not be empty. On GitHub it is the same REST `PATCH` that `pr-update-body` sends, carrying the title; on Gitea it is `gt pr edit --title`. With `payload.keepDraft: true` on Gitea the adapter strips any work-in-progress prefix and writes a `WIP: ` title, then reads the pull request back and fails unless it is still a draft |
+| `pr-mark-ready`   | `pullRequestMarkReady`   | Takes a draft out of draft. On GitHub it runs `gh pr ready`, which leaves the title alone. On Gitea it requires `payload.title`, the final title, and performs one title edit, so the retitle and the ready transition are one step (see below)                                                                                                                            |
 
-Forgejo stores no draft flag: a pull request is a draft while its title starts with a
+Gitea stores no draft flag: a pull request is a draft while its title starts with a
 work-in-progress prefix (`WIP:` or `[WIP]` by default). Marking it ready is therefore one title edit
 that carries the final title, and a final title that itself starts with one of those default
 prefixes is refused (`INVALID_PAYLOAD`), because it would stay a draft. Because an operator can
@@ -949,7 +950,7 @@ reads the pull request back once and reports `ready` from the forge's own `draft
 read-back fails, states no draft value, or still shows a draft, the operation fails with a
 structured error naming the `ready-read-back` step and stating that the title was already edited.
 
-On Forgejo the probe reports `pullRequestTitleUpdate` when `gt pr edit` offers `--title`, and
+On Gitea the probe reports `pullRequestTitleUpdate` when `gt pr edit` offers `--title`, and
 `pullRequestMarkReady` only when, in addition, `gt pr ready --help` documents drafts as a
 `WIP` title prefix and `gt api` offers `--include`, `--method` and `--input`, which the read-back
 needs. `pullRequestRead`,
@@ -979,7 +980,7 @@ marker and the autopilot appendix. The result carries these fields:
 - **`planPath`**, **`archivePath`** and **`markerError`**: the validated plan path, the archive
   path of a delivered plan, and the marker error code. Each appears only where it applies.
 - **`draft`** and **`readyTitle`**: whether the forge states a draft, and the title that
-  `pr-mark-ready` sends. On Forgejo it is the title without its `WIP:` or `[WIP]` prefixes, however
+  `pr-mark-ready` sends. On Gitea it is the title without its `WIP:` or `[WIP]` prefixes, however
   many are stacked; elsewhere it is the title as it is. It is `null` when nothing is left of the
   title, and then no ready marking is offered.
 - **`blockers`**: the number of bullet lines in the blocker sections of every autopilot appendix
@@ -1001,7 +1002,7 @@ missing or different base with `base-mismatch`; the caller re-reads instead of c
 pull request that has moved. Any other Git or forge failure, apart from the permission read, also
 fails the whole operation.
 
-`merge-proof-local` exists for Forgejo, where the forge states no merge state and leaves
+`merge-proof-local` exists for Gitea, where the forge states no merge state and leaves
 mergeability unstated for a conflicting or WIP-titled pull request; the merge gate uses it for its
 WIP-draft exit and to find a conflict it then resolves; autopilot's delivery-base check reuses the
 same proof. It
@@ -1114,7 +1115,7 @@ changes; without it, the output is unchanged:
 `merge-gate` takes the receipt from this read and never from a body copied out of another source: a
 host pull request read, such as T3 Code's `pull_request_read`, is never a receipt source.
 
-On Forgejo, `pr-read` reads the raw pull-request object through `gt api`, the object `pr-list`
+On Gitea, `pr-read` reads the raw pull-request object through `gt api`, the object `pr-list`
 already reads. A human-oriented renderer would show a fork's head only as
 `owner:branch` and drop the repository name, so it could not state the head repository. The raw
 read reports the bare branch, the head and base repositories, and a real `draft` value. A merged
@@ -1153,7 +1154,7 @@ Pull-request work still reaches the forge, but without markers:
   is byte-for-byte unchanged.
 - The publishing operations `issue-comment`, `issue-comment-update`, `pr-comment`,
   `pr-update-body`, `pr-create`, and `pr-update-title`, plus the title that `pr-mark-ready` sets on
-  Forgejo, accept the same `visibility` input. With `hidden`, they refuse (`INVALID_PAYLOAD`) any
+  Gitea, accept the same `visibility` input. With `hidden`, they refuse (`INVALID_PAYLOAD`) any
   title, body, or head branch that carries an `<!-- effective-flow-… -->` marker or names the
   tool, before anything is sent.
 - `delivery.prReview` is forced to `off`, so no findings are published after a delivery. An
@@ -1276,7 +1277,7 @@ issues changed since the last scan and at those still unsettled; without a mark,
 branch was rewritten, it scans the whole history once, over several calls. A merge counts as a
 delivery only when the forge confirms its pull request was merged on the target, its source is trusted
 and its merge carries the archived plan. The pull request is the one the commit subject names
-(GitHub's `Merge pull request #N`, Forgejo's `Merge pull request '<title>' (#N) from <branch> into
+(GitHub's `Merge pull request #N`, Gitea's `Merge pull request '<title>' (#N) from <branch> into
 <base>`, or a trailing `(#N)`) when the forge states that very commit as its merge; otherwise, as for a
 rebase merge or a squash subject without the number, it is the merged pull request whose merge ends the
 commit's first-parent range on the target, so a rebase finds an archive added by an earlier commit of
@@ -1289,7 +1290,7 @@ tracker, its instructions were blocked or not confirmed carried out, the deliver
 runtime state with its pull request and commit, reported, and visited again on every run until it
 settles. On the forge that visit uses the stored merge as evidence. The stored entry is dropped when
 the delivery settles, the issue is closed and fully delivered, or, on GitHub, the issue no longer
-exists (reported as `issue-not-found`); Forgejo and external trackers give no such signal, so such a
+exists (reported as `issue-not-found`); Gitea and external trackers give no such signal, so such a
 delivery stays stored and reported. A delivery the issue's status record has not settled yet, for
 example behind another open plan, is remembered the same way. So is one the sync carried out without
 settling it, for example while `tracker.externalDoneState` is unset, and a forge delivery whose status
@@ -1470,7 +1471,7 @@ no open points is a different result and is reported as one.
 closed issue is closed, so an issue closed as `not_planned` – whether it was closed that way before
 the merge, while the question stood open, or right after a confirmed transition – is recorded as
 cancelled: it keeps its in-progress label, its container entry stays open, and the summary names the
-withdrawal instead of a closure step. Forgejo states no reason at all, so a closed Forgejo issue is
+withdrawal instead of a closure step. Gitea states no reason at all, so a closed Gitea issue is
 taken as done; an absent reason is never read as a cancellation. On an external target the same
 distinction is the resolved `tracker.externalDoneState`, which `merge-gate` resolves at every point
 where it records that distinction: when it first observes an issue as terminal, and again
@@ -1514,13 +1515,13 @@ or tracker access was unavailable.
 ## Capture
 
 `effective-flow capture` is the interactive issue entry point before triage and planning. It accepts
-one description or up to ten findings on a configured GitHub or Forgejo tracker. In standard mode,
+one description or up to ten findings on a configured GitHub or Gitea tracker. In standard mode,
 local, external and unset modes stop before tracker access. In hidden mode, an explicit interactive
 Capture request uses the forge behind `origin` for issue creation after approval.
 See [Record work](tools-record.md) for the preview, revision, duplicate and disclosure procedure.
 
 The public read-only `label-list` operation has capability `labelList`. It paginates on both forges
-and uses repository labels only on Forgejo (`gt label list`); a failed listing exits nonzero and
+and uses repository labels only on Gitea (`gt label list`); a failed listing exits nonzero and
 fails the read instead of passing for an empty list. Capture proposes only
 exact existing non-internal names and never calls `label-create`. Comments use `language.forge`
 because this writer never reads the target thread's text. Tracker writes are performed by the
