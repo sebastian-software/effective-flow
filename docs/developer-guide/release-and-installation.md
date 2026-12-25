@@ -819,7 +819,7 @@ node build.mjs
 
 The package 11 implementation, pilot migrations and 2.0 release are distinct milestones. The
 following is the approved ordering, not evidence that pilots or release have completed; consult
-the [plan](../plan/2026-12-08-ship-resumable-flow-upgrade-and-release-effective-flow-2-0.md)
+the [plan](../plan/archive/2026-12-08-ship-resumable-flow-upgrade-and-release-effective-flow-2-0.md)
 for acceptance evidence and exact prerequisites.
 
 1. Sync `develop` into the integration branch and land the prerequisite fixes and the single
