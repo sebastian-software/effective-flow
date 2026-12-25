@@ -14,6 +14,7 @@ import {
   executeOperation as executeRemoteTracker,
 } from '../src/scripts/remote-tracker-core.mjs';
 import { MERGE_GATE_HANDOFF_OPERATIONS } from '../src/scripts/merge-gate-handoff-core.mjs';
+import { FORGE_SQUASH_OPERATIONS } from '../src/scripts/requirement-deltas-forge-squash-core.mjs';
 
 // Contract tests for the helper calls `merge-gate` shows its orchestrator: the `probe` and
 // `plan-reference-resolve` calls are spelled out literally, because an orchestrator that must
@@ -37,6 +38,7 @@ const OPERATIONS_BY_HELPER = {
   'remote-tracker': REMOTE_TRACKER_OPERATIONS,
   'effective-flow-mechanics': MECHANICS_OPERATIONS,
   'merge-gate-handoff': MERGE_GATE_HANDOFF_OPERATIONS,
+  'requirement-deltas': FORGE_SQUASH_OPERATIONS,
 };
 
 const flat = (text) => text.replace(/\s+/g, ' ');
@@ -60,7 +62,11 @@ function parseCall({ span, helper }) {
   assert.ok(match, `not a single here-string call: ${span}`);
   // The handoff build names its lines by one placeholder for the whole array, so no shown subset
   // can be copied as complete; the payload is parsed with that array empty.
-  const json = match[2].replace('[<every applicable line below>]', '[]');
+  // The eligibility call names the pull-request number by an unquoted placeholder, since the
+  // helper takes a JSON number; it is parsed as 0.
+  const json = match[2]
+    .replace('[<every applicable line below>]', '[]')
+    .replace('<PR number>', '0');
   return { operation: match[1], payload: JSON.parse(json) };
 }
 

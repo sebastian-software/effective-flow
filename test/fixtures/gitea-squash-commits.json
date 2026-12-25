@@ -1,0 +1,83 @@
+{
+  "server": {
+    "flavor": "gitea",
+    "version": "28.1.0",
+    "host": "forge.example",
+    "repository": "owner/repo",
+    "objectFormat": "sha1"
+  },
+  "mergeBody": {
+    "keys": ["Do", "head_commit_id", "MergeTitleField", "MergeMessageField"],
+    "do": "squash",
+    "success": "HTTP 200, empty body; merge_commit_sha only in the PR reread"
+  },
+  "cases": [
+    {
+      "case": "fast",
+      "pr": 1,
+      "head": "21774de72907b9bd74426714d3ddb4a68deef1cb",
+      "result": "3736d73030c15c870eb54e65940db7864775ffcf",
+      "parents": ["02a605f936f97846eebf91a63d9dc44e9419ff69"],
+      "subject": "Checked title S1 (#1)",
+      "body": "Checked body S1",
+      "trailers": [],
+      "rebuildTree": "5a355caa591a9a895f5862cf261259d1630a82a8",
+      "resultTree": "5a355caa591a9a895f5862cf261259d1630a82a8"
+    },
+    {
+      "case": "three-way after target advance",
+      "pr": 2,
+      "head": "040f13c18ebdfbded98ec31c71cc048db90e90a0",
+      "targetAdvance": "3747a86e4da06a687612556de26dcd159f10fb07",
+      "result": "274b177307ac7e16f0e995a61457f71de6b0f89d",
+      "parents": ["3747a86e4da06a687612556de26dcd159f10fb07"],
+      "subject": "Checked title S2 (#2)",
+      "rebuildTree": "55ba68a589e96a7f3e679cc9c0c2b86f7c5a4b9e",
+      "resultTree": "55ba68a589e96a7f3e679cc9c0c2b86f7c5a4b9e"
+    },
+    {
+      "case": "merge right after push",
+      "pr": 7,
+      "result": "da51660f63deeac83e7f9b8a7ace3dffe80cc047",
+      "parents": ["5eb052e141ab260b54ac47365f069804df9f1cb2"],
+      "subject": "Checking (#7)",
+      "rebuildTree": "29ff23423f10e25ff26a8518830b04bedfa0d0c6",
+      "resultTree": "29ff23423f10e25ff26a8518830b04bedfa0d0c6"
+    }
+  ],
+  "refusals": [
+    {
+      "case": "stale head_commit_id",
+      "pr": 3,
+      "status": 409,
+      "message": "head out of date",
+      "afterwards": { "merged": false, "state": "open" }
+    },
+    {
+      "case": "conflict",
+      "pr": 4,
+      "status": 405,
+      "message": "Please try again later",
+      "mergeable": false
+    },
+    { "case": "closed PR", "pr": 5, "status": 404, "message": "not found" },
+    {
+      "case": "WIP title prefix",
+      "pr": 6,
+      "status": 405,
+      "message": "Work in progress PRs cannot be merged",
+      "draft": true
+    }
+  ],
+  "mergeableAfterPush": ["true", "false", "false", "true", "true", "true"],
+  "headAfterPostMergePush": {
+    "pr": 1,
+    "headSha": "88c3426911381b6db6e209b851c37fa24b71598a",
+    "mergeCommitSha": "3736d73030c15c870eb54e65940db7864775ffcf"
+  },
+  "objectFetchById": { "head": true, "parent": true, "result": true },
+  "history": {
+    "mergePullTimelineEvent": { "ref_commit_sha": "", "new_ref": "" },
+    "retargetMergedPr": { "status": 201, "baseAfter": "main", "requestedBase": "retarget" }
+  }
+}

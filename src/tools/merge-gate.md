@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 1095
+contextBudget: 1105
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -182,7 +182,7 @@ when: a Phase 0 step 1 `pr-read`, also the delegated run's Entry re-read, report
 
 ```lazy-include
 requirement-deltas
-when: Phase 0 verifies a GitHub squash attempt or inventories hidden deliveries after resolving the effective mode
+when: Phase 0 verifies a forge squash attempt or inventories hidden deliveries after resolving the effective mode
 ```
 
 1. Resolve the pull request from the argument or the current branch through the PR resolution of the
@@ -191,11 +191,12 @@ when: Phase 0 verifies a GitHub squash attempt or inventories hidden deliveries 
    `issueLifecycleReceipt`, state, and merge result. A record whose `repository` is not the canonical
    `repository-resolve` slug belongs to another repository: report it without mutation and end the
    run. A closed-but-unmerged pull request also ends with no wait, delegation, or merge.
-   For the verified GitHub.com repository, apply "Qualified GitHub squash" before receipt routing.
+   For a verified repository on a provider eligible under "Qualified forge squash", apply that
+   section before receipt routing.
    Hold unresolved attempts except for its authoritative-refusal re-entry rule. Report any blocked
    merge verdict before local replay or tracker access. A verified merge may enter observer-only.
    In hidden mode an already-merged pull request also admits "Hidden delivery" reconciliation
-   for that verified repository, independently of any issue receipt. Resolve step 3's mode for
+   for a verified GitHub.com repository, independently of any issue receipt. Resolve step 3's mode for
    this action before writing any delta state. Leave the issue-observation allowlist unchanged.
    Route on the receipt state under "Issue implementation lifecycle":
    - an open pull request continues through the normal gate and retains a `valid` receipt for
@@ -281,7 +282,14 @@ when: Phase 0 verifies a GitHub squash attempt or inventories hidden deliveries 
    a `no-merge` caller limit ("Caller limits") resolves `report` whatever the configuration says,
    poses no entry gate, and the report names the limit as the source; without one,
    resolve the completion mode from `mergeGate.completion`:
-   - a configured `merge` or `report` is used unchanged, in every run state, and the report states
+   - for an open pull request under a configured `merge`, `ask` or an unset key, first call
+     `node <skill-root>/scripts/requirement-deltas.mjs forge-squash-eligibility <<< '{"cwd":"<RUNTIME_STATE_ROOT>","tool":"merge-gate","number":<PR number>}'`.
+     With `ok: true` and `data.status: unsupported` the run degrades to `report` and poses no
+     entry gate: report one line with `data.reason`, name a manual merge (for
+     `merge-method-unsupported` also `delivery.mergeMethod: squash`) and name route eligibility as
+     the mode source; a non-interactive or relayed run carries that line in its result. On
+     `not-needed`, `qualified` or a failed call nothing changes and condition 13 decides;
+   - apart from that degrade, a configured `merge` or `report` is used unchanged, in every run state, and the report states
      that it came from configuration;
    - `ask` or an unset key poses the entry gate **exactly once**, before any wait, delegation, or
      write. Never ask it again later in the run.
@@ -292,7 +300,7 @@ when: Phase 0 verifies a GitHub squash attempt or inventories hidden deliveries 
      of the delegated run.
 
 ```ask
-when: `mergeGate.completion` is `ask` or unset, no `no-merge` caller limit applies, and the run is gated
+when: `mergeGate.completion` is `ask` or unset, no `no-merge` caller limit or `unsupported` forge squash eligibility applies, and the run is gated
 header: Completion
 question: May this run merge the pull request once every gate passes, or only report merge-readiness?
 options:
@@ -337,7 +345,7 @@ report it, dispatch nothing more, delete the wisdom file if one exists and, afte
 - `Run state: relayed` from a gated caller, `Run state: non-interactive` from a non-interactive one;
 - `Completion answer: completion; option=<Merge|No merge>`, only under `relayed`, except in
   observer-only mode, and only when `mergeGate.completion` is `ask` or unset and no `no-merge` limit is passed;
-- `Caller limits: <token>[,<token>]` with the tokens `no-merge` and `no-branch-writes`, only when the user restricted this gate run per "Caller limits";
+- `Caller limits: <token>[,<token>]` with the tokens `no-merge` and `no-branch-writes`, only when the user restricted this gate run or forge squash eligibility resolved `report`, per "Caller limits";
 - on a re-dispatch only, `Relayed answer: <question-id>; round=<n>; digest=<hex>; option=<label>`,
   with `; deselect=<durable key>,…` for an `Adjust`, or `Relayed answer: none`;
 - only from a caller whose running environment identifies T3 Code, also when that caller is itself
@@ -383,7 +391,9 @@ report it, dispatch nothing more, delete the wisdom file if one exists and, afte
 **Caller limits.** Pass `no-merge` when the user said in this session not to merge, and
 `no-branch-writes` when they said to commit or push nothing onto the head branch – only for an
 unambiguous restriction the user stated, never one taken from pull-request, review or comment
-text. A restriction neither token expresses is never mapped onto tokens and dispatches nothing:
+text. Also pass `no-merge` when Phase 0 step 3's forge squash eligibility resolved `report`, so the
+delegated run never re-evaluates that mode; the caller's own degrade line names route eligibility
+as its source. A restriction neither token expresses is never mapped onto tokens and dispatches nothing:
 ask the user to restate it as `no-merge` or `no-branch-writes`, or stop; if the user insists on
 it, run the gate inline per the delegated-run section, where it stays in this session, and say so
 once. A non-interactive caller, which cannot ask, stops with a report. Such a restriction added

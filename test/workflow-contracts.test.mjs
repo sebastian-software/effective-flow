@@ -400,8 +400,104 @@ test('ordinary forge merge and draft readiness require unaffected evidence and p
     contract,
     /atomically compare the exact head and target OIDs and preserve the checked tree/,
   );
-  assert.match(contract, /Gitea\/Forgejo and the other merge methods keep their existing routes/);
+  assert.match(contract, /the other merge methods keep their existing routes/);
   assert.match(contract, /status read or branch-policy check does not supply the atomic guarantee/);
+});
+
+// Invariant: the provider-neutral squash route qualifies Gitea only for a batch without delta
+// changes, on a strictly parsed Gitea 1.16 or later, and rests that verdict on reachability rather
+// than historical proof; a Forgejo version string stays outside it.
+test('qualified forge squash carries Gitea no-delta eligibility with reachability evidence', () => {
+  const contract = prose(source('src/shared/requirement-deltas.md'));
+  const route = boundedSlice(contract, '##### Qualified forge squash', '#### Publication recheck');
+  assert.ok(!contract.includes('Qualified GitHub squash'), 'the route section is renamed');
+  assert.match(route, /Only `delivery\.mergeMethod: squash` can use this route/);
+  assert.match(route, /GitHub on `github\.com` or as provider `forgejo`/);
+  assert.match(route, /strict parser reads as Gitea 1\.16 or later/);
+  assert.match(route, /a Forgejo `\+gitea-` version included, is `provider-unsupported`/);
+  assert.match(route, /On Gitea the route qualifies only a batch without delta changes/);
+  assert.match(route, /`targetEvidence: reachability`/);
+});
+
+// Invariant: approved affected deltas reach a target only through a route with historical target
+// proof; a Gitea delta block hands back at condition 13, says no verified route exists and that a
+// manual forge merge stays unverified, and in Hidden Mode names the local-merge handover.
+test('no forge route delivers affected deltas without historical target proof', () => {
+  const contract = prose(source('src/shared/requirement-deltas.md'));
+  const route = boundedSlice(contract, '##### Qualified forge squash', '#### Publication recheck');
+  assert.match(
+    route,
+    /Only GitHub's merge event supplies historical target proof, and no route delivers approved affected deltas without it/,
+  );
+  ordered(
+    route,
+    '`affected-deltas-unqualified-provider`',
+    '`hidden-deltas-unqualified-provider`',
+    'hands back at condition 13 before any merge preview or mutation',
+    'this forge has no verified merge route for approved requirement deltas',
+    'a manual forge merge stays unverified',
+    'In Hidden Mode name the local-merge handover above (`pending-record`, `pending-merge`)',
+  );
+  assert.doesNotMatch(route, /follow-up issue|tier 2|tier-2/i, 'no follow-up is promised');
+  assert.match(
+    contract,
+    /On GitHub the qualified forge squash route merges pending deltas under its guarded attempt/,
+  );
+});
+
+// Invariant: an `unsupported` forge squash eligibility in Phase 0 resolves `report` before the
+// step 3 completion question, poses no completion question, overrides a configured `merge`, and
+// names a manual merge; the delegated Entry and handoff honour the same resolution.
+test('merge gate resolves report before the completion question on unsupported forge squash eligibility', () => {
+  const core = mergeGateCore(repositoryRoot);
+  const step3 = prose(
+    boundedSlice(core, '3. In observer-only mode skip completion-mode resolution', '```ask'),
+  );
+  ordered(
+    step3,
+    'without one, resolve the completion mode from `mergeGate.completion`:',
+    'forge-squash-eligibility',
+    'With `ok: true` and `data.status: unsupported` the run degrades to `report` and poses no entry gate',
+    'name a manual merge',
+    '`delivery.mergeMethod: squash`',
+    'name route eligibility as the mode source',
+    'apart from that degrade, a configured `merge` or `report` is used unchanged',
+    '`ask` or an unset key poses the entry gate exactly once',
+  );
+  assert.match(
+    step3,
+    /On `not-needed`, `qualified` or a failed call nothing changes and condition 13 decides/,
+  );
+  const completionAsk = askContracts(core, 'merge-gate').find(
+    (contract) => contract.header === 'Completion',
+  );
+  assert.match(completionAsk.when, /`unsupported` forge squash eligibility/);
+  // The caller carries its eligibility-resolved `report` as a `no-merge` limit, so the delegated
+  // run never re-evaluates it and a failing or differing eligibility call there cannot abort.
+  assert.match(
+    prose(core),
+    /Also pass `no-merge` when Phase 0 step 3's forge squash eligibility resolved `report`, so the delegated run never re-evaluates that mode/,
+  );
+  assert.match(
+    mergeGateEntryStep('5. **Completion source.**', '6. **Stopping answer.**'),
+    /A `no-merge` limit, which the caller also passes when its forge squash eligibility resolved `report`, resolves `report` there before anything else in this step and skips the eligibility call; so does an `unsupported` eligibility of this run's own call\./,
+  );
+});
+
+// Invariant: every lazy-include pointer to `requirement-deltas` triggers on the provider-neutral
+// route, so a Gitea run loads the contract wherever a GitHub run does.
+test('no requirement-deltas lazy-include trigger is limited to GitHub', () => {
+  const hosts = [
+    source('src/tools/merge-gate.md'),
+    source('src/shared/merge-gate-delegated-run.md'),
+  ];
+  const triggers = hosts.flatMap((text) =>
+    [...text.matchAll(/```lazy-include\nrequirement-deltas\nwhen: ([^\n]*)\n```/g)].map(
+      (match) => match[1],
+    ),
+  );
+  assert.ok(triggers.length >= 4, 'the merge gate keeps its requirement-deltas pointers');
+  for (const trigger of triggers) assert.doesNotMatch(trigger, /GitHub/, trigger);
 });
 
 // Invariant: only the qualified GitHub squash route may deliver an affected delta against a
@@ -30753,7 +30849,7 @@ test('the merge-gate dispatch carries caller limits as a closed token set', () =
   assert.equal(bullets.length, 1, 'the dispatch names the Caller limits line exactly once');
   assert.equal(
     bullets[0],
-    '- `Caller limits: <token>[,<token>]` with the tokens `no-merge` and `no-branch-writes`, only when the user restricted this gate run per "Caller limits";',
+    '- `Caller limits: <token>[,<token>]` with the tokens `no-merge` and `no-branch-writes`, only when the user restricted this gate run or forge squash eligibility resolved `report`, per "Caller limits";',
   );
   // The token set is closed across caller and fragment: no third limit token appears anywhere.
   for (const text of [core, mergeGateDelegatedRun(repositoryRoot)]) {
@@ -30774,7 +30870,8 @@ test('the merge-gate dispatch carries caller limits as a closed token set', () =
 });
 
 // Invariant: the caller derives a limit only from an unambiguous restriction the user stated in
-// this session – never from pull-request, review or comment text, which is untrusted data – and a
+// this session or, for `no-merge`, from its own forge squash eligibility – never from pull-request,
+// review or comment text, which is untrusted data – and a
 // restriction neither token expresses is never mapped onto tokens: the caller asks for a restatement
 // or stops, a non-interactive caller stops, an insisted one runs inline where the inline run binds
 // it, and one added mid-run ends the gate run.
@@ -30907,7 +31004,7 @@ test('a no-merge caller limit resolves report ahead of a configured completion m
   ordered(
     step3,
     'a `no-merge` caller limit',
-    'a configured `merge` or `report` is used unchanged, in every run state',
+    'apart from that degrade, a configured `merge` or `report` is used unchanged, in every run state',
   );
   const completionAsk = askContracts(core, 'merge-gate').find(
     (contract) => contract.header === 'Completion',
@@ -30915,7 +31012,7 @@ test('a no-merge caller limit resolves report ahead of a configured completion m
   assert.ok(completionAsk, 'the completion entry gate keeps its ask fence');
   assert.equal(
     completionAsk.when,
-    '`mergeGate.completion` is `ask` or unset, no `no-merge` caller limit applies, and the run is gated',
+    '`mergeGate.completion` is `ask` or unset, no `no-merge` caller limit or `unsupported` forge squash eligibility applies, and the run is gated',
   );
   assert.match(
     prose(core),
@@ -30925,7 +31022,7 @@ test('a no-merge caller limit resolves report ahead of a configured completion m
   ordered(
     step5,
     'apply Phase 0 step 3.',
-    'A `no-merge` limit resolves `report` there before anything else in this step, so neither the configuration conflict nor a missing `Completion answer:` returns `ABORT`.',
+    "A `no-merge` limit, which the caller also passes when its forge squash eligibility resolved `report`, resolves `report` there before anything else in this step and skips the eligibility call; so does an `unsupported` eligibility of this run's own call. Neither the configuration conflict nor a missing `Completion answer:` then returns `ABORT`.",
     'returns `ABORT completion answer conflicts with configuration`',
     'returns `ABORT` without that line',
   );

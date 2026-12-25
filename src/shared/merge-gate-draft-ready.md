@@ -46,7 +46,7 @@ against its fresh Phase-4 batch. Consume a matching answer at step 5 before star
    `data.parts` results as this ready-step batch. A failed helper ends the run before any ready
    preview or mutation. This second classification supplies the ready-step verdict even on the same head. Where the status no longer states `draft: true`, skip the action. A head other than `VERIFIED_HEAD_SHA` ends the run as condition 8 does. For the fresh
    base and head, fetch and pin the target, rerun
-   condition 13 and apply its merge-route decision, including fresh GitHub squash qualification,
+   condition 13 and apply its merge-route decision, including fresh forge squash qualification,
    before any `pr-mark-ready` preview or mutation.
    A state digest recomputed from that classification that differs from the answered question's
    is a new question instance: a gated run asks again, a relayed run
@@ -66,7 +66,7 @@ against its fresh Phase-4 batch. Consume a matching answer at step 5 before star
    the failed ready transition. In this evaluation only, checks or a configured bot pending again,
    condition 3 unmet solely because mergeability is absent or `UNKNOWN`, or an unqualified merge state `BEHIND`
    is the **ready-step return**: it starts a new Phase-2 round per "Round accounting" instead of
-   ending the run, and that round's trigger (a) brings a `BEHIND` branch forward. A fresh qualified GitHub squash with an unrelated target advance continues with the
+   ending the run, and that round's trigger (a) brings a `BEHIND` branch forward. A fresh qualified forge squash with an unrelated target advance continues with the
    unchanged head where forge policy permits and every Phase-4 condition holds. Every other unmet condition ends the run.
 
 ```ask

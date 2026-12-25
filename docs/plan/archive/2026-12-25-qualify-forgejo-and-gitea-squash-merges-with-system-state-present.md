@@ -1,13 +1,13 @@
-# Qualify Forgejo and Gitea squash merges with System-State present
+# Qualify Gitea squash merges with System-State present
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Bugfix (`effective-flow fix`)
 **Issue:** #1081
 
 ## Approval view
 
-**Intent**: Let `merge-gate` squash-merge and verify a pull request without requirement deltas on Forgejo and Gitea when the target carries `docs/system/`. When the provider, its version or the merge method rules the route out, say so before the completion question.
+**Intent**: Let `merge-gate` squash-merge and verify a pull request without requirement deltas on Gitea when the target carries `docs/system/`. When the provider, its version or the merge method rules the route out, say so before the completion question.
 
 **Decisions**
 
@@ -35,6 +35,22 @@
 - Merge queues and automatic reverts
 
 **Risks**: The server version is only a precondition for the head guard. A wrongly merged head is caught afterwards and reported, not prevented. A divergent server-side squash tree would leave every result unverified; the evidence step checks this. The target can advance between the final check and the merge. Verification against the actual parent reports it.
+
+## Amendment after the evidence step (2026-12-25, apply run)
+
+This section supersedes every conflicting statement below; the rest of the plan stays in force.
+
+- **Supported forges.** [ADR `supported-forges`](../../adr/supported-forges.md) (merged into this branch from `develop` at `d4043bb4`) makes GitHub and Gitea the first-class forges and drops Forgejo. Read "Forgejo/Gitea" below as Gitea, served by the tracker provider identifier `forgejo`, which names the Gitea adapter. The adapter keeps the planned file name `requirement-deltas-forge-squash-forgejo-core.mjs`. No design, test or fixture is added for Forgejo-specific behaviour.
+- **Version parser.** Only a plain semver at 1.16 or later qualifies, as Gitea. Every other string, including Forgejo's `<semver>+gitea-<semver>`, is refused with `provider-unsupported`. The observed server reports `28.1.0`. Schema-2 records store the tracker provider `forgejo`.
+- **Evidence (one Gitea server, the maintainer's own, version 28.1.0, SHA-1, protocol v2).** Answers:
+  - (a) Holds: a stale `head_commit_id` returns 409 `head out of date`, and the PR stays open and unmerged. The existing `pr-merge` body (`Do`, `head_commit_id`, `MergeTitleField`, `MergeMessageField`) binds; no flavor-specific body is needed.
+  - (b) Success is HTTP 200 with an empty body; `merge_commit_sha` comes only from the PR reread. Refusals: 409 stale head, 405 conflict (`Please try again later`), 405 work-in-progress title, and **404 for a closed PR**. Schema-2 refusal validation must accept 404. A `PATCH` of the base of a merged PR answers 201 with a body but leaves the base unchanged.
+  - (c) Partial: a merged PR's base cannot be changed, but the `merge_pull` timeline event carries neither commit nor ref, so no server record binds the merge commit to the target at merge time. By maintainer decision there is no tier-2 follow-up; the ADR records the missing historical target proof.
+  - (d) Holds: in the fast, three-way-after-target-advance and merge-right-after-push cases the result has one parent, its tree equals the local `merge-tree` rebuild, the subject equals `MergeTitleField`, the body equals `MergeMessageField`, and no trailers are added. Author and committer are the merging account. `git fetch origin <oid>` works for head, parent and result. A push after the merge moves the reread `head.sha`; `merge_commit_sha` stays.
+  - (e) Not distinguishable: right after a push, two of six immediate reads returned `mergeable: false` before `true`, identical to a real conflict. The one bounded reread of Approach step 5 is required, not conditional. A work-in-progress title reads as `draft: true`.
+- **Fixtures.** The sanitized responses become `test/fixtures/gitea-squash-evidence.json` and `test/fixtures/gitea-squash-commits.json`. The maintainer approved them at the step-2 checkpoint.
+- **Acceptance.** All live acceptance runs on the maintainer's own Gitea; the separate Forgejo and disposable-Gitea runs are dropped.
+- **Planning baseline.** `develop` moved to `d4043bb4` (guides and ADR for supported forges, no code change); it is merged into this branch, not rebased.
 
 ## Requirement
 
@@ -162,7 +178,7 @@ Issue #1081 is open, with the label `bug`. On Forgejo/Gitea, `merge-gate` cannot
 
 ### Approach
 
-1. **Evidence step, live and maintainer-assisted, before any route code.** The maintainer provides two disposable repositories, one on their own Forgejo and one on a disposable Gitea instance. Credential and procedure, as clarified ("Existing login"):
+1. **Evidence step, live and maintainer-assisted, before any route code.** Done on one Gitea server; see the amendment. The maintainer provides two disposable repositories, one on their own Forgejo and one on a disposable Gitea instance. Credential and procedure, as clarified ("Existing login"):
    - On Forgejo, the agent uses the maintainer's existing `gt` login.
    - Every call names the disposable repository explicitly. The allowed operations are reads, creating branches and PRs, pushing to its branches, merging and retargeting its PRs, and reading its timeline. Settings, users, tokens and other repositories are never touched.
    - For the disposable Gitea, the maintainer adds a `gt` login and removes it, together with the instance, afterwards.
@@ -183,7 +199,7 @@ Issue #1081 is open, with the label `bug`. On Forgejo/Gitea, `merge-gate` cannot
    - (d) Does the server's squash tree equal the local rebuild, does the checked subject bind, and can the verifier fetch the objects by ID?
    - (e) Can a "checking" mergeability state be told apart from "not mergeable"?
 
-2. **Maintainer checkpoint.** Stop after step 1. Present the sanitized fixtures, checked against the scrub list below, and the answers per server. Continue only after the maintainer confirms. If (a) or (d) fails for a server, that server cannot qualify. For it, the deliverable shrinks to the Phase 0 notice, the condition-13 hand-back and the ADR record. Report the reduced scope instead of weakening the guard. If (c) holds, propose a follow-up issue for tier 2 (`effective-flow capture`) with the recorded evidence.
+2. **Maintainer checkpoint.** Done: fixtures and answers approved, no tier-2 follow-up. Stop after step 1. Present the sanitized fixtures, checked against the scrub list below, and the answers per server. Continue only after the maintainer confirms. If (a) or (d) fails for a server, that server cannot qualify. For it, the deliverable shrinks to the Phase 0 notice, the condition-13 hand-back and the ADR record. Report the reduced scope instead of weakening the guard. If (c) holds, propose a follow-up issue for tier 2 (`effective-flow capture`) with the recorded evidence.
 3. **Adapter seam.** Move the GitHub specifics into the GitHub adapter. GitHub tests pass unchanged.
 4. **Shared merge-response classification.** Extract it from the executor into one exported function. Executor tests pass unchanged. The `pr-merge` body stays byte-identical, asserted by a test. Add a flavor-specific Gitea body only if (d) shows a qualified Gitea version rejecting the old keys, and then limit qualification as stated under Architecture decisions.
 5. **Forgejo/Gitea adapter.**
@@ -239,8 +255,8 @@ Issue #1081 is open, with the label `bug`. On Forgejo/Gitea, `merge-gate` cannot
 
 ## Acceptance criteria
 
-- [ ] The ADR records the evidence-step answers (a)–(e) per server: flavor and version, the head-guard rule, the confirmed refusal mapping, the squash-tree and subject result, and an explicit yes or no on historical target proof. Sanitized fixtures sit under `test/fixtures/`. A test checks the fixtures and the ADR positively: scrubbed fields hold only the fixed placeholders, every URL-like or email-like string matches only `forge.example` or `example.invalid`, and every repository slug is the placeholder `owner/repo`. The test never lists real values.
-- [ ] A fake-`gt` unit test, run once for Forgejo and once for Gitea, shows that an unaffected PR with System-State present goes through `forge-squash-precheck` `qualified` and `forge-squash-merge`. The merge sends exactly one request with `head_commit_id` and `MergeTitleField`. The store accepts an acknowledged response without `resultOid`. `forge-squash-verify` returns `verified` with `targetEvidence: reachability`.
+- [ ] The ADR records the evidence-step answers (a)–(e) for the Gitea server: version, the head-guard rule, the confirmed refusal mapping, the squash-tree and subject result, and an explicit yes or no on historical target proof. Sanitized fixtures sit under `test/fixtures/`. A test checks the fixtures and the ADR positively: scrubbed fields hold only the fixed placeholders, every URL-like or email-like string matches only `forge.example` or `example.invalid`, and every repository slug is the placeholder `owner/repo`. The test never lists real values.
+- [ ] A fake-`gt` unit test against the Gitea fixtures shows that an unaffected PR with System-State present goes through `forge-squash-precheck` `qualified` and `forge-squash-merge`. The merge sends exactly one request with `head_commit_id` and `MergeTitleField`. The store accepts an acknowledged response without `resultOid`. `forge-squash-verify` returns `verified` with `targetEvidence: reachability`.
 - [ ] A unit test asserts that the `pr-merge` body is byte-identical to today's. The existing executor merge tests pass unchanged on the extracted classification, including a 2xx with a body classified as refused.
 - [ ] A unit test shows that an unrelated target advance between precheck and merge still verifies against the actual parent.
 - [ ] Unit tests show `unverified` or a mismatch, never `verified`, for each of these:
@@ -256,12 +272,13 @@ Issue #1081 is open, with the label `bug`. On Forgejo/Gitea, `merge-gate` cannot
 - [ ] A unit test shows that a Forgejo/Gitea repository in hidden layout with pending deltas is blocked with `hidden-deltas-unqualified-provider` before `authorizeHiddenSquash` runs.
 - [ ] Unit tests show that a Forgejo/Gitea PR that is not mergeable, or is a draft (by field or WIP prefix), is blocked by the policy predicate before any request.
 - [ ] A Forgejo/Gitea PR with approved deltas is blocked with `affected-deltas-unqualified-provider` before any request. The contract hand-back says that no verified route exists yet. It states that a manual forge merge stays unverified, names the tier-2 follow-up, and in Hidden Mode names the local-merge handover.
-- [ ] The strict version parser accepts `<semver>+gitea-<semver>` as Forgejo and a plain semver as Gitea. A Gitea version below 1.16 is refused with `head-guard-unproven` before any request. Any other string is refused with `provider-unsupported`. In the precheck, a failed version read blocks with `version-unreadable`.
+- [ ] The strict version parser accepts a plain semver at 1.16 or later (for example `28.1.0`) as Gitea. A Gitea version below 1.16 is refused with `head-guard-unproven` before any request. Any other string, including a Forgejo `<semver>+gitea-<semver>`, is refused with `provider-unsupported`. In the precheck, a failed version read blocks with `version-unreadable`.
+- [ ] A fixture test classifies the recorded Gitea refusals as refused and accepts each in a schema-2 record: 409 stale head, 405 conflict, 405 work-in-progress and 404 closed PR.
 - [ ] A fixture test shows that a schema-1 GitHub attempt record from 2.0.1 stays valid and verifies. A stored attempt whose provider differs from the current origin reports `provider-mismatch`. GitHub refusal classification is unchanged, and all existing GitHub forge-squash tests pass unchanged.
 - [ ] `forge-squash-eligibility` returns:
   - `not-needed` for a target without System-State, for every provider and merge method
-  - `qualified` for squash on GitHub, Forgejo and Gitea 1.16 or later, with System-State present
-  - `unsupported` with the documented reason for an unidentified provider, an old Gitea, a non-squash method (on GitHub and on Forgejo), a sub-path origin and a SHA-256 repository
+  - `qualified` for squash on GitHub and on Gitea 1.16 or later, with System-State present
+  - `unsupported` with the documented reason for an unidentified provider, an old Gitea, a non-squash method (on GitHub and on Gitea), a Forgejo version string, a sub-path origin and a SHA-256 repository
   - a failed call for a failed version read and for `unproven` System-State
 
   Tests assert that the operation writes no attempt or state file.
@@ -272,9 +289,8 @@ Issue #1081 is open, with the label `bug`. On Forgejo/Gitea, `merge-gate` cannot
   - The renamed route section carries Forgejo/Gitea no-delta eligibility.
   - No route delivers affected deltas without historical target proof.
 - [ ] The CI order passes: `pnpm agent:check`, `pnpm test`, `node build.mjs`, `pnpm test:distribution`.
-- [ ] Post-merge (maintainer): On the maintainer's own Forgejo, with `docs/system/` present, `merge-gate` with completion `Merge` squash-merges an unaffected PR that meets every other condition. It reports the merge verified, with the checked title as the commit subject.
-- [ ] Post-merge (maintainer): On the disposable Gitea, the same run squash-merges and reports the merge verified, with the checked title as the subject.
-- [ ] Post-merge (maintainer): On the maintainer's Forgejo, a run with `delivery.mergeMethod: merge` reports the unsupported route before any completion question. It names the manual merge and `delivery.mergeMethod: squash`.
+- [ ] Post-merge (maintainer): On the maintainer's own Gitea, with `docs/system/` present, `merge-gate` with completion `Merge` squash-merges an unaffected PR that meets every other condition. It reports the merge verified, with the checked title as the commit subject.
+- [ ] Post-merge (maintainer): On the maintainer's Gitea, a run with `delivery.mergeMethod: merge` reports the unsupported route before any completion question. It names the manual merge and `delivery.mergeMethod: squash`.
 
 ## Validation plan
 

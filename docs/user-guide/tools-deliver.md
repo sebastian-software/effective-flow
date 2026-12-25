@@ -683,7 +683,16 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    **Requirement deltas.** The gate checks approved deltas against the verified PR head and
    the exact target commit. Qualified GitHub squash can merge a code-only PR on a target with
    System-State after proving that the candidate changes no requirements. It checks the resulting
-   squash against its historical parent before reporting delivery. Other forge routes require
+   squash against its historical parent before reporting delivery. Gitea (version 1.16 or later,
+   with `delivery.mergeMethod: squash`) has the same route for a PR without requirement deltas; it
+   verifies that the result is reachable from the target, because Gitea records no historical
+   target. A Gitea PR with approved requirement deltas is handed back: there is no verified merge
+   route for them, and a manual forge merge stays unverified. Before the completion question, the
+   gate checks whether this route can serve the PR; without System-State at the target the route
+   is not needed and nothing changes. With System-State, if the route cannot serve it (unsupported provider or version,
+   another merge method, or an origin it cannot verify), it runs as `report` instead of asking,
+   names a manual merge and, for another merge method, `delivery.mergeMethod: squash`. This also
+   applies on GitHub. Other forge routes require
    both no requirement-delta change and proven System-State absence. Local delivery checks the
    exact candidate and updates the target only if it still points to the checked commit. [Merge guarantee](../adr/merging-requirement-deltas-in-the-delivery-branch.md)
 

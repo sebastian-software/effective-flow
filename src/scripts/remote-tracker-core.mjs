@@ -86,6 +86,8 @@ import {
   WORK_IN_PROGRESS_PREFIX,
   buildForgejoCommandPlan,
   buildForgejoRepositoryReadPlan,
+  buildForgejoVersionReadPlan,
+  classifyForgejoMergeStatus,
   normalizeForgejoChangedFile,
 } from './remote-tracker-forgejo-core.mjs';
 import {
@@ -2984,6 +2986,65 @@ function gtApiSuccess(result, label, { reportRefusal = false } = {}) {
     );
   }
   return { status: response.status, headers: response.headers, body: response.readBody() };
+}
+
+// The answered `gt api --include` result of a Forgejo/Gitea merge, classified by
+// `classifyForgejoMergeStatus`. The status decides; the diagnostic body is read tolerantly, for the
+// reason `gtApiSuccess` states, and only a 2xx body is read strictly, because there it is data and
+// an unreadable one is genuinely an `INVALID_PAYLOAD`. A result without a status line fails here.
+export function classifyForgejoMergeResponse(result, label = 'pr-merge') {
+  const response = readGtApiResponse(result, label);
+  const message = gtApiMessage(gtApiDiagnosticBody(result));
+  const outcome = classifyForgejoMergeStatus(response.status, () => response.readBody() !== null);
+  return { outcome, status: response.status, ...(message === undefined ? {} : { message }) };
+}
+
+// The qualified forge squash route's Forgejo/Gitea transport. Each read and the one merge request
+// go through the tracker's own plans and status handling, so the route keeps no second HTTP client.
+const FORGE_SQUASH_REQUEST_TIMEOUT_MS = 20_000;
+
+// The raw pull-request object of `pr-status-read`'s first call. Fails like that read.
+export async function readForgejoPullRequest(repository, number, runner) {
+  const plan = {
+    ...buildCommandPlan('pr-status-read', { number }, repository),
+    timeoutMs: FORGE_SQUASH_REQUEST_TIMEOUT_MS,
+  };
+  return gtApiSuccess(await runChecked(runner, plan, 'pr-read'), 'pr-read').body;
+}
+
+// The authenticated server version string. Fails when the read fails or states no string.
+export async function readForgejoServerVersion(repository, runner) {
+  const plan = buildForgejoVersionReadPlan(repository);
+  const body = gtApiSuccess(await runChecked(runner, plan, 'version-read'), 'version-read').body;
+  if (typeof body?.version !== 'string') fail('INVALID_PAYLOAD', 'version-read stated no version');
+  return body.version;
+}
+
+// Exactly one head-guarded squash request with the existing `pr-merge` body. Any failure that
+// leaves the answer unknown — a transport failure, no status line, an unreadable 2xx body — is
+// `outcome-unstated`, never a refusal. The plan is built outside the `try`, so an invalid request
+// fails loudly instead of reading as an unknown outcome.
+export async function submitForgejoSquash(repository, { number, head, subject }, runner) {
+  const plan = {
+    ...buildCommandPlan(
+      'pr-merge',
+      { number, payload: { method: 'squash', expectedHeadSha: head, subject } },
+      repository,
+    ),
+    timeoutMs: FORGE_SQUASH_REQUEST_TIMEOUT_MS,
+  };
+  try {
+    return classifyForgejoMergeResponse(await runChecked(runner, plan, 'pr-merge'));
+  } catch {
+    return { outcome: 'outcome-unstated' };
+  }
+}
+
+// The tracker's own provider identity of an origin URL, exactly as `repository-resolve` reads it
+// from `cwd`: `github.com` is GitHub, a host with a usable gt login is `forgejo`, anything else
+// fails with the tracker's error.
+export function resolveOriginRepository(remote, runner) {
+  return classifyOrigin(requireString(remote, 'remote'), {}, runner);
 }
 
 // `gh pr checks` reports "the checks are still pending" through exit code 8 rather than through its
@@ -12528,12 +12589,11 @@ async function executeProbedOperation(
     // permission or branch-protection refusal — is a failure the server definitively did not act on.
     if (operation === 'pr-merge' && activeRepository.provider === 'forgejo') {
       const result = await runChecked(runner, plan, operation);
-      const response = readGtApiResponse(result, operation);
-      // Tolerant on every path the status decides, for the reason `gtApiSuccess` states: a proxy's
-      // HTML 502 page must not become an `INVALID_PAYLOAD` that hides a merge the forge may have
-      // applied. The 2xx body below is read strictly, because there it is data.
-      const message = gtApiMessage(gtApiDiagnosticBody(result));
-      if (response.status === 409) {
+      // `classifyForgejoMergeResponse` applies the shared classification; the branches below only
+      // turn its outcome into this executor's envelope.
+      const { outcome, status, message } = classifyForgejoMergeResponse(result, operation);
+      const response = { status };
+      if (outcome === 'stale-head') {
         fail('STALE_WRITE', 'pull-request head moved before the forge accepted the merge', {
           number: prNumber(input),
           expectedHeadSha: expectedHeadSha(input.payload ?? input),
@@ -12553,14 +12613,8 @@ async function executeProbedOperation(
       // already taken above, 405 for a merge style the repository does not allow, 403 for a
       // permission or branch-protection refusal — and a 2xx carrying a body is the forge stating a
       // rejection it spelled as success.
-      if (
-        response.status < 200 ||
-        response.status >= 300 ||
-        // Only reached for a 2xx, where the body is data and an unreadable one is genuinely an
-        // `INVALID_PAYLOAD`. Short-circuiting keeps it out of every non-2xx decision above.
-        response.readBody() !== null
-      ) {
-        const mayHaveApplied = response.status >= 500;
+      if (outcome !== 'accepted') {
+        const mayHaveApplied = outcome === 'outcome-unstated';
         fail(
           'COMMAND_FAILED',
           mayHaveApplied ? 'forgejo left the merge outcome unstated' : 'forgejo refused the merge',

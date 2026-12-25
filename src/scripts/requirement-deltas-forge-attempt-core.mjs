@@ -8,6 +8,7 @@ import process from 'node:process';
 import { canonicalJson } from './canonical-json-core.mjs';
 import { isSafeBaseRef } from './config-resolve-core.mjs';
 import { archivePathFor, originalObjectRunner } from './pr-delivery-git-core.mjs';
+import { classifyForgejoMergeStatus } from './remote-tracker-forgejo-core.mjs';
 import {
   assertDirectoryChain,
   commonDir,
@@ -59,7 +60,58 @@ function validPlan(plan) {
   );
 }
 
+// Schema 2 is the reachability-evidence claim of a Gitea (tracker provider `forgejo`) squash. It
+// carries no plans: only a batch without delta changes qualifies there. The checked subject is
+// recorded because verification compares it with the result subject.
+function validClaimV2(value, repository, number, generation) {
+  return (
+    fields(value, [
+      'schema',
+      'provider',
+      'method',
+      'repository',
+      'repositoryId',
+      'pullRequestId',
+      'number',
+      'generation',
+      'branch',
+      'target',
+      'head',
+      'base',
+      'candidate',
+      'artifactDir',
+      'subject',
+      'plans',
+      'hiddenKey',
+      'hiddenAttempt',
+      'targetEvidence',
+    ]) &&
+    value.schema === 2 &&
+    value.provider === 'forgejo' &&
+    value.method === 'squash' &&
+    value.repository === repository &&
+    positive(value.repositoryId) &&
+    positive(value.pullRequestId) &&
+    value.number === number &&
+    value.generation === generation &&
+    isSafeBaseRef(value.branch) &&
+    isSafeBaseRef(value.target) &&
+    [value.head, value.base, value.candidate].every(isForgeOid) &&
+    artifactDir(value.artifactDir) &&
+    typeof value.subject === 'string' &&
+    value.subject.length > 0 &&
+    !/[\r\n]/.test(value.subject) &&
+    Array.isArray(value.plans) &&
+    value.plans.length === 0 &&
+    value.hiddenKey === null &&
+    value.hiddenAttempt === null &&
+    value.targetEvidence === 'reachability'
+  );
+}
+
 function validClaim(value, repository, number, generation) {
+  if (plain(value) && value.schema === 2)
+    return validClaimV2(value, repository, number, generation);
   return (
     fields(value, [
       'schema',
@@ -107,7 +159,51 @@ function validClaim(value, repository, number, generation) {
 
 const definitive = ['verified', 'wrong-target', 'mismatch'];
 
+// A schema-2 verdict never names a historical target: `actualTarget` stays null, and no
+// wrong-target outcome exists without that proof.
+function validVerdictV2(value) {
+  return (
+    fields(value, [
+      'status',
+      'actualTarget',
+      'resultOid',
+      'parent',
+      'reason',
+      'failures',
+      'changes',
+    ]) &&
+    ['verified', 'mismatch', 'unverified'].includes(value.status) &&
+    value.actualTarget === null &&
+    (value.resultOid === null || isForgeOid(value.resultOid)) &&
+    (value.parent === null || isForgeOid(value.parent)) &&
+    (value.reason === null || typeof value.reason === 'string') &&
+    Array.isArray(value.failures) &&
+    Array.isArray(value.changes) &&
+    (!['verified', 'mismatch'].includes(value.status) ||
+      (value.resultOid !== null && value.parent !== null))
+  );
+}
+
+// A schema-2 response: an acknowledgement whose result may be unstated (`null`), or a refusal the
+// shared Forgejo/Gitea merge classification states as definitive.
+function validResponseV2(value) {
+  if (fields(value, ['status', 'resultOid']))
+    return (
+      value.status === 'acknowledged' && (value.resultOid === null || isForgeOid(value.resultOid))
+    );
+  return (
+    fields(value, ['status', 'httpStatus', 'class']) &&
+    value.status === 'refused' &&
+    Number.isInteger(value.httpStatus) &&
+    value.httpStatus >= 100 &&
+    value.httpStatus <= 599 &&
+    ['refused', 'stale-head'].includes(value.class) &&
+    classifyForgejoMergeStatus(value.httpStatus, true) === value.class
+  );
+}
+
 function validVerdict(value, claim) {
+  if (claim.schema === 2) return validVerdictV2(value);
   return (
     fields(value, [
       'status',
@@ -262,6 +358,31 @@ export async function forgeAttemptStore(input, deps) {
     const targetObservation = await get('target-observation');
     const observation = await get('observation');
     const response = await get('response');
+    if (claim.schema === 2) {
+      // A terminal verdict may follow an acknowledgement (its result read from the merged PR when
+      // the answer stated none) or no response at all after an ambiguous answer, never a refusal.
+      if (
+        (response !== null && !validResponseV2(response)) ||
+        (terminal !== null &&
+          (!validVerdictV2(terminal) ||
+            !['verified', 'mismatch'].includes(terminal.status) ||
+            response?.status === 'refused' ||
+            (response?.resultOid != null && response.resultOid !== terminal.resultOid))) ||
+        (observation !== null &&
+          (!validVerdictV2(observation) || observation.status !== 'unverified')) ||
+        targetObservation !== null ||
+        replay !== null
+      )
+        invalid();
+      const verdict = terminal ?? observation;
+      return {
+        ...claim,
+        response,
+        replay,
+        verdict,
+        status: verdict?.status ?? (response?.status === 'refused' ? 'refused' : 'unresolved'),
+      };
+    }
     if (
       response !== null &&
       !(
