@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.1.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v2.0.1...effective-flow-v2.1.0) (2026-12-25)
+
+
+### Features
+
+* **model-tiers:** move the model pins and Codex panel model to the current catalog ([10336cf](https://github.com/sebastian-software/effective-flow/commit/10336cffd29630e9cdb483ccd7f449642b938193))
+
+
+### Bug Fixes
+
+* **merge-gate:** qualify Gitea squash merges with System-State present ([eb555c9](https://github.com/sebastian-software/effective-flow/commit/eb555c9bcf7b96ebaa830e8de44a1902e69e81cc))
+
 ## [2.0.1](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v2.0.0...effective-flow-v2.0.1) (2026-12-21)
 
 
