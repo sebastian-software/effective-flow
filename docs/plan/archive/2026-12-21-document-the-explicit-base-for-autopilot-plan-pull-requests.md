@@ -20,7 +20,7 @@ The Autopilot guide shows how to continue a draft plan PR but omits the plan hea
 
 ## Outcome checkpoint
 
-**Primary source:** [Effective Flow 2.0 pilot acceptance](../2026-12-08-ship-resumable-flow-upgrade-and-release-effective-flow-2-0.md#implementation-details)
+**Primary source:** [Effective Flow 2.0 pilot acceptance](2026-12-08-ship-resumable-flow-upgrade-and-release-effective-flow-2-0.md#implementation-details)
 **Original outcome:** Show users how to continue a plan PR on an explicitly selected non-default base.
 **Last evaluated attempt:** None.
 **No-progress count:** 0
