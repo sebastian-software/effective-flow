@@ -261,7 +261,7 @@ mistaken for an external skill.
   not each file's contents: `pr-review-integration.md` names the central skill in its body and was
   retargeted with all other ownership prose.
 - **Remote tracker adapter:** Effective Flow owns its issue/finding schemas, IDs, compatibility
-  aliases, Forgejo support, provider-neutral helper, and orchestration. `effective-delivery`
+  aliases, Gitea support, provider-neutral helper, and orchestration. `effective-delivery`
   continues to own reusable GitHub PR review judgment; the helper centralizes deterministic
   transport and never carries review-policy reasoning.
 

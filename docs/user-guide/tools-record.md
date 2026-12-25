@@ -8,7 +8,7 @@ Turn a problem described in the session, an idea or a pasted list of findings in
 /effective-flow capture The label reader drops the last page when there are more than 100 labels.
 ```
 
-Capture supports GitHub and Forgejo. In standard mode, Capture requires a configured remote
+Capture supports GitHub and Gitea. In standard mode, Capture requires a configured remote
 tracker. In hidden mode, it uses the repository behind `origin` and shows the destination and
 authenticated account before you approve each issue. Capture publishes the approved text and labels
 without workflow identifiers or AI attribution. The tool is interactive only. A call processes
@@ -73,7 +73,7 @@ account and the visibility of both origin and target. Unless the origin is publi
 mode, the draft carries no origin repository identity, under its old or its current name, and a lower-confidence origin-name finding needs your acknowledgement.
 A run files into at most three other repositories; once three are confirmed, only those three
 stay on offer. A foreign target is create-only in hidden mode.
-Only GitHub and Forgejo hosts are offered; archived repositories and repositories with issues
+Only GitHub and Gitea hosts are offered; archived repositories and repositories with issues
 disabled are not.
 
 Capture does not replace the finding format of `review` or change `retro` output. You can paste

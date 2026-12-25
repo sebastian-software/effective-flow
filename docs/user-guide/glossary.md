@@ -169,7 +169,7 @@ setup); the complete tool reference lives in the five guides under
 
 The place that owns issue identity for a run, selected by `tracker.mode`: `local` (a Markdown
 report under `.effective-flow/review/`), `remote` (the issue tracker of your `origin` remote,
-GitHub or Forgejo), or `external` (the project-management tool named by `tracker.externalTool`).
+GitHub or Gitea), or `external` (the project-management tool named by `tracker.externalTool`).
 Review publication and the issue-driven tools always follow the same target within one run, while
 pull requests stay on the Git forge, plan files stay committed under `plan.dir`, and
 [investigations](./tools-understand.md) stay local – in every target. An external target needs a

@@ -155,7 +155,7 @@ for what the tool does.
 
 The block only ever appears in the conversation. It is never written into a pull-request
 comment, an issue comment, a commit message, or any other file – so it never shows up on GitHub,
-Forgejo, or in a tracked artifact.
+Gitea, or in a tracked artifact.
 
 ## The generic fallback table
 
