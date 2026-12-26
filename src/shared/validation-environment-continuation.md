@@ -18,7 +18,3 @@ comments, the verification-evidence record, and text handed back under
 **Lanes.** On the PR lane, where a pull request exists or this run opens one, the run continues with
 that limited evidence and the pull request's CI runs the full suite. On every other lane the run
 reports the blocked prerequisite and stops.
-
-**Protected validation.** Under protected validation a local probe failure is recorded as
-`protected-validation` already requires. It yields neither a stop nor a `limited` outcome, because
-remote full-preflight proof stays required.

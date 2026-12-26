@@ -20,11 +20,7 @@ import {
   extractFrontmatter,
   extractBody,
   getField,
-  getNested,
-  getNestedArray,
   cleanDescription,
-  tomlString,
-  normalizeCodexSandboxMode,
   validateAgentProfileMappings,
   validateModelTierMappings,
   validatePanelModelAllowlist,
@@ -43,7 +39,7 @@ import {
   MODEL_TIER_TABLE_END,
   validateRefs,
   assertPortableRouteSources,
-  projectTargetGraph,
+  assertBuildTargetPlaceholderSources,
   portableRouteDependencies,
   assertAutopilotSpawnRoutes,
   assertQuotedDescription,
@@ -98,9 +94,6 @@ import {
   parseSkillOwnershipRelevanceGateOwners,
   assertSkillOwnershipContract,
   assertAgentSkillRecommendationRoster,
-  NATIVE_AGENT_INVENTORY_SCHEMA_VERSION,
-  parseNativeAgentInventory,
-  reconcileNativeAgentInventories,
   readContextBudget,
   declaresContextBudget,
   resolveContextBudgetNonToolSources,
@@ -112,7 +105,7 @@ import {
   parsePlanContractMarkedTable,
   assertPlanContractProjection,
   assertPlanPlaceholderProjection,
-  invocationGuidanceForHarness,
+  INVOCATION_GUIDANCE,
   assertRouterInvocationGuidance,
   docAnchorResolves as docAnchorResolvesBelow,
   STRUCTURE_GATE_FRAGMENT,
@@ -162,8 +155,7 @@ const AGENTS_DIR = join(SOURCE_DIR, 'agents');
 const RUNTIME_SCRIPTS_DIR = join(SOURCE_DIR, 'scripts');
 const ROUTER_SRC = join(SOURCE_DIR, 'SKILL.md');
 const LICENSE_SRC = join(ROOT_DIR, 'LICENSE');
-// Allowlist of the dependency-free runtime scripts shared by every target.
-// Target-owned additions are projected by projectTargetGraph alongside their owner fragment.
+// Allowlist of the dependency-free runtime scripts the skill ships.
 const RUNTIME_SCRIPT_FILES = [
   'autopilot.mjs',
   'autopilot-core.mjs',
@@ -172,8 +164,6 @@ const RUNTIME_SCRIPT_FILES = [
   'backlog-audit-core.mjs',
   'build-run.mjs',
   'build-run-core.mjs',
-  'protected-validation-protocol.mjs',
-  'protected-validation-core.mjs',
   'delegation-envelope.mjs',
   'delegation-envelope-core.mjs',
   'merge-gate-handoff.mjs',
@@ -216,6 +206,8 @@ const RUNTIME_SCRIPT_FILES = [
   'effective-flow-mechanics-core.mjs',
   'issue-buddy.mjs',
   'issue-buddy-core.mjs',
+  'issue-buddy-flat-planning.mjs',
+  'issue-buddy-flat-planning-core.mjs',
   'issue-intake-core.mjs',
   'model-selection.mjs',
   'model-selection-core.mjs',
@@ -303,19 +295,19 @@ const RUNTIME_SCRIPT_FILES = [
   'verification-evidence.mjs',
   'verification-evidence-core.mjs',
 ];
-// Generated beside the runtime scripts in every target: the setup-status ownership projection.
+// Generated beside the runtime scripts: the setup-status ownership projection.
 const SETUP_STATUS_PROJECTION_FILE = 'setup-status-owners.json';
 const MODEL_SELECTION_CONTRACT_FILE = 'model-selection-contract.json';
-// Generated beside the runtime scripts in every target: the router's candidate names, read by
+// Generated beside the runtime scripts: the router's candidate names, read by
 // tool-name-suggest-core.mjs. Its drift guard is the distribution smoke check.
 const ROUTER_TOOL_NAMES_FILE = 'router-tool-names.json';
 // The repository-structure migration gate's activation (src/scripts/structure-gate-core.mjs). It is
-// projected into `scripts/structure-gate-activation.json` of every target and is the only switch:
+// projected into `scripts/structure-gate-activation.json` and is the only switch:
 // no configuration key, environment variable or argument changes it. While false, every tool entry
 // still computes and reports its structure outcome, and every decision is `proceed`.
 const STRUCTURE_GATE_ACTIVE = true;
-// The per-harness Fast probe outcome, copied byte for byte beside the runtime scripts of every
-// target and validated below against AGENT_PROFILE_MAPPINGS.fast.
+// The per-harness Fast probe outcome, copied byte for byte beside the runtime scripts
+// and validated below against AGENT_PROFILE_MAPPINGS.fast.
 const FAST_HARNESS_QUALIFICATION_SRC = join(RUNTIME_SCRIPTS_DIR, FAST_HARNESS_QUALIFICATION_FILE);
 
 // Hand-maintained user guide (not generated from src/). A content guard below
@@ -335,7 +327,7 @@ const RELEVANCE_GATE_SOURCE = join(SHARED_DIR, 'central-reasoning-delegation.md'
 // once collide on them and one of them dies mid-rename. That is not
 // hypothetical — `pnpm test` runs its files concurrently, and more than one of
 // them needs a build of its own. A caller that cannot afford to contend for
-// `dist/` sets EFFECTIVE_FLOW_BUILD_OUTPUT_ROOT and gets the same three
+// `dist/` sets EFFECTIVE_FLOW_BUILD_OUTPUT_ROOT and gets the same
 // directories under a root of its choosing. Unset, which is every ordinary
 // build, nothing about the layout changes.
 const OUTPUT_ROOT = process.env.EFFECTIVE_FLOW_BUILD_OUTPUT_ROOT
@@ -346,21 +338,11 @@ const DIST_TMP = join(OUTPUT_ROOT, 'dist.tmp');
 const DIST_BAK = join(OUTPUT_ROOT, 'dist.bak');
 
 const SKILL_NAME = 'effective-flow';
-const DIST_CODEX = join(DIST_TMP, 'codex');
-const DIST_CLAUDE = join(DIST_TMP, 'claude');
 const DIST_PORTABLE = join(DIST_TMP, 'portable');
-const CODEX_SKILL_DIR = join(DIST_CODEX, SKILL_NAME);
-const CLAUDE_SKILL_DIR = join(DIST_CLAUDE, SKILL_NAME);
 const PORTABLE_SKILL_DIR = join(DIST_PORTABLE, SKILL_NAME);
-// Native agents ship separately from the skill and are registered into each
-// harness's discovery directory by the direct installer. The shared namespace
-// avoids collisions and is also used by portable worker-contract identifiers.
-const CLAUDE_AGENTS_DIR = join(DIST_CLAUDE, 'agents');
-const CODEX_AGENTS_DIR = join(DIST_CODEX, 'agents');
 const PORTABLE_WORKERS_DIR = join(PORTABLE_SKILL_DIR, 'workers');
+// The namespace of the bundled worker-contract identifiers.
 const AGENT_PREFIX = 'effective-flow-';
-const FAST_PROFILE_DESCRIPTION_SUFFIX =
-  ' Fast-profile variant; use only for the first eligible implementation attempt.';
 const AGENT_PROFILE_MAPPINGS = Object.freeze({
   fast: Object.freeze({
     claude: Object.freeze({ model: 'sonnet', effort: 'medium' }),
@@ -369,7 +351,7 @@ const AGENT_PROFILE_MAPPINGS = Object.freeze({
 });
 // Provider-neutral model tiers: the one place each tier's Claude Code and Codex values live. Agent
 // sources declare a `tier:`, and spawn sites resolve through src/shared/model-tiers.md; both derive
-// their rendered values from this map. The Fast sidecars keep AGENT_PROFILE_MAPPINGS.
+// their rendered values from this map. A Fast spawn keeps AGENT_PROFILE_MAPPINGS.
 const MODEL_TIER_MAPPINGS = Object.freeze({
   mechanical: Object.freeze({
     claude: Object.freeze({ model: 'haiku', effort: 'low' }),
@@ -396,8 +378,8 @@ const PANEL_MODEL_ALLOWLIST = Object.freeze({
   codex: Object.freeze(['gpt-6.3-astra']),
 });
 // The T3 Code catalog ID of every Claude alias in MODEL_TIER_MAPPINGS and PANEL_MODEL_ALLOWLIST,
-// for the T3 delegation transport (src/shared/t3-delegation-transport.md). Only the portable
-// contract carries them, as `t3Pins`; Codex model IDs are T3 catalog IDs already.
+// for the T3 delegation transport (src/shared/t3-delegation-transport.md). The model
+// selection contract carries them as `t3Pins`; Codex model IDs are T3 catalog IDs already.
 const T3_MODEL_PINS = Object.freeze({
   haiku: 'claude-haiku-5-5',
   sonnet: 'claude-sonnet-5-6',
@@ -684,10 +666,10 @@ const SKILL_RECOMMENDATION_EXEMPT_AGENTS = new Set([
 ]);
 
 // Repository-only reference guard (#497). Files under these roots exist only in
-// this source repository: no build target ships them, so shipped text that
+// this source repository: the build ships none of them, so shipped text that
 // links to one or names one in a code span is dead for every consumer.
 const REPOSITORY_ONLY_ROOTS = [
-  'docs/developer-guide', // maintainer documentation; never copied into a target
+  'docs/developer-guide', // maintainer documentation; never copied into the build output
   'test', // unit and distribution suites
   'evals', // behavioural eval suites and their recorded evidence
   'src', // sources are shipped only in rendered form, under different paths
@@ -758,7 +740,7 @@ const VERSION_STRING = `${VERSION} (${GIT_SHORT_HASH})`;
 
 // --- Guard: the skill's source repository ---
 // The root package.json `repository` is the one source of truth for where Effective Flow's source
-// lives. Every target ships it as frontmatter `metadata.source-repository` of SKILL.md, from which
+// lives. The build ships it as frontmatter `metadata.source-repository` of SKILL.md, from which
 // `capture` maps a skill named as a finding's owner to the repository that takes the issue. Only
 // the plain canonical form is accepted, an https URL of exactly `<host>/<owner>/<repo>` on a GitHub
 // or Forgejo host, so the shipped value is usable verbatim as an issue target and equals the field.
@@ -985,11 +967,6 @@ if (
 
 rmSync(DIST_TMP, { recursive: true, force: true });
 rmSync(DIST_BAK, { recursive: true, force: true });
-// Native skill payloads are separate from their registered agent sidecars.
-mkdirSync(join(CODEX_SKILL_DIR, 'tools'), { recursive: true });
-mkdirSync(CODEX_AGENTS_DIR, { recursive: true });
-mkdirSync(join(CLAUDE_SKILL_DIR, 'tools'), { recursive: true });
-mkdirSync(CLAUDE_AGENTS_DIR, { recursive: true });
 // Managers receive one harness-neutral skill with bundled worker contracts.
 mkdirSync(join(PORTABLE_SKILL_DIR, 'tools'), { recursive: true });
 mkdirSync(PORTABLE_WORKERS_DIR, { recursive: true });
@@ -1034,11 +1011,7 @@ const STATIC_IMPORT_SPECIFIER =
 const SIDE_EFFECT_IMPORT_SPECIFIER = /(?:^|[\n;}])\s*import\s*['"]([^'"\n]+)['"]/g;
 const DYNAMIC_IMPORT_SPECIFIER = /\bimport\s*\(\s*['"]([^'"\n]+)['"]\s*\)/g;
 
-for (const file of projectTargetGraph({
-  target: 'portable',
-  sources: new Map(),
-  runtimeScriptFiles: RUNTIME_SCRIPT_FILES,
-}).runtimeScriptFiles) {
+for (const file of RUNTIME_SCRIPT_FILES) {
   const path = join(RUNTIME_SCRIPTS_DIR, file);
   if (!existsSync(path)) {
     process.stderr.write(`ERROR: runtime script source missing: ${path}\n`);
@@ -1083,15 +1056,12 @@ const tools = []; // { name, description, body }
 const agents = []; // { name, fm, body }
 let budgetReport = []; // [{ name, lines, limit }] — always-loaded size of every tool (#99)
 let fastProfileAgents = new Set();
-// The spawn sites that render the portable Fast tier line: the one site each authorized initial
+// The spawn sites that render the Fast tier line: the one site each authorized initial
 // implementation phase binds its Fast references to.
 const fastSpawnSites = new Set();
 // The structure-gate entries (exposed tools, aliases and every tool they reach); set by the wiring
 // guard once every tool source is read.
 let structureGateEntrySet = new Set();
-const setupStatusProjections = new Map();
-const targetGraphs = new Map();
-let setupStatusProjectionJson = null; // generated scripts/setup-status-owners.json (#485)
 
 try {
   const toolFiles = readdirSync(TOOLS_DIR)
@@ -1149,35 +1119,30 @@ try {
     knownTools,
     knownAgents,
   };
-  // Set once every agent tier and the spawn-site table are validated, before any target renders.
+  // Set once every agent tier and the spawn-site table are validated, before anything renders.
   let modelTierConfig = null;
-  const renderGeneratedBody = (body, harness, config) => {
+  const renderGeneratedBody = (body, config) => {
     if (!modelTierConfig) {
       throw new Error(`model-tier configuration is not ready (in ${config.context})`);
     }
     const rendered = renderBody(
-      renderModelTierDirectives(targetGraphs.get(harness).projectText(body), harness, {
-        ...modelTierConfig,
-        sites: new Map(targetGraphs.get(harness).spawnSites.map((site) => [site.id, site])),
-        context: `${config.context} (${harness})`,
-      }),
-      harness,
+      renderModelTierDirectives(body, { ...modelTierConfig, context: config.context }),
       config,
     );
-    assertNoUnresolvedEagerIncludes(rendered, { context: `${config.context} (${harness})` });
+    assertNoUnresolvedEagerIncludes(rendered, { context: config.context });
     // A lazy fence is just as unshippable as an eager one: the delivered skill
     // never explains the directive, so a raw fence reads as inert prose and the
     // deferred fragment is silently skipped.
-    assertNoUnresolvedLazyIncludes(rendered, { context: `${config.context} (${harness})` });
+    assertNoUnresolvedLazyIncludes(rendered, { context: config.context });
     return rendered;
   };
 
-  // Workers spawn nothing, so a rendered worker body in any target carries no tier line.
-  const assertNoWorkerTierLine = (body, harness, context) => {
+  // Workers spawn nothing, so a rendered worker body carries no tier line.
+  const assertNoWorkerTierLine = (body, context) => {
     const lines = findRenderedSpawnSiteLines(body);
     if (lines.length > 0) {
       throw new Error(
-        `Worker tier-line guard: ${context} (${harness}) renders a spawn-site tier line at body line ${lines.join(', ')}; workers spawn nothing`,
+        `Worker tier-line guard: ${context} renders a spawn-site tier line at body line ${lines.join(', ')}; workers spawn nothing`,
       );
     }
     return body;
@@ -1374,12 +1339,9 @@ try {
     if (!knownAgents.has(agent)) {
       throw new Error(`Fast-capable route resolves to unknown worker "${agent}"`);
     }
-    if (knownAgents.has(`${agent}-fast`)) {
-      throw new Error(`Generated Fast worker name collides with src/agents/${agent}-fast.md`);
-    }
   }
   validateAgentProfileMappings(AGENT_PROFILE_MAPPINGS, {
-    context: 'native execution-profile mappings',
+    context: 'AGENT_PROFILE_MAPPINGS (build.mjs)',
   });
   validateModelTierMappings(MODEL_TIER_MAPPINGS, { context: 'MODEL_TIER_MAPPINGS (build.mjs)' });
   validatePanelModelAllowlist(PANEL_MODEL_ALLOWLIST, MODEL_TIER_MAPPINGS, {
@@ -1540,7 +1502,7 @@ try {
       }
     }
     // Every Fast reference binds to the last spawn-site marker before it inside the phase, and all
-    // of them to the same one: that site alone renders the portable Fast tier line.
+    // of them to the same one: that site alone renders the Fast tier line.
     const lineAt = (offset) => profileSourceText.slice(0, offset).split('\n').length;
     const phaseMarkers = collectSpawnSiteMarkers(profileSourceText, {
       context: source.context,
@@ -1693,7 +1655,7 @@ try {
   }
 
   // Shared fragments deferred via ```lazy-include across all sources; each is
-  // shipped once per harness as shared/<name>.md (see the per-harness loop).
+  // shipped as shared/<name>.md (see the output section).
   const lazyFragments = new Set();
   const projectRoutingConsumers = new Set([
     'shared/build-delegated-run.md',
@@ -1994,6 +1956,7 @@ try {
       })),
   ];
   assertPortableRouteSources(tierDirectiveSources);
+  assertBuildTargetPlaceholderSources(tierDirectiveSources);
   for (const { context, owner, text } of tierDirectiveSources) {
     if (owner === null) {
       if (text.includes(SPAWN_SITE_MARKER_PREFIX)) {
@@ -2054,22 +2017,7 @@ try {
       }
     }
   }
-  for (const target of ['claude', 'codex', 'portable']) {
-    const graph = projectTargetGraph({
-      target,
-      sources: new Map(tierDirectiveSources.map(({ context, text }) => [context, text])),
-      spawnSites,
-      runtimeScriptFiles: RUNTIME_SCRIPT_FILES,
-      workflowEdges: WORKFLOW_EDGES,
-      manifest: ownershipManifest,
-    });
-    targetGraphs.set(target, graph);
-    assertAutopilotSpawnRoutes(
-      [...graph.sources].map(([context, text]) => ({ context, text })),
-      graph.workflowEdges,
-      graph,
-    );
-  }
+  assertAutopilotSpawnRoutes(tierDirectiveSources, WORKFLOW_EDGES);
   modelTierConfig = {
     sites: new Map(spawnSites.map((site) => [site.id, site])),
     mappings: MODEL_TIER_MAPPINGS,
@@ -2079,49 +2027,43 @@ try {
   };
 
   // Project ownership only after the execution sites and their named roles are validated.
-  for (const [target, graph] of targetGraphs) {
-    const sharedSources = new Map(
-      [...graph.sources]
-        .filter(([context]) => context.startsWith('shared/'))
-        .map(([context, text]) => [basename(context, '.md'), text]),
-    );
-    assertWorkflowEdgeContract(
+  const sharedSources = new Map(
+    tierDirectiveSources
+      .filter(({ context }) => context.startsWith('shared/'))
+      .map(({ context, text }) => [basename(context, '.md'), text]),
+  );
+  assertWorkflowEdgeContract(
+    {
+      toolSources: toolOwnershipSources,
+      sharedSources,
+      exposedTools: EXPOSED_TOOLS,
+      aliases: DEPRECATED_TOOL_ALIASES.map((entry) => entry.alias),
+      workflowEdges: WORKFLOW_EDGES,
+      pointerReferences: WORKFLOW_POINTER_REFERENCES,
+      toolModes: MODE_TOOLS,
+    },
+    { context: 'setup-status workflow edges' },
+  );
+  // Generated scripts/setup-status-owners.json (#485).
+  const setupStatusProjectionJson = `${JSON.stringify(
+    deriveSetupStatusProjection(
       {
+        manifest: ownershipManifest,
         toolSources: toolOwnershipSources,
+        agentSources: new Map(
+          agentRecommendationSources.map((source) => [source.consumer, source.text]),
+        ),
         sharedSources,
         exposedTools: EXPOSED_TOOLS,
-        aliases: DEPRECATED_TOOL_ALIASES.map((entry) => entry.alias),
-        workflowEdges: graph.workflowEdges,
-        pointerReferences: WORKFLOW_POINTER_REFERENCES,
-        toolModes: MODE_TOOLS,
-        targetGraph: graph,
+        workflowEdges: WORKFLOW_EDGES,
+        spawnSites,
+        version: VERSION,
       },
-      { context: `setup-status workflow edges (${target})` },
-    );
-    setupStatusProjections.set(
-      target,
-      `${JSON.stringify(
-        deriveSetupStatusProjection(
-          {
-            manifest: graph.manifest,
-            toolSources: toolOwnershipSources,
-            agentSources: new Map(
-              agentRecommendationSources.map((source) => [source.consumer, source.text]),
-            ),
-            sharedSources,
-            exposedTools: EXPOSED_TOOLS,
-            workflowEdges: graph.workflowEdges,
-            spawnSites: graph.spawnSites,
-            targetGraph: graph,
-            version: VERSION,
-          },
-          { context: `setup-status ownership projection (${target})` },
-        ),
-        null,
-        2,
-      )}\n`,
-    );
-  }
+      { context: 'setup-status ownership projection' },
+    ),
+    null,
+    2,
+  )}\n`;
 
   if (tools.length === 0 || agents.length === 0) {
     throw new Error(`No tool or agent sources found under ${SOURCE_DIR}`);
@@ -2149,7 +2091,7 @@ try {
   // delegate/route frontend agents must source from effective-web, so it must
   // not reappear here — otherwise Effective Flow carries a second, drifting
   // standards copy. Bare, unversioned mentions (e.g. "wende WCAG an") are
-  // allowed. Descriptions flow into both harness outputs, so scan frontmatter
+  // allowed. Descriptions flow into the built output, so scan frontmatter
   // together with the body.
   const VERSIONED_STANDARD = /\bWCAG\s*\d/i;
   const assertNoVersionedStandard = (text, context) => {
@@ -2174,8 +2116,8 @@ try {
   // it must not defer meaning to a historical "original" agent, to a sibling by
   // relative comparison, or to another agent via a "Wie bei {{AGENT:…}}"
   // shorthand. A legitimate {{AGENT:X}} delegation reference stays allowed. Scan
-  // frontmatter together with the body, since descriptions flow into both
-  // harness outputs. The pure checker lives in build-lib.mjs and is unit-tested.
+  // frontmatter together with the body, since descriptions flow into the
+  // built output. The pure checker lives in build-lib.mjs and is unit-tested.
   const contractViolations = [];
   for (const a of agents) {
     for (const v of findSelfReferentialContractPhrases(`${a.fm}\n${a.body}`)) {
@@ -2233,43 +2175,25 @@ try {
     context: 'SKILL.md',
   });
 
-  const skillInvocation = (harness, name) =>
-    harness === 'codex'
-      ? `$${SKILL_NAME} ${name}`
-      : harness === 'portable'
-        ? `${SKILL_NAME} ${name}`
-        : `/${SKILL_NAME} ${name}`;
-  const routerDescForHarness = (harness) =>
-    harness === 'codex'
-      ? routerDesc.replaceAll(`/${SKILL_NAME}`, `$${SKILL_NAME}`)
-      : harness === 'portable'
-        ? routerDesc.replaceAll(`/${SKILL_NAME}`, SKILL_NAME)
-        : routerDesc;
-  const workerResolutionForHarness = (harness) => {
-    if (harness === 'claude') {
-      return `registered native Claude Code agents named \`${AGENT_PREFIX}<worker>\``;
+  // The harness-neutral notation; INVOCATION_GUIDANCE tells a reader which prefix the host takes.
+  const skillInvocation = (name) => `${SKILL_NAME} ${name}`;
+  const portableRouterDesc = routerDesc.replaceAll(`/${SKILL_NAME}`, SKILL_NAME);
+  const workerResolution =
+    "bundled `workers/effective-flow-<worker>.md` contracts delegated through the host harness's built-in general-purpose subagent mechanism or, for eligible worker leaves, the transport in `shared/t3-delegation-transport.md`";
+  const toolCatalog = TOOL_GROUPS.map((group) => {
+    const lines = [`### ${group.title}`];
+    if (group.when) lines.push(`_${group.when}_`);
+    lines.push('');
+    for (const name of group.tools) {
+      const t = tools.find((x) => x.name === name);
+      lines.push(`- \`${skillInvocation(name)}\` — ${t.catalogHint}`);
     }
-    if (harness === 'codex') {
-      return `registered native Codex agents named \`${AGENT_PREFIX}<worker>\``;
-    }
-    return "bundled `workers/effective-flow-<worker>.md` contracts delegated through the host harness's built-in general-purpose subagent mechanism or, for eligible worker leaves, the transport in `shared/t3-delegation-transport.md`";
-  };
-  const catalogForHarness = (harness) =>
-    TOOL_GROUPS.map((group) => {
-      const lines = [`### ${group.title}`];
-      if (group.when) lines.push(`_${group.when}_`);
-      lines.push('');
-      for (const name of group.tools) {
-        const t = tools.find((x) => x.name === name);
-        lines.push(`- \`${skillInvocation(harness, name)}\` — ${t.catalogHint}`);
-      }
-      return lines.join('\n');
-    }).join('\n\n');
+    return lines.join('\n');
+  }).join('\n\n');
 
   // Router dispatch clause for the retired names. Rendered from the declared
-  // alias list through the same per-harness invocation helper as the catalog.
-  const deprecatedAliasesForHarness = (harness) =>
-    renderDeprecatedAliasClause(DEPRECATED_TOOL_ALIASES, (name) => skillInvocation(harness, name));
+  // alias list through the same invocation helper as the catalog.
+  const deprecatedAliases = renderDeprecatedAliasClause(DEPRECATED_TOOL_ALIASES, skillInvocation);
 
   // Static autocomplete hint for the `<tool>` argument, kept in sync with
   // EXPOSED_TOOLS. Deprecated aliases stay out: a user who types the old name is
@@ -2289,69 +2213,50 @@ try {
   // and shipped too, which is what makes its own pointer resolve. `seen` doubles
   // as the cycle guard the lazy path otherwise lacks (the eager resolver tracks
   // its own chain).
-  //
-  // Bodies retain the common include semantics, but each target follows its own explicit
-  // route edges before rendering. Native fragments and their ordering keep the baseline closure.
-  const lazyFragmentBodiesByTarget = new Map();
-  for (const [target, graph] of targetGraphs) {
-    const bodies = new Map();
-    const pending = [...lazyFragments].filter(graph.applies);
-    for (const text of graph.sources.values()) {
-      pending.push(...portableRouteDependencies(text, target));
-    }
-    const seen = new Set();
+  const lazyFragmentBodies = new Map();
+  {
+    const pending = [...lazyFragments];
+    for (const { text } of tierDirectiveSources) pending.push(...portableRouteDependencies(text));
     while (pending.length > 0) {
       const name = pending.shift();
-      if (seen.has(name)) continue;
-      seen.add(name);
+      if (lazyFragmentBodies.has(name)) continue;
       const fragPath = join(SHARED_DIR, `${name}.md`);
       if (!existsSync(fragPath))
         throw new Error(`lazy-include fragment source not found: ${fragPath}`);
       const context = `shared/${name}.md`;
-      const eager = resolveIncludes(graph.sources.get(context), context);
+      const eager = resolveIncludes(readFileSync(fragPath, 'utf8'), context);
       const { body } = resolveLazyIncludes(eager, { context });
-      pending.push(...graph.includeNames(eager).lazy);
-      bodies.set(name, body.replace(/\{\{VERSION\}\}/g, VERSION_STRING));
+      pending.push(...collectIncludeNames(eager).lazy, ...portableRouteDependencies(eager));
+      lazyFragmentBodies.set(name, body.replace(/\{\{VERSION\}\}/g, VERSION_STRING));
     }
-    lazyFragmentBodiesByTarget.set(target, bodies);
   }
 
-  // --- Per-consumer output ---
+  // --- Output ---
+  {
+    const skillDir = PORTABLE_SKILL_DIR;
 
-  for (const harness of ['claude', 'codex', 'portable']) {
-    const skillDir =
-      harness === 'claude'
-        ? CLAUDE_SKILL_DIR
-        : harness === 'codex'
-          ? CODEX_SKILL_DIR
-          : PORTABLE_SKILL_DIR;
-
-    const graph = targetGraphs.get(harness);
-    setupStatusProjectionJson = setupStatusProjections.get(harness);
-
-    // Every independently installable skill carries the canonical repository license.
+    // The installable skill carries the canonical repository license.
     copyFileSync(LICENSE_SRC, join(skillDir, 'LICENSE'));
 
     // Router SKILL.md
     const routerBody = renderGeneratedBody(
       routerBodyRaw
         // Replacer functions insert generated text literally; a replacement string
-        // would read `$` sequences (such as the portable "`$`" chip text) as patterns.
-        .replace(/\{\{TOOL_CATALOG\}\}/g, () => catalogForHarness(harness))
-        .replace(/\{\{DEPRECATED_ALIASES\}\}/g, () => deprecatedAliasesForHarness(harness))
-        .replace(/\{\{WORKER_RESOLUTION\}\}/g, () => workerResolutionForHarness(harness))
-        .replace(/\{\{INVOCATION_GUIDANCE\}\}/g, () => invocationGuidanceForHarness(harness)),
-      harness,
+        // would read `$` sequences (such as the "`$`" chip text) as patterns.
+        .replace(/\{\{TOOL_CATALOG\}\}/g, () => toolCatalog)
+        .replace(/\{\{DEPRECATED_ALIASES\}\}/g, () => deprecatedAliases)
+        .replace(/\{\{WORKER_RESOLUTION\}\}/g, () => workerResolution)
+        .replace(/\{\{INVOCATION_GUIDANCE\}\}/g, () => INVOCATION_GUIDANCE),
       {
         ...refConfig,
         context: 'SKILL.md',
       },
     );
-    assertRouterInvocationGuidance(routerBody, harness);
+    assertRouterInvocationGuidance(routerBody);
     const routerContent = [
       '---',
       `name: ${routerName}`,
-      `description: "${routerDescForHarness(harness)}"`,
+      `description: "${portableRouterDesc}"`,
       `argument-hint: "${argumentHint}"`,
       'metadata:',
       `  source-repository: "${SOURCE_REPOSITORY}"`,
@@ -2360,9 +2265,9 @@ try {
     ].join('\n');
     writeFileSync(join(skillDir, 'SKILL.md'), routerContent);
 
-    // Dependency-free runtime helper, byte-identical in every consumer target.
+    // Dependency-free runtime helper, byte-identical to its source.
     mkdirSync(join(skillDir, 'scripts'), { recursive: true });
-    for (const file of graph.runtimeScriptFiles) {
+    for (const file of RUNTIME_SCRIPT_FILES) {
       copyFileSync(join(RUNTIME_SCRIPTS_DIR, file), join(skillDir, 'scripts', file));
     }
     copyFileSync(
@@ -2395,27 +2300,21 @@ try {
       `${JSON.stringify(
         {
           schemaVersion: 1,
-          target: harness,
+          target: 'portable',
           mappings: MODEL_TIER_MAPPINGS,
           panelModels: PANEL_MODEL_ALLOWLIST,
           roles: Object.fromEntries(agentTiers),
-          sites: graph.spawnSites.map(({ id, downAllowed, panel, clauses }) => ({
+          sites: spawnSites.map(({ id, downAllowed, panel, clauses }) => ({
             id,
             downAllowed,
             panel,
             clauses: clauses.map(({ role, tier }) => ({ role: role ?? null, tier })),
           })),
-          // Only the portable build renders the per-spawn Fast tier; native builds use sidecars.
-          // Only the portable build can delegate through T3 Code, so only it carries the pins.
-          ...(harness === 'portable'
-            ? {
-                fast: {
-                  mappings: AGENT_PROFILE_MAPPINGS.fast,
-                  sites: [...fastSpawnSites].sort(),
-                },
-                t3Pins: T3_MODEL_PINS,
-              }
-            : {}),
+          fast: {
+            mappings: AGENT_PROFILE_MAPPINGS.fast,
+            sites: [...fastSpawnSites].sort(),
+          },
+          t3Pins: T3_MODEL_PINS,
         },
         null,
         2,
@@ -2434,7 +2333,7 @@ try {
 
     // Tools (exposed + internal), no frontmatter — loaded on demand by the router.
     for (const t of tools) {
-      const rendered = renderGeneratedBody(t.body, harness, {
+      const rendered = renderGeneratedBody(t.body, {
         ...refConfig,
         context: `tools/${t.name}.md`,
       });
@@ -2445,7 +2344,7 @@ try {
         });
         if (violations.length > 0) {
           throw new Error(
-            `structure-gate wiring guard: rendered ${harness} tools/${t.name}.md: ` +
+            `structure-gate wiring guard: rendered tools/${t.name}.md: ` +
               violations.map(({ reason }) => reason).join('; '),
           );
         }
@@ -2453,17 +2352,16 @@ try {
       writeFileSync(join(skillDir, 'tools', `${t.name}.md`), rendered);
     }
 
-    // Lazy-loaded shared fragments (#99): each deferred fragment is shipped once
-    // per harness as shared/<name>.md so a tool's load pointer resolves. Bodies
-    // come from the closure above (nested eager includes, nested load pointers,
-    // version); only the harness-specific rendering (refs/ask) happens here.
-    const lazyFragmentBodies = lazyFragmentBodiesByTarget.get(harness);
+    // Lazy-loaded shared fragments (#99): each deferred fragment is shipped as
+    // shared/<name>.md so a tool's load pointer resolves. Bodies come from the closure
+    // above (nested eager includes, nested load pointers, version); only the reference
+    // and ask rendering happens here.
     if (lazyFragmentBodies.size > 0) {
       mkdirSync(join(skillDir, 'shared'), { recursive: true });
       for (const [name, fragBody] of lazyFragmentBodies) {
         writeFileSync(
           join(skillDir, 'shared', `${name}.md`),
-          renderGeneratedBody(fragBody, harness, {
+          renderGeneratedBody(fragBody, {
             ...refConfig,
             context: `shared/${name}.md`,
           }),
@@ -2471,304 +2369,95 @@ try {
       }
     }
 
-    // Native sidecars or portable worker-contract resources.
+    // Bundled worker contracts.
     for (const a of agents) {
       const context = `agents/${a.name}.md`;
-      if (harness === 'claude') {
-        const { model: claudeModel, effort: claudeEffort } = MODEL_TIER_MAPPINGS[a.tier].claude;
-        const claudeColor = getNested(a.fm, 'claude', 'color', { context });
-        const claudeTools = getNestedArray(a.fm, 'claude', 'tools', { context });
-        const agentDesc = cleanDescription(getField(a.fm, 'description')).replace(/"/g, '\\"');
-
-        const claudeAgentName = `${AGENT_PREFIX}${a.name}`;
-        let agentFm = '---\n';
-        agentFm += `name: ${claudeAgentName}\n`;
-        agentFm += `description: "${agentDesc}"\n`;
-        agentFm += `model: ${claudeModel}\n`;
-        agentFm += `effort: ${claudeEffort}\n`;
-        if (claudeColor) agentFm += `color: ${claudeColor}\n`;
-        if (claudeTools) {
-          const toolList = claudeTools
-            .split(',')
-            .map((t) => t.trim())
-            .filter(Boolean)
-            .join(', ');
-          agentFm += `tools: ${toolList}\n`;
-        }
-        agentFm += '---\n';
-        const renderedBody = assertNoWorkerTierLine(
-          renderGeneratedBody(a.body, 'claude', { ...refConfig, context }),
-          'claude',
+      const workerName = `${AGENT_PREFIX}${a.name}`;
+      const contract = [
+        `# ${workerName}`,
+        '',
+        cleanDescription(getField(a.fm, 'description')),
+        '',
+        assertNoWorkerTierLine(
+          renderGeneratedBody(a.body, { ...refConfig, context }),
           context,
-        );
-        const baseArtifact = agentFm + renderedBody;
-        writeFileSync(join(CLAUDE_AGENTS_DIR, `${claudeAgentName}.md`), baseArtifact);
-
-        if (fastProfileAgents.has(a.name)) {
-          const fastName = `${claudeAgentName}-fast`;
-          const fastDescription =
-            `${cleanDescription(getField(a.fm, 'description'))}${FAST_PROFILE_DESCRIPTION_SUFFIX}`.replace(
-              /"/g,
-              '\\"',
-            );
-          const fastMapping = AGENT_PROFILE_MAPPINGS.fast.claude;
-          let fastFm = '---\n';
-          fastFm += `name: ${fastName}\n`;
-          fastFm += `description: "${fastDescription}"\n`;
-          fastFm += `model: ${fastMapping.model}\n`;
-          fastFm += `effort: ${fastMapping.effort}\n`;
-          if (claudeColor) fastFm += `color: ${claudeColor}\n`;
-          if (claudeTools) {
-            const toolList = claudeTools
-              .split(',')
-              .map((tool) => tool.trim())
-              .filter(Boolean)
-              .join(', ');
-            fastFm += `tools: ${toolList}\n`;
-          }
-          fastFm += '---\n';
-          const fastArtifact = fastFm + renderedBody;
-          if (extractBody(fastArtifact) !== extractBody(baseArtifact)) {
-            throw new Error(`Claude Fast worker body differs from its base worker: ${fastName}`);
-          }
-          writeFileSync(join(CLAUDE_AGENTS_DIR, `${fastName}.md`), fastArtifact);
-        }
-      } else if (harness === 'codex') {
-        const { model: codexModel, reasoning_effort: codexEffort } =
-          MODEL_TIER_MAPPINGS[a.tier].codex;
-        const codexSandbox = normalizeCodexSandboxMode(
-          getNested(a.fm, 'codex', 'sandbox_mode', { context }),
-          a.name,
-        );
-        const tomlDesc = cleanDescription(getField(a.fm, 'description'));
-
-        const codexAgentName = `${AGENT_PREFIX}${a.name}`;
-        const codexBody = assertNoWorkerTierLine(
-          renderGeneratedBody(a.body, 'codex', { ...refConfig, context }),
-          'codex',
-          context,
-        );
-        const writeCodexAgent = (name, description, mapping) => {
-          let toml = `name = ${tomlString(name)}\n`;
-          toml += `description = ${tomlString(description)}\n`;
-          toml += `model = ${tomlString(mapping.model)}\n`;
-          toml += `model_reasoning_effort = ${tomlString(mapping.reasoning_effort)}\n`;
-          if (codexSandbox) toml += `sandbox_mode = ${tomlString(codexSandbox)}\n`;
-          toml += `developer_instructions = '''\n${codexBody.replace(/\n+$/, '')}\n'''\n`;
-          writeFileSync(join(CODEX_AGENTS_DIR, `${name}.toml`), toml);
-        };
-        writeCodexAgent(codexAgentName, tomlDesc, {
-          model: codexModel,
-          reasoning_effort: codexEffort,
-        });
-        if (fastProfileAgents.has(a.name)) {
-          writeCodexAgent(
-            `${codexAgentName}-fast`,
-            `${tomlDesc}${FAST_PROFILE_DESCRIPTION_SUFFIX}`,
-            AGENT_PROFILE_MAPPINGS.fast.codex,
-          );
-        }
-        // Codex loads the role file after spawn parameters, so every allowed tier move needs its own
-        // sidecar: a standard role moves to mechanical or deep, a deep-fast role escalates to deep.
-        const variantTiers = { standard: ['mechanical', 'deep'], 'deep-fast': ['deep'] }[a.tier];
-        if (variantTiers) {
-          for (const tier of variantTiers) {
-            writeCodexAgent(
-              `${codexAgentName}-tier-${tier}`,
-              `${tomlDesc} ${tier} tier variant; use only for an allowed tier move.`,
-              MODEL_TIER_MAPPINGS[tier].codex,
-            );
-          }
-        }
-      } else {
-        const workerName = `${AGENT_PREFIX}${a.name}`;
-        const description = cleanDescription(getField(a.fm, 'description'));
-        const contract = [
-          `# ${workerName}`,
-          '',
-          description,
-          '',
-          assertNoWorkerTierLine(
-            renderGeneratedBody(a.body, 'portable', { ...refConfig, context }),
-            'portable',
-            context,
-          ).replace(/\n+$/, ''),
-          '',
-        ].join('\n');
-        writeFileSync(join(PORTABLE_WORKERS_DIR, `${workerName}.md`), contract);
-      }
+        ).replace(/\n+$/, ''),
+        '',
+      ].join('\n');
+      writeFileSync(join(PORTABLE_WORKERS_DIR, `${workerName}.md`), contract);
     }
   }
 
-  const baseWorkerStems = agents.map(({ name }) => `${AGENT_PREFIX}${name}`).sort();
-  const claudeFastWorkerStems = [...fastProfileAgents]
-    .map((name) => `${AGENT_PREFIX}${name}-fast`)
-    .sort();
-  const standardWorkerStems = agents
-    .filter(({ tier }) => tier === 'standard')
-    .map(({ name }) => `${AGENT_PREFIX}${name}`)
-    .sort();
-  const deepFastWorkerStems = agents
-    .filter(({ tier }) => tier === 'deep-fast')
-    .map(({ name }) => `${AGENT_PREFIX}${name}`)
-    .sort();
-  const codexTierWorkerStems = [
-    ...standardWorkerStems.flatMap((stem) => [`${stem}-tier-mechanical`, `${stem}-tier-deep`]),
-    ...deepFastWorkerStems.map((stem) => `${stem}-tier-deep`),
-  ].sort();
-  const nativeInventories = {
-    claude: {
-      schemaVersion: NATIVE_AGENT_INVENTORY_SCHEMA_VERSION,
-      harness: 'claude',
-      baseWorkers: baseWorkerStems,
-      fastWorkers: claudeFastWorkerStems,
-      tierWorkers: [],
-      standardWorkers: standardWorkerStems,
-      deepFastWorkers: deepFastWorkerStems,
-    },
-    codex: {
-      schemaVersion: NATIVE_AGENT_INVENTORY_SCHEMA_VERSION,
-      harness: 'codex',
-      baseWorkers: baseWorkerStems,
-      fastWorkers: claudeFastWorkerStems,
-      tierWorkers: codexTierWorkerStems,
-      standardWorkers: standardWorkerStems,
-      deepFastWorkers: deepFastWorkerStems,
-    },
-  };
-  const nativeInventoryPaths = {
-    claude: join(CLAUDE_SKILL_DIR, 'native-agent-inventory.json'),
-    codex: join(CODEX_SKILL_DIR, 'native-agent-inventory.json'),
-  };
-  for (const harness of ['claude', 'codex']) {
-    writeFileSync(
-      nativeInventoryPaths[harness],
-      `${JSON.stringify(nativeInventories[harness], null, 2)}\n`,
-    );
-  }
-  const parsedClaudeInventory = parseNativeAgentInventory(
-    readFileSync(nativeInventoryPaths.claude, 'utf8'),
-    { context: 'generated Claude native-agent-inventory.json' },
-  );
-  const parsedCodexInventory = parseNativeAgentInventory(
-    readFileSync(nativeInventoryPaths.codex, 'utf8'),
-    { context: 'generated Codex native-agent-inventory.json' },
-  );
-  reconcileNativeAgentInventories(parsedClaudeInventory, parsedCodexInventory, {
-    claudeArtifacts: readdirSync(CLAUDE_AGENTS_DIR),
-    codexArtifacts: readdirSync(CODEX_AGENTS_DIR),
-    context: 'generated native agent distribution',
-  });
+  const workerNames = new Set(agents.map(({ name }) => `${AGENT_PREFIX}${name}`));
+  // Names of the removed Fast worker variants; the rendered text must never send a reader to one.
+  const fastWorkerNames = [...fastProfileAgents].map((name) => `${AGENT_PREFIX}${name}-fast`);
 
   // --- License shipping guard ---
-  const canonicalLicense = readFileSync(LICENSE_SRC);
-  for (const [target, skillDir] of [
-    ['claude', CLAUDE_SKILL_DIR],
-    ['codex', CODEX_SKILL_DIR],
-    ['portable', PORTABLE_SKILL_DIR],
-  ]) {
-    const shipped = join(skillDir, 'LICENSE');
+  {
+    const shipped = join(PORTABLE_SKILL_DIR, 'LICENSE');
     if (!existsSync(shipped)) {
-      throw new Error(`license shipping guard: ${target} is missing ${shipped}`);
+      throw new Error(`license shipping guard: missing ${shipped}`);
     }
-    if (!canonicalLicense.equals(readFileSync(shipped))) {
-      throw new Error(`license shipping guard: ${target} copy differs from LICENSE`);
+    if (!readFileSync(LICENSE_SRC).equals(readFileSync(shipped))) {
+      throw new Error('license shipping guard: the shipped copy differs from LICENSE');
     }
   }
 
   // --- Runtime helper shipping guard (#169) ---
-  for (const [target, skillDir] of [
-    ['claude', CLAUDE_SKILL_DIR],
-    ['codex', CODEX_SKILL_DIR],
-    ['portable', PORTABLE_SKILL_DIR],
-  ]) {
-    const graph = targetGraphs.get(target);
-    for (const file of graph.runtimeScriptFiles) {
+  {
+    const scriptsDir = join(PORTABLE_SKILL_DIR, 'scripts');
+    for (const file of RUNTIME_SCRIPT_FILES) {
       const source = readFileSync(join(RUNTIME_SCRIPTS_DIR, file));
-      const shipped = join(skillDir, 'scripts', file);
+      const shipped = join(scriptsDir, file);
       if (!existsSync(shipped)) {
-        throw new Error(`runtime helper shipping guard: ${target} is missing ${shipped}`);
+        throw new Error(`runtime helper shipping guard: missing ${shipped}`);
       }
       if (!source.equals(readFileSync(shipped))) {
         throw new Error(
-          `runtime helper shipping guard: ${target} copy differs from src/scripts/${file}`,
+          `runtime helper shipping guard: the shipped copy differs from src/scripts/${file}`,
         );
       }
     }
     // A qualification overlay exists only as a core-function parameter in tests; no file that
     // could serve as one is ever shipped.
-    const overlays = readdirSync(join(skillDir, 'scripts')).filter((name) => /overlay/i.test(name));
+    const overlays = readdirSync(scriptsDir).filter((name) => /overlay/i.test(name));
     if (overlays.length > 0) {
-      throw new Error(`runtime helper shipping guard: ${target} ships ${overlays.join(', ')}`);
+      throw new Error(`runtime helper shipping guard: the build ships ${overlays.join(', ')}`);
     }
-    const projection = join(skillDir, 'scripts', SETUP_STATUS_PROJECTION_FILE);
-    if (
-      !existsSync(projection) ||
-      readFileSync(projection, 'utf8') !== setupStatusProjections.get(target)
-    ) {
+    const projection = join(scriptsDir, SETUP_STATUS_PROJECTION_FILE);
+    if (!existsSync(projection) || readFileSync(projection, 'utf8') !== setupStatusProjectionJson) {
       throw new Error(
-        `runtime helper shipping guard: ${target} is missing or differs in scripts/${SETUP_STATUS_PROJECTION_FILE}`,
+        `runtime helper shipping guard: scripts/${SETUP_STATUS_PROJECTION_FILE} is missing or differs`,
       );
     }
   }
 
-  // --- Guard: every lazy-loaded fragment ships on its applicable target (#99) ---
-  // Common pointers resolve everywhere; explicit portable route edges resolve only there.
-  for (const [harness, skillDir] of [
-    ['claude', CLAUDE_SKILL_DIR],
-    ['codex', CODEX_SKILL_DIR],
-    ['portable', PORTABLE_SKILL_DIR],
-  ]) {
-    for (const name of lazyFragmentBodiesByTarget.get(harness).keys()) {
-      const shipped = join(skillDir, 'shared', `${name}.md`);
-      if (!existsSync(shipped)) {
-        throw new Error(
-          `lazy-include guard (#99): fragment "${name}" is referenced but not shipped for ${harness} (${shipped})`,
-        );
-      }
+  // --- Guard: every lazy-loaded fragment ships (#99) ---
+  for (const name of lazyFragmentBodies.keys()) {
+    const shipped = join(PORTABLE_SKILL_DIR, 'shared', `${name}.md`);
+    if (!existsSync(shipped)) {
+      throw new Error(
+        `lazy-include guard (#99): fragment "${name}" is referenced but not shipped (${shipped})`,
+      );
     }
   }
 
   // --- Rendered worker-reference completeness guard (#159) ---
   // Source validation proves only that a worker source exists. This second
-  // layer walks every rendered instruction and verifies the actual consumer
-  // artifact: native registered sidecar or portable bundled contract.
+  // layer walks every rendered instruction and verifies the bundled contract.
   const renderedFiles = (root) => {
     const files = [];
     const visit = (dir) => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const path = join(dir, entry.name);
         if (entry.isDirectory()) visit(path);
-        else if (entry.name.endsWith('.md') || entry.name.endsWith('.toml')) files.push(path);
+        else if (entry.name.endsWith('.md')) files.push(path);
       }
     };
     visit(root);
     return files.sort();
   };
 
-  const targetConfigs = [
-    {
-      name: 'claude',
-      root: DIST_CLAUDE,
-      workerPath: (ref) => join(CLAUDE_AGENTS_DIR, `${ref}.md`),
-      metadata: (ref) => `name: ${ref}`,
-      workerNames: new Set([...baseWorkerStems, ...claudeFastWorkerStems]),
-    },
-    {
-      name: 'codex',
-      root: DIST_CODEX,
-      workerPath: (ref) => join(CODEX_AGENTS_DIR, `${ref}.toml`),
-      metadata: (ref) => `name = ${tomlString(ref)}`,
-      workerNames: new Set([...baseWorkerStems, ...claudeFastWorkerStems, ...codexTierWorkerStems]),
-    },
-    {
-      name: 'portable',
-      root: DIST_PORTABLE,
-      workerPath: (ref) => join(PORTABLE_WORKERS_DIR, `${ref}.md`),
-      metadata: (ref) => `# ${ref}`,
-      workerNames: new Set(baseWorkerStems),
-    },
-  ];
   const foreignParameterDiagnostics = [];
   const tierProfiles = [
     ...Object.values(MODEL_TIER_MAPPINGS),
@@ -2776,16 +2465,13 @@ try {
   ];
   // Panel models and T3 catalog pins are provider names too: no rendered prose may name one,
   // since the panel line defers the model to `model-selection` and the pins live only in the
-  // portable contract.
-  const claudeModelNames = [
+  // model-selection contract.
+  const providerModelNames = [
     ...new Set([
-      ...tierProfiles.map(({ claude }) => claude.model),
-      ...PANEL_MODEL_ALLOWLIST.claude,
+      ...tierProfiles.flatMap(({ claude, codex }) => [claude.model, codex.model]),
+      ...Object.values(PANEL_MODEL_ALLOWLIST).flat(),
       ...Object.values(T3_MODEL_PINS),
     ]),
-  ];
-  const codexModelNames = [
-    ...new Set([...tierProfiles.map(({ codex }) => codex.model), ...PANEL_MODEL_ALLOWLIST.codex]),
   ];
 
   // Repository-only reference guard (#497): the set is collected once from the
@@ -2816,97 +2502,72 @@ try {
   const payloadRelative = (root, file) => relative(root, file).split(sep).join('/');
   const repositoryOnlyDiagnostics = [];
 
-  for (const target of targetConfigs) {
-    const files = renderedFiles(target.root);
-    const payloadFiles = new Set();
-    const collectPayload = (dir) => {
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        const path = join(dir, entry.name);
-        if (entry.isDirectory()) collectPayload(path);
-        else payloadFiles.add(payloadRelative(target.root, path));
-      }
-    };
-    collectPayload(target.root);
-    for (const file of files) {
-      const content = readFileSync(file, 'utf8');
-      const foreignParameters = findForeignHarnessToolParameters(content, target.name);
-      for (const finding of foreignParameters) {
-        foreignParameterDiagnostics.push(
-          `target=${target.name} ` +
-            `file=${relative(target.root, file)} line=${finding.line} ` +
-            `parameter=${finding.parameter}`,
-        );
-      }
-      const filePath = payloadRelative(target.root, file);
-      const repositoryOnlyReferences = findRepositoryOnlyReferences(content, {
-        filePath,
-        payloadFiles,
-        repositoryOnlyFiles,
-        sidecar: target.name !== 'portable' && filePath.startsWith('agents/'),
-      });
-      for (const finding of repositoryOnlyReferences) {
-        const sources = findVerbatimSourceLocations(finding.reference, repositoryOnlySources);
-        repositoryOnlyDiagnostics.push(
-          `target=${target.name} file=${filePath} line=${finding.line} ` +
-            `kind=${finding.kind} reference=${finding.reference} ` +
-            `sources=${sources.length > 0 ? sources.join(', ') : 'no verbatim source match'}`,
-        );
-      }
-      // Shape-matched, not allowlisted: see assertNoUnresolvedPlaceholders.
-      assertNoUnresolvedPlaceholders(content, {
-        context: `rendered ${target.name} file ${relative(target.root, file)}`,
-      });
-      if (content.includes(SPAWN_SITE_MARKER_PREFIX)) {
+  const portableFiles = renderedFiles(DIST_PORTABLE);
+  const payloadFiles = new Set();
+  const collectPayload = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) collectPayload(path);
+      else payloadFiles.add(payloadRelative(DIST_PORTABLE, path));
+    }
+  };
+  collectPayload(DIST_PORTABLE);
+  const workerPath = (name) => join(PORTABLE_WORKERS_DIR, `${name}.md`);
+  for (const file of portableFiles) {
+    const content = readFileSync(file, 'utf8');
+    const filePath = payloadRelative(DIST_PORTABLE, file);
+    for (const finding of findForeignHarnessToolParameters(content)) {
+      foreignParameterDiagnostics.push(
+        `file=${filePath} line=${finding.line} parameter=${finding.parameter}`,
+      );
+    }
+    const repositoryOnlyReferences = findRepositoryOnlyReferences(content, {
+      filePath,
+      payloadFiles,
+      repositoryOnlyFiles,
+    });
+    for (const finding of repositoryOnlyReferences) {
+      const sources = findVerbatimSourceLocations(finding.reference, repositoryOnlySources);
+      repositoryOnlyDiagnostics.push(
+        `file=${filePath} line=${finding.line} ` +
+          `kind=${finding.kind} reference=${finding.reference} ` +
+          `sources=${sources.length > 0 ? sources.join(', ') : 'no verbatim source match'}`,
+      );
+    }
+    // Shape-matched, not allowlisted: see assertNoUnresolvedPlaceholders.
+    assertNoUnresolvedPlaceholders(content, { context: `rendered file ${filePath}` });
+    if (content.includes(SPAWN_SITE_MARKER_PREFIX)) {
+      throw new Error(
+        `spawn-site marker guard: rendered file ${filePath} still carries a spawn-site marker`,
+      );
+    }
+    // The Fast tier line stands directly before the Model selection line of an authorized Fast site.
+    const contentLines = content.split('\n');
+    for (const line of findRenderedFastTierLines(content)) {
+      const site = contentLines[line]?.match(/^[ \t]*Model selection site: `([^`]+)`/)?.[1];
+      if (!fastSpawnSites.has(site)) {
         throw new Error(
-          `spawn-site marker guard: rendered ${target.name} file ${relative(target.root, file)} still carries a spawn-site marker`,
+          `Fast tier line guard: file ${filePath} line ${line} renders a Fast tier line outside an authorized Fast spawn site`,
         );
-      }
-      // The Fast tier line is portable-only and stands directly before the Model selection line
-      // of an authorized Fast site.
-      const contentLines = content.split('\n');
-      for (const line of findRenderedFastTierLines(content)) {
-        const site = contentLines[line]?.match(/^[ \t]*Model selection site: `([^`]+)`/)?.[1];
-        if (target.name !== 'portable' || !fastSpawnSites.has(site)) {
-          throw new Error(
-            `Fast tier line guard: ${target.name} file ${relative(target.root, file)} line ${line} renders a Fast tier line outside an authorized portable Fast spawn site`,
-          );
-        }
-      }
-      // A native target names only its own provider's models; portable is checked below, where
-      // build-generated tier text is the one place both providers' names may appear.
-      if (target.name !== 'portable') {
-        const foreign = findProviderModelNames(content, {
-          modelNames: target.name === 'claude' ? codexModelNames : claudeModelNames,
-        });
-        if (foreign.length > 0) {
-          throw new Error(
-            `foreign provider-model guard: ${target.name} file ${relative(target.root, file)} names ` +
-              foreign.map(({ line, name }) => `${name} (line ${line})`).join(', '),
-          );
-        }
-      }
-      for (const ref of collectRenderedWorkerRefs(content, AGENT_PREFIX, target.workerNames)) {
-        const workerPath = target.workerPath(ref);
-        if (!existsSync(workerPath)) {
-          throw new Error(
-            `worker-reference guard (#159): ${target.name} reference ${ref} in ${file} has no artifact ${workerPath}`,
-          );
-        }
       }
     }
+    for (const ref of collectRenderedWorkerRefs(content, AGENT_PREFIX, workerNames)) {
+      if (!existsSync(workerPath(ref))) {
+        throw new Error(
+          `worker-reference guard (#159): reference ${ref} in ${filePath} has no artifact ${workerPath(ref)}`,
+        );
+      }
+    }
+  }
 
-    for (const ref of target.workerNames) {
-      const workerPath = target.workerPath(ref);
-      if (!existsSync(workerPath)) {
-        throw new Error(
-          `worker-reference guard (#159): ${target.name} is missing worker artifact ${workerPath}`,
-        );
-      }
-      if (!readFileSync(workerPath, 'utf8').includes(target.metadata(ref))) {
-        throw new Error(
-          `worker-reference guard (#159): ${target.name} worker ${workerPath} has mismatched metadata`,
-        );
-      }
+  for (const name of workerNames) {
+    if (!existsSync(workerPath(name))) {
+      throw new Error(`worker-reference guard (#159): missing worker artifact ${workerPath(name)}`);
+    }
+    if (!readFileSync(workerPath(name), 'utf8').includes(`# ${name}`)) {
+      throw new Error(
+        `worker-reference guard (#159): worker ${workerPath(name)} has mismatched metadata`,
+      );
     }
   }
 
@@ -2922,21 +2583,21 @@ try {
     );
   }
 
-  for (const file of renderedFiles(PORTABLE_SKILL_DIR)) {
+  for (const file of portableFiles) {
     const content = readFileSync(file, 'utf8');
-    const refs = collectRenderedWorkerRefs(content, AGENT_PREFIX, new Set(baseWorkerStems));
+    const refs = collectRenderedWorkerRefs(content, AGENT_PREFIX, workerNames);
     if (refs.length > 0 && !content.includes('built-in general-purpose subagent mechanism')) {
       throw new Error(
         `portable worker-reference guard (#159): ${file} names workers without the built-in delegation contract`,
       );
     }
     if (/^(?:model|effort|model_reasoning_effort|reasoning_effort)\s*[:=]/m.test(content)) {
-      throw new Error(`portable native-profile metadata guard: ${file}`);
+      throw new Error(`portable profile metadata guard: ${file}`);
     }
     // Provider model names reach portable output only as build-generated tier text: the marked
     // model-tier table and the two-harness values of a rendered spawn-site line.
     const providerNames = findProviderModelNames(content, {
-      modelNames: [...claudeModelNames, ...codexModelNames],
+      modelNames: providerModelNames,
       allowGenerated: true,
       mappings: MODEL_TIER_MAPPINGS,
       profileMappings: AGENT_PROFILE_MAPPINGS,
@@ -2944,21 +2605,17 @@ try {
     });
     if (providerNames.length > 0) {
       throw new Error(
-        `portable native-profile alias guard: ${file} contains ` +
+        `portable provider-model guard: ${file} contains ` +
           providerNames.map(({ line, name }) => `${name} (line ${line})`).join(', ') +
           ' outside build-generated tier text',
       );
     }
-    for (const fastWorker of claudeFastWorkerStems) {
+    for (const fastWorker of fastWorkerNames) {
       if (content.includes(fastWorker)) {
         throw new Error(`portable Fast-worker guard: ${file} contains ${fastWorker}`);
       }
     }
   }
-  if (existsSync(join(PORTABLE_SKILL_DIR, 'native-agent-inventory.json'))) {
-    throw new Error('portable output must not contain a native agent inventory');
-  }
-
   // --- Context budget report + guard (#99) ---
   // Each tool declares its budget as the last frontmatter line `contextBudget: <n>`; the rationale
   // lives in docs/developer-guide/build-system.md ("Context budget").
@@ -2992,11 +2649,8 @@ try {
   const compareCodeUnits = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   budgetReport = tools
     .map(({ name, contextBudget: limit }) => {
-      const lines = [CLAUDE_SKILL_DIR, CODEX_SKILL_DIR, PORTABLE_SKILL_DIR].map(
-        (skillDir) =>
-          readFileSync(join(skillDir, 'tools', `${name}.md`), 'utf8').split('\n').length,
-      );
-      return { name, lines: Math.max(...lines), limit };
+      const rendered = readFileSync(join(PORTABLE_SKILL_DIR, 'tools', `${name}.md`), 'utf8');
+      return { name, lines: rendered.split('\n').length, limit };
     })
     .sort((a, b) => b.limit - a.limit || compareCodeUnits(a.name, b.name));
   const overBudget = budgetReport.filter((r) => r.lines > r.limit);
@@ -3007,17 +2661,10 @@ try {
     );
   }
 
-  // --- Version-drift guard: all three routers carry the same version ---
+  // --- Version stamp guard: the built router carries the build's version ---
 
-  const claudeRouter = readFileSync(join(CLAUDE_SKILL_DIR, 'SKILL.md'), 'utf8');
-  const codexRouter = readFileSync(join(CODEX_SKILL_DIR, 'SKILL.md'), 'utf8');
-  const portableRouter = readFileSync(join(PORTABLE_SKILL_DIR, 'SKILL.md'), 'utf8');
-  if (
-    !claudeRouter.includes(VERSION_STRING) ||
-    !codexRouter.includes(VERSION_STRING) ||
-    !portableRouter.includes(VERSION_STRING)
-  ) {
-    throw new Error(`version drift — expected "${VERSION_STRING}" in all router outputs`);
+  if (!readFileSync(join(PORTABLE_SKILL_DIR, 'SKILL.md'), 'utf8').includes(VERSION_STRING)) {
+    throw new Error(`version stamp guard — expected "${VERSION_STRING}" in the built router`);
   }
 
   // --- Docs handoff guard: the user guide must document an executable Plan->Build
@@ -3080,13 +2727,7 @@ const internalCount = tools.length - exposedCount;
 
 process.stdout.write(`Built ${SKILL_NAME} skill:\n`);
 process.stdout.write(
-  `  Claude Code (native): ${exposedCount} tools (+${internalCount} internal) -> dist/claude/${SKILL_NAME}/, ${agents.length} base + ${fastProfileAgents.size} Fast agents -> dist/claude/agents/${AGENT_PREFIX}*.md\n`,
-);
-process.stdout.write(
-  `  Codex (native):      ${exposedCount} tools (+${internalCount} internal) -> dist/codex/${SKILL_NAME}/, ${agents.length} base + ${fastProfileAgents.size} Fast + ${agents.filter(({ tier }) => tier === 'standard').length * 2 + agents.filter(({ tier }) => tier === 'deep-fast').length} tier agents -> dist/codex/agents/${AGENT_PREFIX}*.toml\n`,
-);
-process.stdout.write(
-  `  Managers (portable): ${exposedCount} tools (+${internalCount} internal), ${agents.length} worker contracts -> dist/portable/${SKILL_NAME}/\n`,
+  `  ${exposedCount} tools (+${internalCount} internal), ${agents.length} worker contracts -> dist/portable/${SKILL_NAME}/\n`,
 );
 if (budgetReport.length > 0) {
   const sizes = budgetReport.map((r) => `${r.name} ${r.lines}/${r.limit}`).join(', ');

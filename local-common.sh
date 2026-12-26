@@ -3,17 +3,20 @@
 #
 # Two installation paths live here:
 #
-#   * Native deployment from this checkout, used by `install-skill.sh local`
-#     (copy) and `local-link.sh` (symlink). The entry scripts set ROOT_DIR and
-#     INSTALL_MODE (copy|link), source this file and call
-#     `effective_flow_deploy`. Only the install strategy (cp -R / ln -s) and the
-#     final report differ between the two; everything else is identical, so it
-#     lives here to avoid drift.
+#   * Local deployment of this checkout's portable build, used by
+#     `install-skill.sh local` (copy) and `local-link.sh` (symlink). The entry
+#     scripts set ROOT_DIR and INSTALL_MODE (copy|link), source this file and call
+#     `effective_flow_deploy`. Only the install strategy (cp -R plus ownership
+#     marker / ln -s) and the final report differ between the two; everything
+#     else is identical, so it lives here to avoid drift.
 #
 #   * The default mode of install-skill.sh, which installs and updates the
 #     published portable build through the DALO skill manager
 #     (`effective_flow_install_through_dalo`) and migrates away the artifacts a
-#     previous native installation left behind.
+#     previous local installation left behind.
+#
+# Older versions of this file installed native Claude Code and Codex builds with
+# agent sidecars. Both paths still clean those up; neither creates any.
 
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
 CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
@@ -30,56 +33,152 @@ CODEX_AGENT_MANIFEST="$CODEX_AGENTS/.effective-flow-agents.manifest"
 EFFECTIVE_FLOW_OWNED_WORKERS='code-documenter code-validator docs-writer e2e-tester frontend-reviewer generic-implementer marketing-writer nodejs-implementer nodejs-reviewer rust-implementer rust-reviewer test-writer ui-implementer'
 LEGACY_SF_SKILLS='sf-apply sf-apply-issues sf-apply-plan sf-apply-review sf-build sf-code-documenter sf-code-validator sf-commit sf-docs sf-docs-writer sf-e2e-tester sf-fix sf-frontend-reviewer sf-investigate sf-maintain sf-nodejs-implementer sf-nodejs-reviewer sf-open-plans sf-plan sf-plan-issues sf-pr sf-refactor sf-review sf-rust-implementer sf-rust-reviewer sf-setup sf-test-writer sf-ui-implementer sf-version'
 
+# --- Local copy and link installation -----------------------------------------
+#
 # Effective Flow installs as a single directory skill named `effective-flow`. We
 # only ever create or replace the `effective-flow` subdirectory (via copy or
 # symlink per INSTALL_MODE). The parent skills directory (which may be an
 # external symlink shared with other skills) is never removed or replaced.
-install_skill() {
+
+# A copy carries this file. It names the physical path of its own directory, so
+# a copy taken elsewhere, or placed by someone else, proves nothing.
+EFFECTIVE_FLOW_COPY_MARKER=.effective-flow-local-copy
+
+# Work directory beside the skill slot. It holds the staged installation as
+# `new` and the replaced one as `previous`, one level deeper than a harness looks
+# for skills. The name is reserved for this installer, so a leftover from an
+# interrupted run may be cleared.
+EFFECTIVE_FLOW_STAGING=.effective-flow.staging
+
+effective_flow_exists() {
+  [ -e "$1" ] || [ -L "$1" ]
+}
+
+effective_flow_physical_dir() {
+  (CDPATH='' cd -- "$1" 2>/dev/null && pwd -P)
+}
+
+effective_flow_copy_marker_content() {
+  printf 'format=1\npath=%s\n' "$1"
+}
+
+# Called with an expanded glob: succeeds when its first match is a non-empty file.
+effective_flow_has_content() {
+  [ -f "$1" ] && [ -s "$1" ]
+}
+
+# Check the build before anything is replaced. Every tool and worker source of
+# this checkout must have its built counterpart.
+validate_portable_distribution() {
   built="$1"
-  dest_dir="$2"
-  mkdir -p "$dest_dir" || return 1
-  rm -rf "$dest_dir/effective-flow" || return 1
-  if [ "$INSTALL_MODE" = link ]; then
-    ln -s "$built" "$dest_dir/effective-flow" || return 1
-  else
-    cp -R "$built" "$dest_dir/effective-flow" || return 1
-  fi
-}
 
-validate_native_distribution() {
-  if [ ! -d "$DIST_ROOT/claude/effective-flow" ] || [ ! -d "$DIST_ROOT/codex/effective-flow" ]; then
-    printf 'Distribution not found under %s\n' "$DIST_ROOT" >&2
+  if [ ! -d "$built" ] || [ -L "$built" ]; then
+    printf 'Portable skill not found: %s\n' "$built" >&2
     return 1
   fi
-  node "$ROOT_DIR/scripts/native-agent-inventory.mjs" validate \
-    "$DIST_ROOT/claude/effective-flow/native-agent-inventory.json" \
-    "$DIST_ROOT/claude/agents" \
-    "$DIST_ROOT/codex/effective-flow/native-agent-inventory.json" \
-    "$DIST_ROOT/codex/agents" || return 1
-}
-
-validate_agent_install_target() {
-  source_dir="$1"
-  dest_dir="$2"
-  manifest="$3"
-  extension="$4"
-
-  if { [ -e "$dest_dir" ] || [ -L "$dest_dir" ]; } && [ ! -d "$dest_dir" ]; then
-    printf 'Native agent destination must be a directory: %s\n' "$dest_dir" >&2
+  if ! effective_flow_names_skill "$built"; then
+    printf 'Portable skill is incomplete: %s/SKILL.md does not declare effective-flow\n' "$built" >&2
     return 1
   fi
-  if [ -d "$manifest" ]; then
-    printf 'Agent ownership manifest must not be a directory: %s\n' "$manifest" >&2
+  if ! effective_flow_has_content "$built"/shared/*.md ||
+    ! effective_flow_has_content "$built"/scripts/*.mjs; then
+    printf 'Portable skill is incomplete: shared/ or scripts/ is empty in %s\n' "$built" >&2
     return 1
   fi
-  for agent in "$source_dir"/effective-flow-*".$extension"; do
-    destination="$dest_dir/$(basename "$agent")"
-    if [ -d "$destination" ] && [ ! -L "$destination" ]; then
-      printf 'Cannot replace agent directory with a file: %s\n' "$destination" >&2
+  for source_file in "$ROOT_DIR"/src/tools/*.md "$ROOT_DIR"/src/agents/*.md; do
+    source_name="$(basename "$source_file")"
+    case "$source_file" in
+      "$ROOT_DIR"/src/agents/*) built_file="$built/workers/effective-flow-$source_name" ;;
+      *) built_file="$built/tools/$source_name" ;;
+    esac
+    if ! effective_flow_has_content "$built_file"; then
+      printf 'Portable skill is incomplete, missing: %s\n' "$built_file" >&2
       return 1
     fi
   done
+  if effective_flow_exists "$built/$EFFECTIVE_FLOW_COPY_MARKER"; then
+    printf 'Build output must not contain the local copy marker: %s\n' \
+      "$built/$EFFECTIVE_FLOW_COPY_MARKER" >&2
+    return 1
+  fi
 }
+
+# Bring a skills directory back to a state without a work directory: put the
+# previous installation back when the slot is empty, then drop the rest. This
+# finishes a successful swap, undoes a failed one and clears an interrupted run.
+effective_flow_settle_slot() {
+  settle_slot="$1/effective-flow"
+  settle_work="$1/$EFFECTIVE_FLOW_STAGING"
+
+  if [ ! -L "$settle_work" ] && effective_flow_exists "$settle_work/previous" &&
+    ! effective_flow_exists "$settle_slot"; then
+    if ! mv "$settle_work/previous" "$settle_slot"; then
+      printf 'Could not restore the previous installation; it is kept in %s\n' \
+        "$settle_work/previous" >&2
+      return 1
+    fi
+  fi
+  rm -rf "$settle_work"
+}
+
+# Build the complete installation in the work directory without touching the slot.
+effective_flow_stage_slot() {
+  stage_built="$1"
+  stage_dir="$2"
+  stage_new="$stage_dir/$EFFECTIVE_FLOW_STAGING/new"
+
+  effective_flow_settle_slot "$stage_dir" || return 1
+  mkdir "$stage_dir/$EFFECTIVE_FLOW_STAGING" || return 1
+  if [ "$INSTALL_MODE" = link ]; then
+    ln -s "$stage_built" "$stage_new" || return 1
+  else
+    cp -R "$stage_built" "$stage_new" || return 1
+    effective_flow_copy_marker_content "$stage_dir/effective-flow" \
+      > "$stage_new/$EFFECTIVE_FLOW_COPY_MARKER" || return 1
+  fi
+}
+
+effective_flow_swap_slot() {
+  swap_slot="$1/effective-flow"
+  swap_work="$1/$EFFECTIVE_FLOW_STAGING"
+
+  if effective_flow_exists "$swap_slot"; then
+    mv "$swap_slot" "$swap_work/previous" || return 1
+  fi
+  mv "$swap_work/new" "$swap_slot" || return 1
+}
+
+# Install the built skill into every given physical skills directory. All of them
+# are staged before the first one is swapped, so a failed copy changes none.
+effective_flow_install_slots() {
+  slots_built="$1"
+  shift
+
+  slots_status=0
+  for slots_dir in "$@"; do
+    if ! effective_flow_stage_slot "$slots_built" "$slots_dir"; then
+      slots_status=1
+      break
+    fi
+  done
+  if [ "$slots_status" -eq 0 ]; then
+    for slots_dir in "$@"; do
+      if ! effective_flow_swap_slot "$slots_dir"; then
+        slots_status=1
+        break
+      fi
+    done
+  fi
+  if [ "$slots_status" -ne 0 ]; then
+    printf 'Could not install effective-flow into %s\n' "$slots_dir" >&2
+  fi
+  for slots_dir in "$@"; do
+    effective_flow_settle_slot "$slots_dir" || slots_status=1
+  done
+  return "$slots_status"
+}
+
+# --- Cleanup of native agent sidecars -----------------------------------------
 
 is_owned_agent_name() {
   candidate="$1"
@@ -98,10 +197,29 @@ is_owned_agent_name() {
   esac
 }
 
+# Succeeds, with a warning, when something other than a readable regular file
+# occupies the manifest path. A link of that name was placed by someone else, and
+# following it would let its target authorize deletions. A refused manifest
+# deletes nothing, and callers must not fall back to historical names either.
+effective_flow_manifest_refused() {
+  if [ -L "$1" ]; then
+    printf 'Warning: ignored the agent ownership manifest %s because it is a symbolic link; no agent was removed\n' \
+      "$1" >&2
+  elif [ -e "$1" ] && { [ ! -f "$1" ] || [ ! -r "$1" ]; }; then
+    printf 'Warning: ignored the agent ownership manifest %s because it is not a readable regular file; no agent was removed\n' \
+      "$1" >&2
+  else
+    return 1
+  fi
+}
+
 remove_recorded_agents() {
   dest_dir="$1"
   manifest="$2"
   extension="$3"
+  if effective_flow_manifest_refused "$manifest"; then
+    return 0
+  fi
   [ -f "$manifest" ] || return 0
 
   while IFS= read -r owned_name || [ -n "$owned_name" ]; do
@@ -115,122 +233,31 @@ remove_recorded_agents() {
   done < "$manifest"
 }
 
-# Add one validated artifact name to a manifest staging file without creating
-# duplicate ownership entries.
-append_unique_agent_manifest_entry() {
-  append_name="$1"
-  append_manifest="$2"
+# Remove every sidecar an earlier installer left for one harness. An ownership
+# manifest decides alone when it exists. Releases before ownership manifests
+# installed only the fixed historical names, so without a manifest those exact
+# names are removed and similarly named files stay.
+cleanup_native_agents() {
+  cleanup_harness="$1"
+  cleanup_dir="$2"
+  cleanup_manifest="$3"
+  cleanup_extension="$4"
 
-  if grep -F -x "$append_name" "$append_manifest" >/dev/null 2>&1; then
+  if effective_flow_manifest_refused "$cleanup_manifest"; then
     return 0
   fi
-  printf '%s\n' "$append_name" >> "$append_manifest"
-}
-
-# Releases before ownership manifests removed these exact effective-flow agent
-# names on every install. When no manifest exists, carry only currently present
-# historical artifacts into the recovery manifest so a failed install retains
-# the same narrow ownership evidence without claiming similarly named files.
-append_pre_manifest_agent_ownership() {
-  dest_dir="$1"
-  recovery_manifest="$2"
-  extension="$3"
-
-  for worker in $EFFECTIVE_FLOW_OWNED_WORKERS; do
-    owned_name="effective-flow-$worker.$extension"
-    owned_path="$dest_dir/$owned_name"
-    [ -e "$owned_path" ] || [ -L "$owned_path" ] || continue
-    append_unique_agent_manifest_entry "$owned_name" "$recovery_manifest" || return 1
-  done
-  return 0
-}
-
-install_native_agents() {
-  source_dir="$1"
-  dest_dir="$2"
-  manifest="$3"
-  extension="$4"
-
-  mkdir -p "$dest_dir" || return 1
-  recovery_manifest_tmp="$manifest.recovery.tmp.$$"
-  intended_manifest_tmp="$manifest.intended.tmp.$$"
-  if ! : > "$recovery_manifest_tmp" || ! : > "$intended_manifest_tmp"; then
-    rm -f "$recovery_manifest_tmp" "$intended_manifest_tmp"
-    return 1
-  fi
-
-  if [ -f "$manifest" ]; then
-    while IFS= read -r old_name || [ -n "$old_name" ]; do
-      is_owned_agent_name "$old_name" "$extension" || continue
-      if ! append_unique_agent_manifest_entry "$old_name" "$recovery_manifest_tmp"; then
-        rm -f "$recovery_manifest_tmp" "$intended_manifest_tmp"
-        return 1
+  if [ -f "$cleanup_manifest" ]; then
+    effective_flow_migrate_recorded_agents \
+      "$cleanup_harness" "$cleanup_dir" "$cleanup_manifest" "$cleanup_extension" || return 1
+  else
+    for worker in $EFFECTIVE_FLOW_OWNED_WORKERS; do
+      old="$cleanup_dir/effective-flow-$worker.$cleanup_extension"
+      if [ -f "$old" ] || [ -L "$old" ]; then
+        rm -f "$old" || return 1
       fi
-    done < "$manifest"
-  elif [ ! -e "$manifest" ] && [ ! -L "$manifest" ]; then
-    if ! append_pre_manifest_agent_ownership \
-      "$dest_dir" "$recovery_manifest_tmp" "$extension"; then
-      rm -f "$recovery_manifest_tmp" "$intended_manifest_tmp"
-      return 1
-    fi
+    done
   fi
-
-  for agent in "$source_dir"/effective-flow-*".$extension"; do
-    agent_name="$(basename "$agent")"
-    if ! is_owned_agent_name "$agent_name" "$extension"; then
-      rm -f "$recovery_manifest_tmp" "$intended_manifest_tmp"
-      printf 'Malformed native agent filename: %s\n' "$agent" >&2
-      return 1
-    fi
-    if ! append_unique_agent_manifest_entry "$agent_name" "$recovery_manifest_tmp" ||
-      ! append_unique_agent_manifest_entry "$agent_name" "$intended_manifest_tmp"; then
-      rm -f "$recovery_manifest_tmp" "$intended_manifest_tmp"
-      return 1
-    fi
-  done
-
-  # Persist the union of previous and intended ownership before touching an
-  # agent path. If a copy or link fails, the next run can therefore remove every
-  # sidecar this attempt may have installed, including a newly introduced Fast
-  # variant. The final atomic move below narrows ownership after full success.
-  if ! mv "$recovery_manifest_tmp" "$manifest"; then
-    rm -f "$recovery_manifest_tmp" "$intended_manifest_tmp"
-    return 1
-  fi
-  remove_recorded_agents "$dest_dir" "$manifest" "$extension" || {
-    rm -f "$intended_manifest_tmp"
-    return 1
-  }
-
-  for agent in "$source_dir"/effective-flow-*".$extension"; do
-    agent_name="$(basename "$agent")"
-    destination="$dest_dir/$agent_name"
-    if [ -d "$destination" ] && [ ! -L "$destination" ]; then
-      rm -f "$intended_manifest_tmp"
-      printf 'Cannot replace agent directory with a file: %s\n' "$destination" >&2
-      return 1
-    fi
-    if ! rm -f "$destination"; then
-      rm -f "$intended_manifest_tmp"
-      return 1
-    fi
-    if [ "$INSTALL_MODE" = link ]; then
-      if ! ln -s "$agent" "$destination"; then
-        rm -f "$intended_manifest_tmp"
-        return 1
-      fi
-    else
-      if ! cp "$agent" "$destination"; then
-        rm -f "$intended_manifest_tmp"
-        return 1
-      fi
-    fi
-  done
-
-  if ! mv "$intended_manifest_tmp" "$manifest"; then
-    rm -f "$intended_manifest_tmp"
-    return 1
-  fi
+  cleanup_retired_agent_entries "$cleanup_dir" "$cleanup_extension"
 }
 
 # Remove only retired skill names that an earlier installer actually created.
@@ -261,7 +288,7 @@ cleanup_retired_agent_entries() {
 # stamped into the router SKILL.md, so the install report can name what was just
 # placed.
 effective_flow_installed_version() {
-  skill_md="$DIST_ROOT/claude/effective-flow/SKILL.md"
+  skill_md="$DIST_ROOT/portable/effective-flow/SKILL.md"
   [ -f "$skill_md" ] || return 0
   sed -n 's/.*(version \(.*\))\..*/\1/p' "$skill_md"
 }
@@ -272,14 +299,14 @@ effective_flow_report() {
     printf 'effective-flow %s\n' "$version"
   fi
   if [ "$INSTALL_MODE" = link ]; then
-    printf 'Linked effective-flow skill to:\n'
-    printf '  Claude Code: %s/effective-flow (+ agents in %s/effective-flow-*.md)\n' "$CLAUDE_SKILLS" "$CLAUDE_AGENTS"
-    printf '  Codex:       %s/effective-flow -> %s (+ agents in %s/effective-flow-*.toml)\n' "$CODEX_SKILLS" "$DIST_ROOT/codex/effective-flow" "$CODEX_AGENTS"
+    printf 'Linked effective-flow skill to %s/portable/effective-flow from:\n' "$DIST_ROOT"
+    printf '  Claude Code: %s/effective-flow\n' "$CLAUDE_SKILLS"
+    printf '  Codex:       %s/effective-flow\n' "$CODEX_SKILLS"
   else
     printf 'Deployed effective-flow skill to:\n'
-    printf '  Claude Code: %s/effective-flow (+ agents in %s/effective-flow-*.md)\n' "$CLAUDE_SKILLS" "$CLAUDE_AGENTS"
-    printf '  Codex:       %s/effective-flow (+ agents in %s/effective-flow-*.toml)\n' "$CODEX_SKILLS" "$CODEX_AGENTS"
-    # A native copy claims the skill slot outright, so a DALO-managed link that
+    printf '  Claude Code: %s/effective-flow\n' "$CLAUDE_SKILLS"
+    printf '  Codex:       %s/effective-flow\n' "$CODEX_SKILLS"
+    # A local copy claims the skill slot outright, so a DALO-managed link that
     # occupied it before is gone. Say so instead of letting the next DALO run
     # surprise the developer.
     printf 'The skill slot is now installer-owned; dalo sync --check reports a conflict for it\n'
@@ -291,32 +318,34 @@ effective_flow_report() {
 }
 
 effective_flow_deploy_from_dist() {
-  validate_native_distribution || return 1
-  validate_agent_install_target \
-    "$DIST_ROOT/claude/agents" "$CLAUDE_AGENTS" "$CLAUDE_AGENT_MANIFEST" md || return 1
-  validate_agent_install_target \
-    "$DIST_ROOT/codex/agents" "$CODEX_AGENTS" "$CODEX_AGENT_MANIFEST" toml || return 1
+  deploy_built="$DIST_ROOT/portable/effective-flow"
+  validate_portable_distribution "$deploy_built" || return 1
 
-  install_skill "$DIST_ROOT/claude/effective-flow" "$CLAUDE_SKILLS" || return 1
-  install_skill "$DIST_ROOT/codex/effective-flow" "$CODEX_SKILLS" || return 1
-  install_native_agents \
-    "$DIST_ROOT/claude/agents" "$CLAUDE_AGENTS" "$CLAUDE_AGENT_MANIFEST" md || return 1
-  install_native_agents \
-    "$DIST_ROOT/codex/agents" "$CODEX_AGENTS" "$CODEX_AGENT_MANIFEST" toml || return 1
+  mkdir -p "$CLAUDE_SKILLS" "$CODEX_SKILLS" || return 1
+  deploy_claude="$(effective_flow_physical_dir "$CLAUDE_SKILLS")" || return 1
+  deploy_codex="$(effective_flow_physical_dir "$CODEX_SKILLS")" || return 1
+  # Both harnesses may share one skills directory through a symlink; its slot is
+  # then installed once.
+  if [ "$deploy_claude" = "$deploy_codex" ]; then
+    effective_flow_install_slots "$deploy_built" "$deploy_claude" || return 1
+  else
+    effective_flow_install_slots "$deploy_built" "$deploy_claude" "$deploy_codex" || return 1
+  fi
 
-  # --- Cleanup retired firmo-/sf-* installs and the old Claude marketplace ---
+  # --- Cleanup native sidecars, retired firmo-/sf-* installs and the old Claude
+  # marketplace ---
+  cleanup_native_agents Claude "$CLAUDE_AGENTS" "$CLAUDE_AGENT_MANIFEST" md || return 1
+  cleanup_native_agents Codex "$CODEX_AGENTS" "$CODEX_AGENT_MANIFEST" toml || return 1
   cleanup_retired_skill_entries "$CLAUDE_SKILLS"
   cleanup_retired_skill_entries "$CODEX_SKILLS"
   cleanup_retired_skill_entries "$CODEX_HOME/skills"
-  cleanup_retired_agent_entries "$CLAUDE_AGENTS" md
-  cleanup_retired_agent_entries "$CODEX_AGENTS" toml
   rm -rf "$CLAUDE_HOME/plugins/marketplaces/sf-claude-plugin"
 
   effective_flow_report
 }
 
 effective_flow_deploy() {
-  node "$ROOT_DIR/build.mjs"
+  node "$ROOT_DIR/build.mjs" || return 1
   DIST_ROOT="$ROOT_DIR/dist"
   effective_flow_deploy_from_dist
 }
@@ -369,13 +398,13 @@ effective_flow_catalog_url() {
   esac
 }
 
-# --- One-time migration off the native direct installation -------------------
+# --- Migration off a local installation ---------------------------------------
 #
-# The previous default mode copied native agents and skill directories into the
-# harness homes, and DALO cannot adopt those files. The driver therefore removes
-# what this project provably owns before DALO claims the slot. The migration is
-# condition-based rather than marker-based: it acts only when leftovers exist,
-# which makes it idempotent without a state file.
+# The local commands place a copy or a link in the harness skill directories, and
+# older installers also placed native agents. DALO cannot adopt any of it. The
+# driver therefore removes what this project provably owns before DALO claims the
+# slot. The migration acts only when leftovers exist, which makes it idempotent
+# without a state file.
 
 # Remove the agents an ownership manifest records, then the manifest itself.
 # `remove_recorded_agents` is manifest-scoped and already ignores path-traversal
@@ -386,6 +415,9 @@ effective_flow_migrate_recorded_agents() {
   migrate_manifest="$3"
   migrate_extension="$4"
 
+  if effective_flow_manifest_refused "$migrate_manifest"; then
+    return 0
+  fi
   [ -f "$migrate_manifest" ] || return 0
 
   migrate_count=0
@@ -419,43 +451,61 @@ effective_flow_frontmatter_name() {
     sed -n -e '1s/[[:space:]]*$//' -e '1p'
 }
 
+# Whether a directory holds a regular SKILL.md declaring `name: effective-flow`.
+effective_flow_names_skill() {
+  named_skill_md="$1/SKILL.md"
+  if [ ! -f "$named_skill_md" ] || [ -L "$named_skill_md" ]; then
+    return 1
+  fi
+  [ "$(effective_flow_frontmatter_name "$named_skill_md")" = effective-flow ]
+}
+
 # Directory shape is no proof of ownership: `npx skills add --copy` and a
 # hand-placed skill both create a real directory in exactly this slot. A directory
-# therefore counts as a native install only with the signature `install-skill.sh
-# local` and `local-link.sh` produce — a regular SKILL.md declaring
-# `name: effective-flow`, and no `workers/` entry. Bundled worker contracts are
-# the portable build's marker, so a `workers/` entry proves a manager (DALO or the
-# Skills CLI) owns the directory and this project's native installer never wrote
-# it.
+# therefore counts as a native install only with the signature the former native
+# installers produced: the declared skill name and no `workers/` entry. Bundled
+# worker contracts belong to the portable build, which a native installer never
+# wrote.
 effective_flow_is_native_skill_install() {
   native_slot="$1"
 
-  if [ -e "$native_slot/workers" ] || [ -L "$native_slot/workers" ]; then
+  if effective_flow_exists "$native_slot/workers"; then
     return 1
   fi
-  native_skill_md="$native_slot/SKILL.md"
-  if [ ! -f "$native_skill_md" ] || [ -L "$native_skill_md" ]; then
-    return 1
-  fi
-  [ "$(effective_flow_frontmatter_name "$native_skill_md")" = effective-flow ]
+  effective_flow_names_skill "$native_slot"
 }
 
-# Reclaim a target skill slot only in the two shapes the native installers
-# produce: a real directory (copy mode) or a symlink into this checkout's dist/
-# (link mode). Anything else is left alone — a symlink pointing elsewhere,
-# including a DALO-managed link into the DALO store, and a real directory a skill
-# manager or a human placed there. Whatever the migration declines to remove is
-# caught afterwards by `dalo sync --check`, which blocks on an unmanaged entry, so
-# the run still fails loudly instead of silently deleting foreign content.
+# Whether a directory is the copy `install-skill.sh local` put at exactly this
+# place. The marker must be a regular file with the known format whose recorded
+# path is the directory's own; every other marker proves nothing.
+effective_flow_is_marked_copy() {
+  marked_slot="$1"
+  marked_file="$marked_slot/$EFFECTIVE_FLOW_COPY_MARKER"
+
+  if [ ! -f "$marked_file" ] || [ -L "$marked_file" ]; then
+    return 1
+  fi
+  marked_parent="$(effective_flow_physical_dir "$(dirname "$marked_slot")")" || return 1
+  marked_content="$(cat "$marked_file" 2>/dev/null)" || return 1
+  marked_expected="$(effective_flow_copy_marker_content "$marked_parent/effective-flow")"
+  [ "$marked_content" = "$marked_expected" ] || return 1
+  effective_flow_names_skill "$marked_slot"
+}
+
+# Reclaim a target skill slot only on one of three proofs: a symlink into this
+# checkout's dist/ (link mode, including a dangling link into a former native
+# build), the marker of a local copy, or the agent manifest of a former native
+# installer together with a native directory. Anything else is left alone — a
+# symlink pointing elsewhere, including a DALO-managed link into the DALO store,
+# and a real directory a skill manager or a human placed there. Whatever the
+# migration declines to remove is caught afterwards by `dalo sync --check`, which
+# blocks on an unmanaged entry, so the run still fails loudly instead of silently
+# deleting foreign content.
 #
-# A symlink into dist/ carries its own proof: it points into this very checkout.
-# A real directory does not, so it needs both an ownership proof and a content
-# check, and the ownership proof comes first. `slot_installed` states whether this
-# harness's agent manifest existed when the migration began — a file only
-# `install_native_agents` writes, so its presence is evidence that this project's
-# native installer ran on this machine for this harness. Content alone never
-# qualifies: a directory carrying the native signature can still be a fork or a
-# hand-placed copy, and identity is not ownership.
+# `slot_installed` states whether this harness's agent manifest existed when the
+# migration began — a file only the former native installer wrote. Content alone
+# never qualifies: a directory carrying the native signature can still be a fork
+# or a hand-placed copy, and identity is not ownership.
 effective_flow_migrate_skill_slot() {
   slot_harness="$1"
   slot_path="$2"
@@ -464,26 +514,29 @@ effective_flow_migrate_skill_slot() {
   if [ -L "$slot_path" ]; then
     slot_target="$(readlink "$slot_path" 2>/dev/null || printf '')"
     case "$slot_target" in
+      */../* | */..) return 0 ;;
       "$DIST_ROOT"/*) ;;
       *) return 0 ;;
     esac
   elif [ -d "$slot_path" ]; then
-    if [ "$slot_installed" != true ]; then
-      printf 'Left %s untouched: no %s agent manifest proves this installer created it\n' \
-        "$slot_path" "$slot_harness"
-      return 0
-    fi
-    if ! effective_flow_is_native_skill_install "$slot_path"; then
-      printf 'Left %s untouched: it is not a native %s skill install\n' \
-        "$slot_path" "$slot_harness"
-      return 0
+    if ! effective_flow_is_marked_copy "$slot_path"; then
+      if [ "$slot_installed" != true ]; then
+        printf 'Left %s untouched: no local copy marker and no %s agent manifest proves this installer created it\n' \
+          "$slot_path" "$slot_harness"
+        return 0
+      fi
+      if ! effective_flow_is_native_skill_install "$slot_path"; then
+        printf 'Left %s untouched: it is neither a marked local copy nor a native %s skill install\n' \
+          "$slot_path" "$slot_harness"
+        return 0
+      fi
     fi
   else
     return 0
   fi
 
   rm -rf "$slot_path" || return 1
-  printf 'Removed the native %s skill install %s\n' "$slot_harness" "$slot_path"
+  printf 'Removed the local %s skill install %s\n' "$slot_harness" "$slot_path"
 }
 
 # Membership test against the space-separated list of DALO targets that linked
@@ -495,11 +548,6 @@ effective_flow_target_linked() {
   esac
 }
 
-# Migrate only the harnesses named in the list of successfully linked DALO
-# targets. DALO materializes into linked targets only, so removing the native
-# install of a harness whose link failed would leave that harness with nothing in
-# its place while the run continues. Report every removal on its own line, and
-# stay silent when there is nothing to migrate.
 # A manifest is read as ownership evidence only as a regular file. A symlink of
 # that name is something else pointing somewhere else, and following it would let
 # a link a stranger placed authorize a recursive delete.
@@ -507,7 +555,12 @@ effective_flow_native_install_recorded() {
   [ -f "$1" ] && [ ! -L "$1" ]
 }
 
-effective_flow_migrate_native_install() {
+# Migrate only the harnesses named in the list of successfully linked DALO
+# targets. DALO materializes into linked targets only, so removing the local
+# install of a harness whose link failed would leave that harness with nothing in
+# its place while the run continues. Report every removal on its own line, and
+# stay silent when there is nothing to migrate.
+effective_flow_migrate_local_install() {
   migrate_targets="${1:-}"
 
   # Capture the manifest evidence before the agent step runs: that step removes
@@ -528,7 +581,7 @@ effective_flow_migrate_native_install() {
     effective_flow_migrate_skill_slot \
       Claude "$CLAUDE_SKILLS/effective-flow" "$claude_recorded" || return 1
   else
-    printf 'Left the native Claude install in place: its DALO target did not link\n'
+    printf 'Left the local Claude install in place: its DALO target did not link\n'
   fi
 
   if effective_flow_target_linked codex "$migrate_targets"; then
@@ -537,7 +590,7 @@ effective_flow_migrate_native_install() {
     effective_flow_migrate_skill_slot \
       Codex "$CODEX_SKILLS/effective-flow" "$codex_recorded" || return 1
   else
-    printf 'Left the native Codex install in place: its DALO target did not link\n'
+    printf 'Left the local Codex install in place: its DALO target did not link\n'
   fi
 }
 
@@ -570,12 +623,12 @@ effective_flow_dalo_source_entry() {
 # This exists because an exit code is not that answer. `dalo source select`
 # prints "installation policy: blocked until risk is explicitly accepted" and
 # still exits 0, so a run that gates on its status walks straight past an
-# unapproved skill, migrates the native install away and only then fails at
+# unapproved skill, migrates the local install away and only then fails at
 # `dalo sync --check` — leaving the harness with nothing installed. Verified
 # against DALO 0.9.2.
 #
 # `resolution` reports the state per skill, separately from `unmanaged_skills`.
-# That separation is the point: the unmanaged entry is the native install this
+# That separation is the point: the unmanaged entry is the local install this
 # migration is about to clear, while a pending approval or a blocked audit is a
 # decision only the operator can make. Each array is extracted by its own key, so
 # the check does not depend on the order of the keys around it.
@@ -694,11 +747,9 @@ effective_flow_dalo_report() {
   report_targets="$1"
   printf 'Effective Flow is installed and managed by DALO.\n'
   printf 'Linked harness targets:%s\n' "$report_targets"
-  printf 'DALO materializes the portable build: one skill with bundled worker contracts under\n'
-  printf 'workers/, delegated through the harness subagent mechanism instead of native agent\n'
-  printf 'sidecars. Run "dalo status" for the installed locations, or ./install-skill.sh local\n'
-  printf 'for a native install of the current checkout with its per-role model and effort\n'
-  printf 'profiles.\n'
+  printf 'DALO materializes the released portable build: one skill with bundled worker contracts\n'
+  printf 'under workers/. Run "dalo status" for the installed locations, or\n'
+  printf './install-skill.sh local to install the build of the current checkout instead.\n'
 }
 
 effective_flow_install_through_dalo() {
@@ -776,10 +827,10 @@ effective_flow_install_through_dalo() {
   fi
 
   # Free the slot before DALO claims it, for the linked targets only: a harness
-  # DALO cannot materialize into must keep its native install. Bare `dalo sync`
+  # DALO cannot materialize into must keep its local install. Bare `dalo sync`
   # exits 0 even when an unmanaged entry blocks a slot, so only `--check` turns a
   # failed migration into a visible failure.
-  effective_flow_migrate_native_install "$dalo_targets" || exit 1
+  effective_flow_migrate_local_install "$dalo_targets" || exit 1
 
   if ! dalo sync --check; then
     printf 'DALO reports state that needs review; the report above names what is blocked.\n' >&2

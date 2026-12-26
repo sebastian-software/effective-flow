@@ -752,28 +752,32 @@ function eligibility(input) {
   return executeOperation('command-run eligibility', input, { runner: () => {} });
 }
 
-// Invariant: all five shipped rows are qualified; the original acceptance evidence is retained,
-// and the other four promotions cite the maintainer decision rather than a recorded run.
+// Invariant: exactly the three portable rows ship, all qualified; the original acceptance evidence
+// is retained, and the other two cite a maintainer decision rather than a recorded run.
 test('all shipped rows are qualified with their respective evidence and CLI eligibility', async () => {
-  const keys = SHIPPED_TABLE.records.map((row) => `${row.host}/${row.harnessFamily}`);
-  for (const candidate of ['t3-code/claude', 'claude-code/claude', 't3-code/codex']) {
-    assert.ok(keys.includes(candidate), candidate);
-  }
-  assert.ok(
-    SHIPPED_TABLE.records.some((row) => row.host === 'claude-code' && row.installKind === 'native'),
+  const keys = SHIPPED_TABLE.records.map(
+    (row) => `${row.host}/${row.harnessFamily}/${row.installKind}`,
   );
+  assert.deepEqual(keys.toSorted(), [
+    'claude-code/claude/portable',
+    't3-code/claude/portable',
+    't3-code/codex/portable',
+  ]);
   validateLongCheckHostQualification(SHIPPED_TABLE);
-  assert.equal(SHIPPED_TABLE.records.length, 5);
   for (const row of SHIPPED_TABLE.records) {
-    const original =
-      row.host === 't3-code' && row.harnessFamily === 'claude' && row.installKind === 'portable';
     assert.equal(row.outcome, 'qualified');
     assert.equal(row.authority, 'same-sandbox-profile');
-    if (original) {
+    if (row.host === 't3-code' && row.harnessFamily === 'claude') {
       assert.deepEqual(row.acceptance, {
         doc: 'docs/developer-guide/t3-acceptance-runs.md',
         anchor: 't3-code-claude-driver-portable-install',
         releasedVersion: '1.87.0',
+      });
+    } else if (row.host === 'claude-code') {
+      assert.deepEqual(row.acceptance, {
+        doc: 'docs/adr/top-level-gate-runs.md',
+        anchor: 'portable-claude-code-row-2026-12-26',
+        releasedVersion: '2.1.0',
       });
     } else {
       assert.deepEqual(row.acceptance, {
@@ -785,6 +789,15 @@ test('all shipped rows are qualified with their respective evidence and CLI elig
     const verdict = expectOk(await eligibility({ ...rowFacts(row), ...TOP_LEVEL }));
     assert.equal(verdict.verdict, 'eligible');
     assert.equal(verdict.reason, null);
+  }
+});
+
+// Invariant: the portable build is the only installation kind, so a lookup for a native one is
+// refused as an unknown input instead of reaching any row.
+test('eligibility refuses a native installation kind', async () => {
+  for (const row of SHIPPED_TABLE.records) {
+    const facts = { ...rowFacts(row), ...TOP_LEVEL, installKind: 'native' };
+    expectError(await eligibility(facts), 'INVALID_INPUT');
   }
 });
 
@@ -863,7 +876,7 @@ test('eligibility verdicts for every row, delegation state and session mode', as
       await decide({
         host: 'codex-cli',
         harnessFamily: 'codex',
-        installKind: 'native',
+        installKind: 'portable',
         ...TOP_LEVEL,
       })
     ).reason,
@@ -874,7 +887,7 @@ test('eligibility verdicts for every row, delegation state and session mode', as
       await decide({
         host: 'claude-code',
         harnessFamily: 'codex',
-        installKind: 'native',
+        installKind: 'portable',
         ...TOP_LEVEL,
       })
     ).reason,
@@ -885,7 +898,7 @@ test('eligibility verdicts for every row, delegation state and session mode', as
       await decide({
         host: 't3-code',
         harnessFamily: 'claude',
-        installKind: 'native',
+        installKind: 'portable',
         ...TOP_LEVEL,
         callerGrant: true,
       })
@@ -909,7 +922,7 @@ test('the shipped CLI reaches no qualification overlay', async () => {
     input: {
       host: 't3-code',
       harnessFamily: 'claude',
-      installKind: 'native',
+      installKind: 'portable',
       ...TOP_LEVEL,
       overlay: {},
     },
@@ -970,7 +983,7 @@ function withRow(row) {
       {
         host: 't3-code',
         harnessFamily: 'claude',
-        installKind: 'native',
+        installKind: 'portable',
         outcome: 'unproven',
         authority: 'same-sandbox-profile',
         acceptance: null,
@@ -1016,6 +1029,8 @@ test('the qualification guard refuses a qualified row without resolvable accepta
       /repeats/,
     ],
     [withRow({ host: 'claude-code', harnessFamily: 'codex' }), build, /pairs host/],
+    // The build runs this guard over the shipped table, so a native row fails the build.
+    [withRow({ installKind: 'native' }), build, /records\[0\]\.installKind/],
   ];
   for (const [table, options, pattern] of refusals) {
     assert.throws(() => validateLongCheckHostQualification(table, options), pattern);
@@ -1210,18 +1225,16 @@ test('the build wires the qualification guard and the overlay refusal', () => {
   assert.match(BUILD_SOURCE, /filter\(\(name\) => \/overlay\/i\.test\(name\)\)/);
 });
 
-// Invariant: no overlay can ship in any target: the shipping guard runs inside the per-target loop
-// over all three skill directories, lists each target's `scripts/`, refuses any name containing
-// `overlay`, and the runtime script list and the source scripts hold no such name to begin with.
-test('the shipping guard refuses an overlay file in every target', () => {
+// Invariant: no overlay can ship: the shipping guard lists the built `scripts/`, refuses any name
+// containing `overlay`, and the runtime script list and the source scripts hold no such name to
+// begin with.
+test('the shipping guard refuses an overlay file', () => {
   const guard = BUILD_SOURCE.slice(BUILD_SOURCE.indexOf('// --- Runtime helper shipping guard'));
-  const loop = guard.match(
-    /^ {2}for \(const \[target, skillDir\] of \[([\s\S]*?)\]\) \{[\s\S]*?const overlays = readdirSync\(join\(skillDir, 'scripts'\)\)\.filter\(\(name\) => \/overlay\/i\.test\(name\)\);\n\s+if \(overlays\.length > 0\) \{\n\s+throw new Error\(`runtime helper shipping guard: \$\{target\} ships/m,
+  assert.match(
+    guard,
+    /^ {4}const scriptsDir = join\(PORTABLE_SKILL_DIR, 'scripts'\);\n[\s\S]*?const overlays = readdirSync\(scriptsDir\)\.filter\(\(name\) => \/overlay\/i\.test\(name\)\);\n\s+if \(overlays\.length > 0\) \{\n\s+throw new Error\(`runtime helper shipping guard: the build ships/m,
+    'the runtime helper shipping guard refuses an overlay',
   );
-  assert.ok(loop, 'the overlay refusal sits in the per-target runtime helper shipping loop');
-  for (const directory of ['CLAUDE_SKILL_DIR', 'CODEX_SKILL_DIR', 'PORTABLE_SKILL_DIR']) {
-    assert.ok(loop[1].includes(directory), directory);
-  }
   const registration = BUILD_SOURCE.match(/const RUNTIME_SCRIPT_FILES = \[([\s\S]*?)\n\];/)[1];
   assert.doesNotMatch(registration, /overlay/i);
   assert.deepEqual(

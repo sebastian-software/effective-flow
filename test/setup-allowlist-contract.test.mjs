@@ -268,27 +268,21 @@ test('the allowlist step passes the unresolved skill root and relies on the help
   assert.match(text, /The helper's `CLAUDECODE` gate is the authoritative harness check/);
 });
 
-// Invariant: Codex never writes a rule, the native Claude build always offers the step, and the
-// portable build offers it only when it runs in Claude Code; where it is not offered, setup says so
-// in one sentence and writes nothing.
-test('the rendered setup offers the allowlist step per build target and Codex writes nothing', () => {
-  for (const harness of ['claude', 'codex', 'portable']) {
-    const rendered = flat(
-      renderBody(allowlistStep, harness, { ...renderConfig, context: `setup (${harness})` }),
-    );
-    assert.match(rendered, new RegExp(`This installation is the \`${harness}\` build`));
-    assert.match(
-      rendered,
-      /`claude` always offers the step, `codex` never, and `portable` only when you judge from the running environment that this session runs in Claude Code/,
-    );
-    assert.match(
-      rendered,
-      /Otherwise say in one sentence that the step is specific to Claude Code and write nothing/,
-    );
-  }
+// Invariant: setup offers the step only when it runs in Claude Code; elsewhere it says so in one
+// sentence and writes nothing.
+test('the rendered setup offers the allowlist step only in Claude Code', () => {
+  const rendered = flat(renderBody(allowlistStep, { ...renderConfig, context: 'setup' }));
+  assert.match(
+    rendered,
+    /step only when you judge from the running environment that this session runs in Claude Code/,
+  );
+  assert.match(
+    rendered,
+    /Otherwise say in one sentence that the step is specific to Claude Code and write nothing/,
+  );
   assert.match(
     allowlistStep,
-    /when: the allowlist step is offered: the build is `claude`, or `portable` running in Claude Code/,
+    /when: the allowlist step is offered: this session runs in Claude Code/,
   );
 });
 

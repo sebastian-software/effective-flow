@@ -780,7 +780,7 @@ function askContracts(text, context) {
   );
 }
 
-test('unattended pointer ordering and default fence behavior survive all renders', () => {
+test('unattended pointer ordering and default fence behavior survive the render', () => {
   const body = toolBody('plan');
   const unattended = body.indexOf('```lazy-include\nunattended-planning');
   const gateway = body.indexOf('```lazy-include\nplan-input-gateway');
@@ -793,40 +793,38 @@ test('unattended pointer ordering and default fence behavior survive all renders
     ['Revision', 'Plan review'],
   );
   assert.deepEqual(askContracts(eager(toolBody('plan-review')), 'plan-review'), []);
-  for (const harness of ['claude', 'codex', 'portable']) {
-    const knownTools = new Set(
-      readdirSync(join(SRC, 'tools'))
-        .filter((name) => name.endsWith('.md'))
-        .map((name) => name.slice(0, -3)),
-    );
-    const knownAgents = new Set(
-      readdirSync(join(SRC, 'agents'))
-        .filter((name) => name.endsWith('.md'))
-        .map((name) => name.slice(0, -3)),
-    );
-    const lazyResolved = resolveLazyIncludes(eager(body), {
-      context: `tools/plan.md (${harness})`,
-    });
-    const rendered = renderBody(lazyResolved.body, harness, {
-      context: `tools/plan.md (${harness})`,
-      knownTools,
-      knownAgents,
-      exposedTools: [...knownTools],
-      agentPrefix: 'effective-flow-',
-      skillName: 'effective-flow',
-    });
-    const planPointer = rendered.indexOf('unattended-planning');
-    const gatewayPointer = rendered.indexOf('plan-input-gateway');
-    assert.ok(planPointer >= 0 && planPointer < gatewayPointer, harness);
-    assert.match(
-      rendered.slice(planPointer, gatewayPointer),
-      /Run state:.*--- end of control lines ---/s,
-    );
-    assert.match(rendered.slice(gatewayPointer), /does not begin with `Run state:`/);
-    assert.match(rendered.slice(gatewayPointer), /no `--- end of control lines ---` line/);
-    assert.doesNotMatch(rendered, /```ask\n/);
-    assert.doesNotMatch(rendered, /```(?:include|lazy-include)\n/);
-  }
+  const knownTools = new Set(
+    readdirSync(join(SRC, 'tools'))
+      .filter((name) => name.endsWith('.md'))
+      .map((name) => name.slice(0, -3)),
+  );
+  const knownAgents = new Set(
+    readdirSync(join(SRC, 'agents'))
+      .filter((name) => name.endsWith('.md'))
+      .map((name) => name.slice(0, -3)),
+  );
+  const lazyResolved = resolveLazyIncludes(eager(body), {
+    context: 'tools/plan.md',
+  });
+  const rendered = renderBody(lazyResolved.body, {
+    context: 'tools/plan.md',
+    knownTools,
+    knownAgents,
+    exposedTools: [...knownTools],
+    agentPrefix: 'effective-flow-',
+    skillName: 'effective-flow',
+  });
+  const planPointer = rendered.indexOf('unattended-planning');
+  const gatewayPointer = rendered.indexOf('plan-input-gateway');
+  assert.ok(planPointer >= 0 && planPointer < gatewayPointer);
+  assert.match(
+    rendered.slice(planPointer, gatewayPointer),
+    /Run state:.*--- end of control lines ---/s,
+  );
+  assert.match(rendered.slice(gatewayPointer), /does not begin with `Run state:`/);
+  assert.match(rendered.slice(gatewayPointer), /no `--- end of control lines ---` line/);
+  assert.doesNotMatch(rendered, /```ask\n/);
+  assert.doesNotMatch(rendered, /```(?:include|lazy-include)\n/);
 });
 
 function contractSection(text, heading, nextHeading) {

@@ -1,11 +1,6 @@
 ---
 description: "Thin test adapter: routes browser test depth to effective-web, focused non-frontend test design to effective-engineering, and existing-check execution to effective-delivery."
 tier: standard
-claude:
-  color: green
-  tools: [SendMessage, Read, Write, Edit, Bash, Glob, Grep, Skill]
-codex:
-  sandbox_mode: workspace-write
 ---
 
 # Effective Flow Test Writer

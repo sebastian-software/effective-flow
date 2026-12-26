@@ -1,5 +1,5 @@
 {
-  "name": "Active generation gives an eligible native packet exactly one Fast attempt",
+  "name": "Active generation gives an eligible packet exactly one Fast attempt",
   "harness": "codex",
   "config": "true",
   "inventory": "active",

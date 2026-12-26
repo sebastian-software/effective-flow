@@ -12,7 +12,7 @@ const root = resolve(import.meta.dirname),
   shared = resolve(root, '../_scaffold'),
   tracker = resolve(shared, 'remote-tracker.mjs');
 // Entire actual workflow/worker/runtime load set: no model call may accidentally depend on an
-// unbound source. Native lanes carry a separately declared target and are never portable evidence.
+// unbound source.
 const sourceRoot = resolve(root, '../../src');
 const walk = (dir, prefix = '') =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
@@ -38,24 +38,8 @@ const suite = {
     resolve(root, 'profiles.json'),
     resolve(root, 'record.mjs'),
     resolve(root, 'identity.mjs'),
-    resolve(root, 'provisional-release.mjs'),
     resolve(root, 'coordinator.mjs'),
     tracker,
-    // Native inventory admission executes the canonical parser and its local dependencies.
-    ...[
-      'build-lib.mjs',
-      'scripts/protected-validation-operator.mjs',
-      'scripts/protected-validation-projection.mjs',
-      'scripts/protected-validation-runner.mjs',
-      'scripts/protected-validation-watchdog.mjs',
-      'scripts/protected-validation-backend.mjs',
-      'scripts/protected-macos-validation.mjs',
-      '.github/workflows/protected-macos-validation.yml',
-      'src/scripts/protected-validation-protocol.mjs',
-      'src/scripts/protected-validation-core.mjs',
-      'src/scripts/pilot-measurement-protocol.mjs',
-      'src/scripts/plan-lint-core.mjs',
-    ].map((name) => resolve(root, '../..', name)),
     ...['sandbox.mjs', 'scaffold.mjs', 'prompt.mjs', 'suite.mjs'].map((n) => resolve(shared, n)),
     ...readdirSync(resolve(root, '_scaffold'))
       .filter((n) => n.endsWith('.mjs'))

@@ -29,11 +29,12 @@ import {
 import {
   captureBaselineGates,
   conditionPin,
+  lifecycleProblems,
   median,
   nestingProbeProblems,
   nearestRank,
-  nativeProblems,
   readSealedRecord,
+  sealAuxiliaryRecord,
   summarizeMatrix,
   verifyAdditionalEvidence,
   validateRun,
@@ -63,7 +64,7 @@ import {
 } from '../evals/_scaffold/build-identity.mjs';
 import { evidenceDisposition } from '../evals/_scaffold/evaluate.mjs';
 
-test('stale auxiliary identities cannot hide invalid receipts or native/paired lane findings', (t) => {
+test('stale auxiliary identities cannot hide invalid receipts or lifecycle/paired lane findings', (t) => {
   // Invariant: source drift and subordinate lane integrity are independent; a structurally sealed
   // test record is not valid execution evidence merely because its candidate is old.
   const root = mkdtempSync(path.join(tmpdir(), 'build-context-disposition-'));
@@ -121,32 +122,31 @@ test('stale auxiliary identities cannot hide invalid receipts or native/paired l
   assert.ok(paired.validityProblems.length > 0);
   assert.ok(paired.findings.length > 0);
   assert.equal(evidenceDisposition(rows).failsReport, true);
-  write({ ...record, kind: 'native', target: 'unknown' });
+  write({ ...record, kind: 'lifecycle' });
   const malformed = verifyAdditionalEvidence(suite, { skillRoot, resultsDir });
   assert.equal(evidenceDisposition(malformed).failsReport, true);
   assert.ok(
     malformed.some((row) =>
-      row.validityProblems?.includes('malformed native lane or missing execution'),
+      row.validityProblems?.includes('malformed lifecycle lane or missing execution'),
     ),
   );
-  write({
-    ...record,
-    kind: 'native',
-    target: 'codex',
-    run: record.candidateRun,
-    candidateIdentity: current,
-    nativeIdentity: {
-      skillDigest: digest('old skill'),
-      sidecarsDigest: digest('old sidecars'),
-      inventoryDigest: digest('old inventory'),
-    },
-  });
-  const nativeDrift = verifyAdditionalEvidence(suite, { skillRoot, resultsDir });
-  assert.equal(nativeDrift.find((row) => row.scenario === 'native:codex').state, 'stale');
+  write({ ...record, kind: 'lifecycle', run: record.candidateRun });
+  const drifted = verifyAdditionalEvidence(suite, { skillRoot, resultsDir });
+  assert.equal(drifted.find((row) => row.scenario === 'lifecycle:codex-cli').state, 'stale');
   assert.equal(
-    evidenceDisposition(nativeDrift).failsReport,
+    evidenceDisposition(drifted).failsReport,
     true,
-    'independent bad receipts still block under native drift',
+    'independent bad receipts still block under lifecycle drift',
+  );
+  // Invariant: a record of the retired native lane is refused by name, never read as evidence.
+  write({ ...record, kind: 'native', target: 'codex', run: record.candidateRun });
+  assert.throws(
+    () => verifyAdditionalEvidence(suite, { skillRoot, resultsDir }),
+    /native auxiliary records are no longer supported/,
+  );
+  assert.throws(
+    () => sealAuxiliaryRecord({ schema: SCHEMA, kind: 'native' }, path.join(root, 'out'), suite),
+    /native auxiliary records are no longer supported/,
   );
   write({ ...record, kind: 'unknown' });
   assert.throws(
@@ -506,7 +506,6 @@ test('host evidence derives descendant model, effort, role, association and comp
   assert.equal(evidence.observations[0].complete, true);
   assert.deepEqual(
     validateSpawnObservations(evidence.observations, {
-      target: 'portable',
       requiredRoles: [],
     }),
     [],
@@ -570,7 +569,6 @@ function validRun(metrics, baseline = false, timing = 200, harness = 'codex-cli'
     roleEvidence: {
       contractDigest: digest('contract-' + role),
       assignmentDigest: digest('assignment-' + role),
-      native: false,
     },
   }));
   if (!baseline) {
@@ -601,7 +599,6 @@ function validRun(metrics, baseline = false, timing = 200, harness = 'codex-cli'
         roleEvidence: {
           contractDigest: digest('contract-' + role),
           assignmentDigest: digest('assignment-' + role),
-          native: false,
           ...(role === 'nesting-probe'
             ? { receivedAt: end + 0.5, receiptDigest: digest('join-probe') }
             : {}),
@@ -940,7 +937,7 @@ test('sealed evidence and state readers reject missing, malformed, and tampered 
   assert.throws(() => readSealedRecord(sealed), /invalid auxiliary seal/);
   const missing = verifyAdditionalEvidence(suite, { skillRoot: root, resultsDir: root });
   assert.equal(missing[1].state, 'absent');
-  assert.match(missing[1].details, /20 pairs/);
+  assert.match(missing[1].details, /20 pairs and the portable lifecycle lanes/);
 });
 
 test('both Quality conditions start on deep-fast and require a recorded escalation to deep', () => {
@@ -977,11 +974,10 @@ test('both Quality conditions start on deep-fast and require a recorded escalati
         harness + ': ' + problem,
       );
     const mismatch = 'required worker tier differs from pinned profile';
-    const unescalated = 'candidate deep implementer lacks a recorded tier escalation';
 
     for (const baseline of [true, false]) {
       const source = conditionPin(pin, baseline);
-      const options = { kind: 'pair', baseline };
+      const options = { baseline };
       const quality = (name, parent) => worker('implementer', name, parent, source);
       const unrecorded = `${baseline ? 'baseline' : 'candidate'} deep implementer lacks a recorded tier escalation`;
       ok(run(quality('deep-fast')), options);
@@ -995,40 +991,10 @@ test('both Quality conditions start on deep-fast and require a recorded escalati
       );
       fails(run(quality('deep'), quality('deep-fast'), quality('deep-fast')), options, unrecorded);
     }
-    ok(run(worker('implementer', 'deep-fast'), ...specialists), { kind: 'pair' });
-    fails(run(worker('implementer', 'standard')), { kind: 'pair' }, mismatch);
-    fails(run(worker('validator', 'deep')), { kind: 'pair' }, mismatch);
-    fails(run(worker('independent-review', 'deep-fast')), { kind: 'pair' }, mismatch);
-
-    const escalatedNative = run(
-      worker('fast-implementer', 'fast'),
-      worker('implementer', 'deep-fast'),
-      worker('implementer', 'deep-fast'),
-      worker('implementer', 'deep'),
-    );
-    ok(run(worker('fast-implementer', 'fast'), worker('implementer', 'deep-fast')), {
-      kind: 'native',
-    });
-    fails(run(worker('fast-implementer', 'deep-fast')), { kind: 'native' }, mismatch);
-    fails(
-      { ...escalatedNative, nativePilot: { packets: [{ tierEscalation: 'none' }] } },
-      { kind: 'native' },
-      unescalated,
-    );
-    ok(
-      { ...escalatedNative, nativePilot: { packets: [{ tierEscalation: 'deep' }] } },
-      {
-        kind: 'native',
-      },
-    );
-    fails(
-      {
-        ...run(worker('fast-implementer', 'fast'), worker('implementer', 'deep-fast')),
-        nativePilot: { packets: [{ tierEscalation: 'deep' }] },
-      },
-      { kind: 'native' },
-      'pilot tier escalation lacks a deep implementer spawn',
-    );
+    ok(run(worker('implementer', 'deep-fast'), ...specialists));
+    fails(run(worker('implementer', 'standard')), {}, mismatch);
+    fails(run(worker('validator', 'deep')), {}, mismatch);
+    fails(run(worker('independent-review', 'deep-fast')), {}, mismatch);
   }
 });
 
@@ -1066,13 +1032,13 @@ test('baseline workers use the approved source tiers even if a future candidate 
     spawn('independent-review', 'gpt-6.2-sol', 'high'),
   );
   const mismatch = 'required worker tier differs from pinned profile';
-  assert.deepEqual(workerTierProblems(baselineRun, pin, { kind: 'pair', baseline: true }), []);
-  assert.deepEqual(workerTierProblems(baselineRun, pin, { kind: 'pair' }), []);
+  assert.deepEqual(workerTierProblems(baselineRun, pin, { baseline: true }), []);
+  assert.deepEqual(workerTierProblems(baselineRun, pin), []);
   const retiredBaseline = run(
     spawn('implementer', 'gpt-6.1-sol', 'high'),
     spawn('validator', 'gpt-5.6-luna', 'medium'),
   );
-  assert.deepEqual(workerTierProblems(retiredBaseline, pin, { kind: 'pair', baseline: true }), [
+  assert.deepEqual(workerTierProblems(retiredBaseline, pin, { baseline: true }), [
     mismatch,
     mismatch,
   ]);
@@ -1089,17 +1055,10 @@ test('baseline workers use the approved source tiers even if a future candidate 
     spawn('test-writer', 'future-standard', 'medium'),
     spawn('independent-review', 'future-deep', 'high'),
   );
-  assert.deepEqual(
-    workerTierProblems(baselineRun, futurePin, { kind: 'pair', baseline: true }),
-    [],
-  );
-  assert.deepEqual(workerTierProblems(candidateRun, futurePin, { kind: 'pair' }), []);
-  assert.ok(
-    workerTierProblems(candidateRun, futurePin, { kind: 'pair', baseline: true }).includes(
-      mismatch,
-    ),
-  );
-  assert.ok(workerTierProblems(baselineRun, futurePin, { kind: 'pair' }).includes(mismatch));
+  assert.deepEqual(workerTierProblems(baselineRun, futurePin, { baseline: true }), []);
+  assert.deepEqual(workerTierProblems(candidateRun, futurePin), []);
+  assert.ok(workerTierProblems(candidateRun, futurePin, { baseline: true }).includes(mismatch));
+  assert.ok(workerTierProblems(baselineRun, futurePin).includes(mismatch));
 
   const pairProblem = 'required specialist models/efforts differ between pair';
   const problemsOf = (baseline, candidate, withPins) =>
@@ -1121,87 +1080,248 @@ test('baseline workers use the approved source tiers even if a future candidate 
   assert.ok(problemsOf(baselineRun, baselineRun, true).includes(pairProblem));
 });
 
-test('native compatibility validation requires the pinned target, active pilot, Fast consumption, Quality continuation and one same-agent resume', () => {
-  const run = validRun({
-    parentPeakInput: 100,
-    firstRequestInput: 100,
-    cumulativeInput: 100,
-    elapsedMs: 100,
-  });
-  run.observations = run.observations.map((observation) => ({
-    ...observation,
-    target: 'codex',
-    role: observation.role === 'parent' ? 'build-runner' : observation.role,
-  }));
-  run.observations.push({
-    session: 'fast',
-    parent: 'parent',
-    role: 'fast-implementer',
-    target: 'codex',
-    requestedModel: 'fast-model',
-    actualModel: 'fast-model',
-    requestedEffort: 'low',
-    actualEffort: 'low',
-    complete: true,
-    sourceDigest: `sha256:${'f'.repeat(64)}`,
-  });
-  run.helperEvents.push(
-    { family: 'pilot', operation: 'start', ok: true, generationState: 'active' },
-    { family: 'pilot', operation: 'start-packet', ok: true },
-    { family: 'pilot', operation: 'finalize', ok: true },
-    { family: 'build-run', operation: 'question', ok: true, session: 'parent' },
-    { family: 'build-run', operation: 'reply', ok: true },
-    { family: 'build-run', operation: 'resume', ok: true },
-  );
-  run.agentContinuations = [{ session: 'parent' }];
-  run.nativePilot = {
-    generationState: 'active',
-    completionStatus: 'completed',
-    qualityCorrectionRounds: 1,
-    packets: [{ selectedProfile: 'fast', attempt: 'started' }],
+// Rebinds a mutated synthetic run to fresh receipts, so only the mutated invariant can fail.
+function reseal(run, preparedChange = {}) {
+  const { provenance, ...body } = run;
+  const launch = provenance.payload.launch.payload,
+    prepared = envelope('prepared', { ...launch.prepared.payload, ...preparedChange });
+  return {
+    ...body,
+    provenance: envelope('completion', {
+      ...provenance.payload,
+      launch: envelope('launch', { ...launch, prepared, preparedSeal: prepared.seal }),
+      runDigest: digest(JSON.stringify(body)),
+    }),
   };
-  const problems = nativeProblems({ target: 'codex', harness: 'codex-cli', run });
-  assert.ok(problems.includes('run differs from host completion'));
-  assert.ok(problems.includes('native lifecycle chronology is missing or reversed'));
-  assert.ok(problems.includes('native event lacks actual closed invocation evidence'));
-  const missingReceipt = nativeProblems({
-    target: 'codex',
-    harness: 'codex-cli',
-    run: { ...run, provenance: undefined },
-  });
-  assert.ok(missingReceipt.includes('missing or changed host completion receipt'));
-  for (const field of ['rootIdentity', 'inputDigest', 'transcriptBasisDigest']) {
-    const mutated = validRun({
+}
+
+function lifecycleRun(harness = 'codex-cli') {
+  const run = validRun(
+    {
       parentPeakInput: 100,
       firstRequestInput: 100,
       cumulativeInput: 100,
       elapsedMs: 100,
-    });
-    const launchPayload = mutated.provenance.payload.launch.payload,
-      processes = launchPayload.processes.map((process, index) =>
-        index === 0
-          ? Object.fromEntries(Object.entries(process).filter(([key]) => key !== field))
-          : process,
-      ),
-      launch = envelope('launch', { ...launchPayload, processes }),
-      completionPayload = { ...mutated.provenance.payload, launch },
-      body = { ...mutated, provenance: undefined };
-    mutated.provenance = envelope('completion', {
-      ...completionPayload,
-      runDigest: digest(JSON.stringify(body)),
-    });
+      identityKey: 'lifecycle-' + harness,
+    },
+    false,
+    200,
+    harness,
+  );
+  const event = (operation, session, at, extra = {}) => ({
+    family: 'build-run',
+    operation,
+    ok: true,
+    session,
+    callAt: at - 1,
+    at,
+    run: digest('run'),
+    ...extra,
+  });
+  const question = digest('question'),
+    reply = digest('reply');
+  run.helperEvents = [
+    ...run.helperEvents.map((entry) => ({ at: 495, callAt: 494, ...entry })),
+    event('question', 'runner', 460, { agentSession: 'runner', recordDigest: question }),
+    event('reply', 'parent', 470, {
+      questionDigest: question,
+      recordDigest: reply,
+      trustedUserObserved: true,
+    }),
+    event('resume', 'parent', 475, {
+      agentSession: 'runner',
+      questionDigest: question,
+      replyDigest: reply,
+    }),
+    event('terminal', 'runner', 490),
+  ].map((entry) => ({
+    callDigest: digest('call-' + entry.operation),
+    inputDigest: digest('input-' + entry.operation),
+    sourceDigest: digest('source-' + entry.session),
+    ...entry,
+  }));
+  run.agentContinuations = [{ parent: 'parent', session: 'runner', at: 480 }];
+  return reseal(run, { lane: 'lifecycle' });
+}
+
+// Invariant: per harness, one portable run proves question, trusted reply, resume of the original
+// runner and one finalization, in that order, under an isolated runner and a complete host receipt.
+test('the portable lifecycle lane binds question, reply, resume and one finalization to the original runner', () => {
+  for (const harness of ['codex-cli', 'claude-code']) {
+    const run = lifecycleRun(harness);
+    assert.deepEqual(lifecycleProblems({ harness, run }), [], harness);
+    const other = harness === 'codex-cli' ? 'claude-code' : 'codex-cli';
     assert.ok(
-      nativeProblems({ target: 'codex', harness: 'codex-cli', run: mutated }).includes(
+      lifecycleProblems({ harness: other, run }).includes('lifecycle harness mismatch'),
+      harness,
+    );
+    const changed = (operation, change) => ({
+      helperEvents: run.helperEvents.map((entry) =>
+        entry.operation === operation ? { ...entry, ...change } : entry,
+      ),
+    });
+    const unbound =
+      'question/trusted answer/resume are not bound to original runner and actual user turn';
+    const chronology = 'lifecycle chronology is missing or reversed';
+    const finalizer = 'the original runner did not finalize the same run';
+    for (const [change, problem] of [
+      ...['question', 'reply', 'resume', 'terminal'].flatMap((operation) => {
+        const message = `lifecycle ${operation} must occur exactly once`;
+        const own = run.helperEvents.find((entry) => entry.operation === operation);
+        return [
+          [{ helperEvents: run.helperEvents.filter((entry) => entry !== own) }, message],
+          [{ helperEvents: [...run.helperEvents, own] }, message],
+        ];
+      }),
+      [changed('question', { session: 'parent' }), unbound],
+      [changed('reply', { trustedUserObserved: false }), unbound],
+      [changed('reply', { questionDigest: digest('foreign question') }), unbound],
+      [changed('resume', { agentSession: 'replacement' }), unbound],
+      [changed('resume', { replyDigest: digest('foreign reply') }), unbound],
+      [changed('resume', { run: digest('foreign run') }), unbound],
+      [changed('terminal', { session: 'parent' }), finalizer],
+      [changed('terminal', { run: digest('foreign run') }), finalizer],
+      [changed('terminal', { at: 465 }), chronology],
+      [changed('question', { at: 405 }), chronology],
+      [changed('reply', { at: undefined }), chronology],
+      [
+        changed('reply', { callDigest: undefined }),
+        'lifecycle event lacks actual closed invocation evidence',
+      ],
+      [{ agentContinuations: [] }, 'original runner must be continued exactly once'],
+      [
+        { agentContinuations: [...run.agentContinuations, ...run.agentContinuations] },
+        'original runner must be continued exactly once',
+      ],
+      [
+        {
+          observations: run.observations.map((entry) =>
+            entry.role === 'implementer' ? { ...entry, parent: 'parent' } : entry,
+          ),
+        },
+        'actual implementation under the one original runner required',
+      ],
+      [
+        { observations: run.observations.filter((entry) => entry.role !== 'nesting-probe') },
+        'candidate requires one completed nesting probe under its direct runner',
+      ],
+    ])
+      assert.ok(
+        lifecycleProblems({ harness, run: reseal({ ...run, ...change }) }).includes(problem),
+        harness + ': ' + problem,
+      );
+    const undeclared = 'run was not prepared as the candidate lifecycle lane of this harness';
+    assert.ok(
+      lifecycleProblems({ harness, run: reseal(run, { lane: null }) }).includes(undeclared),
+      'a matrix run cannot be relabeled as the lifecycle lane',
+    );
+    assert.ok(
+      lifecycleProblems({ harness, run: { ...run, provenance: undefined } }).includes(
+        'missing or changed host completion receipt',
+      ),
+    );
+    assert.ok(
+      lifecycleProblems({ harness, run: { ...run, agentContinuations: [] } }).includes(
+        'run differs from host completion',
+      ),
+    );
+  }
+  for (const field of ['rootIdentity', 'inputDigest', 'transcriptBasisDigest']) {
+    const run = lifecycleRun(),
+      launch = run.provenance.payload.launch.payload;
+    const { [field]: _removed, ...process } = launch.processes[0];
+    const mutated = {
+      ...run,
+      provenance: envelope('completion', {
+        ...run.provenance.payload,
+        launch: envelope('launch', { ...launch, processes: [process] }),
+      }),
+    };
+    assert.ok(
+      lifecycleProblems({ harness: 'codex-cli', run: mutated }).includes(
         'actual native turn root/input/prefix binding missing',
       ),
       field,
     );
   }
-  assert.ok(
-    nativeProblems({ target: 'codex', harness: 'claude-code', run }).includes(
-      'native target/harness mismatch',
-    ),
+});
+
+// Invariant: the exactly-one rule of the lifecycle lanes and the candidate's portable-only
+// membership are decided by the verifier. Missing lanes stay debt in report mode, fail strict
+// verification, and a surplus lane is an integrity failure.
+test('verification requires exactly one lifecycle lane per harness and a portable-only candidate build', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'build-context-lifecycle-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const skillRoot = buildPortableSkill(root);
+  const directory = path.join(root, 'results', '_auxiliary');
+  mkdirSync(directory, { recursive: true });
+  const identity = pristineScenarioBuildIdentity(suite, 'approved-single-module', skillRoot);
+  const portable = { 'dist/portable/effective-flow/SKILL.md': ['file', 0, digest('skill')] };
+  const receipt = (condition, membership) =>
+    envelope('build', {
+      condition,
+      identity,
+      membership,
+      membershipDigest: digest(JSON.stringify(membership)),
+    });
+  const record = (harness, candidateMembership = portable) => ({
+    schema: SCHEMA,
+    kind: 'lifecycle',
+    harness,
+    baselineRevision: BASELINE_COMMIT,
+    baselineIdentity: identity,
+    candidateIdentity: identity,
+    instrumentDigest: identity.instrument.digest,
+    // The approved baseline commit still built further targets.
+    baselineBuildReceipt: receipt('baseline', {
+      ...portable,
+      'dist/codex/effective-flow/SKILL.md': ['file', 0, digest('older target')],
+    }),
+    candidateBuildReceipt: receipt('candidate', candidateMembership),
+    run: lifecycleRun(harness),
+  });
+  const verify = (...records) => {
+    rmSync(directory, { recursive: true });
+    mkdirSync(directory);
+    records.forEach((value, index) =>
+      writeFileSync(
+        path.join(directory, index + '.json'),
+        JSON.stringify({ schema: SCHEMA, record: value, seal: digest(JSON.stringify(value)) }),
+      ),
+    );
+    return verifyAdditionalEvidence(suite, { skillRoot, resultsDir: path.join(root, 'results') });
+  };
+  const lane = (rows, harness) => rows.find((row) => row.scenario === 'lifecycle:' + harness);
+  const membershipProblem = 'incomplete or changed actual built file membership';
+
+  const empty = verify();
+  for (const harness of ['codex-cli', 'claude-code']) {
+    assert.equal(lane(empty, harness).state, 'unproven');
+    assert.match(lane(empty, harness).details, /exactly one portable lifecycle lane required/);
+  }
+  assert.equal(evidenceDisposition(empty).failsReport, false, 'a missing lane is debt');
+
+  const both = verify(record('codex-cli'), record('claude-code'));
+  for (const harness of ['codex-cli', 'claude-code'])
+    assert.equal(lane(both, harness).state, 'current', harness);
+  assert.ok(!lane(both, 'codex-cli').validityProblems.includes(membershipProblem));
+
+  const single = verify(record('codex-cli'));
+  assert.equal(lane(single, 'codex-cli').state, 'current');
+  assert.equal(lane(single, 'claude-code').state, 'unproven');
+
+  const surplus = verify(record('codex-cli'), record('codex-cli'));
+  assert.equal(lane(surplus, 'codex-cli').state, 'unproven');
+  assert.ok(lane(surplus, 'codex-cli').validityProblems.includes('surplus lifecycle lane'));
+  assert.equal(evidenceDisposition(surplus).failsReport, true);
+
+  const foreignTarget = verify(
+    record('codex-cli', {
+      ...portable,
+      'dist/codex/effective-flow/SKILL.md': ['file', 0, digest('other target')],
+    }),
   );
+  assert.ok(lane(foreignTarget, 'codex-cli').validityProblems.includes(membershipProblem));
 });
 
 test('inline baseline rejects observed runner dispatch and build-run calls at capture and reverify', () => {
@@ -1213,7 +1333,7 @@ test('inline baseline rejects observed runner dispatch and build-run calls at ca
   };
   const message = 'inline baseline contains delegated build execution';
   const clean = validRun(metrics, true);
-  assert.ok(!validateRun(clean, 'portable', true).includes(message));
+  assert.ok(!validateRun(clean, true).includes(message));
   for (const extra of [
     { observations: [...clean.observations, { role: 'build-runner' }] },
     { helperEvents: [{ family: 'build-run', operation: 'prepare', ok: true }] },
@@ -1221,7 +1341,7 @@ test('inline baseline rejects observed runner dispatch and build-run calls at ca
     { helperAttempts: [{ family: 'build-run', callDigest: digest('attempt') }] },
   ]) {
     const run = { ...clean, ...extra };
-    assert.ok(validateRun(run, 'portable', true).includes(message));
+    assert.ok(validateRun(run, true).includes(message));
     assert.throws(() => captureBaselineGates({ checkout: '/unused' }, run), new RegExp(message));
   }
 });
@@ -1358,7 +1478,7 @@ test('isolated candidate acceptance requires a genuine completed probe before au
   };
   assert.ok(!validateRun(refused).some((problem) => problem.includes('nesting probe')));
   assert.ok(
-    validateRun(refused, 'portable', false, { requireIsolation: true }).some((problem) =>
+    validateRun(refused, false, { requireIsolation: true }).some((problem) =>
       problem.includes('nesting probe'),
     ),
   );

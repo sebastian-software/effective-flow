@@ -632,7 +632,7 @@ const HARNESS_ENV = {
 
 // A skill install outside the repository: `<base>/skills/effective-flow` is a symlink into
 // `<base>/<checkout>/<inner>`, the DALO layout for `inner = effective-flow` and the local-link
-// layout for `inner = dist/claude/effective-flow`. `git` makes the checkout a Git clone.
+// layout for `inner = dist/portable/effective-flow`. `git` makes the checkout a Git clone.
 function install(t, { checkout = 'clone', inner = 'effective-flow', gitInit = true } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-install-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -734,7 +734,7 @@ test('harness allow-rules: worktree of the current repository versus another clo
 
   for (const layout of [
     { checkout: 'dalo-source', inner: 'effective-flow' },
-    { checkout: 'other-checkout', inner: 'dist/claude/effective-flow' },
+    { checkout: 'other-checkout', inner: 'dist/portable/effective-flow' },
   ]) {
     const accepted = await allowRules(root, install(t, layout));
     assert.equal(accepted.ok, true, JSON.stringify(accepted));

@@ -1,11 +1,6 @@
 ---
 description: "Thin documentation adapter: applies the central effective-delivery documentation guidance within Effective Flow's assigned audience, category, path, language, and delivery boundary."
 tier: standard
-claude:
-  color: blue
-  tools: [SendMessage, Read, Write, Edit, Bash, Glob, Grep, Skill]
-codex:
-  sandbox_mode: workspace-write
 ---
 
 # Effective Flow Docs Writer

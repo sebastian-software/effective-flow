@@ -23,9 +23,6 @@ import {
   collectRenderedWorkerRefs,
   extractFrontmatter,
   getField,
-  parseNativeAgentInventory,
-  reconcileNativeAgentInventories,
-  projectTargetGraph,
 } from '../build-lib.mjs';
 import { stageDelivery } from './stage-delivery.mjs';
 import { TOOL_ALIASES } from '../src/scripts/config-resolve-core.mjs';
@@ -48,8 +45,6 @@ const RUNTIME_SCRIPT_FILES = [
   'build-run.mjs',
   'capacity-wait-core.mjs',
   'capacity-wait.mjs',
-  'protected-validation-protocol.mjs',
-  'protected-validation-core.mjs',
   'diff-baseline.mjs',
   'diff-baseline-core.mjs',
   'effective-flow-state.mjs',
@@ -85,6 +80,8 @@ const RUNTIME_SCRIPT_FILES = [
   'effective-flow-mechanics-core.mjs',
   'issue-buddy.mjs',
   'issue-buddy-core.mjs',
+  'issue-buddy-flat-planning.mjs',
+  'issue-buddy-flat-planning-core.mjs',
   'issue-intake-core.mjs',
   'issue-plan.mjs',
   'issue-plan-core.mjs',
@@ -237,19 +234,6 @@ function sourceWorkers() {
     .sort();
 }
 
-function sourceWorkersOfTier(tier) {
-  return readdirSync(join(ROOT_DIR, 'src', 'agents'))
-    .filter(
-      (name) =>
-        name.endsWith('.md') &&
-        new RegExp(`^tier: ${tier}$`, 'm').test(
-          readFileSync(join(ROOT_DIR, 'src', 'agents', name), 'utf8'),
-        ),
-    )
-    .map((name) => `${AGENT_PREFIX}${basename(name, '.md')}`)
-    .sort();
-}
-
 function assertSameMembers(actual, expected, label) {
   const left = [...actual].sort();
   const right = [...expected].sort();
@@ -271,29 +255,29 @@ function assertCanonicalLicense() {
   }
 }
 
-function assertWorkerResolution(root, workerDir, extension, metadataPrefix, workers) {
+function assertWorkerResolution(root, workerDir, workers) {
   const knownWorkers = new Set(workers);
-  for (const file of walkFiles(root, (path) => /\.(?:md|toml)$/.test(path))) {
+  for (const file of walkFiles(root, (path) => path.endsWith('.md'))) {
     const content = readFileSync(file, 'utf8');
     if (content.includes('{{AGENT:')) fail(`unresolved worker placeholder in ${file}`);
     for (const ref of collectRenderedWorkerRefs(content, AGENT_PREFIX, knownWorkers)) {
-      const artifact = join(workerDir, `${ref}.${extension}`);
+      const artifact = join(workerDir, `${ref}.md`);
       if (!lstatSync(artifact).isFile()) fail(`${file} references missing worker ${artifact}`);
     }
   }
 
   for (const worker of workers) {
-    const file = join(workerDir, `${worker}.${extension}`);
+    const file = join(workerDir, `${worker}.md`);
     const content = readFileSync(file, 'utf8');
-    if (!content.includes(`${metadataPrefix}${worker}`)) {
+    if (!content.includes(`# ${worker}`)) {
       fail(`${file} does not declare ${worker}`);
     }
   }
 }
 
 // Lints a throwaway plan directory through the shipped copy of the helper, which proves the CLI
-// resolves its core beside it inside the target and classifies a plan and its archive duplicate.
-function assertPlanLintSmoke(target, helper) {
+// resolves its core beside it inside the skill and classifies a plan and its archive duplicate.
+function assertPlanLintSmoke(helper) {
   const cwd = mkdtempSync(join(tmpdir(), 'effective-flow-plan-lint-smoke-'));
   try {
     const plan =
@@ -307,7 +291,7 @@ function assertPlanLintSmoke(target, helper) {
       env: { ...process.env, CI: '1', NO_COLOR: '1' },
       input: JSON.stringify({ cwd: realpathSync(cwd), planDir: 'docs/plan' }),
     });
-    const envelope = parseJson(result.stdout.trim(), `${target} plan-lint`);
+    const envelope = parseJson(result.stdout.trim(), 'portable plan-lint');
     const [file] = envelope.data?.files ?? [];
     if (
       result.status !== 0 ||
@@ -319,7 +303,7 @@ function assertPlanLintSmoke(target, helper) {
       file.openPoints !== 0 ||
       file.duplicates.join() !== 'docs/plan/archive/smoke.md'
     ) {
-      fail(`${target} plan-lint failed\n${result.stdout}${result.stderr}`);
+      fail(`portable plan-lint failed\n${result.stdout}${result.stderr}`);
     }
   } finally {
     rmSync(cwd, { recursive: true, force: true });
@@ -328,8 +312,8 @@ function assertPlanLintSmoke(target, helper) {
 
 // Runs the read-only mechanics operations through the shipped copy of the helper, which proves the
 // CLI resolves its core, the three imported leaf cores and the process runner beside it inside the
-// target: `name-allocate` takes a collision suffix and `plan-reference-resolve` finds a plan by slug.
-function assertMechanicsSmoke(target, helper) {
+// skill: `name-allocate` takes a collision suffix and `plan-reference-resolve` finds a plan by slug.
+function assertMechanicsSmoke(helper) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-mechanics-smoke-')));
   try {
     mkdirSync(join(cwd, 'docs', 'plan'), { recursive: true });
@@ -344,9 +328,9 @@ function assertMechanicsSmoke(target, helper) {
         env: { ...process.env, CI: '1', NO_COLOR: '1' },
         input: JSON.stringify(input),
       });
-      const envelope = parseJson(result.stdout.trim(), `${target} mechanics ${operation}`);
+      const envelope = parseJson(result.stdout.trim(), `portable mechanics ${operation}`);
       if (result.status !== 0 || envelope.ok !== true || envelope.operation !== operation) {
-        fail(`${target} mechanics ${operation} failed\n${result.stdout}${result.stderr}`);
+        fail(`portable mechanics ${operation} failed\n${result.stdout}${result.stderr}`);
       }
       return envelope.data;
     };
@@ -367,7 +351,7 @@ function assertMechanicsSmoke(target, helper) {
       !/^review-report-\d{4}-\d{2}-\d{2}\.md$/.test(first.name) ||
       second.name !== first.name.replace(/\.md$/, '-1.md')
     ) {
-      fail(`${target} mechanics name-allocate returned ${JSON.stringify({ first, second })}`);
+      fail(`portable mechanics name-allocate returned ${JSON.stringify({ first, second })}`);
     }
     const resolved = invoke('plan-reference-resolve', {
       cwd,
@@ -379,7 +363,7 @@ function assertMechanicsSmoke(target, helper) {
       resolved.path !== 'docs/plan/2026-01-01-smoke-plan.md' ||
       resolved.status !== 'open'
     ) {
-      fail(`${target} mechanics plan-reference-resolve returned ${JSON.stringify(resolved)}`);
+      fail(`portable mechanics plan-reference-resolve returned ${JSON.stringify(resolved)}`);
     }
   } finally {
     rmSync(cwd, { recursive: true, force: true });
@@ -387,8 +371,8 @@ function assertMechanicsSmoke(target, helper) {
 }
 
 // Scans a throwaway plan through the shipped copy of the helper, which proves the CLI resolves its
-// core and the shared process runner beside it inside the target and reports a clean plan as such.
-function assertPlanPublicationScanSmoke(target, helper) {
+// core and the shared process runner beside it inside the skill and reports a clean plan as such.
+function assertPlanPublicationScanSmoke(helper) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-plan-publication-smoke-')));
   try {
     mkdirSync(join(cwd, 'docs', 'plan'), { recursive: true });
@@ -402,7 +386,7 @@ function assertPlanPublicationScanSmoke(target, helper) {
       env: { ...process.env, CI: '1', NO_COLOR: '1' },
       input: JSON.stringify({ cwd, runState: 'unattended', planFile: 'docs/plan/smoke.md' }),
     });
-    const envelope = parseJson(result.stdout.trim(), `${target} plan-publication scan`);
+    const envelope = parseJson(result.stdout.trim(), 'portable plan-publication scan');
     if (
       result.status !== 0 ||
       envelope.ok !== true ||
@@ -411,7 +395,7 @@ function assertPlanPublicationScanSmoke(target, helper) {
       envelope.data.findings.length !== 0 ||
       envelope.data.blocking.length !== 0
     ) {
-      fail(`${target} plan-publication scan failed\n${result.stdout}${result.stderr}`);
+      fail(`portable plan-publication scan failed\n${result.stdout}${result.stderr}`);
     }
   } finally {
     rmSync(cwd, { recursive: true, force: true });
@@ -419,13 +403,12 @@ function assertPlanPublicationScanSmoke(target, helper) {
 }
 
 // Resolves a throwaway checkout's project-setup ADR through the shipped copy of the helper, which
-// proves the CLI resolves its core beside it inside the target and reads a canonical envelope.
-function assertConfigResolveSmoke(target, helper) {
+// proves the CLI resolves its core beside it inside the skill and reads a canonical envelope.
+function assertConfigResolveSmoke(helper) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-config-resolve-smoke-')));
   try {
     const init = spawnSync('git', ['init', '--quiet', cwd], { encoding: 'utf8' });
-    if (init.status !== 0)
-      fail(`${target} config-resolve fixture: git init failed\n${init.stderr}`);
+    if (init.status !== 0) fail(`portable config-resolve fixture: git init failed\n${init.stderr}`);
     mkdirSync(join(cwd, 'docs', 'adr'), { recursive: true });
     writeFileSync(
       join(cwd, 'docs', 'adr', 'effective-flow-project-setup.md'),
@@ -437,7 +420,7 @@ function assertConfigResolveSmoke(target, helper) {
       env: { ...process.env, CI: '1', NO_COLOR: '1' },
       input: JSON.stringify({ cwd, tool: 'build' }),
     });
-    const envelope = parseJson(result.stdout.trim(), `${target} config-resolve`);
+    const envelope = parseJson(result.stdout.trim(), 'portable config-resolve');
     if (
       result.status !== 0 ||
       envelope.ok !== true ||
@@ -446,14 +429,14 @@ function assertConfigResolveSmoke(target, helper) {
       envelope.data.runtimeStateRoot !== cwd ||
       envelope.data.values?.['plan.dir']?.value !== 'docs/plan'
     ) {
-      fail(`${target} config-resolve failed\n${result.stdout}${result.stderr}`);
+      fail(`portable config-resolve failed\n${result.stdout}${result.stderr}`);
     }
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 }
 
-function assertRequirementDeltasSmoke(target, helper) {
+function assertRequirementDeltasSmoke(helper) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-deltas-smoke-')));
   const git = (...args) => run('git', args, { cwd });
   const delta = (operation, input) =>
@@ -462,7 +445,7 @@ function assertRequirementDeltasSmoke(target, helper) {
         cwd,
         input: JSON.stringify({ cwd, tool: 'merge-gate', ...input }),
       }),
-      `${target} ${operation}`,
+      `portable ${operation}`,
     );
   try {
     git('init', '--quiet');
@@ -485,7 +468,7 @@ function assertRequirementDeltasSmoke(target, helper) {
       route: 'forge',
     });
     if (!checked.ok || checked.data?.passed !== true || checked.data?.affected !== false)
-      fail(`${target} bundled merge-check did not pass the unchanged delivery`);
+      fail('portable bundled merge-check did not pass the unchanged delivery');
     writeFileSync(join(cwd, '.git', 'info', 'exclude'), '.effective-flow/\n');
     mkdirSync(join(cwd, '.effective-flow'));
     writeFileSync(
@@ -494,7 +477,7 @@ function assertRequirementDeltasSmoke(target, helper) {
     );
     const listed = delta('pending-list', { observe: true });
     if (!listed.ok || !Array.isArray(listed.data?.records) || listed.data.records.length)
-      fail(`${target} bundled pending-list did not read the empty hidden store`);
+      fail('portable bundled pending-list did not read the empty hidden store');
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -502,12 +485,12 @@ function assertRequirementDeltasSmoke(target, helper) {
 
 // Runs one `lock acquire` and `lock release` cycle through the shipped state helper against a
 // throwaway Git repository with `.effective-flow/` ignored, which proves the CLI resolves its core,
-// the shared runtime-state guard and the process runner beside it inside the target.
-function assertStateLockSmoke(target, helper) {
+// the shared runtime-state guard and the process runner beside it inside the skill.
+function assertStateLockSmoke(helper) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-state-smoke-')));
   try {
     const init = spawnSync('git', ['init', '--quiet', cwd], { encoding: 'utf8' });
-    if (init.status !== 0) fail(`${target} state-lock fixture: git init failed\n${init.stderr}`);
+    if (init.status !== 0) fail(`portable state-lock fixture: git init failed\n${init.stderr}`);
     writeFileSync(join(cwd, '.gitignore'), '.effective-flow/\n');
     const call = (operation, input) =>
       spawnSync(process.execPath, [helper, 'lock', operation], {
@@ -517,7 +500,7 @@ function assertStateLockSmoke(target, helper) {
         input: JSON.stringify({ cwd, lock: 'memory', ...input }),
       });
     const acquired = call('acquire', { owner: { workflow: 'distribution-smoke' }, waitSeconds: 0 });
-    const acquiredEnvelope = parseJson(acquired.stdout.trim(), `${target} state lock acquire`);
+    const acquiredEnvelope = parseJson(acquired.stdout.trim(), 'portable state lock acquire');
     const token = acquiredEnvelope.result?.owner?.token;
     if (
       acquired.status !== 0 ||
@@ -526,17 +509,17 @@ function assertStateLockSmoke(target, helper) {
       typeof token !== 'string' ||
       !existsSync(join(cwd, '.effective-flow', 'memory.lock', 'owner.json'))
     ) {
-      fail(`${target} state lock acquire failed\n${acquired.stdout}${acquired.stderr}`);
+      fail(`portable state lock acquire failed\n${acquired.stdout}${acquired.stderr}`);
     }
     const released = call('release', { token });
-    const releasedEnvelope = parseJson(released.stdout.trim(), `${target} state lock release`);
+    const releasedEnvelope = parseJson(released.stdout.trim(), 'portable state lock release');
     if (
       released.status !== 0 ||
       releasedEnvelope.ok !== true ||
       releasedEnvelope.result?.released !== true ||
       existsSync(join(cwd, '.effective-flow', 'memory.lock'))
     ) {
-      fail(`${target} state lock release failed\n${released.stdout}${released.stderr}`);
+      fail(`portable state lock release failed\n${released.stdout}${released.stderr}`);
     }
   } finally {
     rmSync(cwd, { recursive: true, force: true });
@@ -544,13 +527,13 @@ function assertStateLockSmoke(target, helper) {
 }
 
 // Runs one `memory migrate-directory` and one `memory reserve` through the shipped state helper,
-// which proves the lazily loaded memory core and its imports resolve inside the target, and checks
+// which proves the lazily loaded memory core and its imports resolve inside the skill, and checks
 // that a `memory` operation with an extra argv token is rejected before stdin is read.
-function assertStateMemorySmoke(target, helper) {
+function assertStateMemorySmoke(helper) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-memory-smoke-')));
   try {
     const init = spawnSync('git', ['init', '--quiet', cwd], { encoding: 'utf8' });
-    if (init.status !== 0) fail(`${target} memory fixture: git init failed\n${init.stderr}`);
+    if (init.status !== 0) fail(`portable memory fixture: git init failed\n${init.stderr}`);
     writeFileSync(join(cwd, '.gitignore'), '.effective-flow/\n');
     const call = (argv, input) =>
       spawnSync(process.execPath, [helper, ...argv], {
@@ -560,18 +543,15 @@ function assertStateMemorySmoke(target, helper) {
         input: JSON.stringify({ cwd, owner: { workflow: 'distribution-smoke' }, ...input }),
       });
     const migrated = call(['memory', 'migrate-directory'], { waitSeconds: 0 });
-    const migratedEnvelope = parseJson(
-      migrated.stdout.trim(),
-      `${target} memory migrate-directory`,
-    );
+    const migratedEnvelope = parseJson(migrated.stdout.trim(), 'portable memory migrate-directory');
     if (migrated.status !== 0 || migratedEnvelope.result?.marker?.version !== 1) {
-      fail(`${target} memory migrate-directory failed\n${migrated.stdout}${migrated.stderr}`);
+      fail(`portable memory migrate-directory failed\n${migrated.stdout}${migrated.stderr}`);
     }
     const reserved = call(['memory', 'reserve'], { count: 2, waitSeconds: 0 });
-    const reservedEnvelope = parseJson(reserved.stdout.trim(), `${target} memory reserve`);
+    const reservedEnvelope = parseJson(reserved.stdout.trim(), 'portable memory reserve');
     const memory = parseJson(
       readFileSync(join(cwd, '.effective-flow', 'memory.json'), 'utf8'),
-      `${target} memory.json`,
+      'portable memory.json',
     );
     if (
       reserved.status !== 0 ||
@@ -580,17 +560,17 @@ function assertStateMemorySmoke(target, helper) {
       memory.lastFindingNumber !== 2 ||
       existsSync(join(cwd, '.effective-flow', 'memory.lock'))
     ) {
-      fail(`${target} memory reserve failed\n${reserved.stdout}${reserved.stderr}`);
+      fail(`portable memory reserve failed\n${reserved.stdout}${reserved.stderr}`);
     }
     const widened = call(['memory', 'reserve', 'extra'], { count: 1 });
-    const widenedEnvelope = parseJson(widened.stdout.trim(), `${target} memory argv rejection`);
+    const widenedEnvelope = parseJson(widened.stdout.trim(), 'portable memory argv rejection');
     if (
       widened.status !== 2 ||
       widenedEnvelope.operation !== null ||
       widenedEnvelope.error?.code !== 'INVALID_INPUT' ||
       !/^usage: /.test(widenedEnvelope.error?.message ?? '')
     ) {
-      fail(`${target} memory reserve accepted an extra argv token\n${widened.stdout}`);
+      fail(`portable memory reserve accepted an extra argv token\n${widened.stdout}`);
     }
   } finally {
     rmSync(cwd, { recursive: true, force: true });
@@ -599,11 +579,11 @@ function assertStateMemorySmoke(target, helper) {
 
 // Runs the shipped status helper against a throwaway non-Git directory with fetch stubbed offline,
 // which proves the CLI resolves its core, the config-resolve core and the generated ownership
-// projection beside it inside the target, and that a failed release lookup fails nothing.
-function assertSetupStatusSmoke(target, scripts) {
+// projection beside it inside the skill, and that a failed release lookup fails nothing.
+function assertSetupStatusSmoke(scripts) {
   const projection = parseJson(
     readFileSync(join(scripts, SETUP_STATUS_PROJECTION_FILE), 'utf8'),
-    `${target} ${SETUP_STATUS_PROJECTION_FILE}`,
+    `portable ${SETUP_STATUS_PROJECTION_FILE}`,
   );
   const manifestVersion = JSON.parse(
     readFileSync(join(ROOT_DIR, '.release-please-manifest.json'), 'utf8'),
@@ -622,17 +602,13 @@ function assertSetupStatusSmoke(target, scripts) {
       (edge) => edge.from === 'merge-gate' && edge.to === 'iterate' && edge.mode === 'pr',
     )
   ) {
-    fail(`${target} ${SETUP_STATUS_PROJECTION_FILE} is not a valid ownership projection`);
+    fail(`portable ${SETUP_STATUS_PROJECTION_FILE} is not a valid ownership projection`);
   }
   const flatOwners = projection.owners.filter(
     ({ consumer }) => consumer === 'issue-buddy-flat-planning',
   );
-  if (
-    target === 'portable'
-      ? flatOwners.length !== 1 || !flatOwners[0].tools.includes('issue-buddy')
-      : flatOwners.length !== 0
-  )
-    fail(`${target} flat planning ownership applicability differs`);
+  if (flatOwners.length !== 1 || !flatOwners[0].tools.includes('issue-buddy'))
+    fail('portable flat planning ownership applicability differs');
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-setup-status-smoke-')));
   try {
     const result = spawnSync(
@@ -650,7 +626,7 @@ function assertSetupStatusSmoke(target, scripts) {
         input: JSON.stringify({ cwd }),
       },
     );
-    const envelope = parseJson(result.stdout.trim(), `${target} setup-status`);
+    const envelope = parseJson(result.stdout.trim(), 'portable setup-status');
     if (
       result.status !== 0 ||
       envelope.ok !== true ||
@@ -662,7 +638,7 @@ function assertSetupStatusSmoke(target, scripts) {
       envelope.data.version?.installed !== manifestVersion ||
       envelope.data.version?.state !== 'could-not-check'
     ) {
-      fail(`${target} setup-status failed\n${result.stdout}${result.stderr}`);
+      fail(`portable setup-status failed\n${result.stdout}${result.stderr}`);
     }
   } finally {
     rmSync(cwd, { recursive: true, force: true });
@@ -670,8 +646,8 @@ function assertSetupStatusSmoke(target, scripts) {
 }
 
 // Runs one build and one validate through the shipped copy of the helper against a throwaway cwd,
-// which proves the CLI resolves its core beside it inside the target.
-function assertDelegationEnvelopeRoundTrip(target, helper) {
+// which proves the CLI resolves its core beside it inside the skill.
+function assertDelegationEnvelopeRoundTrip(helper) {
   const cwd = mkdtempSync(join(tmpdir(), 'effective-flow-envelope-smoke-'));
   const call = (operation, input) => {
     const result = spawnSync(process.execPath, [helper, operation], {
@@ -680,9 +656,9 @@ function assertDelegationEnvelopeRoundTrip(target, helper) {
       env: { ...process.env, CI: '1', NO_COLOR: '1' },
       input: JSON.stringify(input),
     });
-    const envelope = parseJson(result.stdout.trim(), `${target} delegation envelope ${operation}`);
+    const envelope = parseJson(result.stdout.trim(), `portable delegation envelope ${operation}`);
     if (result.status !== 0 || envelope.ok !== true || envelope.operation !== operation) {
-      fail(`${target} delegation envelope ${operation} failed\n${result.stdout}${result.stderr}`);
+      fail(`portable delegation envelope ${operation} failed\n${result.stdout}${result.stderr}`);
     }
     return envelope.result;
   };
@@ -714,36 +690,42 @@ function assertDelegationEnvelopeRoundTrip(target, helper) {
         },
       ],
     });
-    if (built.status !== 'written') fail(`${target} delegation envelope build did not write`);
+    if (built.status !== 'written') fail('portable delegation envelope build did not write');
     const validated = call('validate', { cwd, path: built.path, digest: built.digest });
     if (validated.digest !== built.digest || validated.items !== 1 || validated.threadItems !== 1) {
-      fail(`${target} delegation envelope validate returned an unexpected result`);
+      fail('portable delegation envelope validate returned an unexpected result');
     }
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 }
 
+// The build output and the archive hold exactly the portable skill: a native target directory, an
+// agent sidecar or a native agent inventory means a removed build came back.
+function assertPortableOnly(distRoot) {
+  assertSameMembers(readdirSync(distRoot), ['portable'], 'distribution targets');
+  assertSameMembers(
+    readdirSync(join(distRoot, 'portable')),
+    ['effective-flow'],
+    'portable distribution',
+  );
+  assertSameMembers(
+    readdirSync(join(distRoot, 'portable', 'effective-flow')),
+    ['LICENSE', 'SKILL.md', 'scripts', 'shared', 'tools', 'workers'],
+    'portable skill entries',
+  );
+  for (const file of walkFiles(distRoot)) {
+    if (file.endsWith('.toml')) fail(`distribution contains a native agent sidecar: ${file}`);
+    if (basename(file) === 'native-agent-inventory.json')
+      fail(`distribution contains a native agent inventory: ${file}`);
+  }
+}
+
 export function assertBuiltLayout(distRoot = join(ROOT_DIR, 'dist')) {
   assertCanonicalLicense();
 
-  const nativeTransportText = new Map([
-    ['effective-flow/tools/focus.md', [1, 0, 0]],
-    ['effective-flow/shared/model-selection.md', [1, 0, 1]],
-    ['effective-flow/shared/t3-delegation-transport.md', [3, 1, 0]],
-  ]);
-  for (const target of ['claude', 'codex']) {
-    const root = join(distRoot, target);
-    for (const file of walkFiles(root, (path) => path.endsWith('.md'))) {
-      const text = readFileSync(file, 'utf8');
-      const counts = ['delegate_task', 't3-delegate', 't3-delegation-transport'].map(
-        (token) => text.split(token).length - 1,
-      );
-      const expected = nativeTransportText.get(relative(root, file)) ?? [0, 0, 0];
-      if (counts.some((count, index) => count !== expected[index]))
-        fail(`${file} changes the native T3 transport-text baseline: ${counts} vs ${expected}`);
-    }
-  }
+  assertPortableOnly(distRoot);
+
   const portableRoot = join(distRoot, 'portable', 'effective-flow');
   for (const [path, phrase, count] of [
     [
@@ -802,273 +784,184 @@ export function assertBuiltLayout(distRoot = join(ROOT_DIR, 'dist')) {
   }
 
   const workers = sourceWorkers();
-  const claudeAgents = join(distRoot, 'claude', 'agents');
-  const codexAgents = join(distRoot, 'codex', 'agents');
-  const portableWorkers = join(distRoot, 'portable', 'effective-flow', 'workers');
-  const claudeInventory = parseNativeAgentInventory(
-    readFileSync(join(distRoot, 'claude', 'effective-flow', 'native-agent-inventory.json'), 'utf8'),
-    { context: 'Claude distribution inventory' },
-  );
-  const codexInventory = parseNativeAgentInventory(
-    readFileSync(join(distRoot, 'codex', 'effective-flow', 'native-agent-inventory.json'), 'utf8'),
-    { context: 'Codex distribution inventory' },
-  );
-  reconcileNativeAgentInventories(claudeInventory, codexInventory, {
-    claudeArtifacts: readdirSync(claudeAgents),
-    codexArtifacts: readdirSync(codexAgents),
-    context: 'distribution native agents',
-  });
-  assertSameMembers(claudeInventory.baseWorkers, workers, 'Claude inventory base workers');
-  assertSameMembers(codexInventory.baseWorkers, workers, 'Codex inventory base workers');
-  // Schema 3: both inventories list exactly the source agents declaring `tier: deep-fast`, and the
-  // Codex inventory carries one `-tier-deep` escalation sidecar for each of them.
-  const deepFastWorkers = sourceWorkersOfTier('deep-fast');
-  assertSameMembers(claudeInventory.deepFastWorkers, deepFastWorkers, 'Claude deepFastWorkers');
-  assertSameMembers(codexInventory.deepFastWorkers, deepFastWorkers, 'Codex deepFastWorkers');
-  for (const worker of deepFastWorkers) {
-    if (!codexInventory.tierWorkers.includes(`${worker}-tier-deep`))
-      fail(`Codex inventory lacks the deep escalation sidecar of ${worker}`);
-  }
-
+  const portableWorkers = join(portableRoot, 'workers');
   assertSameMembers(
-    readdirSync(claudeAgents).filter((name) => name.endsWith('.md')),
-    [...claudeInventory.baseWorkers, ...claudeInventory.fastWorkers].map((name) => `${name}.md`),
-    'Claude native workers',
-  );
-  assertSameMembers(
-    readdirSync(codexAgents).filter((name) => name.endsWith('.toml')),
-    [
-      ...codexInventory.baseWorkers,
-      ...codexInventory.fastWorkers,
-      ...codexInventory.tierWorkers,
-    ].map((name) => `${name}.toml`),
-    'Codex native workers',
-  );
-  assertSameMembers(
-    readdirSync(portableWorkers).filter((name) => name.endsWith('.md')),
+    readdirSync(portableWorkers),
     workers.map((name) => `${name}.md`),
     'portable worker contracts',
   );
 
-  const codexNestedAgents = join(distRoot, 'codex', 'effective-flow', 'agents');
-  try {
-    lstatSync(codexNestedAgents);
-    fail(`Codex native agents must not be nested in the skill: ${codexNestedAgents}`);
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-  }
+  assertWorkerResolution(portableRoot, portableWorkers, workers);
 
-  if (existsSync(join(distRoot, 'portable', 'effective-flow', 'native-agent-inventory.json'))) {
-    fail('portable output must not contain a native agent inventory');
-  }
-
-  assertWorkerResolution(join(distRoot, 'claude'), claudeAgents, 'md', 'name: ', [
-    ...claudeInventory.baseWorkers,
-    ...claudeInventory.fastWorkers,
-  ]);
-  assertWorkerResolution(join(distRoot, 'codex'), codexAgents, 'toml', 'name = "', [
-    ...codexInventory.baseWorkers,
-    ...codexInventory.fastWorkers,
-    ...codexInventory.tierWorkers,
-  ]);
-  assertWorkerResolution(join(distRoot, 'portable'), portableWorkers, 'md', '# ', workers);
-
-  for (const target of ['claude', 'codex', 'portable']) {
+  assertSameFile(join(portableRoot, 'LICENSE'), join(ROOT_DIR, 'LICENSE'), 'portable license');
+  const scripts = join(portableRoot, 'scripts');
+  assertSameMembers(
+    readdirSync(scripts).filter((name) => name.endsWith('.mjs')),
+    RUNTIME_SCRIPT_FILES,
+    'portable runtime scripts',
+  );
+  for (const file of RUNTIME_SCRIPT_FILES) {
+    const shipped = join(scripts, file);
+    if (!lstatSync(shipped).isFile()) fail(`portable is missing scripts/${file}`);
     assertSameFile(
-      join(distRoot, target, 'effective-flow', 'LICENSE'),
-      join(ROOT_DIR, 'LICENSE'),
-      `${target} license`,
+      shipped,
+      join(ROOT_DIR, 'src', 'scripts', file),
+      `portable runtime script ${file}`,
     );
-    const scripts = join(distRoot, target, 'effective-flow', 'scripts');
-    const graph = projectTargetGraph({
-      target,
-      sources: new Map(),
-      runtimeScriptFiles: RUNTIME_SCRIPT_FILES,
-    });
-    assertSameMembers(
-      readdirSync(scripts).filter((name) => name.endsWith('.mjs')),
-      graph.runtimeScriptFiles,
-      `${target} runtime scripts`,
-    );
-    for (const file of graph.runtimeScriptFiles) {
-      const shipped = join(scripts, file);
-      if (!lstatSync(shipped).isFile()) fail(`${target} is missing scripts/${file}`);
-      assertSameFile(
-        shipped,
-        join(ROOT_DIR, 'src', 'scripts', file),
-        `${target} runtime script ${file}`,
-      );
-    }
-    for (const file of ['session-title.mjs', 'session-title-core.mjs']) {
-      if (existsSync(join(scripts, file))) fail(`${target} must not ship scripts/${file}`);
-    }
-    // Invariant: the router's typo helper compares against exactly the shipped catalog and alias
-    // map; `tools` must equal the shipped router's `argument-hint` (built from EXPOSED_TOOLS) and
-    // `aliases` the resolver's TOOL_ALIASES (kept equal to DEPRECATED_TOOL_ALIASES by the build).
-    const routerToolNames = parseJson(
-      readFileSync(join(scripts, 'router-tool-names.json'), 'utf8'),
-      `${target} router tool names`,
-    );
-    const routerHint = getField(
-      extractFrontmatter(
-        readFileSync(join(distRoot, target, 'effective-flow', 'SKILL.md'), 'utf8'),
+  }
+  for (const file of ['session-title.mjs', 'session-title-core.mjs']) {
+    if (existsSync(join(scripts, file))) fail(`portable must not ship scripts/${file}`);
+  }
+  // Invariant: the router's typo helper compares against exactly the shipped catalog and alias
+  // map; `tools` must equal the shipped router's `argument-hint` (built from EXPOSED_TOOLS) and
+  // `aliases` the resolver's TOOL_ALIASES (kept equal to DEPRECATED_TOOL_ALIASES by the build).
+  const routerToolNames = parseJson(
+    readFileSync(join(scripts, 'router-tool-names.json'), 'utf8'),
+    'portable router tool names',
+  );
+  const routerHint = getField(
+    extractFrontmatter(readFileSync(join(portableRoot, 'SKILL.md'), 'utf8')),
+    'argument-hint',
+  );
+  if (
+    routerToolNames.schemaVersion !== 1 ||
+    `[${(routerToolNames.tools ?? []).join('|')}]` !== routerHint
+  ) {
+    fail('portable router-tool-names.json tools diverge from the router argument-hint');
+  }
+  const sortedEntries = (map) => JSON.stringify(Object.entries(map ?? {}).sort());
+  if (sortedEntries(routerToolNames.aliases) !== sortedEntries(TOOL_ALIASES)) {
+    fail('portable router-tool-names.json aliases diverge from TOOL_ALIASES');
+  }
+  // Invariant: the build ships the structure gate's build-time activation in the one shape
+  // `structure-gate.mjs` accepts beside itself.
+  try {
+    validateStructureGateActivation(
+      parseJson(
+        readFileSync(join(scripts, STRUCTURE_GATE_ACTIVATION_FILE), 'utf8'),
+        'portable structure-gate activation',
       ),
-      'argument-hint',
     );
-    if (
-      routerToolNames.schemaVersion !== 1 ||
-      `[${(routerToolNames.tools ?? []).join('|')}]` !== routerHint
-    ) {
-      fail(`${target} router-tool-names.json tools diverge from the router argument-hint`);
-    }
-    const sortedEntries = (map) => JSON.stringify(Object.entries(map ?? {}).sort());
-    if (sortedEntries(routerToolNames.aliases) !== sortedEntries(TOOL_ALIASES)) {
-      fail(`${target} router-tool-names.json aliases diverge from TOOL_ALIASES`);
-    }
-    // Invariant: every target ships the structure gate's build-time activation in the one shape
-    // `structure-gate.mjs` accepts beside itself.
-    try {
-      validateStructureGateActivation(
-        parseJson(
-          readFileSync(join(scripts, STRUCTURE_GATE_ACTIVATION_FILE), 'utf8'),
-          `${target} structure-gate activation`,
-        ),
-      );
-    } catch (error) {
-      fail(`${target} ${STRUCTURE_GATE_ACTIVATION_FILE} is invalid: ${error.message}`);
-    }
-    const modelContract = parseJson(
-      readFileSync(join(scripts, 'model-selection-contract.json'), 'utf8'),
-      `${target} model selection contract`,
-    );
-    if (modelContract.schemaVersion !== 1 || modelContract.target !== target) {
-      fail(`${target} model selection contract has the wrong identity`);
-    }
-    const modelHelper = join(scripts, 'model-selection.mjs');
-    const selected = spawnSync(process.execPath, [modelHelper, 'select'], {
+  } catch (error) {
+    fail(`portable ${STRUCTURE_GATE_ACTIVATION_FILE} is invalid: ${error.message}`);
+  }
+  const modelContract = parseJson(
+    readFileSync(join(scripts, 'model-selection-contract.json'), 'utf8'),
+    'portable model selection contract',
+  );
+  if (modelContract.schemaVersion !== 1 || modelContract.target !== 'portable') {
+    fail('portable model selection contract has the wrong identity');
+  }
+  const modelHelper = join(scripts, 'model-selection.mjs');
+  const selected = spawnSync(process.execPath, [modelHelper, 'select'], {
+    encoding: 'utf8',
+    input: JSON.stringify({
+      harness: 'codex',
+      site: 'apply-issues/issue-analysis',
+    }),
+  });
+  const modelSelection = parseJson(selected.stdout.trim(), 'portable model selection');
+  if (selected.status !== 0 || !modelSelection.ok || modelSelection.data.tier !== 'standard') {
+    fail('portable installed model selector did not resolve the standard analysis site');
+  }
+  // Invariant: every flat-planning site is executable through the shipped selector.
+  const flatOwner = 'issue-buddy-flat-planning';
+  const expectedFlatTiers = {
+    context: 'standard',
+    reader: 'standard',
+    writer: 'standard',
+    judgment: 'deep',
+    analysis: 'deep',
+    score: 'deep',
+    'tie-rescore': 'deep',
+  };
+  const flatSites = modelContract.sites.filter(({ id }) => id.startsWith(`${flatOwner}/`));
+  assertSameMembers(
+    flatSites.map(({ id }) => id),
+    Object.keys(expectedFlatTiers).map((id) => `${flatOwner}/${id}`),
+    'portable flat sites',
+  );
+  if (!existsSync(join(portableRoot, 'shared', `${flatOwner}.md`)))
+    fail('the flat owner is missing');
+  for (const [id, tier] of Object.entries(expectedFlatTiers)) {
+    const selection = spawnSync(process.execPath, [modelHelper, 'select'], {
       encoding: 'utf8',
-      input: JSON.stringify({
-        harness: target === 'claude' ? 'claude' : 'codex',
-        site: 'apply-issues/issue-analysis',
-      }),
+      input: JSON.stringify({ harness: 'codex', site: `${flatOwner}/${id}` }),
     });
-    const modelSelection = parseJson(selected.stdout.trim(), `${target} model selection`);
-    if (selected.status !== 0 || !modelSelection.ok || modelSelection.data.tier !== 'standard') {
-      fail(`${target} installed model selector did not resolve the standard analysis site`);
-    }
-    // Invariant: every portable flat site is executable through the shipped selector;
-    // neither the sites, owner, helper pair nor ownership row may leak to native packages.
-    const flatOwner = 'issue-buddy-flat-planning';
-    const expectedFlatTiers = {
-      context: 'standard',
-      reader: 'standard',
-      writer: 'standard',
-      judgment: 'deep',
-      analysis: 'deep',
-      score: 'deep',
-      'tie-rescore': 'deep',
-    };
-    const flatSites = modelContract.sites.filter(({ id }) => id.startsWith(`${flatOwner}/`));
-    assertSameMembers(
-      flatSites.map(({ id }) => id),
-      target === 'portable' ? Object.keys(expectedFlatTiers).map((id) => `${flatOwner}/${id}`) : [],
-      `${target} flat sites`,
-    );
-    const ownerPath = join(distRoot, target, 'effective-flow', 'shared', `${flatOwner}.md`);
-    if (existsSync(ownerPath) !== (target === 'portable'))
-      fail(`${target} flat owner applicability differs`);
-    for (const [id, tier] of Object.entries(expectedFlatTiers)) {
-      const selection = spawnSync(process.execPath, [modelHelper, 'select'], {
-        encoding: 'utf8',
-        input: JSON.stringify({ harness: 'codex', site: `${flatOwner}/${id}` }),
-      });
-      const envelope = parseJson(selection.stdout.trim(), `${target} flat site ${id}`);
-      if (
-        target === 'portable'
-          ? selection.status !== 0 || !envelope.ok || envelope.data.tier !== tier
-          : selection.status === 0 || envelope.ok
-      )
-        fail(`${target} flat site ${id} selection differs`);
-    }
-    if (target !== 'portable') {
-      for (const file of walkFiles(join(distRoot, target), (path) => /\.(?:md|toml)$/.test(path))) {
-        if (readFileSync(file, 'utf8').includes(flatOwner))
-          fail(`${target} leaked flat owner reference: ${file}`);
-      }
-    }
-    const missingProof = spawnSync(process.execPath, [modelHelper, 'verify'], {
-      encoding: 'utf8',
-      input: JSON.stringify({
-        selection: modelSelection.data,
-        parentId: 'smoke-parent',
-        childId: 'smoke-child',
-      }),
-    });
-    const unverified = parseJson(missingProof.stdout.trim(), `${target} missing model proof`);
-    if (missingProof.status === 0 || unverified.error?.code !== 'UNVERIFIED') {
-      fail(`${target} installed model verifier accepted missing execution evidence`);
-    }
-    const helper = join(scripts, 'remote-tracker.mjs');
-    const result = spawnSync(process.execPath, [helper, 'body-hash'], {
+    const envelope = parseJson(selection.stdout.trim(), `portable flat site ${id}`);
+    if (selection.status !== 0 || !envelope.ok || envelope.data.tier !== tier)
+      fail(`portable flat site ${id} selection differs`);
+  }
+  const missingProof = spawnSync(process.execPath, [modelHelper, 'verify'], {
+    encoding: 'utf8',
+    input: JSON.stringify({
+      selection: modelSelection.data,
+      parentId: 'smoke-parent',
+      childId: 'smoke-child',
+    }),
+  });
+  const unverified = parseJson(missingProof.stdout.trim(), 'portable missing model proof');
+  if (missingProof.status === 0 || unverified.error?.code !== 'UNVERIFIED') {
+    fail('portable installed model verifier accepted missing execution evidence');
+  }
+  const helper = join(scripts, 'remote-tracker.mjs');
+  const result = spawnSync(process.execPath, [helper, 'body-hash'], {
+    cwd: ROOT_DIR,
+    encoding: 'utf8',
+    env: { ...process.env, CI: '1', NO_COLOR: '1' },
+    input: JSON.stringify({ body: 'distribution-smoke' }),
+  });
+  if (result.status !== 0) {
+    fail(`portable remote tracker failed (${result.status})\n${result.stdout}${result.stderr}`);
+  }
+  const envelope = parseJson(result.stdout.trim(), 'portable remote tracker');
+  if (!envelope.ok || envelope.operation !== 'body-hash' || envelope.dryRun !== false) {
+    fail('portable remote tracker returned an invalid envelope');
+  }
+  const envelopeHelper = spawnSync(
+    process.execPath,
+    [join(scripts, 'delegation-envelope.mjs'), 'validate'],
+    {
       cwd: ROOT_DIR,
       encoding: 'utf8',
       env: { ...process.env, CI: '1', NO_COLOR: '1' },
-      input: JSON.stringify({ body: 'distribution-smoke' }),
-    });
-    if (result.status !== 0) {
-      fail(`${target} remote tracker failed (${result.status})\n${result.stdout}${result.stderr}`);
-    }
-    const envelope = parseJson(result.stdout.trim(), `${target} remote tracker`);
-    if (!envelope.ok || envelope.operation !== 'body-hash' || envelope.dryRun !== false) {
-      fail(`${target} remote tracker returned an invalid envelope`);
-    }
-    const envelopeHelper = spawnSync(
-      process.execPath,
-      [join(scripts, 'delegation-envelope.mjs'), 'validate'],
-      {
-        cwd: ROOT_DIR,
-        encoding: 'utf8',
-        env: { ...process.env, CI: '1', NO_COLOR: '1' },
-        input: JSON.stringify({ cwd: ROOT_DIR }),
-      },
-    );
-    const refusal = parseJson(envelopeHelper.stdout.trim(), `${target} delegation envelope`);
-    if (
-      envelopeHelper.status === 0 ||
-      refusal.ok !== false ||
-      refusal.operation !== 'validate' ||
-      refusal.error?.code !== 'INVALID_PAYLOAD'
-    ) {
-      fail(`${target} delegation envelope did not refuse an invalid payload with a JSON envelope`);
-    }
-    assertDelegationEnvelopeRoundTrip(target, join(scripts, 'delegation-envelope.mjs'));
-    const protocolHelper = spawnSync(
-      process.execPath,
-      [join(scripts, 'pilot-measurement.mjs'), 'protocol'],
-      {
-        cwd: ROOT_DIR,
-        encoding: 'utf8',
-        env: { ...process.env, CI: '1', NO_COLOR: '1' },
-        input: '{}',
-      },
-    );
-    const protocol = parseJson(protocolHelper.stdout.trim(), `${target} pilot protocol`);
-    if (protocolHelper.status !== 0 || protocol.ok !== true || protocol.operation !== 'protocol') {
-      fail(`${target} pilot protocol failed\n${protocolHelper.stdout}${protocolHelper.stderr}`);
-    }
-    assertPlanLintSmoke(target, join(scripts, 'plan-lint.mjs'));
-    assertMechanicsSmoke(target, join(scripts, 'effective-flow-mechanics.mjs'));
-    assertPlanPublicationScanSmoke(target, join(scripts, 'plan-publication.mjs'));
-    assertConfigResolveSmoke(target, join(scripts, 'config-resolve.mjs'));
-    assertRequirementDeltasSmoke(target, join(scripts, 'requirement-deltas.mjs'));
-    assertSetupStatusSmoke(target, scripts);
-    assertStateLockSmoke(target, join(scripts, 'effective-flow-state.mjs'));
-    assertStateMemorySmoke(target, join(scripts, 'effective-flow-state.mjs'));
+      input: JSON.stringify({ cwd: ROOT_DIR }),
+    },
+  );
+  const refusal = parseJson(envelopeHelper.stdout.trim(), 'portable delegation envelope');
+  if (
+    envelopeHelper.status === 0 ||
+    refusal.ok !== false ||
+    refusal.operation !== 'validate' ||
+    refusal.error?.code !== 'INVALID_PAYLOAD'
+  ) {
+    fail('portable delegation envelope did not refuse an invalid payload with a JSON envelope');
   }
+  assertDelegationEnvelopeRoundTrip(join(scripts, 'delegation-envelope.mjs'));
+  const protocolHelper = spawnSync(
+    process.execPath,
+    [join(scripts, 'pilot-measurement.mjs'), 'protocol'],
+    {
+      cwd: ROOT_DIR,
+      encoding: 'utf8',
+      env: { ...process.env, CI: '1', NO_COLOR: '1' },
+      input: '{}',
+    },
+  );
+  const protocol = parseJson(protocolHelper.stdout.trim(), 'portable pilot protocol');
+  if (protocolHelper.status !== 0 || protocol.ok !== true || protocol.operation !== 'protocol') {
+    fail(`portable pilot protocol failed\n${protocolHelper.stdout}${protocolHelper.stderr}`);
+  }
+  assertPlanLintSmoke(join(scripts, 'plan-lint.mjs'));
+  assertMechanicsSmoke(join(scripts, 'effective-flow-mechanics.mjs'));
+  assertPlanPublicationScanSmoke(join(scripts, 'plan-publication.mjs'));
+  assertConfigResolveSmoke(join(scripts, 'config-resolve.mjs'));
+  assertRequirementDeltasSmoke(join(scripts, 'requirement-deltas.mjs'));
+  assertSetupStatusSmoke(scripts);
+  assertStateLockSmoke(join(scripts, 'effective-flow-state.mjs'));
+  assertStateMemorySmoke(join(scripts, 'effective-flow-state.mjs'));
 
-  for (const file of walkFiles(join(distRoot, 'portable', 'effective-flow'), (path) =>
-    path.endsWith('.md'),
-  )) {
+  for (const file of walkFiles(portableRoot, (path) => path.endsWith('.md'))) {
     const content = readFileSync(file, 'utf8');
     const refs = collectRenderedWorkerRefs(content, AGENT_PREFIX, new Set(workers));
     if (refs.length > 0) {
@@ -1081,13 +974,8 @@ export function assertBuiltLayout(distRoot = join(ROOT_DIR, 'dist')) {
     }
   }
 
-  const routers = ['claude', 'codex', 'portable'].map((target) =>
-    readFileSync(join(distRoot, target, 'effective-flow', 'SKILL.md'), 'utf8'),
-  );
-  const versions = routers.map((router) => router.match(/\(version ([^)]+\([^)]+\))\)\./)?.[1]);
-  if (!versions[0] || new Set(versions).size !== 1) {
-    fail(`router version stamps differ: ${versions.join(', ')}`);
-  }
+  const router = readFileSync(join(portableRoot, 'SKILL.md'), 'utf8');
+  if (!/\(version ([^)]+\([^)]+\))\)\./.test(router)) fail('the router carries no version stamp');
 }
 
 function snapshotTree(root) {
@@ -1429,6 +1317,48 @@ function assertStageDeliveryChecksTransformedDocs(dist, temp) {
   }
 }
 
+// Plants each kind of native output in a copy of the build and requires the layout check of the build
+// output and of the archive to refuse it.
+function assertNativeOutputIsRejected(dist, temp) {
+  const skill = join('portable', 'effective-flow');
+  for (const [path, expected] of [
+    [join('claude', 'effective-flow', 'SKILL.md'), 'distribution targets mismatch'],
+    [
+      join('codex', 'agents', 'effective-flow-code-validator.toml'),
+      'distribution targets mismatch',
+    ],
+    [
+      join('portable', 'agents', 'effective-flow-code-validator.md'),
+      'portable distribution mismatch',
+    ],
+    [join(skill, 'native-agent-inventory.json'), 'portable skill entries mismatch'],
+    [join(skill, 'scripts', 'native-agent-inventory.json'), 'native agent inventory'],
+    [join(skill, 'workers', 'effective-flow-code-validator.toml'), 'native agent sidecar'],
+  ]) {
+    const planted = join(temp, 'native-output');
+    cpSync(dist, planted, { recursive: true });
+    mkdirSync(dirname(join(planted, path)), { recursive: true });
+    writeFileSync(join(planted, path), 'native output\n');
+    const archive = join(temp, 'native-output.tar.gz');
+    run('tar', ['-czf', archive, '-C', planted, '.']);
+    for (const [label, check] of [
+      ['build output', () => assertBuiltLayout(planted)],
+      ['archive', () => assertArchiveLayout(archive)],
+    ]) {
+      let rejection;
+      try {
+        check();
+      } catch (error) {
+        rejection = error;
+      }
+      if (!rejection?.message.includes(expected))
+        fail(`the ${label} check did not refuse native output ${path}: ${rejection?.message}`);
+    }
+    rmSync(planted, { recursive: true, force: true });
+    rmSync(archive);
+  }
+}
+
 function offlineSmoke() {
   run(process.execPath, ['build.mjs']);
   const dist = join(ROOT_DIR, 'dist');
@@ -1468,6 +1398,7 @@ function offlineSmoke() {
     const archive = join(temp, 'effective-flow-test.tar.gz');
     run('tar', ['-czf', archive, '-C', dist, '.']);
     assertArchiveLayout(archive);
+    assertNativeOutputIsRejected(dist, temp);
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

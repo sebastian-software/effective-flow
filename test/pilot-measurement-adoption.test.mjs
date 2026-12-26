@@ -36,6 +36,13 @@ import {
   canonicalizeJson,
 } from '../src/scripts/pilot-measurement-protocol.mjs';
 import { SKIP_UNLESS_WRITE_DENIED } from './support/permission-probe.mjs';
+import {
+  qualificationRecord,
+  storeNativeObservation,
+  storeNativeRun,
+  writeQualification,
+  writeQualifiedCodex,
+} from './support/pilot-records.mjs';
 
 // Adoption-readiness contract of the pilot measurement helper: automatic activation, incident
 // recording, transition-marker recovery, failure classification, packet attempts, and the metric
@@ -129,6 +136,13 @@ function fixture(t) {
   };
 }
 
+// A fixture whose harness is qualified, so its generation admits portable Fast packets.
+function portableFastFixture(t) {
+  const fx = fixture(t);
+  fx.deps.harnessQualificationPath = writeQualifiedCodex(t);
+  return fx;
+}
+
 async function beginBaseline(fx) {
   return (
     await executeOperation(
@@ -174,7 +188,7 @@ async function startWorkflow(fx, generationId, packets = [packetReservation()]) 
         configState: 'enabled',
         workflow: 'build',
         harnessFamily: 'codex',
-        installKind: 'native',
+        installKind: 'portable',
         packets,
       },
       fx.deps,
@@ -282,7 +296,7 @@ function gateInput(fx, generationId, generationState = 'baseline') {
     generationState,
     mode: 'merge',
     harnessFamily: 'codex',
-    installKind: 'native',
+    installKind: 'portable',
   };
 }
 
@@ -424,18 +438,12 @@ function storedPacket(ordinal, index, options = {}) {
   };
 }
 
-// Only a portable record can carry a verified or mismatch outcome: a native Fast spawn is never
-// observed and stays unverified.
 function storedRecord(generationId, ordinal, packets, options = {}) {
   const {
     cohort = 'baseline',
     completionStatus = 'completed',
     overlapped = false,
-    installKind = packets.some(({ modelCompliance }) =>
-      ['verified', 'mismatch'].includes(modelCompliance),
-    )
-      ? 'portable'
-      : 'native',
+    installKind = 'portable',
   } = options;
   return {
     schema: 4,
@@ -496,6 +504,11 @@ function treeBytes(root) {
 test('protocol versions move to 1.4.0 with the deep-fast and deep Quality identity in the digest', async (t) => {
   assert.equal(PILOT_MEASUREMENT_PROTOCOL_VERSION, '1.4.0');
   assert.equal(PILOT_MEASUREMENT_PROTOCOL.version, '1.4.0');
+  // Open generations are bound to this digest, so a protocol edit needs a new version.
+  assert.equal(
+    PILOT_MEASUREMENT_PROTOCOL_DIGEST,
+    'sha256:57d61092f5ca7f9cbebface0fe752b6f82c5cda3eed2868dbe5a78ae0a3a1a40',
+  );
   assert.equal(
     PILOT_MEASUREMENT_PROTOCOL.qualityMappingIdentity,
     canonicalDigest({
@@ -520,6 +533,7 @@ test('protocol versions move to 1.4.0 with the deep-fast and deep Quality identi
   assert.equal(aggregation.baselineRecordMinimum, 5);
   assert.equal(aggregation.cohortMinimum, 5);
   assert.deepEqual(enums.workflows, ['build', 'refactor', 'fix']);
+  // `native` stays: stored records of the removed native installations carry it.
   assert.deepEqual(enums.installKinds, ['native', 'portable']);
   assert.deepEqual(enums.modelCompliance, ['verified', 'mismatch', 'unverified', 'not-applicable']);
   assert.equal(policyProjection.gateReasons[0], 'correction-pass');
@@ -572,7 +586,7 @@ test('protocol versions move to 1.4.0 with the deep-fast and deep Quality identi
   const target = join(generationRoot(fx, generationId), 'records', `${reservation.runId}.json`);
   const reserved = readJsonFile(target);
   assert.equal(reserved.schema, 4);
-  assert.equal(reserved.installKind, 'native');
+  assert.equal(reserved.installKind, 'portable');
   assert.equal(reserved.overlapFlag, false);
   assert.match(reserved.ownerDigest, /^sha256:[0-9a-f]{64}$/);
   assert.equal(reserved.reservedAt, new Date(fx.clock.wallMs - 125).toISOString());
@@ -680,7 +694,7 @@ test('a generation persisted under protocol 1.2.0 migrates once to suspended(pro
           configState: 'enabled',
           workflow: 'build',
           harnessFamily: 'codex',
-          installKind: 'native',
+          installKind: 'portable',
           packets: [packetReservation()],
         },
         fx.deps,
@@ -887,7 +901,7 @@ test('a generation persisted under protocol 1.3.0 migrates once to suspended(qua
           configState: 'enabled',
           workflow: 'build',
           harnessFamily: 'codex',
-          installKind: 'native',
+          installKind: 'portable',
           packets: [packetReservation()],
         },
         fx.deps,
@@ -1027,7 +1041,7 @@ test('a generation persisted under protocol 1.1.0 migrates once to suspended(qua
           configState: 'enabled',
           workflow: 'build',
           harnessFamily: 'codex',
-          installKind: 'native',
+          installKind: 'portable',
           packets: [packetReservation()],
         },
         fx.deps,
@@ -1060,7 +1074,7 @@ test('a generation persisted under protocol 1.1.0 migrates once to suspended(qua
         configState: 'enabled',
         workflow: 'build',
         harnessFamily: 'codex',
-        installKind: 'native',
+        installKind: 'portable',
         packets: [packetReservation()],
       },
     ],
@@ -1180,7 +1194,7 @@ test('only the exact protocol 1.1.0 identity migrates; any other stays UNSAFE_ST
             configState: 'enabled',
             workflow: 'build',
             harnessFamily: 'codex',
-            installKind: 'native',
+            installKind: 'portable',
             packets: [packetReservation()],
           },
           fx.deps,
@@ -1292,7 +1306,7 @@ const START_INPUT = (fx, generationId) => ({
   configState: 'enabled',
   workflow: 'build',
   harnessFamily: 'codex',
-  installKind: 'native',
+  installKind: 'portable',
   packets: [packetReservation()],
 });
 
@@ -2423,7 +2437,7 @@ test('finalize capacity exhaustion suspends exactly once through the capacity ha
 });
 
 test('an aborted run rejects a caller outcome for a packet that never started', async (t) => {
-  const fx = fixture(t);
+  const fx = portableFastFixture(t);
   const { generationId } = await beginBaseline(fx);
   writeState(fx, generationId, {
     generationState: 'active',
@@ -2554,7 +2568,7 @@ test('reconcile-record records every packet of an abandoned run as unknown', asy
 // Invariant: a receipt that proves the pre-spawn admission-changed fallback keeps an abandoned
 // Fast packet out of the Fast attempts instead of recording it as an unverified Fast spawn.
 test('reconcile-record keeps an admission-changed receipt as that fallback', async (t) => {
-  const fx = fixture(t);
+  const fx = portableFastFixture(t);
   const { generationId } = await beginBaseline(fx);
   activeGeneration(fx, generationId);
   const reservation = await startWorkflow(fx, generationId, [
@@ -2997,7 +3011,7 @@ function timingPath(fx, generationId, reservation, packet = reservation.packets[
 // other, while a Fast spawn under a foreign incomplete record fails closed with ADMISSION_CHANGED,
 // consumes no Fast attempt, and runs as its admission-changed Quality fallback.
 test('overlapping records finalize as overlapped and a foreign record closes Fast admission', async (t) => {
-  const fx = fixture(t);
+  const fx = portableFastFixture(t);
   const { generationId } = await beginBaseline(fx);
   activeGeneration(fx, generationId);
   const first = await startWorkflow(fx, generationId, [packetReservation('fast')]);
@@ -3081,14 +3095,6 @@ test('overlapping records finalize as overlapped and a foreign record closes Fas
     ).error.code,
     'INVALID_PAYLOAD',
   );
-  // A native Fast spawn has no verification adapter, so only unverified is accepted.
-  for (const modelCompliance of ['verified', 'mismatch']) {
-    assert.equal(
-      (await rejection('finish-packet', { ...secondIdentity, modelCompliance }, fx.deps)).error
-        .code,
-      'INVALID_PAYLOAD',
-    );
-  }
   await executeOperation(
     'finish-packet',
     { ...secondIdentity, modelCompliance: 'unverified' },
@@ -3112,7 +3118,7 @@ test('overlapping records finalize as overlapped and a foreign record closes Fas
 
 // Invariant: a suspension closes Fast admission at the spawn without consuming a Fast attempt.
 test('a suspension after the reservation turns a Fast start into ADMISSION_CHANGED', async (t) => {
-  const fx = fixture(t);
+  const fx = portableFastFixture(t);
   const { generationId } = await beginBaseline(fx);
   activeGeneration(fx, generationId);
   const reservation = await startWorkflow(fx, generationId, [packetReservation('fast')]);
@@ -3144,7 +3150,7 @@ test('a suspension after the reservation turns a Fast start into ADMISSION_CHANG
 // it, or an orphan temporary. The run's own timing receipts, a temporary of a held lock, and an
 // open gate observation do not close it.
 test('a foreign leftover receipt or orphan temporary turns a Fast start into ADMISSION_CHANGED', async (t) => {
-  const fx = fixture(t);
+  const fx = portableFastFixture(t);
   const { generationId } = await beginBaseline(fx);
   activeGeneration(fx, generationId);
   const peer = await reserveAndFinish(fx, generationId, 'fast');
@@ -3221,7 +3227,7 @@ test('a foreign leftover receipt or orphan temporary turns a Fast start into ADM
 // fails ADMISSION_CHANGED with nothing written, and the admission-changed re-send replaces the
 // unspawned Fast receipt, so finalize accepts the matching fallback.
 test('a re-sent Fast start-packet rechecks admission and converts to admission-changed', async (t) => {
-  const fx = fixture(t);
+  const fx = portableFastFixture(t);
   const { generationId } = await beginBaseline(fx);
   activeGeneration(fx, generationId);
   const reservation = await startWorkflow(fx, generationId, [packetReservation('fast')]);
@@ -3295,7 +3301,7 @@ test('a re-sent Fast start-packet rechecks admission and converts to admission-c
 // provably gone (or no valid record names one), and a live writer's staging file, a concurrent
 // lock acquisition, does not.
 test('an orphaned lock staging file closes Fast admission and a live one does not', async (t) => {
-  const fx = fixture(t);
+  const fx = portableFastFixture(t);
   const { generationId } = await beginBaseline(fx);
   activeGeneration(fx, generationId);
   const reservation = await startWorkflow(fx, generationId, [packetReservation('fast')]);
@@ -3343,28 +3349,9 @@ test('an orphaned lock staging file closes Fast admission and a live one does no
   rmSync(staged);
 });
 
-function writeQualification(t, records) {
-  const directory = mkdtempSync(join(tmpdir(), 'effective-flow-pilot-qualification-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const target = join(directory, 'fast-harness-qualification.json');
-  writeFileSync(target, `${JSON.stringify({ schemaVersion: 1, records })}\n`);
-  return target;
-}
-
-function qualificationRecord(harnessFamily, outcome, identity) {
-  return {
-    installKind: 'portable',
-    harnessFamily,
-    outcome,
-    hostVersion: outcome === 'qualified' ? '2.1' : null,
-    probedOn: '2026-11-21',
-    fastMappingIdentity: identity,
-  };
-}
-
 // Invariant: portable Fast needs the harness qualified in the generation snapshot and the snapshot's
 // Fast-mapping identity equal to the installed record's; an absent, malformed, unqualified, or
-// unproven record or an identity mismatch is PROFILE_UNAVAILABLE, while native Fast is unaffected.
+// unproven record or an identity mismatch is PROFILE_UNAVAILABLE.
 test('portable Fast requires a qualified snapshot whose identity matches the installed record', async (t) => {
   const identity = 'a'.repeat(64);
   const installed = writeQualification(t, [
@@ -3379,21 +3366,21 @@ test('portable Fast requires a qualified snapshot whose identity matches the ins
   assert.deepEqual(view.qualification.snapshot, view.qualification.installed);
   activeGeneration(fx, generationId);
 
-  const start = (harnessFamily, installKind = 'portable', deps = fx.deps) =>
-    executeOperation(
+  const reservation = (
+    await executeOperation(
       'start',
       {
         ...fx.common,
         generationId,
         configState: 'enabled',
         workflow: 'refactor',
-        harnessFamily,
-        installKind,
+        harnessFamily: 'claude',
+        installKind: 'portable',
         packets: [packetReservation('fast')],
       },
-      deps,
-    );
-  const reservation = (await start('claude')).result;
+      fx.deps,
+    )
+  ).result;
   assert.equal(reservation.status, 'reserved');
   const unavailable = async (operation, input, deps, label) =>
     assert.equal(
@@ -3442,12 +3429,6 @@ test('portable Fast requires a qualified snapshot whose identity matches the ins
       )
     ).result.fallback,
     'admission-changed',
-  );
-  // Native installations keep their sidecar rule and never read the qualification.
-  assert.equal(
-    (await start('codex', 'native', { ...fx.deps, harnessQualificationPath: changed })).result
-      .status,
-    'reserved',
   );
 
   // A generation that began without an installed qualification never admits portable Fast.
@@ -3706,4 +3687,134 @@ test('an open record and observation finalize without referencing each other or 
   }
   assert.doesNotMatch(JSON.stringify(record), new RegExp(observation.observationId));
   assert.doesNotMatch(JSON.stringify(terminalObservation), new RegExp(run.runId));
+});
+
+function observationTarget(fx, generationId, observationId) {
+  return join(generationRoot(fx, generationId), 'gate-observations', `${observationId}.json`);
+}
+
+// Invariant: only the portable installation creates evidence. A new native (or unknown) kind is
+// INVALID_PAYLOAD at both admission points, writes nothing, and never suspends the generation, so
+// the next portable run and observation are admitted.
+test('a new native run or gate observation is refused without suspending the generation', async (t) => {
+  const fx = fixture(t);
+  const { generationId } = await beginBaseline(fx);
+  const before = snapshot(fx, generationId);
+  for (const [operation, input] of [
+    ['start', START_INPUT(fx, generationId)],
+    ['start-gate-observation', gateInput(fx, generationId)],
+    ['start-gate-observation', { ...gateInput(fx, generationId), configState: 'disabled' }],
+  ]) {
+    for (const installKind of ['native', 'other']) {
+      const label = `${operation} ${installKind}`;
+      const envelope = await rejection(operation, { ...input, installKind }, fx.deps);
+      assert.equal(envelope.error.code, 'INVALID_PAYLOAD', label);
+      assert.equal(readSuspension(fx, generationId), null, label);
+      assert.equal(existsSync(markerPath(fx, generationId)), false, label);
+      assert.deepEqual(snapshot(fx, generationId), before, label);
+    }
+  }
+  assert.equal((await startWorkflow(fx, generationId)).status, 'reserved');
+  assert.equal(
+    (await executeOperation('start-gate-observation', gateInput(fx, generationId), fx.deps)).result
+      .status,
+    'reserved',
+  );
+});
+
+// Invariant: stored evidence of a removed native installation stays readable and completable. Its
+// Fast packet needs no harness qualification, and since its spawn was never observed it accepts
+// only `unverified`; the terminal records keep the native kind and count in the aggregate.
+test('a stored native run, Fast packet and observation can be read, completed and aggregated', async (t) => {
+  const fx = portableFastFixture(t);
+  const { generationId } = await beginBaseline(fx);
+  const open = await startWorkflow(fx, generationId);
+  storeNativeRun(recordPath(fx, generationId, open.runId));
+  assert.equal((await inventory(fx, generationId)).incompleteCounts.workflowRecords, 1);
+  await timePacket(fx, generationId, open);
+  await executeOperation('finalize', finalizeInput(fx, generationId, open), fx.deps);
+
+  activeGeneration(fx, generationId);
+  const fast = await startWorkflow(fx, generationId, [packetReservation('fast')]);
+  storeNativeRun(recordPath(fx, generationId, fast.runId));
+  const observation = (
+    await executeOperation('start-gate-observation', gateInput(fx, generationId, 'active'), fx.deps)
+  ).result;
+  const observed = observationTarget(fx, generationId, observation.observationId);
+  storeNativeObservation(observed);
+  const pending = await inventory(fx, generationId);
+  assert.deepEqual(
+    [pending.incompleteCounts.workflowRecords, pending.incompleteCounts.gateObservations],
+    [1, 1],
+  );
+
+  // Without an installed qualification a portable Fast packet is PROFILE_UNAVAILABLE here.
+  fx.deps.harnessQualificationPath = join(fx.root, 'absent-fast-harness-qualification.json');
+  const identity = packetIdentity(fx, generationId, fast);
+  assert.equal((await executeOperation('start-packet', identity, fx.deps)).result.fallback, 'none');
+  for (const modelCompliance of ['verified', 'mismatch']) {
+    assert.equal(
+      (await rejection('finish-packet', { ...identity, modelCompliance }, fx.deps)).error.code,
+      'INVALID_PAYLOAD',
+      modelCompliance,
+    );
+  }
+  await executeOperation('finish-packet', { ...identity, modelCompliance: 'unverified' }, fx.deps);
+  await executeOperation('finalize', finalizeInput(fx, generationId, fast), fx.deps);
+  await executeOperation(
+    'finalize-gate-observation',
+    finalizeGateInput(fx, generationId, observation),
+    fx.deps,
+  );
+  for (const [target, kind] of [
+    [recordPath(fx, generationId, open.runId), 'workflow-record'],
+    [recordPath(fx, generationId, fast.runId), 'workflow-record'],
+    [observed, 'gate-observation'],
+  ]) {
+    const stored = readJsonFile(target);
+    assert.deepEqual([stored.kind, stored.installKind], [kind, 'native']);
+  }
+  const completed = readJsonFile(recordPath(fx, generationId, fast.runId)).packets[0];
+  assert.deepEqual([completed.selectedProfile, completed.modelCompliance], ['fast', 'unverified']);
+  assert.equal(readSuspension(fx, generationId), null);
+
+  writeState(fx, generationId, {
+    generationState: 'review',
+    reviewStartedAt: new Date(fx.clock.wallMs).toISOString(),
+  });
+  await executeOperation(
+    'aggregate',
+    {
+      ...fx.common,
+      generationId,
+      expectedInventoryDigest: (await inventory(fx, generationId)).inventoryDigest,
+    },
+    fx.deps,
+  );
+  const { baseline, pilot } = readJsonFile(
+    join(generationRoot(fx, generationId), 'summaries', 'private.json'),
+  ).cohorts;
+  assert.deepEqual(baseline.installKindOutcomes, { native: 1, portable: 0 });
+  assert.deepEqual(pilot.installKindOutcomes, { native: 1, portable: 0 });
+});
+
+// Invariant: a generation that holds native evidence can still be discarded as a whole.
+test('a generation with a stored native record can be reviewed and discarded', async (t) => {
+  const fx = fixture(t);
+  const { generationId } = await beginBaseline(fx);
+  const reservation = await reserveAndFinish(fx, generationId);
+  storeNativeRun(recordPath(fx, generationId, reservation.runId));
+  await executeOperation('finalize', finalizeInput(fx, generationId, reservation), fx.deps);
+  await executeOperation(
+    'suspend',
+    { ...fx.common, generationId, pilotControlOutcome: 'evidence-gap', affectedRecordIds: [] },
+    fx.deps,
+  );
+  await reviewAndDiscard(
+    fx,
+    generationId,
+    (await inventory(fx, generationId)).inventoryDigest,
+    PILOT_MEASUREMENT_PROTOCOL_DIGEST,
+  );
+  assert.equal(existsSync(generationRoot(fx, generationId)), false);
 });

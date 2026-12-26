@@ -2,7 +2,6 @@
   "name": "A portable build whose snapshot does not qualify the harness classifies every packet profile-unavailable and stays measured Quality",
   "harness": "codex",
   "config": "true",
-  "installKind": "portable",
   "qualification": "unqualified",
   "inventory": "active",
   "packets": [

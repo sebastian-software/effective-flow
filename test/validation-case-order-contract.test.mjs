@@ -6,10 +6,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 
-import { parseNativeAgentInventory } from '../build-lib.mjs';
-
 // Invariant: the staged-fixture order and repeat rule has exactly one owning fragment
-// (src/shared/validation-case-order.md), and every validating worker variant can reach it through
+// (src/shared/validation-case-order.md), and every validating worker can reach it through
 // one lazy pointer rendered with the exact trigger. Limit: the marker-uniqueness check catches a
 // verbatim copy of the rule's marker sentence in another source, not a paraphrase of it.
 
@@ -112,46 +110,18 @@ test('the marker sentence appears in no source other than the fragment', () => {
   assert.deepEqual(copies, []);
 });
 
-test('every built variant of the seven workers renders the pointer once and every target ships the fragment', () => {
-  const codexBody = (path) => {
-    const match = /developer_instructions = '''([\s\S]*?)'''/.exec(readFileSync(path, 'utf8'));
-    assert.ok(match, `${path} must carry a developer_instructions body`);
-    return match[1];
-  };
-  const inventory = (harness) =>
-    parseNativeAgentInventory(
-      readFileSync(join(distRoot, harness, 'effective-flow/native-agent-inventory.json'), 'utf8'),
-    );
-  const variantsOf = (base, { fastWorkers, tierWorkers }) =>
-    [...fastWorkers, ...tierWorkers].filter(
-      (name) => name === `${base}-fast` || new RegExp(`^${base}-tier-[a-z]+$`).test(name),
-    );
-  const claudeInventory = inventory('claude');
-  const codexInventory = inventory('codex');
-  let checked = 0;
-  const expectOnce = (path, text) => {
-    assert.equal(countOf(text, POINTER), 1, `${path} must render the pointer exactly once`);
-    checked += 1;
-  };
+test('each of the seven built workers renders the pointer once and the skill ships the fragment', () => {
+  const skill = join(distRoot, 'portable/effective-flow');
   for (const worker of WORKERS) {
-    const base = `effective-flow-${worker}`;
-    for (const name of [base, ...variantsOf(base, claudeInventory)]) {
-      const path = join(distRoot, 'claude/agents', `${name}.md`);
-      expectOnce(path, readFileSync(path, 'utf8'));
-    }
-    for (const name of [base, ...variantsOf(base, codexInventory)]) {
-      const path = join(distRoot, 'codex/agents', `${name}.toml`);
-      expectOnce(path, codexBody(path));
-    }
-    const portable = join(distRoot, 'portable/effective-flow/workers', `${base}.md`);
-    expectOnce(portable, readFileSync(portable, 'utf8'));
-  }
-  // 7 bases x 3 targets, 5 Fast per native harness, Codex tiers: 2 x 2 standard + 5 deep.
-  assert.equal(checked, 21 + 10 + 9, 'inventory-derived variant set changed');
-  for (const target of ['claude', 'codex', 'portable']) {
-    assert.ok(
-      existsSync(join(distRoot, target, 'effective-flow/shared', `${FRAGMENT}.md`)),
-      `${target} target must ship the fragment`,
+    const path = join(skill, 'workers', `effective-flow-${worker}.md`);
+    assert.equal(
+      countOf(readFileSync(path, 'utf8'), POINTER),
+      1,
+      `${path} must render the pointer exactly once`,
     );
   }
+  assert.ok(
+    existsSync(join(skill, 'shared', `${FRAGMENT}.md`)),
+    'the skill must ship the fragment',
+  );
 });

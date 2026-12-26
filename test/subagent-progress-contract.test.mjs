@@ -3,13 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { FAST_PROFILE_AGENTS } from './support/native-profile-config.mjs';
-import {
-  collectIncludeNames,
-  extractFrontmatter,
-  getField,
-  getNestedArray,
-} from '../build-lib.mjs';
+import { collectIncludeNames } from '../build-lib.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SOURCE = join(ROOT, 'src');
@@ -317,22 +311,16 @@ test('progress introduces no status transport and preserves credible scoped metr
   ]);
 });
 
-test('Claude source grants only reviewed SendMessage; enforced leaf permissions remain intact', () => {
-  for (const file of agents) {
-    const tools = getNestedArray(extractFrontmatter(read('agents', file)), 'claude', 'tools', {
-      context: file,
-    }).split(',');
-    assert.equal(
-      tools.filter((tool) => tool === 'SendMessage').length,
-      1,
-      `${file}: one reviewed messaging capability`,
+test('every worker carries the leaf and parent-only messaging contract', () => {
+  clauses(prose(mandate), [
+    [/it starts no sub-agent, never re-delegates/, 'leaf boundary'],
+    [/Send only to that parent/, 'messages go to the immediate parent only'],
+  ]);
+  for (const file of agents)
+    assert.ok(
+      collectIncludeNames(read('agents', file)).eager.has('delegation-mandate'),
+      `${file}: leaf and messaging boundary must be in the worker's own contract`,
     );
-    assert.equal(
-      tools.some((tool) => /^(Agent|Task)(\(|$)/.test(tool)),
-      false,
-      `${file}: enforced leaf boundary`,
-    );
-  }
   assert.match(
     progress,
     /behavior restriction, not technical recipient isolation; Claude SendMessage can address\/resume other agents/,
@@ -414,30 +402,9 @@ test('coverage reconciles every registered and actual spawn plus true analysis m
   }
 });
 
-test('coverage derives base and variant membership from current source tiers and native profile configuration', () => {
+test('coverage names every source role exactly once', () => {
   const roles = tableRows(section('roles'));
   assert.deepEqual(sorted(ids(roles)), sorted(agents.map((file) => file.slice(0, -3))));
-  for (const row of roles) {
-    const role = row[0].replaceAll('`', '');
-    const standard =
-      getField(extractFrontmatter(read('agents', `${role}.md`)), 'tier') === 'standard';
-    assert.equal(
-      row[3].includes('mechanical/deep'),
-      standard,
-      `${role}: Codex tier variants follow source tier`,
-    );
-    assert.equal(row[4], 'base', `${role}: portable stays Quality-only`);
-    assert.equal(
-      row[2].includes('fast'),
-      FAST_PROFILE_AGENTS.has(role),
-      `${role}: Claude Fast membership derives from routing`,
-    );
-    assert.equal(
-      row[3].includes('fast'),
-      FAST_PROFILE_AGENTS.has(role),
-      `${role}: Codex Fast membership derives from routing`,
-    );
-  }
 });
 
 test('adapter coverage retains both review hops and strict returning transfer same-session and recovery boundaries', () => {

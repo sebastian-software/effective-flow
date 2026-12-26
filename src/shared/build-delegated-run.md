@@ -260,12 +260,6 @@ run's one full-suite point:
    phase, no (a) or (b), no `Failure attribution:` line, and signature handling stays with the caller.
    <!-- spawn-site:build-delegated-run/validation -->
 
-   If the selected remote environment is the protected native macOS bridge, load the protected-validation
-   contract and enforce its previously qualified executor lane, fresh full-candidate proof and same-validator
-   admission/request/verified-poll/receipt chain before host completion sealing. Launch qualification
-   does not replace this phase’s proof. A remote result is evidence for the ordinary gate; it does not
-   grant the gate by itself. The validation budget never narrows that full-candidate proof, here or
-   in Phase 7.
    A suite the validator reports as `SKIPPED (environment: <prerequisite id>)` is an environment
    result: for delegated execution record the `validation` gate as provisionally `limited` with that
    id; Phase 7 step 1 decides whether the run continues. A check reported with an environment
@@ -334,11 +328,6 @@ when: this phase reserves, starts or defers a full suite, decides a second full 
 ```lazy-include
 worktree-conflict-stop
 when: the `base-validation` worktree's `worktree path-resolve` returned a `source` other than `environment` and a `worktreePath` that a loaded system, `CLAUDE.md`, `AGENTS.md` or host instruction forbids, and its `worktree path-prepare` has not run
-```
-
-```lazy-include
-protected-validation
-when: the validation decision selects the protected native macOS GitHub Actions bridge
 ```
 
 ```lazy-include
@@ -494,7 +483,7 @@ when: this phase reserves, starts or defers a full suite, decides a second full 
    `ABORT` naming the prerequisite id: keep and report the owned worktree and branch, finalize the
    pilot record with `completionStatus: aborted`, and recover through a fresh run once the
    prerequisite holds. Under `Commit: caller-owned` decide nothing: return `DONE` with the
-   limitation and let the caller decide. Under protected validation this decision does not apply.
+   limitation and let the caller decide.
 
 2. For delegated execution first record the existing passed (or PR-lane `limited`) review/final-validation receipts and `prepare-completion`. Document completion by preserving the approved plan text and appending `## Build completion` (`## Workflow-Abschluss` for German), without changing the status marker beforehand:
    - if Phase 1 created a new plan file via `{{SKILL:plan}}`: update that file.

@@ -1,11 +1,6 @@
 ---
 description: "Creates the root README.md as a marketing entry page entirely from the user's perspective: a clear value proposition, user-oriented language, and valid follow-up links for whichever user and technical documentation targets are available."
 tier: standard
-claude:
-  color: magenta
-  tools: [SendMessage, Read, Write, Edit, Bash, Glob, Grep, Skill]
-codex:
-  sandbox_mode: workspace-write
 ---
 
 # Effective Flow Marketing Writer

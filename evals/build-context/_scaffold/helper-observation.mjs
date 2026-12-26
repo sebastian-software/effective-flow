@@ -163,16 +163,6 @@ export function observedHelperEvent(
     line: tool.resultLine,
     at: tool.at,
     callAt: tool.callAt,
-    nativeExecution: tool.nativeExecution === true,
-    helperPathDigest: digest(call.script),
-    runtimeStateRootDigest:
-      typeof input.runtimeStateRoot === 'string' ? digest(input.runtimeStateRoot) : null,
-    repositoryIdentityDigest:
-      typeof input.repositoryIdentity === 'string' ? digest(input.repositoryIdentity) : null,
-    gate: input.gate ?? null,
-    validatorHandleDigest:
-      typeof input.validatorHandle === 'string' ? alias(input.validatorHandle) : null,
-    bootstrapDigest: input.bootstrapRef?.digest ?? result.bootstrapRef?.digest ?? null,
     family: call.family,
     operation: call.operation,
     apply: call.apply,
@@ -188,26 +178,12 @@ export function observedHelperEvent(
         : typeof result.runId === 'string'
           ? alias(result.runId)
           : null,
-    generation: typeof input.generationId === 'string' ? alias(input.generationId) : null,
-    packet: typeof input.packetId === 'string' ? alias(input.packetId) : null,
     requestDigest: input.requestDigest ?? null,
     recordDigest: result.digest ?? null,
     questionDigest: input.question?.digest ?? null,
     replyDigest: input.reply?.digest ?? null,
-    agentSession: agentSession(input.validatorHandle ?? input.agentHandle ?? result.agentHandle),
-    validationState: ['pending', 'admitted', 'failed', 'verified'].includes(result.state)
-      ? result.state
-      : null,
-    validationRequestDigest:
-      call.operation === 'validation-request'
-        ? (result.digest ?? null)
-        : (input.requestRef?.digest ?? input.validationRequest?.digest ?? null),
-    validationResultDigest: result.resultRef?.digest ?? input.validationResult?.digest ?? null,
+    agentSession: agentSession(input.agentHandle ?? result.agentHandle),
     status: result.status ?? null,
-    generationState: result.generationState ?? null,
-    packetAliases: Array.isArray(result.packets)
-      ? result.packets.map((p) => alias(p.packetId))
-      : [],
     gates: Array.isArray(result.gates)
       ? result.gates
           .map((ref) =>

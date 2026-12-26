@@ -24,29 +24,12 @@ const AGENTS = [
 ];
 const TOOLS = ['docs', 'fix', 'refactor', 'maintain', 'iterate'];
 
-// Built locations per target, relative to the build output's dist/ directory.
-const TARGETS = [
-  {
-    name: 'native Claude',
-    agent: (n) => `claude/agents/effective-flow-${n}.md`,
-    skill: 'claude/effective-flow',
-  },
-  {
-    name: 'native Codex',
-    agent: (n) => `codex/agents/effective-flow-${n}.toml`,
-    skill: 'codex/effective-flow',
-  },
-  {
-    name: 'portable',
-    agent: (n) => `portable/effective-flow/workers/effective-flow-${n}.md`,
-    skill: 'portable/effective-flow',
-  },
-];
+const SKILL = 'portable/effective-flow';
 
 let sandbox;
 let distRoot;
 
-// Prose may wrap or be escaped differently per target, so compare on collapsed whitespace.
+// Prose may wrap, so compare on collapsed whitespace.
 const flatten = (text) => text.replace(/\s+/g, ' ');
 
 function builtText(relativePath) {
@@ -86,23 +69,17 @@ describe('check exit status contract', () => {
     assert.ok(flatten(readFileSync(FRAGMENT, 'utf8')).includes(KEY_SENTENCE));
   });
 
-  for (const target of TARGETS) {
-    describe(target.name, () => {
-      for (const agent of AGENTS) {
-        test(`agent ${agent} carries the exit-code rule`, () => {
-          assert.ok(builtText(target.agent(agent)).includes(KEY_SENTENCE));
-        });
-      }
-      for (const tool of TOOLS) {
-        test(`tool ${tool} carries the exit-code rule`, () => {
-          assert.ok(builtText(`${target.skill}/tools/${tool}.md`).includes(KEY_SENTENCE));
-        });
-      }
-      test('shared/build-delegated-run.md carries the exit-code rule', () => {
-        assert.ok(
-          builtText(`${target.skill}/shared/build-delegated-run.md`).includes(KEY_SENTENCE),
-        );
-      });
+  for (const agent of AGENTS) {
+    test(`agent ${agent} carries the exit-code rule`, () => {
+      assert.ok(builtText(`${SKILL}/workers/effective-flow-${agent}.md`).includes(KEY_SENTENCE));
     });
   }
+  for (const tool of TOOLS) {
+    test(`tool ${tool} carries the exit-code rule`, () => {
+      assert.ok(builtText(`${SKILL}/tools/${tool}.md`).includes(KEY_SENTENCE));
+    });
+  }
+  test('shared/build-delegated-run.md carries the exit-code rule', () => {
+    assert.ok(builtText(`${SKILL}/shared/build-delegated-run.md`).includes(KEY_SENTENCE));
+  });
 });

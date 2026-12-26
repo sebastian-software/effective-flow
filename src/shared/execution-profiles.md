@@ -3,9 +3,9 @@
 This provider-neutral contract defines two implementation intents. **Quality** uses the strongest
 available configured implementation capability, the implementer role's `deep-fast` model tier, and is the safe
 default. **Fast** uses a distinct lower-cost, lower-latency implementation capability only for a
-bounded packet that passes every gate below: a native build's `-fast` sidecar, or a portable
-build's rendered **Fast tier** on a qualified harness. Neither name identifies a provider model, and
-an enabled project key is never proof that the current host can enforce Fast.
+bounded packet that passes every gate below: the site's rendered **Fast tier** on a qualified
+harness. Neither name identifies a provider model, and an enabled project key is never proof that
+the current host can enforce Fast.
 
 `build` adopts this policy for its Phase 2 initial implementation packets, `refactor` for its
 Phase 3 initial packets after the Phase 2 baseline, and `fix` for its Phase 3 initial packets after
@@ -208,7 +208,7 @@ generation: the helper suspends a generation recorded under the previous identit
 
 <!-- execution-profile-rule:end -->
 
-The harness family is the `model-selection` harness. A portable build passes row 1 only when the
+The harness family is the `model-selection` harness. A packet passes row 1 only when the
 pilot `inventory` reports that harness `qualified` in the generation's qualification snapshot and
 the snapshot's Fast-mapping identity equals the installed record's; the helper rejects `fast`
 otherwise. A missing mapping or spawn mechanism, an Agent tool that offers no `model` parameter, or
@@ -307,7 +307,7 @@ The adopting workflow names its initial implementation phase, its selector lines
 handoff additions; this section is everything else that phase does for its initial packets.
 
 **Per-packet state.** Keep in transient orchestrator state a packet-to-path ownership map, the
-native profile-capability result, each coupling group, and per packet the four-field decision
+profile-capability result, each coupling group, and per packet the four-field decision
 envelope, its decision-map `fallback`, `fastAttemptConsumed`, and any helper-returned
 `pilotControlOutcome`. A packet is the canonical routing bucket, or a narrower plan packet with
 independent ownership, requirements, and validation; never select a profile per file. Run the
@@ -318,22 +318,19 @@ spawn, for attribution and retained-state transfer only. Once a record is reserv
 applies the `pilot-measurement-workflow` fragment's finalization.
 
 **Delegation.** One keyword-less resume is the same delegation; every retry is a new Quality spawn.
-A Fast spawn passes only its Fast reference's own values, never the spawn site's tier line: on
-native Claude Code the `-fast` sidecar without a per-invocation `model` or `effort`, on native Codex
-the `-fast` sidecar without per-spawn `model` or `reasoning_effort`, on a portable build the routed
-worker contract with exactly the `model-selection` `fast` values of the rendered Fast tier line.
-The Quality spawn and every correction pass the site's tier. Before `finish-packet`, a packet takes
-its `modelCompliance` from the first matching entry:
+A Fast spawn passes only its Fast reference's own values, never the spawn site's tier line: the
+routed worker contract with exactly the `model-selection` `fast` values of the rendered Fast tier
+line. The Quality spawn and every correction pass the site's tier. Before `finish-packet`, a packet
+takes its `modelCompliance` from the first matching entry:
 
 1. A packet not reserved as `fast` (selected `quality` at `start`), or one whose `start-packet`
    carried `admission-changed`, reports `not-applicable`.
-2. A packet reserved as `fast` whose Fast attempt started a child on a portable build takes the
-   `model-selection` `verify` value, which it returns for every well-formed request (an `INVALID_*`
-   error records `unverified`).
-3. A packet reserved as `fast` with a native Fast attempt reports `unverified`.
-4. A packet reserved as `fast` whose Fast attempt left no child to verify, because its spawn was
+2. A packet reserved as `fast` whose Fast attempt started a child takes the `model-selection` `verify`
+   value, which it returns for every well-formed request (an `INVALID_*` error records
+   `unverified`).
+3. A packet reserved as `fast` whose Fast attempt left no child to verify, because its spawn was
    rejected before any child started or it ran Quality from its first spawn after an unpersisted
-   incident, reports `unverified` on every build.
+   incident, reports `unverified`.
 
 **Requirements check.** For a packet whose Fast attempt returned without a fallback, repairing a
 mismatch is its single `requirements-mismatch` transition below, before `finish-packet`. Every

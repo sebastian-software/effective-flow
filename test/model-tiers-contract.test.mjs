@@ -16,14 +16,13 @@ import {
   MODEL_TIER_MAPPINGS,
   PANEL_MODEL_ALLOWLIST,
   T3_MODEL_PINS,
-} from './support/native-profile-config.mjs';
+} from './support/profile-config.mjs';
 import { executeOperation } from '../src/scripts/model-selection-core.mjs';
 
 const ROOT_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const SRC_DIR = join(ROOT_DIR, 'src');
 const MODEL_TIERS_PATH = 'shared/model-tiers.md';
 const readSource = (path) => readFileSync(join(SRC_DIR, path), 'utf8');
-const isPortableOnlySite = ({ id }) => id.startsWith('issue-buddy-flat-planning/');
 
 // --- Detection rule ----------------------------------------------------------------------------
 //
@@ -1062,17 +1061,14 @@ test('move table, floor, escalation, retry and host-override rules live only in 
   );
 });
 
-// The Fast pilot keeps its contract: on Claude Code a per-invocation `model`/`effort` wins over the
-// `-fast` sidecar's frontmatter, so a Fast spawn that took the site tier line would silently run on
-// `deep`. The carve-out has one owner, "Initial implementation phase" of execution-profiles.md,
+// The Fast pilot keeps its contract: a Fast spawn that took the site tier line would silently run on
+// `deep-fast`. The carve-out has one owner, "Initial implementation phase" of execution-profiles.md,
 // which is loaded before every initial packet spawn; model-tiers.md only points there, and each
 // adopting site binds its rendered line to the Quality selectors.
 const FAST_CARVE_OUT =
-  "A Fast spawn passes only its Fast reference's own values, never the spawn site's tier line: on " +
-  'native Claude Code the `-fast` sidecar without a per-invocation `model` or `effort`, on native Codex ' +
-  'the `-fast` sidecar without per-spawn `model` or `reasoning_effort`, on a portable build the routed ' +
-  'worker contract with exactly the `model-selection` `fast` values of the rendered Fast tier line. ' +
-  "The Quality spawn and every correction pass the site's tier.";
+  "A Fast spawn passes only its Fast reference's own values, never the spawn site's tier line: the " +
+  'routed worker contract with exactly the `model-selection` `fast` values of the rendered Fast tier ' +
+  "line. The Quality spawn and every correction pass the site's tier.";
 const QUALITY_BINDING =
   'The `Tier` line below binds each Quality selector; a Fast reference takes only its own values (portable: the `Fast tier` line):';
 const flatten = (text) => text.replace(/\s+/g, ' ');
@@ -1130,7 +1126,7 @@ after(() => {
   rmSync(sandbox, { recursive: true, force: true });
 });
 
-const TARGETS = ['claude', 'codex', 'portable'];
+const SKILL = 'portable/effective-flow';
 const CLAUDE_MODELS = [
   ...new Set(Object.values(MODEL_TIER_MAPPINGS).map(({ claude }) => claude.model)),
 ];
@@ -1143,13 +1139,9 @@ const namesAny = (line, names) =>
     new RegExp(`(?<![A-Za-z0-9_-])${name.replace(/[.]/g, '\\.')}(?![A-Za-z0-9_-])`).test(line),
   );
 
-function workerArtifacts(target) {
-  if (target === 'claude') return walk(join(distRoot, 'claude/agents'));
-  if (target === 'codex') return walk(join(distRoot, 'codex/agents'));
-  return walk(join(distRoot, 'portable/effective-flow/workers'));
-}
+const workerArtifacts = () => walk(join(distRoot, SKILL, 'workers'));
 
-// Workers are leaf executors in every target: the tier sentence the mandate gained binds the
+// Workers are leaf executors: the tier sentence the mandate gained binds the
 // orchestrator, and the leaf sentence ships byte-identical to its source, with no tier
 // qualification, even though the tier sentence closes the same bullet.
 test('built worker bodies keep the leaf rule unqualified and the tier sentence names the orchestrator', () => {
@@ -1178,21 +1170,19 @@ test('built worker bodies keep the leaf rule unqualified and the tier sentence n
   );
   const pointer =
     '**Load on demand:** Read `shared/model-tiers.md`, when a tier is moved, a tier parameter is rejected';
-  for (const target of TARGETS) {
-    const artifacts = workerArtifacts(target);
-    assert.ok(artifacts.length >= 16, `${target}: expected every worker artifact`);
-    for (const artifact of artifacts) {
-      const body = readFileSync(artifact, 'utf8');
-      const where = relative(distRoot, artifact);
-      assert.ok(body.includes(leafSentence), `${where}: leaf rule changed`);
-      assert.ok(body.includes(tierSentences[0]), `${where}: tier sentence missing`);
-      assert.ok(body.includes(pointer), `${where}: model-tiers pointer missing`);
-    }
+  const artifacts = workerArtifacts();
+  assert.ok(artifacts.length >= 16, `expected every worker artifact`);
+  for (const artifact of artifacts) {
+    const body = readFileSync(artifact, 'utf8');
+    const where = relative(distRoot, artifact);
+    assert.ok(body.includes(leafSentence), `${where}: leaf rule changed`);
+    assert.ok(body.includes(tierSentences[0]), `${where}: tier sentence missing`);
+    assert.ok(body.includes(pointer), `${where}: model-tiers pointer missing`);
   }
 });
 
 // The executable selector must receive precisely the same validated policy as the prompt renderer.
-test('every shipped selector resolves every generated site from the canonical build policy', async () => {
+test('the shipped selector resolves every generated site from the canonical build policy', async () => {
   const expectedRoles = Object.fromEntries(agentTiers());
   const expectedSites = spawnSites().map(({ id, downAllowed, panel, clauses }) => ({
     id,
@@ -1200,40 +1190,29 @@ test('every shipped selector resolves every generated site from the canonical bu
     panel,
     clauses: clauses.map(({ role, tier }) => ({ role: role ?? null, tier })),
   }));
-  for (const target of TARGETS) {
-    const scripts = join(distRoot, target, 'effective-flow/scripts');
-    const contract = JSON.parse(
-      readFileSync(join(scripts, 'model-selection-contract.json'), 'utf8'),
-    );
-    // Only the portable contract carries the per-spawn Fast values and the sites that render them.
-    assert.deepEqual(contract, {
-      schemaVersion: 1,
-      target,
-      mappings: MODEL_TIER_MAPPINGS,
-      panelModels: PANEL_MODEL_ALLOWLIST,
-      roles: expectedRoles,
-      sites:
-        target === 'portable'
-          ? expectedSites
-          : expectedSites.filter((site) => !isPortableOnlySite(site)),
-      ...(target === 'portable'
-        ? {
-            fast: {
-              mappings: {
-                claude: { model: 'sonnet', effort: 'medium' },
-                codex: { model: 'gpt-6.1-terra', reasoning_effort: 'medium' },
-              },
-              sites: [
-                'build-delegated-run/initial-implementation',
-                'fix/initial-implementation',
-                'refactor/initial-implementation',
-              ],
-            },
-            t3Pins: T3_MODEL_PINS,
-          }
-        : {}),
-    });
-    const harness = target === 'claude' ? 'claude' : 'codex';
+  const scripts = join(distRoot, SKILL, 'scripts');
+  const contract = JSON.parse(readFileSync(join(scripts, 'model-selection-contract.json'), 'utf8'));
+  assert.deepEqual(contract, {
+    schemaVersion: 1,
+    target: 'portable',
+    mappings: MODEL_TIER_MAPPINGS,
+    panelModels: PANEL_MODEL_ALLOWLIST,
+    roles: expectedRoles,
+    sites: expectedSites,
+    fast: {
+      mappings: {
+        claude: { model: 'sonnet', effort: 'medium' },
+        codex: { model: 'gpt-6.1-terra', reasoning_effort: 'medium' },
+      },
+      sites: [
+        'build-delegated-run/initial-implementation',
+        'fix/initial-implementation',
+        'refactor/initial-implementation',
+      ],
+    },
+    t3Pins: T3_MODEL_PINS,
+  });
+  for (const harness of ['claude', 'codex'])
     for (const site of contract.sites) {
       // A panel site resolves only with a model from its harness allowlist; an empty list means
       // the harness has no panel member to select.
@@ -1244,7 +1223,7 @@ test('every shipped selector resolves every generated site from the canonical bu
             { harness, site: site.id, panelModel },
             { contract },
           );
-          assert.equal(resolved.ok, true, `${target} ${site.id} ${panelModel}`);
+          assert.equal(resolved.ok, true, `${harness} ${site.id} ${panelModel}`);
           assert.deepEqual(resolved.data.expected, {
             model: panelModel,
             effort:
@@ -1258,13 +1237,13 @@ test('every shipped selector resolves every generated site from the canonical bu
         const request = {
           harness,
           site: site.id,
-          ...(role ? { role, native: target !== 'portable' } : {}),
+          ...(role ? { role } : {}),
         };
         const resolved = await executeOperation('select', request, { contract });
         assert.equal(
           resolved.ok,
           true,
-          `${target} ${site.id} ${role}: ${JSON.stringify(resolved)}`,
+          `${harness} ${site.id} ${role}: ${JSON.stringify(resolved)}`,
         );
         assert.equal(resolved.data.tier, tier);
         const mapping = MODEL_TIER_MAPPINGS[tier][harness];
@@ -1272,75 +1251,53 @@ test('every shipped selector resolves every generated site from the canonical bu
           model: mapping.model,
           effort: mapping.reasoning_effort ?? mapping.effort,
         });
-        if (target === 'codex' && role) {
-          assert.equal(resolved.data.spawn.role, `effective-flow-${role}`);
-          assert.deepEqual(resolved.data.spawn.parameters, {});
-        }
       }
     }
-    // Exercise the installed CLI, rather than importing a source-only helper absent from delivery.
+  // Exercise the installed CLI, rather than importing a source-only helper absent from delivery.
+  for (const harness of ['claude', 'codex']) {
     const run = spawnSync(process.execPath, [join(scripts, 'model-selection.mjs'), 'select'], {
-      input: JSON.stringify({
-        harness: target === 'claude' ? 'claude' : 'codex',
-        site: 'apply-issues/issue-analysis',
-      }),
+      input: JSON.stringify({ harness, site: 'apply-issues/issue-analysis' }),
       encoding: 'utf8',
     });
     assert.equal(run.status, 0, run.stderr || run.stdout);
     const selection = JSON.parse(run.stdout);
     assert.equal(selection.ok, true);
     assert.equal(selection.data.tier, 'standard');
-    assert.equal(
-      selection.data.expected.model,
-      MODEL_TIER_MAPPINGS.standard[target === 'claude' ? 'claude' : 'codex'].model,
-    );
-    for (const relativePath of walk(join(distRoot, target, 'effective-flow'))) {
-      if (!relativePath.endsWith('.md')) continue;
-      const body = readFileSync(relativePath, 'utf8');
-      const siteLines = [...body.matchAll(/^\s*Model selection site: `([^`]+)`/gm)];
-      for (const [, id] of siteLines) assert.ok(expectedSites.some((site) => site.id === id));
-    }
+    assert.equal(selection.data.expected.model, MODEL_TIER_MAPPINGS.standard[harness].model);
+  }
+  for (const relativePath of walk(join(distRoot, SKILL))) {
+    if (!relativePath.endsWith('.md')) continue;
+    const body = readFileSync(relativePath, 'utf8');
+    const siteLines = [...body.matchAll(/^\s*Model selection site: `([^`]+)`/gm)];
+    for (const [, id] of siteLines) assert.ok(expectedSites.some((site) => site.id === id));
   }
 });
 
-// Invariant (T3 delegation transport): the pins live only in the portable contract, so the native
-// Claude and Codex contracts stay free of any T3 catalog ID and a native helper answers a transport
-// request with `no-t3-pins`; the lazy fragment the `model-selection` pointer names ships in every
-// target, since a pointer that resolves on one harness only would strand a portable or native run.
-test('only the portable contract carries the T3 pins and every target ships the transport fragment', () => {
+// Invariant (T3 delegation transport): the shipped contract carries exactly one pin per Claude alias,
+// and the lazy fragment the `model-selection` pointer names ships beside it.
+test('the shipped contract carries the T3 pins and the skill ships the transport fragment', () => {
   const aliases = new Set([
     ...Object.values(MODEL_TIER_MAPPINGS).map(({ claude }) => claude.model),
     ...PANEL_MODEL_ALLOWLIST.claude,
   ]);
-  for (const target of TARGETS) {
-    const root = join(distRoot, target, 'effective-flow');
-    const raw = readFileSync(join(root, 'scripts/model-selection-contract.json'), 'utf8');
-    const contract = JSON.parse(raw);
-    if (target === 'portable') {
-      assert.deepEqual(contract.t3Pins, T3_MODEL_PINS, 'portable carries the build pins');
-      assert.deepEqual(new Set(Object.keys(contract.t3Pins)), aliases, 'one pin per Claude alias');
-    } else {
-      assert.equal(Object.hasOwn(contract, 't3Pins'), false, `${target} carries no t3Pins`);
-      for (const id of Object.values(T3_MODEL_PINS)) {
-        assert.equal(raw.includes(id), false, `${target} contract names no T3 catalog ID ${id}`);
-      }
-    }
-    const fragment = readFileSync(join(root, 'shared/t3-delegation-transport.md'), 'utf8');
-    assert.match(fragment, /^# T3 delegation transport$/m, `${target} ships the fragment`);
-    assert.doesNotMatch(fragment, /\{\{/, `${target} fragment keeps no unresolved placeholder`);
-    assert.match(
-      readFileSync(join(root, 'shared/model-selection.md'), 'utf8'),
-      /Read `shared\/t3-delegation-transport\.md`/,
-      `${target} model-selection points to the shipped fragment`,
-    );
-  }
+  const root = join(distRoot, SKILL);
+  const raw = readFileSync(join(root, 'scripts/model-selection-contract.json'), 'utf8');
+  const contract = JSON.parse(raw);
+  assert.deepEqual(contract.t3Pins, T3_MODEL_PINS, 'the build pins');
+  assert.deepEqual(new Set(Object.keys(contract.t3Pins)), aliases, 'one pin per Claude alias');
+  const fragment = readFileSync(join(root, 'shared/t3-delegation-transport.md'), 'utf8');
+  assert.match(fragment, /^# T3 delegation transport$/m, `ships the fragment`);
+  assert.doesNotMatch(fragment, /\{\{/, `fragment keeps no unresolved placeholder`);
+  assert.match(
+    readFileSync(join(root, 'shared/model-selection.md'), 'utf8'),
+    /Read `shared\/t3-delegation-transport\.md`/,
+    `model-selection points to the shipped fragment`,
+  );
 });
 
-// Invariant (T3 delegation transport): the installed helper of each target answers a transport
-// request as its contract allows: a native build has no pins, so it is unavailable with exit code 3
-// and `no-t3-pins` and the mandate's no-mechanism path applies, while the portable build resolves
-// the tier's alias to the pinned catalog ID on the inherited instance.
-test('the installed helper of each target resolves or refuses a transport selection by its contract', () => {
+// Invariant (T3 delegation transport): the installed helper answers a transport request from its
+// contract: it resolves the tier's alias to the pinned catalog ID on the inherited instance.
+test('the installed helper resolves a transport selection by its contract', () => {
   const standard = MODEL_TIER_MAPPINGS.standard.claude;
   const pinned = T3_MODEL_PINS[standard.model];
   const input = {
@@ -1358,34 +1315,26 @@ test('the installed helper of each target resolves or refuses a transport select
       ],
     },
   };
-  for (const target of TARGETS) {
-    const run = spawnSync(
-      process.execPath,
-      [join(distRoot, target, 'effective-flow/scripts/model-selection.mjs'), 'select'],
-      { input: JSON.stringify(input), encoding: 'utf8' },
-    );
-    const envelope = JSON.parse(run.stdout);
-    if (target === 'portable') {
-      assert.equal(run.status, 0, run.stderr || run.stdout);
-      assert.equal(envelope.ok, true);
-      assert.deepEqual(envelope.data.spawn, {
-        target: {
-          providerInstanceId: 'claudeAgent',
-          model: pinned,
-          options: { effort: standard.effort },
-        },
-      });
-      assert.equal(envelope.data.expected.model, pinned);
-    } else {
-      assert.equal(run.status, 3, `${target}: ${run.stderr}`);
-      assert.equal(envelope.error.code, 'TRANSPORT_UNAVAILABLE');
-      assert.deepEqual(envelope.data, { reason: 'no-t3-pins' });
-    }
-  }
+  const run = spawnSync(
+    process.execPath,
+    [join(distRoot, SKILL, 'scripts/model-selection.mjs'), 'select'],
+    { input: JSON.stringify(input), encoding: 'utf8' },
+  );
+  const envelope = JSON.parse(run.stdout);
+  assert.equal(run.status, 0, run.stderr || run.stdout);
+  assert.equal(envelope.ok, true);
+  assert.deepEqual(envelope.data.spawn, {
+    target: {
+      providerInstanceId: 'claudeAgent',
+      model: pinned,
+      options: { effort: standard.effort },
+    },
+  });
+  assert.equal(envelope.data.expected.model, pinned);
 });
 
 // The lean-orchestrator sentence ships into every worker body with the mandate, so it binds the
-// orchestrator by name and leaves the leaf rule beside it untouched in every target; the judgment
+// orchestrator by name and leaves the leaf rule beside it untouched; the judgment
 // handoff it motivates is a spawn site, so no worker body may carry that fragment's tier line.
 test('built worker bodies carry the lean sentence for the orchestrator and keep the leaf rule unqualified', () => {
   const mandate = readSource('shared/delegation-mandate.md');
@@ -1395,38 +1344,33 @@ test('built worker bodies carry the lean sentence for the orchestrator and keep 
     .filter((sentence) => /substantive work/.test(sentence));
   assert.equal(lean.length, 1, 'exactly one lean sentence');
   assert.match(lean[0], /^The orchestrator .*unless a tool's explicit in-run rule binds that work/);
-  for (const target of TARGETS) {
-    for (const artifact of workerArtifacts(target)) {
-      const body = readFileSync(artifact, 'utf8');
-      const where = relative(distRoot, artifact);
-      assert.ok(body.includes(lean[0]), `${where}: lean sentence missing`);
-      const leaf = body.match(/Every named worker is a \*\*leaf executor\*\*: [^\n]*?\./)?.[0];
-      assert.ok(leaf, `${where}: leaf rule missing`);
-      assert.doesNotMatch(leaf, /substantive|unless/, `${where}: leaf rule qualified`);
-      assert.doesNotMatch(body, /Judgment handoff/, `${where}: workers carry no judgment handoff`);
-    }
+  for (const artifact of workerArtifacts()) {
+    const body = readFileSync(artifact, 'utf8');
+    const where = relative(distRoot, artifact);
+    assert.ok(body.includes(lean[0]), `${where}: lean sentence missing`);
+    const leaf = body.match(/Every named worker is a \*\*leaf executor\*\*: [^\n]*?\./)?.[0];
+    assert.ok(leaf, `${where}: leaf rule missing`);
+    assert.doesNotMatch(leaf, /substantive|unless/, `${where}: leaf rule qualified`);
+    assert.doesNotMatch(body, /Judgment handoff/, `${where}: workers carry no judgment handoff`);
   }
 });
 
-// Invariant: every built worker in every target carries the foreground-first await rule exactly
+// Invariant: every built worker carries the foreground-first await rule exactly
 // once, so no leaf returns DONE or ABORT while a command it started is still running. The span is
 // taken from the source mandate, so the pin follows its wording instead of a second copy.
-test('built worker bodies carry the leaf await-commands rule exactly once in every target', () => {
+test('built worker bodies carry the leaf await-commands rule exactly once', () => {
   const mandate = readSource('shared/delegation-mandate.md');
   const span = mandate.match(/child delegation\. ([^\n]+?) Start each worker/)?.[1];
   assert.ok(span, 'the mandate carries an insertion between the leaf definition and the handoff');
   assert.match(span, /background command/, 'the extracted span is the await-commands rule');
-  for (const target of TARGETS) {
-    for (const artifact of workerArtifacts(target)) {
-      const body = readFileSync(artifact, 'utf8');
-      const where = relative(distRoot, artifact);
-      assert.equal(body.split(span).length, 2, `${where}: await-commands rule not exactly once`);
-    }
+  for (const artifact of workerArtifacts()) {
+    const body = readFileSync(artifact, 'utf8');
+    const where = relative(distRoot, artifact);
+    assert.equal(body.split(span).length, 2, `${where}: await-commands rule not exactly once`);
   }
 });
 
-// In every target the initial-implementation tier line renders between its Quality-only binding
-// and the selector list, so no Fast reference shares a sentence with the tier values.
+// The initial-implementation tier line renders between its Quality-only binding and the selector list, so no Fast reference shares a sentence with the tier values.
 test('the initial-implementation tier line renders right after its Quality-only binding', async () => {
   const qualityRoles = [
     'ui-implementer',
@@ -1435,112 +1379,88 @@ test('the initial-implementation tier line renders right after its Quality-only 
     'generic-product-implementer',
     'generic-implementer',
   ];
-  for (const target of TARGETS) {
-    const contract = JSON.parse(
-      readFileSync(
-        join(distRoot, target, 'effective-flow/scripts/model-selection-contract.json'),
-        'utf8',
+  const contract = JSON.parse(
+    readFileSync(join(distRoot, SKILL, 'scripts/model-selection-contract.json'), 'utf8'),
+  );
+  for (const tool of ['build', 'refactor', 'fix']) {
+    const owner = tool === 'build' ? 'build-delegated-run' : tool,
+      site = `${owner}/initial-implementation`,
+      where = tool;
+    const lines = readFileSync(
+      join(
+        distRoot,
+        SKILL,
+        `${tool === 'build' ? 'shared/build-delegated-run.md' : `tools/${tool}.md`}`,
       ),
+      'utf8',
+    ).split('\n');
+    const at = lines.findIndex((line) => line.endsWith(QUALITY_BINDING));
+    assert.ok(at >= 0, `${where}: the Quality-only binding renders`);
+    assert.match(lines[at + 1], /^ {3}Tier `deep-fast`: /, `${where}: ${lines[at + 1]}`);
+    // The Fast tier line sits between the Quality line and the site line.
+    assert.match(lines[at + 2], /^ {3}Fast tier: .* \(rules: `execution-profiles`\)\.$/);
+    assert.equal(
+      lines[at + 3],
+      `   Model selection site: \`${site}\` (\`shared/model-selection.md\`).`,
     );
-    for (const tool of ['build', 'refactor', 'fix']) {
-      const owner = tool === 'build' ? 'build-delegated-run' : tool,
-        site = `${owner}/initial-implementation`,
-        where = `${target} ${tool}`;
-      const lines = readFileSync(
-        join(
-          distRoot,
-          target,
-          `effective-flow/${tool === 'build' ? 'shared/build-delegated-run.md' : `tools/${tool}.md`}`,
-        ),
-        'utf8',
-      ).split('\n');
-      const at = lines.findIndex((line) => line.endsWith(QUALITY_BINDING));
-      assert.ok(at >= 0, `${where}: the Quality-only binding renders`);
-      assert.match(lines[at + 1], /^ {3}Tier `deep-fast`: /, `${where}: ${lines[at + 1]}`);
-      // Only portable renders the Fast tier line, between the Quality line and the site line.
-      const fastLines = target === 'portable' ? 1 : 0;
-      if (fastLines) {
-        assert.match(lines[at + 2], /^ {3}Fast tier: .* \(rules: `execution-profiles`\)\.$/);
-      }
-      assert.equal(
-        lines[at + 2 + fastLines],
-        `   Model selection site: \`${site}\` (\`shared/model-selection.md\`).`,
-      );
-      assert.match(
-        lines[at + 3 + fastLines],
-        /^ {3}- Frontend: /,
-        `${where}: ${lines[at + 3 + fastLines]}`,
-      );
-      const renderedSite = lines[at + 2 + fastLines].match(/Model selection site: `([^`]+)`/)[1];
-      assert.deepEqual(
-        contract.sites.find(({ id }) => id === renderedSite),
-        {
-          id: site,
-          downAllowed: false,
-          panel: false,
-          clauses: qualityRoles.map((role) => ({ role, tier: 'deep-fast' })),
-        },
-      );
-      for (const harness of target === 'portable' ? ['claude', 'codex'] : [target]) {
-        for (const role of qualityRoles) {
-          const request = { harness, site: renderedSite, role, native: target !== 'portable' },
-            selected = await executeOperation('select', request, { contract }),
-            mapping = MODEL_TIER_MAPPINGS['deep-fast'][harness];
-          assert.equal(selected.ok, true, JSON.stringify(selected));
-          assert.equal(selected.data.defaultTier, 'deep-fast');
-          assert.equal(selected.data.tier, 'deep-fast');
-          assert.deepEqual(selected.data.expected, {
+    assert.match(lines[at + 4], /^ {3}- Frontend: /, `${where}: ${lines[at + 4]}`);
+    const renderedSite = lines[at + 3].match(/Model selection site: `([^`]+)`/)[1];
+    assert.deepEqual(
+      contract.sites.find(({ id }) => id === renderedSite),
+      {
+        id: site,
+        downAllowed: false,
+        panel: false,
+        clauses: qualityRoles.map((role) => ({ role, tier: 'deep-fast' })),
+      },
+    );
+    for (const harness of ['claude', 'codex']) {
+      for (const role of qualityRoles) {
+        const request = { harness, site: renderedSite, role },
+          selected = await executeOperation('select', request, { contract }),
+          mapping = MODEL_TIER_MAPPINGS['deep-fast'][harness];
+        assert.equal(selected.ok, true, JSON.stringify(selected));
+        assert.equal(selected.data.defaultTier, 'deep-fast');
+        assert.equal(selected.data.tier, 'deep-fast');
+        assert.deepEqual(selected.data.expected, {
+          model: mapping.model,
+          effort: mapping.reasoning_effort ?? mapping.effort,
+        });
+        assert.deepEqual(selected.data.spawn, {
+          role,
+          parameters: {
             model: mapping.model,
-            effort: mapping.reasoning_effort ?? mapping.effort,
-          });
-          assert.deepEqual(selected.data.spawn, {
-            role: target === 'portable' ? role : `effective-flow-${role}`,
-            parameters:
-              target === 'codex'
-                ? {}
-                : {
-                    model: mapping.model,
-                    [harness === 'codex' ? 'reasoning_effort' : 'effort']:
-                      mapping.reasoning_effort ?? mapping.effort,
-                  },
-          });
-          const lowered = await executeOperation(
-            'select',
-            { ...request, tier: 'standard', reason: 'attempted implementation downgrade' },
-            { contract },
-          );
-          assert.equal(lowered.ok, false);
-          assert.equal(lowered.error.code, 'TIER_POLICY');
-          const fast = await executeOperation(
-            'select',
-            { ...request, role: `${role}-fast` },
-            { contract },
-          );
-          assert.equal(fast.ok, false);
-          assert.equal(fast.error.code, 'INVALID_INPUT');
-        }
+            [harness === 'codex' ? 'reasoning_effort' : 'effort']:
+              mapping.reasoning_effort ?? mapping.effort,
+          },
+        });
+        const lowered = await executeOperation(
+          'select',
+          { ...request, tier: 'standard', reason: 'attempted implementation downgrade' },
+          { contract },
+        );
+        assert.equal(lowered.ok, false);
+        assert.equal(lowered.error.code, 'TIER_POLICY');
+        const fast = await executeOperation(
+          'select',
+          { ...request, role: `${role}-fast` },
+          { contract },
+        );
+        assert.equal(fast.ok, false);
+        assert.equal(fast.error.code, 'INVALID_INPUT');
       }
     }
   }
 });
 
-// The PR body draft renders its mechanical tier line right after the delegation sentence in every
-// target, with the values the tier mapping assigns to each provider.
+// The PR body draft renders its mechanical tier line right after the delegation sentence, with the values the tier mapping assigns to each provider.
 test('the PR body draft renders the mechanical tier line below its delegation sentence', () => {
   const { claude, codex } = MODEL_TIER_MAPPINGS.mechanical;
-  const expected = {
-    claude: `Tier \`mechanical\`: pass \`model: ${claude.model}\` and \`effort: ${claude.effort}\` on the Agent tool`,
-    codex: `Tier \`mechanical\`: pass \`model: ${codex.model}\` and \`reasoning_effort: ${codex.reasoning_effort}\` on the spawn`,
-    portable: `Tier \`mechanical\`: Claude Code Agent tool \`model: ${claude.model}\`, \`effort: ${claude.effort}\`; Codex spawn \`model: ${codex.model}\`, \`reasoning_effort: ${codex.reasoning_effort}\``,
-  };
-  for (const target of TARGETS) {
-    const lines = readFileSync(join(distRoot, target, 'effective-flow/tools/pr.md'), 'utf8').split(
-      '\n',
-    );
-    const at = lines.findIndex((line) => line.includes('delegate the draft to the host'));
-    assert.ok(at >= 0, `${target}: the body-draft delegation sentence renders`);
-    assert.ok(lines[at + 1].trim().startsWith(expected[target]), `${target}: ${lines[at + 1]}`);
-  }
+  const expected = `Tier \`mechanical\`: Claude Code Agent tool \`model: ${claude.model}\`, \`effort: ${claude.effort}\`; Codex spawn \`model: ${codex.model}\`, \`reasoning_effort: ${codex.reasoning_effort}\``;
+  const lines = readFileSync(join(distRoot, SKILL, 'tools/pr.md'), 'utf8').split('\n');
+  const at = lines.findIndex((line) => line.includes('delegate the draft to the host'));
+  assert.ok(at >= 0, `the body-draft delegation sentence renders`);
+  assert.ok(lines[at + 1].trim().startsWith(expected), `${lines[at + 1]}`);
 });
 
 // Invariant: the two merge-gate orchestration dispatches render the `standard` tier line with the
@@ -1567,154 +1487,98 @@ test('built merge-gate dispatches render the standard tier line with no downward
   }
 });
 
-test('rendered tier text carries only its own provider in native targets and both in portable', () => {
-  const counts = {};
-  const portableOnlyCount = spawnSites().filter(isPortableOnlySite).length;
-  for (const target of TARGETS) {
-    const files = walk(join(distRoot, target));
-    let rendered = 0;
-    for (const file of files) {
-      if (!/\.(?:md|toml|json)$/.test(file)) continue;
-      const text = readFileSync(file, 'utf8');
-      const where = relative(distRoot, file);
-      assert.doesNotMatch(text, /<!-- spawn-site:/, `${where}: a spawn-site marker survived`);
-      for (const line of text.split('\n')) {
-        if (!RENDERED_TIER_LINE_RE.test(line)) continue;
-        rendered += 1;
-        if (target === 'claude') {
-          assert.match(line, /on the Agent tool/, `${where}: ${line}`);
-          assert.ok(
-            !namesAny(line, CODEX_MODELS) && !/reasoning_effort/.test(line),
-            `${where}: ${line}`,
-          );
-        } else if (target === 'codex') {
-          assert.match(
-            line,
-            /on the spawn|select the named role’s configured sidecar/,
-            `${where}: ${line}`,
-          );
-          assert.ok(!namesAny(line, CLAUDE_MODELS) && !/`effort:/.test(line), `${where}: ${line}`);
-        } else {
-          // A panel site names no model in any target: its model comes from `model-selection`.
-          assert.match(
-            line,
-            /Claude Code Agent tool `model: [^`]+`, `effort: [^`]+`; Codex spawn|the `model-selection` panel model; Claude Code Agent tool `effort: [^`]+`; Codex spawn `reasoning_effort: [^`]+`/,
-            `${where}: ${line}`,
-          );
-        }
-      }
+test('rendered tier text carries the values of both providers', () => {
+  let rendered = 0;
+  for (const file of walk(join(distRoot, 'portable'))) {
+    if (!/\.(?:md|toml|json)$/.test(file)) continue;
+    const text = readFileSync(file, 'utf8');
+    const where = relative(distRoot, file);
+    assert.doesNotMatch(text, /<!-- spawn-site:/, `${where}: a spawn-site marker survived`);
+    for (const line of text.split('\n')) {
+      if (!RENDERED_TIER_LINE_RE.test(line)) continue;
+      rendered += 1;
+      // A panel site names no model: its model comes from `model-selection`.
+      assert.match(
+        line,
+        /Claude Code Agent tool `model: [^`]+`, `effort: [^`]+`; Codex spawn|the `model-selection` panel model; Claude Code Agent tool `effort: [^`]+`; Codex spawn `reasoning_effort: [^`]+`/,
+        `${where}: ${line}`,
+      );
     }
-    counts[target] = rendered;
-
-    const tiers = readFileSync(join(distRoot, target, 'effective-flow', MODEL_TIERS_PATH), 'utf8');
-    assert.equal(
-      namesAny(tiers, CLAUDE_MODELS),
-      target !== 'codex',
-      `${target}: Claude values in model-tiers`,
-    );
-    assert.equal(
-      namesAny(tiers, CODEX_MODELS),
-      target !== 'claude',
-      `${target}: Codex values in model-tiers`,
-    );
   }
-  assert.ok(
-    counts.claude >= spawnSites().length - portableOnlyCount,
-    'every native spawn site renders at least once',
-  );
-  assert.deepEqual(
-    { codex: counts.codex, portable: counts.portable },
-    { codex: counts.claude, portable: counts.claude + portableOnlyCount },
-    'only the portable target adds the flat planning spawn-site lines',
-  );
+  const tiers = readFileSync(join(distRoot, SKILL, MODEL_TIERS_PATH), 'utf8');
+  assert.ok(namesAny(tiers, CLAUDE_MODELS), 'Claude values in model-tiers');
+  assert.ok(namesAny(tiers, CODEX_MODELS), 'Codex values in model-tiers');
+  assert.ok(rendered >= spawnSites().length, 'every spawn site renders at least once');
 });
 
-test('all targets ship bounded build caller and complete runner control with helpers', () => {
-  for (const target of TARGETS) {
-    const skillRoot = join(distRoot, target, 'effective-flow');
-    const caller = readFileSync(join(skillRoot, 'tools/build.md'), 'utf8');
-    assert.ok(caller.split('\n').length <= 320, `${target}: caller exceeds approved cap`);
-    assert.equal(
-      (caller.match(/Tier `deep`:/g) ?? []).length,
-      1,
-      `${target}: one fresh runner site`,
-    );
-    for (const file of [
-      'shared/build-delegated-run.md',
-      'shared/build-run-contract.md',
-      'scripts/build-run.mjs',
-      'scripts/build-run-core.mjs',
-    ]) {
-      assert.ok(readFileSync(join(skillRoot, file), 'utf8').length > 0, `${target}: ${file}`);
-    }
+test('the built skill ships bounded build caller and complete runner control with helpers', () => {
+  const skillRoot = join(distRoot, SKILL);
+  const caller = readFileSync(join(skillRoot, 'tools/build.md'), 'utf8');
+  assert.ok(caller.split('\n').length <= 320, `caller exceeds approved cap`);
+  assert.equal((caller.match(/Tier `deep`:/g) ?? []).length, 1, `one fresh runner site`);
+  for (const file of [
+    'shared/build-delegated-run.md',
+    'shared/build-run-contract.md',
+    'scripts/build-run.mjs',
+    'scripts/build-run-core.mjs',
+  ]) {
+    assert.ok(readFileSync(join(skillRoot, file), 'utf8').length > 0, `${file}`);
   }
 });
 
-// Invariant: both lazy partial-diff recovery fragments ship into every built skill, so a retained
+// Invariant: both lazy partial-diff recovery fragments ship into the built skill, so a retained
 // `partial-diff` record can be resumed or released from any installed skill, while the deliver core
 // only points at the resume entry and the lifecycle contract at the recovery contract.
-test('all targets ship the lazy partial-diff resume and recovery fragments behind their pointers', () => {
-  for (const target of TARGETS) {
-    const skillRoot = join(distRoot, target, 'effective-flow');
-    const read = (file) => readFileSync(join(skillRoot, file), 'utf8');
-    for (const name of ['deliver-partial-diff-resume', 'worktree-partial-diff-recovery']) {
-      assert.ok(read(`shared/${name}.md`).length > 0, `${target}: ships shared/${name}.md`);
-    }
-    const deliver = read('tools/deliver.md');
-    assert.ok(
-      deliver.includes('shared/deliver-partial-diff-resume.md'),
-      `${target}: deliver pointer`,
-    );
-    assert.ok(
-      !deliver.includes('## Resume or release a retained delivery'),
-      `${target}: the deliver core does not inline the resume entry`,
-    );
-    assert.ok(
-      read('shared/worktree-lifecycle.md').includes('shared/worktree-partial-diff-recovery.md'),
-      `${target}: worktree-lifecycle points at the recovery contract`,
-    );
+test('the built skill ships the lazy partial-diff resume and recovery fragments behind their pointers', () => {
+  const skillRoot = join(distRoot, SKILL);
+  const read = (file) => readFileSync(join(skillRoot, file), 'utf8');
+  for (const name of ['deliver-partial-diff-resume', 'worktree-partial-diff-recovery']) {
+    assert.ok(read(`shared/${name}.md`).length > 0, `ships shared/${name}.md`);
   }
+  const deliver = read('tools/deliver.md');
+  assert.ok(deliver.includes('shared/deliver-partial-diff-resume.md'), `deliver pointer`);
+  assert.ok(
+    !deliver.includes('## Resume or release a retained delivery'),
+    `the deliver core does not inline the resume entry`,
+  );
+  assert.ok(
+    read('shared/worktree-lifecycle.md').includes('shared/worktree-partial-diff-recovery.md'),
+    `worktree-lifecycle points at the recovery contract`,
+  );
 });
 
-// Invariant: the committed-range fragment ships into every built skill behind its deliver pointer,
+// Invariant: the committed-range fragment ships into the built skill behind its deliver pointer,
 // while the always-loaded deliver core never inlines its content.
-test('all targets ship the lazy committed-range fragment behind its deliver pointer', () => {
-  for (const target of TARGETS) {
-    const skillRoot = join(distRoot, target, 'effective-flow');
-    const read = (file) => readFileSync(join(skillRoot, file), 'utf8');
-    assert.ok(
-      read('shared/deliver-committed-range.md').includes('### Session-known commits'),
-      `${target}: ships shared/deliver-committed-range.md`,
-    );
-    const deliver = read('tools/deliver.md');
-    assert.ok(deliver.includes('shared/deliver-committed-range.md'), `${target}: deliver pointer`);
-    assert.ok(
-      !deliver.includes('### Session-known commits'),
-      `${target}: the deliver core does not inline the committed-range fragment`,
-    );
-  }
+test('the built skill ships the lazy committed-range fragment behind its deliver pointer', () => {
+  const skillRoot = join(distRoot, SKILL);
+  const read = (file) => readFileSync(join(skillRoot, file), 'utf8');
+  assert.ok(
+    read('shared/deliver-committed-range.md').includes('### Session-known commits'),
+    `ships shared/deliver-committed-range.md`,
+  );
+  const deliver = read('tools/deliver.md');
+  assert.ok(deliver.includes('shared/deliver-committed-range.md'), `deliver pointer`);
+  assert.ok(
+    !deliver.includes('### Session-known commits'),
+    `the deliver core does not inline the committed-range fragment`,
+  );
 });
 
-// Invariant: the publication-path stop fragment ships into every built skill behind its deliver
+// Invariant: the publication-path stop fragment ships into the built skill behind its deliver
 // pointer, while the always-loaded deliver core never inlines its content.
-test('all targets ship the lazy publication-path stop fragment behind its deliver pointer', () => {
-  for (const target of TARGETS) {
-    const skillRoot = join(distRoot, target, 'effective-flow');
-    const read = (file) => readFileSync(join(skillRoot, file), 'utf8');
-    assert.ok(
-      read('shared/deliver-publication-preflight.md').includes('### Stop report'),
-      `${target}: ships shared/deliver-publication-preflight.md`,
-    );
-    const deliver = read('tools/deliver.md');
-    assert.ok(
-      deliver.includes('shared/deliver-publication-preflight.md'),
-      `${target}: deliver pointer`,
-    );
-    assert.ok(
-      !deliver.includes('### Stop report'),
-      `${target}: the deliver core does not inline the publication-path stop fragment`,
-    );
-  }
+test('the built skill ships the lazy publication-path stop fragment behind its deliver pointer', () => {
+  const skillRoot = join(distRoot, SKILL);
+  const read = (file) => readFileSync(join(skillRoot, file), 'utf8');
+  assert.ok(
+    read('shared/deliver-publication-preflight.md').includes('### Stop report'),
+    `ships shared/deliver-publication-preflight.md`,
+  );
+  const deliver = read('tools/deliver.md');
+  assert.ok(deliver.includes('shared/deliver-publication-preflight.md'), `deliver pointer`);
+  assert.ok(
+    !deliver.includes('### Stop report'),
+    `the deliver core does not inline the publication-path stop fragment`,
+  );
 });
 
 // Invariant: the acceptance lens's one read-only leaf is spawned at its own marked site, resolves

@@ -155,7 +155,7 @@ async function startWorkflow(fx, generationId, packets = [packetReservation()]) 
         configState: 'enabled',
         workflow: 'build',
         harnessFamily: 'codex',
-        installKind: 'native',
+        installKind: 'portable',
         packets,
       },
       fx.deps,
@@ -209,7 +209,7 @@ async function reserveAndFinish(fx, generationId, selectedProfile = 'quality') {
         configState: 'enabled',
         workflow: 'build',
         harnessFamily: 'codex',
-        installKind: 'native',
+        installKind: 'portable',
         packets: [packetReservation(selectedProfile)],
       },
       fx.deps,
@@ -228,7 +228,6 @@ async function reserveAndFinish(fx, generationId, selectedProfile = 'quality') {
   fx.clock.wallMs += 125;
   fx.clock.monotonicNs += 125_000_000n;
   fx.clock.uptime += 0.125;
-  // A native Fast spawn's sidecar model is never observed, so it can only report unverified.
   const finish = await executeOperation(
     'finish-packet',
     { ...identity, modelCompliance: selectedProfile === 'fast' ? 'unverified' : 'not-applicable' },
@@ -496,7 +495,7 @@ test('gate observations retain only anonymous grouping axes and finalize exactly
         generationState: 'baseline',
         mode: 'report',
         harnessFamily: 'codex',
-        installKind: 'native',
+        installKind: 'portable',
       },
       fx.deps,
     )
@@ -566,7 +565,7 @@ test('gate observation check evidence rejects unavailable fields without consumi
             generationState: 'baseline',
             mode: 'report',
             harnessFamily: 'codex',
-            installKind: 'native',
+            installKind: 'portable',
           },
           fx.deps,
         )
@@ -632,7 +631,7 @@ for (const mode of ['merge', 'report'])
             generationState: 'baseline',
             mode,
             harnessFamily: 'claude',
-            installKind: 'native',
+            installKind: 'portable',
           },
           fx.deps,
         )
@@ -718,7 +717,7 @@ function gateReservationInput(fx, generationId) {
     generationState: 'baseline',
     mode: 'merge',
     harnessFamily: 'codex',
-    installKind: 'native',
+    installKind: 'portable',
   };
 }
 
@@ -1532,7 +1531,7 @@ test('every invalid evidence class blocks new admission while open runs overlap'
         generationState: 'baseline',
         mode: 'merge',
         harnessFamily: 'codex',
-        installKind: 'native',
+        installKind: 'portable',
       },
       fx.deps,
     );
@@ -1849,7 +1848,7 @@ test('persisted cardinality and ordinal bounds use next counters without requiri
       generationState: 'baseline',
       workflow: 'build',
       harnessFamily: 'codex',
-      installKind: 'native',
+      installKind: 'portable',
       ordinal,
       packets: [
         {
@@ -1889,7 +1888,7 @@ test('persisted cardinality and ordinal bounds use next counters without requiri
       cohort: 'baseline',
       mode: 'merge',
       harnessFamily: 'codex',
-      installKind: 'native',
+      installKind: 'portable',
       ordinal,
       terminalOutcome: 'merged',
       corrections: { ciRepair: 0, configuredReviewer: 0, conflictResolution: 0 },
@@ -2008,7 +2007,7 @@ test('deterministic identifier collisions reject without overwriting accepted ev
           configState: 'enabled',
           workflow: 'build',
           harnessFamily: 'codex',
-          installKind: 'native',
+          installKind: 'portable',
           packets: [packetReservation()],
         },
         deps,
@@ -2035,7 +2034,7 @@ test('deterministic identifier collisions reject without overwriting accepted ev
           configState: 'enabled',
           workflow: 'build',
           harnessFamily: 'codex',
-          installKind: 'native',
+          installKind: 'portable',
           packets: [packetReservation(), packetReservation()],
         },
         deps,
@@ -2054,7 +2053,7 @@ test('deterministic identifier collisions reject without overwriting accepted ev
       generationState: 'baseline',
       mode: 'merge',
       harnessFamily: 'codex',
-      installKind: 'native',
+      installKind: 'portable',
     };
     const accepted = (await executeOperation('start-gate-observation', input, fx.deps)).result;
     // An open observation makes the next start report busy, so close it before colliding.
@@ -2541,7 +2540,7 @@ test('review freezes admission, preserves suspension causes, and cannot resume',
           configState: 'enabled',
           workflow: 'build',
           harnessFamily: 'codex',
-          installKind: 'native',
+          installKind: 'portable',
           packets: [packetReservation()],
         },
         fx.deps,
@@ -2572,7 +2571,7 @@ test('aggregate keeps private rational evidence while suppressing small public c
     generationState: cohort === 'baseline' ? 'baseline' : 'active',
     workflow: 'build',
     harnessFamily: 'codex',
-    installKind: 'native',
+    installKind: 'portable',
     ordinal,
     packets: [
       {
@@ -2695,7 +2694,7 @@ test('aggregation preserves private counts and atomically suppresses public 5+1 
     generationState: 'active',
     workflow: 'build',
     harnessFamily: 'codex',
-    installKind: 'native',
+    installKind: 'portable',
     ordinal,
     packets: [
       {
@@ -2765,7 +2764,7 @@ test('aggregation preserves private counts and atomically suppresses public 5+1 
           generationState: 'baseline',
           mode: 'merge',
           harnessFamily: 'codex',
-          installKind: 'native',
+          installKind: 'portable',
         },
         fx.deps,
       )
@@ -2886,7 +2885,7 @@ test('publication suppresses sub-threshold ratio cells and publishes protected r
           generationState: cohort === 'baseline' ? 'baseline' : 'active',
           workflow: 'build',
           harnessFamily: 'codex',
-          installKind: 'native',
+          installKind: 'portable',
           ordinal,
           packets: [
             {
@@ -2975,7 +2974,7 @@ test('publication suppresses sub-threshold ratio cells and publishes protected r
             generationState: 'baseline',
             mode,
             harnessFamily: 'codex',
-            installKind: 'native',
+            installKind: 'portable',
           },
           fx.deps,
         )
@@ -3050,7 +3049,7 @@ test('publication suppresses complementary 5+1 observation groups while retainin
           generationState: 'baseline',
           mode,
           harnessFamily: 'codex',
-          installKind: 'native',
+          installKind: 'portable',
         },
         fx.deps,
       )
@@ -3115,7 +3114,7 @@ test('evaluation applies metric minima to actual validation contributors', async
         generationState: cohort === 'baseline' ? 'baseline' : 'active',
         workflow: 'build',
         harnessFamily: 'codex',
-        installKind: 'native',
+        installKind: 'portable',
         ordinal,
         packets: [
           {
@@ -3206,7 +3205,7 @@ test('evaluation rejects a shared cost group when either cohort has incompatible
         generationState: cohort === 'baseline' ? 'baseline' : 'active',
         workflow: 'build',
         harnessFamily: 'codex',
-        installKind: 'native',
+        installKind: 'portable',
         ordinal,
         packets: [
           {

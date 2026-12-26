@@ -398,10 +398,7 @@ test('the Failure attribution line belongs to build only', () => {
 });
 
 // Invariant: the environment-signature classes are defined once and included by both agents; the
-// merge-gate and iterate fragments only reference them, and iterate keeps its ABORT. The rendered
-// pin that the built merge-conflict-resolver still carries the classes is the native-baseline delta
-// `merge-conflict-resolver-environment-signature-classes` in scripts/compare-native-agent-baseline.mjs,
-// checked by test/execution-profile-rendering.test.mjs.
+// merge-gate and iterate fragments only reference them, and iterate keeps its ABORT.
 test('signature classes are defined once and the merge-conflict-resolver still carries them', () => {
   for (const id of ['wall-clock', 'no-space', 'version-control', 'process-termination']) {
     assert.ok(signatureClasses.includes(`\`${id}\``), `fragment names ${id}`);
@@ -508,20 +505,6 @@ test('expected failures need an exact match and Phase 1 approval', () => {
   assert.ok(
     delegatedRun.includes(
       "approved expected-failure lines of the plan's `## Validation plan` (`## Validierungsplan`) verbatim",
-    ),
-  );
-});
-
-// Invariant: the protected native macOS bridge keeps its full-candidate proof; the budget never
-// narrows it in either phase.
-test('the protected bridge keeps its full-candidate proof', () => {
-  assert.match(
-    delegatedRun,
-    /protected native macOS bridge, load the protected-validation contract and enforce its previously qualified executor lane, fresh full-candidate proof/,
-  );
-  assert.ok(
-    delegatedRun.includes(
-      'The validation budget never narrows that full-candidate proof, here or in Phase 7.',
     ),
   );
 });

@@ -1,11 +1,6 @@
 ---
 description: "Runs a specialized Rust review: memory safety, unsafe, error handling, Clippy idiomatics, concurrency, API design, security, and design-decision-aware findings."
 tier: deep
-claude:
-  color: red
-  tools: [SendMessage, Read, Glob, Grep, Skill]
-codex:
-  sandbox_mode: read-only
 ---
 
 # Effective Flow Rust Reviewer
@@ -78,7 +73,7 @@ For each finding:
 - justify the impact on security, performance, or maintainability
 - cleanly separate must-fix from optional
 - for excessive file length or file complexity, recommend file splitting instead of compression
-- read only, do not change production code
+- stay read only: change no files and run no command that writes
 - write finding prose in the review output language supplied by the orchestrator and keep
   identifiers, paths, and severity values language-stable; only a direct invocation resolves the
   shared language rule itself

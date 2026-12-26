@@ -13,7 +13,7 @@ import {
   resolveEagerIncludes,
   resolveLazyIncludes,
 } from '../build-lib.mjs';
-import { AGENT_PROFILE_MAPPINGS, FAST_PROFILE_AGENTS } from './support/native-profile-config.mjs';
+import { AGENT_PROFILE_MAPPINGS, FAST_PROFILE_AGENTS } from './support/profile-config.mjs';
 import { LEDGER_MAX_BYTES, OPERATION_KEYS } from '../src/scripts/effective-flow-state-core.mjs';
 import {
   LEDGER_COMMIT_KEYS,
@@ -360,8 +360,8 @@ test('final reports name every BRANCH_RETAINED branch', () => {
   assert.match(flat(cleanup), /every `BRANCH_RETAINED` branch with its unproven commits/);
 });
 
-// Invariant: lifecycle statuses and the runtime root survive every render with no unresolved directive.
-test('the lifecycle contract survives every harness render', () => {
+// Invariant: lifecycle statuses and the runtime root survive the render with no unresolved directive.
+test('the lifecycle contract survives the render', () => {
   const eagerResolved = resolveEagerIncludes(lifecycle, {
     context: 'shared/worktree-lifecycle.md',
     readFragment: readShared,
@@ -370,18 +370,16 @@ test('the lifecycle contract survives every harness render', () => {
     context: 'shared/worktree-lifecycle.md',
   });
 
-  for (const harness of ['claude', 'codex', 'portable']) {
-    const rendered = renderBody(`${resolved.trim()}\n`, harness, {
-      ...renderConfig,
-      context: `shared/worktree-lifecycle.md (${harness})`,
-    });
-    for (const status of ['active', 'cleanup-ready', 'cleanup-in-progress', 'cleanup-failed']) {
-      assert.match(rendered, new RegExp(`\\b${status}\\b`), `${status} in ${harness}`);
-    }
-    assert.match(rendered, /RUNTIME_STATE_ROOT/);
-    assert.doesNotMatch(rendered, /\{\{(?:SKILL|AGENT):/);
-    assert.doesNotMatch(rendered, /```(?:lazy-)?include/);
+  const rendered = renderBody(`${resolved.trim()}\n`, {
+    ...renderConfig,
+    context: 'shared/worktree-lifecycle.md',
+  });
+  for (const status of ['active', 'cleanup-ready', 'cleanup-in-progress', 'cleanup-failed']) {
+    assert.match(rendered, new RegExp(`\\b${status}\\b`), `${status}`);
   }
+  assert.match(rendered, /RUNTIME_STATE_ROOT/);
+  assert.doesNotMatch(rendered, /\{\{(?:SKILL|AGENT):/);
+  assert.doesNotMatch(rendered, /```(?:lazy-)?include/);
 });
 
 test('deliver owns only its partial-diff lifecycle and retains artifacts on incomplete delivery', () => {
@@ -530,7 +528,7 @@ const renderedHostBody = (name) =>
         )
       : toolBody(name);
 
-test('the record obligation survives every harness render of every host tool', () => {
+test('the record obligation survives the render of every host tool', () => {
   for (const name of obligationHosts) {
     const context = `tools/${name}.md`;
     const eagerResolved = resolveEagerIncludes(renderedHostBody(name), {
@@ -540,26 +538,20 @@ test('the record obligation survives every harness render of every host tool', (
     const { body: resolved } = resolveLazyIncludes(eagerResolved, { context });
 
     const sentences = new Set();
-    for (const harness of ['claude', 'codex', 'portable']) {
-      const rendered = flatten(
-        renderBody(resolved, harness, { ...renderConfig, context: `${context} (${harness})` }),
+    const rendered = flatten(renderBody(resolved, { ...renderConfig, context: `${context}` }));
+    const where = `${name}`;
+    assert.ok(rendered.includes('.effective-flow/worktree-runs/'), `record path in ${where}`);
+    assert.ok(rendered.includes(OBLIGATION_SENTENCE), `fixed sentence in ${where}`);
+    if (name === 'merge-gate') {
+      assert.match(
+        rendered,
+        /On a final exit, run the worktree-record exit self-check before step 1\. On a retaining return, skip that self-check/,
+        `final-only self-check trigger in ${where}`,
       );
-      const where = `${name} (${harness})`;
-      assert.ok(rendered.includes('.effective-flow/worktree-runs/'), `record path in ${where}`);
-      assert.ok(rendered.includes(OBLIGATION_SENTENCE), `fixed sentence in ${where}`);
-      if (name === 'merge-gate') {
-        assert.match(
-          rendered,
-          /On a final exit, run the worktree-record exit self-check before step 1\. On a retaining return, skip that self-check/,
-          `final-only self-check trigger in ${where}`,
-        );
-      } else {
-        assert.ok(rendered.includes(OBLIGATION_TRIGGER), `self-check trigger in ${where}`);
-      }
-      sentences.add(
-        rendered.match(/Every worktree this run created must end with [^;]+;[^.]+\./)[0],
-      );
+    } else {
+      assert.ok(rendered.includes(OBLIGATION_TRIGGER), `self-check trigger in ${where}`);
     }
+    sentences.add(rendered.match(/Every worktree this run created must end with [^;]+;[^.]+\./)[0]);
     assert.equal(sentences.size, 1, `${name} renders a different fixed sentence per harness`);
   }
 });

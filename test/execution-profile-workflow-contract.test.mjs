@@ -31,12 +31,13 @@ import {
   PILOT_MEASUREMENT_PROTOCOL_VERSION,
   canonicalizeJson,
 } from '../src/scripts/pilot-measurement-protocol.mjs';
-import { FAST_CAPABLE_ROUTE_IDS } from './support/native-profile-config.mjs';
+import { FAST_CAPABLE_ROUTE_IDS } from './support/profile-config.mjs';
 import {
   pilotIncidentCategories,
   pilotOperationKeys,
   pilotOperationOptionalKeys,
 } from './support/pilot-helper-contract.mjs';
+import { qualificationRecord, writeQualification } from './support/pilot-records.mjs';
 
 const ROOT = new URL('..', import.meta.url);
 const source = (path) => readFileSync(new URL(path, ROOT), 'utf8');
@@ -137,7 +138,6 @@ const BASELINE_EVIDENCE = ['fresh', 'sample-met'];
 const LOCKED_SENDS = 3;
 // `finalize` alone gets the longer budget: one send plus at most five retries.
 const FINALIZE_LOCKED_SENDS = 6;
-const INSTALL_KINDS = ['native', 'portable'];
 const QUALIFICATION_OUTCOMES = ['qualified', 'unqualified', 'unproven'];
 // A `LOCKED` envelope changes nothing, so it carries no control state to report.
 const LOCKED_CONTROL = { pilotControlOutcome: 'none', controlStatePersisted: false, alert: 'none' };
@@ -173,7 +173,7 @@ function unrecorded() {
 
 function classify(packet, fixture, groupSizes) {
   const capability = {
-    nativeMapping: true,
+    profileMapping: true,
     spawnMechanism: true,
     forceOverridePresent: false,
     ...fixture.capability,
@@ -181,17 +181,15 @@ function classify(packet, fixture, groupSizes) {
   const failed = new Set(packet.failedEvidence ?? []);
   // Gate row 0: a run delegated by `iterate` carries `Caller: iterate` and is a correction pass.
   if (fixture.caller === 'iterate') failed.add('correction-pass');
-  // Gate row 1 on a portable build also needs the harness qualified in the generation snapshot
-  // with the installed identity; a requalification after `start` refused reclassifies it here.
-  const portableUnqualified =
-    installKindOf(fixture) === 'portable' &&
-    (qualificationOf(fixture) !== 'qualified' || fixture.requalified === true);
+  // Gate row 1 also needs the harness qualified in the generation snapshot with the installed
+  // identity; a requalification after `start` refused reclassifies it here.
+  const unqualified = qualificationOf(fixture) !== 'qualified' || fixture.requalified === true;
   if (
     !FAST_CAPABLE_ROUTES.has(packet.bucket) ||
-    !capability.nativeMapping ||
+    !capability.profileMapping ||
     !capability.spawnMechanism ||
     capability.forceOverridePresent ||
-    portableUnqualified
+    unqualified
   ) {
     failed.add('profile-unavailable');
   }
@@ -204,18 +202,8 @@ function classify(packet, fixture, groupSizes) {
   return first === undefined ? 'eligible' : `excluded(${first})`;
 }
 
-function installKindOf(fixture) {
-  const installKind = fixture.installKind ?? 'native';
-  assert.ok(INSTALL_KINDS.includes(installKind), `unknown install kind: ${installKind}`);
-  return installKind;
-}
-
-// The generation snapshot's outcome for the run's portable harness; native runs carry none.
+// The generation snapshot's outcome for the run's harness.
 function qualificationOf(fixture) {
-  if (installKindOf(fixture) === 'native') {
-    assert.equal(fixture.qualification, undefined, 'a native run reads no qualification');
-    return null;
-  }
   const outcome = fixture.qualification ?? 'qualified';
   assert.ok(QUALIFICATION_OUTCOMES.includes(outcome), `unknown qualification: ${outcome}`);
   return outcome;
@@ -419,11 +407,10 @@ function runRecordScenario(fixture) {
       return { packet, eligibility, selectedProfile: row.selectedProfile };
     });
   let classified = classifyAll(fixture);
-  // A portable installation requalified after the inventory (a reinstall with another Fast-mapping
+  // An installation requalified after the inventory (a reinstall with another Fast-mapping
   // identity) makes `start` refuse a `fast` packet with `PROFILE_UNAVAILABLE`: the run reclassifies
   // those packets `profile-unavailable` and sends `start` once more.
   if (
-    installKindOf(fixture) === 'portable' &&
     externalAt(fixture, 'before-start', 'requalify') &&
     classified.some(({ selectedProfile }) => selectedProfile === 'fast')
   ) {
@@ -447,7 +434,7 @@ function runRecordScenario(fixture) {
 
   const completion = fixture.completion ?? 'failed';
   let unfinalizable = false;
-  // Set once the first `start-packet` is about to be sent: a portable installation requalified
+  // Set once the first `start-packet` is about to be sent: an installation requalified
   // since `start` refuses every later Fast spawn with `PROFILE_UNAVAILABLE`.
   let profileClosed = false;
   let startPacketSeen = false;
@@ -473,15 +460,12 @@ function runRecordScenario(fixture) {
     // A `fast` packet meeting closed admission writes nothing and is re-sent once as its
     // `admission-changed` Quality fallback, which consumes no Fast attempt.
     // An external action before the first `start-packet`: a foreign reservation closes admission,
-    // and a portable requalification makes the Fast profile unavailable. Both refusals write
+    // and a requalification makes the Fast profile unavailable. Both refusals write
     // nothing and take the same `admission-changed` re-send.
     if (!unfinalizable && !startPacketSeen) {
       startPacketSeen = true;
       if (externalAt(fixture, 'before-start-packet', 'start')) admissionClosed = true;
-      if (externalAt(fixture, 'before-start-packet', 'requalify')) {
-        assert.equal(installKindOf(fixture), 'portable', 'only a portable run reads the record');
-        profileClosed = true;
-      }
+      if (externalAt(fixture, 'before-start-packet', 'requalify')) profileClosed = true;
     }
     // A lost `start-packet` response: the first send started the timer, and the identical
     // re-send precedes the spawn, so it rechecks admission. A foreign reservation in between
@@ -819,39 +803,28 @@ const DAY_MS = 86_400_000;
 const sandbox = mkdtempSync(join(tmpdir(), 'effective-flow-build-pilot-replay-'));
 after(() => rmSync(sandbox, { recursive: true, force: true }));
 
-// The installed qualification every replayed generation snapshots at `begin-baseline`: portable
-// Claude qualified, portable Codex unqualified. A `requalify` action installs another identity.
-function writeQualificationFile(name, claudeIdentity) {
-  const target = join(sandbox, name);
-  const record = (harnessFamily, outcome, fastMappingIdentity) => ({
-    installKind: 'portable',
-    harnessFamily,
-    outcome,
-    hostVersion: outcome === 'qualified' ? '2.1' : null,
-    probedOn: '2026-11-21',
-    fastMappingIdentity,
-  });
-  writeFileSync(
-    target,
-    `${JSON.stringify({
-      schemaVersion: 1,
-      records: [
-        record('claude', 'qualified', claudeIdentity),
-        record('codex', 'unqualified', 'b'.repeat(64)),
-      ],
-    })}\n`,
-  );
-  return target;
+// The installed qualifications: Claude is qualified, and Codex has the outcome the scenario's
+// generation snapshots at `begin-baseline`. A `requalify` action installs other identities.
+function writeQualifications(codexOutcome, claudeIdentity, codexIdentity) {
+  return writeQualification({ after }, [
+    qualificationRecord('claude', 'qualified', claudeIdentity),
+    qualificationRecord('codex', codexOutcome, codexIdentity),
+  ]);
 }
-const QUALIFICATION_PATH = writeQualificationFile('qualification.json', 'a'.repeat(64));
-const REQUALIFIED_PATH = writeQualificationFile('requalified.json', 'c'.repeat(64));
+const QUALIFICATION_PATHS = Object.fromEntries(
+  QUALIFICATION_OUTCOMES.map((outcome) => [
+    outcome,
+    writeQualifications(outcome, 'a'.repeat(64), 'b'.repeat(64)),
+  ]),
+);
+const REQUALIFIED_PATH = writeQualifications('qualified', 'c'.repeat(64), 'd'.repeat(64));
 
 function git(root, ...args) {
   const result = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', env: GIT_ENV });
   assert.equal(result.status, 0, result.stderr);
 }
 
-function runtime(root, clock) {
+function runtime(root, clock, qualification) {
   const deps = {
     runner: ({ executable, args, cwd }) => {
       const result = spawnSync(executable, args, { cwd, encoding: 'utf8', env: GIT_ENV });
@@ -866,7 +839,7 @@ function runtime(root, clock) {
     monotonicNs: () => clock.monotonicNs,
     uptimeSeconds: () => clock.uptime,
     hostname: () => 'replay-host',
-    harnessQualificationPath: QUALIFICATION_PATH,
+    harnessQualificationPath: QUALIFICATION_PATHS[qualification],
   };
   const common = { runtimeStateRoot: root, repositoryIdentity: realpathSync(join(root, '.git')) };
   const call = (operation, input) => executeOperation(operation, input, deps);
@@ -878,7 +851,7 @@ function runtime(root, clock) {
   return { root, clock, common, call, advance, deps };
 }
 
-function freshRepository(name) {
+function freshRepository(name, qualification) {
   const root = join(sandbox, name);
   mkdirSync(root);
   git(root, 'init', '--initial-branch=main');
@@ -892,7 +865,11 @@ function freshRepository(name) {
     `${JSON.stringify({ runtimeMigration: { directory: { version: 1 } } })}\n`,
     { mode: 0o600 },
   );
-  return runtime(root, { wallMs: 1_800_000_000_000, monotonicNs: 10_000_000_000n, uptime: 1000 });
+  return runtime(
+    root,
+    { wallMs: 1_800_000_000_000, monotonicNs: 10_000_000_000n, uptime: 1000 },
+    qualification,
+  );
 }
 
 const generationRoot = (rt, generationId) =>
@@ -935,12 +912,14 @@ const PROTOCOL = {
   protocolDigest: PILOT_MEASUREMENT_PROTOCOL_DIGEST,
 };
 
-// Each stored state is prepared once, by the helper's own operations, and copied per scenario. A
+// Each stored state is prepared once per Codex qualification, by the helper's own operations, and
+// copied per scenario. A
 // baseline is prepared fresh, with its window elapsed, with its eligible sample collected, or ready.
 const templates = new Map();
-function template(state) {
-  if (!templates.has(state)) templates.set(state, prepareTemplate(state));
-  return templates.get(state);
+function template(state, qualification) {
+  const key = `${state}-${qualification}`;
+  if (!templates.has(key)) templates.set(key, prepareTemplate(state, qualification));
+  return templates.get(key);
 }
 
 // The activation sample: `baselineRecordMinimum` completed records that together hold
@@ -960,7 +939,7 @@ async function completedRecord(rt, scoped, sample) {
       ...scoped,
       configState: 'enabled',
       workflow: 'build',
-      installKind: 'native',
+      installKind: 'portable',
       harnessFamily: 'codex',
       packets: Array.from({ length: sample }, () => quality(true)),
     })
@@ -1000,8 +979,8 @@ async function completedRecord(rt, scoped, sample) {
   });
 }
 
-async function prepareTemplate(state) {
-  const rt = freshRepository(`template-${state}`);
+async function prepareTemplate(state, qualification) {
+  const rt = freshRepository(`template-${state}-${qualification}`, qualification);
   if (state === 'absent') return { root: rt.root, clock: { ...rt.clock }, generationId: null };
   const baseline = await rt.call('begin-baseline', {
     ...rt.common,
@@ -1043,11 +1022,14 @@ function templateOf(fixture) {
 }
 
 let clones = 0;
-async function cloneTemplate(state) {
-  const prepared = await template(state);
+async function cloneTemplate(state, qualification = 'qualified') {
+  const prepared = await template(state, qualification);
   const root = join(sandbox, `scenario-${(clones += 1)}`);
   cpSync(prepared.root, root, { recursive: true });
-  return { ...runtime(root, { ...prepared.clock }), generationId: prepared.generationId };
+  return {
+    ...runtime(root, { ...prepared.clock }, qualification),
+    generationId: prepared.generationId,
+  };
 }
 
 // Builds an operation payload from exactly the keys the fragment documents, so a documented key the
@@ -1078,7 +1060,9 @@ const controlOf = (error) => ({
 const NEUTRAL = { pilotControlOutcome: 'none', controlStatePersisted: false, alert: 'none' };
 
 async function replay(fixture, scenario) {
-  const rt = await cloneTemplate(templateOf(fixture));
+  // Only Codex varies its snapshotted outcome; Claude is always qualified.
+  if (fixture.harness === 'claude') assert.equal(qualificationOf(fixture), 'qualified');
+  const rt = await cloneTemplate(templateOf(fixture), qualificationOf(fixture));
   const external = (at) => (fixture.external ?? []).filter((action) => action.at === at);
   // Each point's external actions run once, even when its step is re-sent.
   const externalDone = new Set();
@@ -1095,7 +1079,7 @@ async function replay(fixture, scenario) {
           generationId: rt.generationId,
           configState: 'enabled',
           workflow: 'build',
-          installKind: 'native',
+          installKind: 'portable',
           harnessFamily: 'codex',
           packets: [quality(false)],
         });
@@ -1120,7 +1104,7 @@ async function replay(fixture, scenario) {
     generationId: rt.generationId,
     configState: 'enabled',
     workflow: fixture.workflow,
-    installKind: installKindOf(fixture),
+    installKind: 'portable',
     harnessFamily: fixture.harness,
     confirmation: true,
   };
@@ -1134,7 +1118,7 @@ async function replay(fixture, scenario) {
     workflowCapability: reservation.workflowCapability,
     packetId: reservation.packets[index].packetId,
     packetCapability: reservation.packets[index].packetCapability,
-    // A native Fast spawn is never observed; the replay has no portable transcript to verify.
+    // The replay has no transcript of its Fast spawns to verify.
     modelCompliance:
       wires[index]?.selectedProfile === 'fast' && !admissionChangedPackets.has(index)
         ? 'unverified'
@@ -1150,14 +1134,12 @@ async function replay(fixture, scenario) {
         if (fixture.inventory === 'absent') assert.equal(result.generationStatus, 'absent');
         else if (!step.withGeneration) {
           assert.equal(result.generationState, fixture.inventory);
-          // A portable run reads its harness's outcome from the generation snapshot.
-          if (installKindOf(fixture) === 'portable') {
-            const snapshotted = result.qualification.snapshot.records.find(
-              (record) =>
-                record.installKind === 'portable' && record.harnessFamily === fixture.harness,
-            );
-            assert.equal(snapshotted.outcome, qualificationOf(fixture));
-          }
+          // The run reads its harness's outcome from the generation snapshot.
+          const snapshotted = result.qualification.snapshot.records.find(
+            (record) => record.harnessFamily === fixture.harness,
+          );
+          assert.equal(snapshotted.installKind, 'portable');
+          assert.equal(snapshotted.outcome, qualificationOf(fixture));
         } else if (step.settles === 'activation') {
           assert.equal(result.generationState, scenario.result.generationState);
         }
@@ -1308,7 +1290,7 @@ async function replay(fixture, scenario) {
           assert.equal((await rt.call('finalize', input)).result.status, 'finalized');
           const record = storedRecord(rt, rt.generationId, reservation.runId);
           assert.equal(record.workflow, fixture.workflow, 'the record names its workflow');
-          assert.equal(record.installKind, installKindOf(fixture));
+          assert.equal(record.installKind, 'portable');
           // Only another run's reservation overlaps this one.
           assert.equal(
             record.overlapped,
@@ -1392,7 +1374,7 @@ for (const fixture of fixtures) {
     if (result.activation?.startsWith('not-ready') || result.activation === 'locked') {
       assert.equal(result.persistedGenerationState, 'baseline', 'an unready baseline stays one');
     }
-    // `start` is re-sent only after a portable `PROFILE_UNAVAILABLE` and the reclassification.
+    // `start` is re-sent only after a `PROFILE_UNAVAILABLE` and the reclassification.
     assert.ok(count('start') <= (externalAt(fixture, 'before-start', 'requalify') ? 2 : 1));
     assert.ok(
       count('finalize') <=
@@ -1651,15 +1633,22 @@ test('the fixture set covers the configuration, generation, gate, and fallback m
       `no ${harness} fixture`,
     );
   }
-  // `build` and `refactor` replay the portable path: an activated Fast attempt, a requalification
-  // refused at `start` and at `start-packet`, and a foreign reservation closing admission.
+  // `build` and `refactor` replay an activated Fast attempt, a requalification refused at `start`
+  // and at `start-packet`, and a foreign reservation closing admission.
   for (const set of [buildFixtures, refactorFixtures]) {
-    const portable = set.filter((fixture) => installKindOf(fixture) === 'portable');
-    assert.ok(portable.some(({ expected }) => expected.activation === 'activated'));
-    assert.ok(portable.some((fixture) => externalAt(fixture, 'before-start', 'requalify')));
-    assert.ok(portable.some((fixture) => externalAt(fixture, 'before-start-packet', 'requalify')));
+    assert.ok(
+      set.some(
+        ({ expected }) =>
+          expected.activation === 'activated' &&
+          expected.packets.some(({ attempts }) => attempts.includes('fast')),
+      ),
+    );
+    assert.ok(set.some((fixture) => externalAt(fixture, 'before-start', 'requalify')));
+    assert.ok(set.some((fixture) => externalAt(fixture, 'before-start-packet', 'requalify')));
     assert.ok(set.some((fixture) => externalAt(fixture, 'before-start-packet', 'start')));
   }
+  // An unqualified harness classifies every packet `profile-unavailable`.
+  assert.ok(buildFixtures.some((fixture) => fixture.qualification === 'unqualified'));
   const events = [
     ...seen((fixture) => fixture.expected.events.map((event) => JSON.stringify(event))),
   ];
@@ -1755,14 +1744,13 @@ test('the fixture set covers the configuration, generation, gate, and fallback m
 });
 
 // Invariant: `fix` runs the shared record model unchanged, so its fixtures replay against the shipped
-// helper with `fix` as the record's workflow: an activated portable Fast attempt, a native Fast
+// helper with `fix` as the record's workflow: an activated Fast attempt, a Fast
 // success, a foreign reservation closing admission, Quality corrections, an `iterate` correction
 // pass, and every terminal status a reserved record can finalize with.
 test('the fix fixture set replays the shared record model on every exit', () => {
   assert.ok(fixFixtures.length > 0, 'fix has replayable fixtures');
   assert.ok(fixFixtures.every((fixture) => fixture.workflow === 'fix'));
-  const portable = fixFixtures.filter((fixture) => installKindOf(fixture) === 'portable');
-  assert.ok(portable.some(({ expected }) => expected.activation === 'activated'));
+  assert.ok(fixFixtures.some(({ expected }) => expected.activation === 'activated'));
   assert.ok(
     fixFixtures.some(({ expected }) =>
       expected.packets.some(({ attempts }) => attempts.includes('fast')),
@@ -1880,7 +1868,7 @@ test('the refactor fixture set covers its baseline, exit, loop, and capture matr
       `no ${answer} capture`,
     );
   }
-  // Shared record paths reached from Phase 3: disabled, invalid, portable, review, suspended,
+  // Shared record paths reached from Phase 3: disabled, invalid, review, suspended,
   // pilot baseline, automatic activation and its ambiguous recovery, active Fast, pre-spawn and
   // post-spawn helper failures, concurrent start and begin-review, and incidents.
   const seen = (select) => new Set(refactorFixtures.flatMap(select));
@@ -1941,7 +1929,7 @@ test('build keeps step 0 intact and the per-packet state lives in the shared pol
   const state = flat(section(initialPhase, '**Per-packet state.**', '**Delegation.**'));
   for (const clause of [
     'packet-to-path ownership map',
-    'native profile-capability result',
+    'profile-capability result',
     'coupling group',
     'four-field decision envelope',
     'decision-map `fallback`',
@@ -1966,7 +1954,7 @@ test('build keeps step 0 intact and the per-packet state lives in the shared pol
   }
   const reservation = flat(section(fragment, '### Reservation', '### Packet timing'));
   for (const clause of [
-    'Classify every initial packet completely before `start`, in this order: the native capability check, the packet snapshot gate, coupling, and the ordered exclusion gate',
+    'Classify every initial packet completely before `start`, in this order: the profile capability check, the packet snapshot gate, coupling, and the ordered exclusion gate',
     'pre-existing unattributable dirtiness in an allowed Fast path is `unclear-ownership`',
     'Coupled packets share Quality; disjoint packets may mix profiles only with explicit nonoverlapping ownership and resolved dependencies',
   ]) {
@@ -2004,7 +1992,7 @@ test('build selects Fast only for the first attempt and transitions to Quality e
   );
   assert.match(
     policy,
-    /A portable build passes row 1 only when the pilot `inventory` reports that harness `qualified` in the generation's qualification snapshot and the snapshot's Fast-mapping identity equals the installed record's; the helper rejects `fast` otherwise/,
+    /A packet passes row 1 only when the pilot `inventory` reports that harness `qualified` in the generation's qualification snapshot and the snapshot's Fast-mapping identity equals the installed record's; the helper rejects `fast` otherwise/,
   );
 
   assert.match(
@@ -2064,7 +2052,7 @@ test('finish-packet call site and execution-profiles agree on not-applicable for
   );
   assert.deepEqual(
     [...delegation.matchAll(/^(\d+)\. /gm)].map((match) => match[1]),
-    ['1', '2', '3', '4'],
+    ['1', '2', '3'],
   );
 
   const callSite = flat(section(timing, 'Call `finish-packet` once', '\n- '));
@@ -2224,7 +2212,7 @@ test('the workflow-record fragment pins the helper contract, wire mapping, and p
   );
   assert.match(
     preflight,
-    /This installation is the `\{\{BUILD_TARGET\}\}` build, fixed when it was built: `installKind` is `portable` for a `portable` build and `native` otherwise\. `harnessFamily` is the `model-selection` harness of the spawn tool this orchestrator holds; without one the run is unmeasured and calls no pilot operation/,
+    /`installKind` is always `portable`; the helper refuses any other kind\. `harnessFamily` is the `model-selection` harness of the spawn tool this orchestrator holds; without one the run is unmeasured and calls no pilot operation/,
   );
   assert.match(
     preflight,
@@ -2251,7 +2239,7 @@ test('the workflow-record fragment pins the helper contract, wire mapping, and p
     'workflow',
   ]);
   assert.equal(blocks[1].configState, 'enabled');
-  assert.equal(blocks[1].installKind, '<native|portable>');
+  assert.equal(blocks[1].installKind, 'portable');
   // The placeholder names exactly the adopting workflows, the helper's closed vocabulary.
   assert.equal(blocks[1].workflow, `<${ADOPTING_WORKFLOWS.join('|')}>`);
   assert.deepEqual(PILOT_MEASUREMENT_PROTOCOL.enums.workflows, ADOPTING_WORKFLOWS);
@@ -2896,7 +2884,7 @@ test('the fragment token rule matches the helper for every token slot', async ()
       ...scoped,
       configState: 'enabled',
       workflow: 'build',
-      installKind: 'native',
+      installKind: 'portable',
       harnessFamily: 'claude',
       packets: accepted.map(() => quality(true)),
     })

@@ -1,11 +1,6 @@
 ---
 description: "Performs the read-only acceptance check of a pull request against its machine-verifiable sources: per-criterion verdicts for the supplied acceptance criteria, or per-requirement calls for a named issue without stated criteria, and conflicts with active ADRs, without code-quality findings or judgment of recorded decisions."
 tier: deep
-claude:
-  color: red
-  tools: [SendMessage, Read, Glob, Grep, Skill]
-codex:
-  sandbox_mode: read-only
 ---
 
 # Effective Flow Acceptance Reviewer
@@ -80,7 +75,7 @@ only for context.
 - Check every ADR candidate for a conflict with the change.
 - Report no code-quality, style, security or test finding; those belong to other reviewers.
 - Judge no design decision and no recorded autopilot decision; the orchestrator only displays them.
-- Stay read only and run no command that writes.
+- Stay read only: change no files and run no command that writes.
 
 ## No-criteria mode
 

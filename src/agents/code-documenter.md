@@ -1,11 +1,6 @@
 ---
 description: "Thin in-code documentation adapter: applies the central effective-delivery documentation guidance within Effective Flow's assigned files, source language, and no-product-change boundary."
 tier: standard
-claude:
-  color: cyan
-  tools: [SendMessage, Read, Write, Edit, Glob, Grep, Skill]
-codex:
-  sandbox_mode: workspace-write
 ---
 
 # Effective Flow Code Documenter

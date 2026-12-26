@@ -198,7 +198,7 @@ test('native history is a mode-gated lazy source with bounded admission and read
   assert.doesNotMatch(native, /scripts\/|workers\/|\{\{AGENT(?::|_)/i);
 });
 
-test('native guidance is shipped for every target without entering the common retro body', (t) => {
+test('native guidance is shipped without entering the common retro body', (t) => {
   const outputRoot = mkdtempSync(join(tmpdir(), 'effective-flow-retro-native-build-'));
   t.after(() => rmSync(outputRoot, { recursive: true, force: true }));
   const result = spawnSync(process.execPath, ['build.mjs'], {
@@ -207,15 +207,13 @@ test('native guidance is shipped for every target without entering the common re
     encoding: 'utf8',
   });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-  for (const target of ['claude', 'codex', 'portable']) {
-    const root = join(outputRoot, 'dist', target, 'effective-flow');
-    const retro = readFileSync(join(root, 'tools', 'retro.md'), 'utf8');
-    const native = readFileSync(join(root, 'shared', 'retro-native-sources.md'), 'utf8');
-    assert.match(retro, /Load on demand:.*shared\/retro-native-sources\.md/i);
-    assert.match(native, /exact (?:reference|identity)|stable reference/i);
-    assert.doesNotMatch(retro, /actual host|read_thread|pagination|account.{0,30}scope/i);
-    assert.doesNotMatch(retro, /```lazy-include/);
-  }
+  const root = join(outputRoot, 'dist', 'portable/effective-flow');
+  const retro = readFileSync(join(root, 'tools', 'retro.md'), 'utf8');
+  const native = readFileSync(join(root, 'shared', 'retro-native-sources.md'), 'utf8');
+  assert.match(retro, /Load on demand:.*shared\/retro-native-sources\.md/i);
+  assert.match(native, /exact (?:reference|identity)|stable reference/i);
+  assert.doesNotMatch(retro, /actual host|read_thread|pagination|account.{0,30}scope/i);
+  assert.doesNotMatch(retro, /```lazy-include/);
 });
 
 test('retro fixtures cover bounded source and evidence cases without real session data', () => {
@@ -307,9 +305,9 @@ test('native fixtures cover admission, read, pagination, sensitivity, and inject
   );
 });
 
-// Also invariant: a script missing from RUNTIME_SCRIPT_FILES is silently never shipped, so every
-// target holds both timing scripts byte for byte next to the lazy-loaded timing fragment.
-test('isolated builds ship retro and its timing helper in every target and keep it out of portable mutation surfaces', (t) => {
+// Also invariant: a script missing from RUNTIME_SCRIPT_FILES is silently never shipped, so the
+// built skill holds both timing scripts byte for byte next to the lazy-loaded timing fragment.
+test('isolated builds ship retro and its timing helper and keep it out of portable mutation surfaces', (t) => {
   const outputRoot = mkdtempSync(join(tmpdir(), 'effective-flow-retro-build-'));
   t.after(() => rmSync(outputRoot, { recursive: true, force: true }));
   const result = spawnSync(process.execPath, ['build.mjs'], {
@@ -318,32 +316,27 @@ test('isolated builds ship retro and its timing helper in every target and keep 
     encoding: 'utf8',
   });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-  for (const target of ['claude', 'codex', 'portable']) {
-    const root = join(outputRoot, 'dist', target, 'effective-flow');
-    const retro = readFileSync(join(root, 'tools', 'retro.md'), 'utf8');
-    assert.match(retro, /retro|retrospective/i);
-    assert.doesNotMatch(
-      retro,
-      /\{\{(?:FLOW|SKILL|AGENT|BUILD_TARGET|VERSION|TOOL_LIST|MODEL_TIER)/,
-    );
-    assert.doesNotMatch(
-      retro,
-      /set_thread_title|memory_upsert|write-page|git\s+(?:add|commit)|(?:create|publish)\s+(?:a\s+)?(?:report|issue|comment)/i,
-    );
-    for (const script of ['session-timing.mjs', 'session-timing-core.mjs']) {
-      assert.equal(
-        readFileSync(join(root, 'scripts', script), 'utf8'),
-        source(`src/scripts/${script}`),
-        `${target} ships ${script} unchanged`,
-      );
-    }
-    assert.ok(
-      readFileSync(join(root, 'shared', 'retro-session-timing.md'), 'utf8').includes(
-        "node <skill-root>/scripts/session-timing.mjs measure <<< '<json>'",
-      ),
-      `${target} ships the timing fragment with its literal command`,
+  const root = join(outputRoot, 'dist', 'portable/effective-flow');
+  const retro = readFileSync(join(root, 'tools', 'retro.md'), 'utf8');
+  assert.match(retro, /retro|retrospective/i);
+  assert.doesNotMatch(retro, /\{\{(?:FLOW|SKILL|AGENT|BUILD_TARGET|VERSION|TOOL_LIST|MODEL_TIER)/);
+  assert.doesNotMatch(
+    retro,
+    /set_thread_title|memory_upsert|write-page|git\s+(?:add|commit)|(?:create|publish)\s+(?:a\s+)?(?:report|issue|comment)/i,
+  );
+  for (const script of ['session-timing.mjs', 'session-timing-core.mjs']) {
+    assert.equal(
+      readFileSync(join(root, 'scripts', script), 'utf8'),
+      source(`src/scripts/${script}`),
+      `ships ${script} unchanged`,
     );
   }
+  assert.ok(
+    readFileSync(join(root, 'shared', 'retro-session-timing.md'), 'utf8').includes(
+      "node <skill-root>/scripts/session-timing.mjs measure <<< '<json>'",
+    ),
+    'ships the timing fragment with its literal command',
+  );
 });
 
 // --- session timing -------------------------------------------------------------------------------

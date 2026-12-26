@@ -72,9 +72,10 @@ const SESSION = '1e8a8166-aa6c-4627-8fc1-a72005a14bb2';
 const AGENT = 'a750f7780dafc12fe';
 const PROJECT = '-work-repo';
 
-// Invariant: the Fast lookup returns only the portable per-spawn Fast values of a site that renders
-// a Fast tier line; it authorizes nothing and refuses a native build, which uses its sidecar.
-test('fast returns only the rendered Fast values and refuses native builds and other sites', async () => {
+// Invariant: the Fast lookup returns only the per-spawn Fast values of a site that renders
+// a Fast tier line; it authorizes nothing, and a contract of another target or without Fast
+// values is invalid.
+test('fast returns only the rendered Fast values and refuses other sites and invalid contracts', async () => {
   const claude = await executeOperation(
     'fast',
     { harness: 'claude', site: SITE },
@@ -99,15 +100,7 @@ test('fast returns only the rendered Fast values and refuses native builds and o
     { contract: CONTRACT },
   );
   assert.equal(other.error.code, 'INVALID_INPUT');
-  // The T3 pins are portable-only as well, so the native form drops them beside the Fast values.
-  const { fast: _fast, t3Pins: _t3Pins, ...native } = CONTRACT;
-  const nativeResult = await executeOperation(
-    'fast',
-    { harness: 'claude', site: SITE },
-    { contract: { ...native, target: 'claude' } },
-  );
-  assert.equal(nativeResult.error.code, 'PROFILE_UNAVAILABLE');
-  // A native contract carrying Fast values, or a portable one without them, is invalid.
+  const { fast: _fast, ...withoutFast } = CONTRACT;
   const forged = await executeOperation(
     'fast',
     { harness: 'claude', site: SITE },
@@ -117,7 +110,7 @@ test('fast returns only the rendered Fast values and refuses native builds and o
   const missing = await executeOperation(
     'select',
     { harness: 'claude', site: SITE, role: 'nodejs-implementer' },
-    { contract: { ...native, t3Pins: CONTRACT.t3Pins } },
+    { contract: withoutFast },
   );
   assert.equal(missing.error.code, 'INVALID_CONTRACT');
 });

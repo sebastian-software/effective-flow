@@ -8,17 +8,8 @@ import {
   BASELINE_COMMIT,
 } from './host-receipt.mjs';
 import { archiveReuseProblems } from './archive.mjs';
-import { nativeWorkerNames } from './native-workers.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  writeFileSync,
-  mkdtempSync,
-  rmSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -26,7 +17,6 @@ import {
   assertArchivedIdentity,
   freshnessVerdict,
   pristineScenarioBuildIdentity,
-  builtSkillIdentity,
 } from '../../_scaffold/build-identity.mjs';
 import {
   actualModelMatches,
@@ -45,6 +35,9 @@ import {
   digestValue,
   requireThat,
 } from './protocol.mjs';
+const HARNESSES = Object.freeze(['codex-cli', 'claude-code']);
+const NATIVE_KIND_RETIRED =
+  'native auxiliary records are no longer supported; record one portable lifecycle lane per harness';
 export const MAX_ARCHIVE_BYTES = 2 * 1024 * 1024;
 const positive = (n) => Number.isFinite(n) && n > 0;
 const delegatedBaseline = (run) =>
@@ -106,14 +99,12 @@ export function nestingProbeProblems(run) {
 }
 export function validateRun(
   run,
-  target = 'portable',
   baseline = false,
   { requireIsolation = !baseline && run?.isolationRequired !== false } = {},
 ) {
   const problems = [
     ...completionProblems(run),
     ...validateSpawnObservations(run?.observations, {
-      target,
       requiredRoles: REQUIRED_ROLES,
     }),
   ];
@@ -228,10 +219,8 @@ export function summarizeMatrix(records, pins) {
       )
         problems.push('declared cell differs from actual captured harness');
       problems.push(
-        ...validateRun(pair.baselineRun, 'portable', true).map(
-          (p) => `slot ${pair.slot} baseline: ${p}`,
-        ),
-        ...validateRun(pair.candidateRun, 'portable', false, { requireIsolation: true }).map(
+        ...validateRun(pair.baselineRun, true).map((p) => `slot ${pair.slot} baseline: ${p}`),
+        ...validateRun(pair.candidateRun, false, { requireIsolation: true }).map(
           (p) => `slot ${pair.slot} candidate: ${p}`,
         ),
       );
@@ -241,6 +230,8 @@ export function summarizeMatrix(records, pins) {
           a = launchOf(pair.baselineRun),
           b = launchOf(pair.candidateRun);
         if (
+          baseline.lane === 'lifecycle' ||
+          candidate.lane === 'lifecycle' ||
           baseline.condition !== 'baseline' ||
           candidate.condition !== 'candidate' ||
           baseline.slot !== pair.slot ||
@@ -590,15 +581,13 @@ export function captureRun(manifest, baseline = false, complexity = 'simple') {
       checkout,
       manifest.controlledReview,
     );
-    const baselineGates = baseline ? captureBaselineGates(manifest, host, checkout) : null,
-      nativePilot = manifest.pilotRecord ? capturePilot(manifest.pilotRecord, host) : null;
+    const baselineGates = baseline ? captureBaselineGates(manifest, host, checkout) : null;
     return {
       ...host,
       isolationRequired: manifest.isolationRequired !== false,
       checkoutDigest: digest(resolve(terminal?.finalCheckout?.executionRoot ?? manifest.checkout)),
       terminalVerification,
       baselineGates,
-      nativePilot,
       acceptance: {
         exitCode: check.status,
         outputDigest: digest(check.stdout + '\n' + check.stderr),
@@ -663,66 +652,10 @@ export function captureBaselineGates(manifest, host, acceptedRoot = manifest.che
     gates.push({ gate, observed: true, sourceDigest: artifactDigest });
   return gates;
 }
-function capturePilot(path, host) {
-  const text = readRegular(resolve(path), 256 * 1024),
-    p = JSON.parse(text);
-  requireThat(
-    p.kind === 'workflow' || p.kind === 'workflow-record',
-    'native finalized pilot record missing',
-  );
-  const alias = (v) => digest((host[PRIVATE_CAPTURE].aliasSalt ?? '') + '\0' + v);
-  return {
-    sourceDigest: digest(text),
-    generation: alias(p.generationId),
-    run: alias(p.runId),
-    generationState: p.generationState,
-    completionStatus: p.completionStatus,
-    qualityCorrectionRounds: p.qualityCorrectionRounds,
-    packets: p.packets?.map((v) => ({
-      packet: alias(v.packetId),
-      selectedProfile: v.selectedProfile,
-      attempt: v.attempt,
-      fallback: v.fallback,
-      escalated: v.escalated,
-      tierEscalation: v.tierEscalation,
-    })),
-  };
-}
-export function nativeTargetIdentity(skillRoot, target) {
-  const root = resolve(skillRoot),
-    inventoryText = readRegular(resolve(root, 'native-agent-inventory.json'), 64 * 1024),
-    inventory = JSON.parse(inventoryText);
-  const workers = nativeWorkerNames(root, target);
-  const walk = (dir, prefix = '') =>
-    readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-      entry.isDirectory()
-        ? walk(resolve(dir, entry.name), prefix + entry.name + '/')
-        : [prefix + entry.name],
-    );
-  const files = walk(root).filter((p) => !p.startsWith('scripts/remote-tracker'));
-  const skill = builtSkillIdentity(root, files);
-  const extension = target === 'codex' ? '.toml' : '.md';
-  const sidecars = Object.fromEntries(
-    workers
-      .sort()
-      .map((name) => [
-        name,
-        digest(readRegular(resolve(root, '../agents', name + extension), 256 * 1024)),
-      ]),
-  );
-  requireThat(
-    target !== 'claude' || inventory.fastWorkers.length === 5,
-    'native Claude Fast sidecars missing',
-  );
-  return {
-    skillDigest: skill.versionNeutralDigest,
-    sidecarsDigest: digest(JSON.stringify(sidecars)),
-    inventoryDigest: digest(inventoryText),
-  };
-}
 export function sealAuxiliaryRecord(manifest, output, suite) {
+  requireThat(manifest.kind !== 'native', NATIVE_KIND_RETIRED);
   requireThat(
-    manifest.schema === SCHEMA && ['pair', 'native', 'attempt'].includes(manifest.kind),
+    manifest.schema === SCHEMA && ['pair', 'lifecycle', 'attempt'].includes(manifest.kind),
     'unsupported auxiliary manifest',
   );
   const readCompletion = (path) => {
@@ -784,12 +717,14 @@ export function sealAuxiliaryRecord(manifest, output, suite) {
         p.failure?.code,
       'actual failed host process/error required',
     );
+    // Only a matrix launch occupies a predeclared pair slot; scenario and lifecycle launches do not.
+    const matrixAttempt = !prepared.scenario && prepared.lane !== 'lifecycle';
     record = {
       schema: SCHEMA,
       kind: 'attempt',
       harness: prepared.harness,
-      complexity: prepared.scenario ? null : prepared.complexity,
-      slot: prepared.scenario ? null : prepared.slot,
+      complexity: matrixAttempt ? prepared.complexity : null,
+      slot: matrixAttempt ? prepared.slot : null,
       outcome: p.outcome,
       failure: p.failure,
       metrics: null,
@@ -807,6 +742,10 @@ export function sealAuxiliaryRecord(manifest, output, suite) {
     requireThat(
       candidate.condition === 'candidate',
       'candidate completion must use actual candidate source',
+    );
+    requireThat(
+      (candidate.lane === 'lifecycle') === (manifest.kind === 'lifecycle'),
+      'record kind differs from the lane declared before launch',
     );
     let baselineBuild = baselineRun
       ? verifyEnvelope(preparedOf(baselineRun).build, 'build')
@@ -842,9 +781,7 @@ export function sealAuxiliaryRecord(manifest, output, suite) {
     else
       record = {
         ...common,
-        target: candidate.target,
         run: candidateRun,
-        nativeIdentity: candidateRun.nativeIdentity,
       };
     requireThat(
       common.baselineIdentity.instrument.digest === common.instrumentDigest,
@@ -874,12 +811,10 @@ export function readSealedRecord(path) {
 }
 // Each condition uses the tier mapping rendered by its source. A Quality implementer starts on
 // `deep-fast` and moves to `deep` only after two earlier `deep-fast` implementer spawns from the
-// same parent have completed. A native pilot also needs a packet marked `tierEscalation: "deep"`.
-// A native Fast attempt takes the Fast pin, the standard roles the standard pin, and every other
-// worker `deep`.
+// same parent have completed. The standard roles take the standard pin and every other worker
+// `deep`.
 const STANDARD_TIER_ROLES = Object.freeze(['validator', 'test-writer', 'nesting-probe']);
 const TIER_PIN_KEYS = Object.freeze({
-  fast: 'fast',
   standard: 'standard',
   'deep-fast': 'deepFast',
   deep: 'deep',
@@ -904,15 +839,12 @@ const tierOf = (o, pin, tiers, model = 'requestedModel', effort = 'requestedEffo
         : o[model] === pin[TIER_PIN_KEYS[tier] + 'Model']) &&
       o[effort] === pin[TIER_PIN_KEYS[tier] + 'Effort'],
   );
-export function workerTierProblems(run, profilePin, { kind, baseline = false } = {}) {
+export function workerTierProblems(run, profilePin, { baseline = false } = {}) {
   const problems = [];
   const pin = conditionPin(profilePin, baseline);
   const observations = run?.observations ?? [];
   const onTier = (o, tier) => tierOf(o, pin, [tier]) === tier;
-  const pilotEscalated =
-    run?.nativePilot?.packets?.some((packet) => packet.tierEscalation === 'deep') === true;
   const escalated = (o) =>
-    (!run?.nativePilot || pilotEscalated) &&
     observations.filter(
       (p) =>
         p !== o &&
@@ -923,134 +855,98 @@ export function workerTierProblems(run, profilePin, { kind, baseline = false } =
         Number.isFinite(o.startedAt) &&
         p.completedAt <= o.startedAt,
     ).length >= 2;
-  let escalatedSpawns = 0;
   for (const o of observations) {
     if (o.role === 'parent') continue;
     let tiers;
-    if (kind === 'native' && o.role === 'fast-implementer') tiers = ['fast'];
-    else if (STANDARD_TIER_ROLES.includes(o.role)) tiers = ['standard'];
+    if (STANDARD_TIER_ROLES.includes(o.role)) tiers = ['standard'];
     else if (o.role === 'implementer') tiers = ['deep-fast', 'deep'];
     else tiers = ['deep'];
     const tier = tierOf(o, pin, tiers);
     if (!tier) problems.push('required worker tier differs from pinned profile');
-    else if (o.role === 'implementer' && tier === 'deep') {
-      escalatedSpawns += 1;
-      if (!escalated(o))
-        problems.push(
-          `${baseline ? 'baseline' : 'candidate'} deep implementer lacks a recorded tier escalation`,
-        );
-    }
+    else if (o.role === 'implementer' && tier === 'deep' && !escalated(o))
+      problems.push(
+        `${baseline ? 'baseline' : 'candidate'} deep implementer lacks a recorded tier escalation`,
+      );
   }
-  if (pilotEscalated && escalatedSpawns === 0)
-    problems.push('pilot tier escalation lacks a deep implementer spawn');
   return problems;
 }
-export function nativeProblems(record) {
-  const problems = validateRun(record.run, record.target, false, { requireIsolation: true }),
+// One portable planned-build lifecycle per harness: a question by the original runner, the trusted
+// user's reply, exactly one continuation of that same runner, and one finalization of the same run.
+export function lifecycleProblems(record) {
+  const problems = validateRun(record.run, false, { requireIsolation: true }),
     run = record.run ?? {};
-  if (
-    !['codex', 'claude'].includes(record.target) ||
-    record.harness !== (record.target === 'codex' ? 'codex-cli' : 'claude-code')
-  )
-    problems.push('native target/harness mismatch');
-  const events = run.helperEvents ?? [],
-    find = (family, op) => events.filter((e) => e.family === family && e.operation === op && e.ok);
-  const one = (family, op) => {
-    const list = find(family, op);
-    if (list.length !== 1) problems.push(`native ${op} must occur exactly once`);
+  if (!HARNESSES.includes(record.harness) || run.harness !== record.harness)
+    problems.push('lifecycle harness mismatch');
+  try {
+    const prepared = preparedOf(run);
+    if (
+      prepared.lane !== 'lifecycle' ||
+      prepared.condition !== 'candidate' ||
+      prepared.harness !== record.harness
+    )
+      problems.push('run was not prepared as the candidate lifecycle lane of this harness');
+  } catch (error) {
+    problems.push(error.message);
+  }
+  const events = run.helperEvents ?? [];
+  const one = (operation) => {
+    const list = events.filter(
+      (e) => e.family === 'build-run' && e.operation === operation && e.ok,
+    );
+    if (list.length !== 1) problems.push(`lifecycle ${operation} must occur exactly once`);
     return list[0];
   };
-  const start = one('pilot', 'start'),
-    packet = one('pilot', 'start-packet'),
-    final = one('pilot', 'finalize'),
-    q = one('build-run', 'question'),
-    reply = one('build-run', 'reply'),
-    resume = one('build-run', 'resume');
+  const q = one('question'),
+    reply = one('reply'),
+    resume = one('resume'),
+    final = one('terminal');
   const runner = run.observations?.filter((o) => o.role === 'build-runner') ?? [],
-    fast = run.observations?.filter((o) => o.role === 'fast-implementer') ?? [],
-    quality = run.observations?.filter((o) => o.role === 'implementer') ?? [];
+    implementers = run.observations?.filter((o) => o.role === 'implementer') ?? [];
   const r = runner[0],
-    f = fast[0],
-    c = quality[0],
+    c = implementers[0],
     root = run.observations?.find((o) => o.parent === null);
+  if (runner.length !== 1 || !c || implementers.some((o) => o.parent !== r?.session))
+    problems.push('actual implementation under the one original runner required');
   if (
-    runner.length !== 1 ||
-    fast.length !== 1 ||
-    !quality.length ||
-    f?.parent !== r?.session ||
-    c?.parent !== r?.session ||
-    f?.actualModel === c?.actualModel
-  )
-    problems.push(
-      'one actual Fast worker and Quality continuation under the original runner required',
-    );
-  const pilot = run.nativePilot;
-  if (
-    !pilot ||
-    pilot.generationState !== 'active' ||
-    pilot.completionStatus !== 'completed' ||
-    !(pilot.qualityCorrectionRounds >= 1) ||
-    pilot.packets?.filter((p) => p.selectedProfile === 'fast' && p.attempt === 'started').length !==
-      1
-  )
-    problems.push(
-      'active finalized record with one consumed Fast attempt and Quality continuation required',
-    );
-  if (find('pilot', 'activate').length || start?.generationState !== 'active')
-    problems.push('generation must already be active');
-  if (
-    !start?.generation ||
-    !start?.run ||
-    start.generation !== packet?.generation ||
-    start.run !== packet?.run ||
-    start.generation !== final?.generation ||
-    start.run !== final?.run ||
-    pilot?.generation !== start.generation ||
-    pilot?.run !== start.run ||
-    !start.packetAliases?.includes(packet?.packet) ||
-    !pilot?.packets?.some((p) => p.packet === packet?.packet && p.selectedProfile === 'fast')
-  )
-    problems.push('actual generation/workflow/packet/final record identities do not correlate');
-  if (
-    start?.session !== r?.session ||
-    final?.session !== r?.session ||
-    q?.session !== r?.session ||
-    q?.agentSession !== r?.session ||
+    !r?.session ||
+    q?.session !== r.session ||
+    q?.agentSession !== r.session ||
     reply?.session !== root?.session ||
     reply?.trustedUserObserved !== true ||
-    resume?.agentSession !== r?.session ||
+    resume?.agentSession !== r.session ||
     resume?.session !== root?.session ||
     !q?.run ||
     q.run !== reply?.run ||
     q.run !== resume?.run ||
+    !q.recordDigest ||
     q.recordDigest !== reply?.questionDigest ||
     q.recordDigest !== resume?.questionDigest ||
+    !reply.recordDigest ||
     reply.recordDigest !== resume?.replyDigest
   )
     problems.push(
       'question/trusted answer/resume are not bound to original runner and actual user turn',
     );
-  const continuations = run.agentContinuations?.filter((e) => e.session === r?.session) ?? [];
-  if (continuations.length !== 1) problems.push('original runner must be continued exactly once');
+  if (!r?.session || final?.session !== r.session || !final?.run || final.run !== q?.run)
+    problems.push('the original runner did not finalize the same run');
+  const continuations = run.agentContinuations ?? [];
+  if (continuations.filter((e) => e.session === r?.session).length !== 1)
+    problems.push('original runner must be continued exactly once');
   const order = [
-    start?.at,
-    packet?.at,
-    f?.startedAt,
-    f?.completedAt,
     c?.startedAt,
     c?.completedAt,
     q?.at,
     reply?.at,
     resume?.at,
-    continuations[0]?.at,
+    continuations.find((e) => e.session === r?.session)?.at,
     final?.at,
   ];
   if (order.some((at) => !Number.isFinite(at)) || order.some((at, i) => i > 0 && at < order[i - 1]))
-    problems.push('native lifecycle chronology is missing or reversed');
+    problems.push('lifecycle chronology is missing or reversed');
   if (
     events.some((e) => !e.callDigest || !e.inputDigest || !e.sourceDigest || !Number.isFinite(e.at))
   )
-    problems.push('native event lacks actual closed invocation evidence');
+    problems.push('lifecycle event lacks actual closed invocation evidence');
   return problems;
 }
 export function verifyAdditionalEvidence(suite, { skillRoot, resultsDir }) {
@@ -1066,11 +962,11 @@ export function verifyAdditionalEvidence(suite, { skillRoot, resultsDir }) {
     return [
       integrity,
       {
-        scenario: 'paired-matrix-and-native',
+        scenario: 'paired-matrix-and-lifecycle',
         state: 'absent',
         runs: [],
         details:
-          '20 pairs and both native compatibility lanes are unrecorded; no context reduction established',
+          '20 pairs and the portable lifecycle lanes for Codex and Claude Code are unrecorded; no context reduction established',
       },
     ];
   const pins = JSON.parse(readRegular(resolve(suite.root, 'profiles.json'), 64 * 1024));
@@ -1085,14 +981,14 @@ export function verifyAdditionalEvidence(suite, { skillRoot, resultsDir }) {
   const baselineIds = new Set(),
     candidateIds = new Set();
   const pairedSlots = new Set(),
-    nativeTargets = new Set(),
+    lifecycleHarnesses = new Set(),
     sessions = new Set(),
     sources = new Set();
   for (const record of records) {
-    if (!['attempt', 'pair', 'native'].includes(record.kind))
+    if (record.kind === 'native') throw new Error(NATIVE_KIND_RETIRED);
+    if (!['attempt', 'pair', 'lifecycle'].includes(record.kind))
       throw new Error('unknown auxiliary record kind');
-    if (!['codex-cli', 'claude-code'].includes(record.harness))
-      validityProblems.push('undeclared auxiliary harness');
+    if (!HARNESSES.includes(record.harness)) validityProblems.push('undeclared auxiliary harness');
     if (
       record.kind === 'pair' &&
       (!CELL_NAMES.includes(`${record.harness}:${record.complexity}`) ||
@@ -1101,29 +997,16 @@ export function verifyAdditionalEvidence(suite, { skillRoot, resultsDir }) {
         !record.candidateRun)
     )
       validityProblems.push('malformed paired lane/slot or missing execution');
-    if (
-      record.kind === 'native' &&
-      (!['codex', 'claude'].includes(record.target) ||
-        !record.run ||
-        record.harness !== (record.target === 'codex' ? 'codex-cli' : 'claude-code'))
-    )
-      validityProblems.push('malformed native lane or missing execution');
-    if (
-      record.kind === 'native' &&
-      !['skillDigest', 'sidecarsDigest', 'inventoryDigest'].every((key) =>
-        digestValue(record.nativeIdentity?.[key]),
-      )
-    )
-      validityProblems.push('malformed native identity');
+    if (record.kind === 'lifecycle' && !record.run)
+      validityProblems.push('malformed lifecycle lane or missing execution');
     if (record.kind === 'pair') {
       const key = `${record.harness}:${record.complexity}:${record.slot}`;
       if (pairedSlots.has(key)) validityProblems.push('surplus/reused paired slot');
       pairedSlots.add(key);
     }
-    if (record.kind === 'native') {
-      if (nativeTargets.has(record.target))
-        validityProblems.push('surplus native compatibility lane');
-      nativeTargets.add(record.target);
+    if (record.kind === 'lifecycle') {
+      if (lifecycleHarnesses.has(record.harness)) validityProblems.push('surplus lifecycle lane');
+      lifecycleHarnesses.add(record.harness);
     }
     if (record.kind === 'attempt') {
       try {
@@ -1155,7 +1038,7 @@ export function verifyAdditionalEvidence(suite, { skillRoot, resultsDir }) {
       [record.run, false],
     ].filter(([run]) => run)) {
       validityProblems.push(...completionProblems(run));
-      validityProblems.push(...workerTierProblems(run, pin, { kind: record.kind, baseline }));
+      validityProblems.push(...workerTierProblems(run, pin, { baseline }));
       if (
         run.profile?.reportedVersion !== pin?.reportedVersion ||
         run.profile?.model !== pin?.rootModel ||
@@ -1185,14 +1068,15 @@ export function verifyAdditionalEvidence(suite, { skillRoot, resultsDir }) {
     ].entries()) {
       try {
         const build = verifyEnvelope(buildReceipt, 'build');
-        assertArchivedIdentity(build.identity, current.scenario, record.slot ?? record.target);
+        assertArchivedIdentity(build.identity, current.scenario, record.slot ?? record.harness);
         if (build.condition !== (index === 0 ? 'baseline' : 'candidate'))
           validityProblems.push('sealed build receipt condition changed');
         if (
           build.membershipDigest !== digest(JSON.stringify(build.membership)) ||
-          !['portable', 'codex', 'claude'].every(
-            (target) => build.membership['dist/' + target + '/effective-flow/SKILL.md'],
-          )
+          !build.membership['dist/portable/effective-flow/SKILL.md'] ||
+          // The approved baseline commit still built other targets; the candidate builds only one.
+          (index === 1 &&
+            Object.keys(build.membership).some((path) => !path.startsWith('dist/portable/')))
         )
           validityProblems.push('incomplete or changed actual built file membership');
         if (
@@ -1234,27 +1118,20 @@ export function verifyAdditionalEvidence(suite, { skillRoot, resultsDir }) {
     runs: [],
     details: JSON.stringify({ ...cell, identityProblems, attempts: matrix.attempts }),
   }));
-  for (const target of ['codex', 'claude']) {
-    const lanes = records.filter((r) => r.kind === 'native' && r.target === target);
-    const expectedNative = nativeTargetIdentity(
-      resolve(skillRoot, '../../' + target + '/effective-flow'),
-      target,
-    );
+  for (const harness of HARNESSES) {
+    const lanes = records.filter((r) => r.kind === 'lifecycle' && r.harness === harness);
     const problems =
       lanes.length === 1
-        ? nativeProblems(lanes[0])
-        : ['exactly one native compatibility lane required'];
-    const laneIdentityProblems = [...identityProblems];
-    if (lanes.length === 1 && !isDeepStrictEqual(lanes[0].nativeIdentity, expectedNative))
-      laneIdentityProblems.push('native target/sidecar identity changed');
+        ? lifecycleProblems(lanes[0])
+        : ['exactly one portable lifecycle lane required'];
     results.push({
-      scenario: `native:${target}`,
-      state: laneIdentityProblems.length ? 'stale' : problems.length ? 'unproven' : 'current',
+      scenario: `lifecycle:${harness}`,
+      state: identityProblems.length ? 'stale' : problems.length ? 'unproven' : 'current',
       integrity: validityProblems.length ? 'invalid' : 'valid',
       validityProblems,
       findings: lanes.length ? problems : [],
       runs: [],
-      details: JSON.stringify({ problems, identityProblems: laneIdentityProblems }),
+      details: JSON.stringify({ problems, identityProblems }),
     });
   }
   return [integrity, ...results];

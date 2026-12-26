@@ -13,9 +13,15 @@ import {
   executeOperation,
 } from '../src/scripts/model-selection-core.mjs';
 
+const T3_PINS = Object.freeze({
+  haiku: 'claude-haiku-5-5',
+  sonnet: 'claude-sonnet-5-6',
+  opus: 'claude-opus-5-6',
+  fable: 'claude-fable-5-2',
+});
 const CONTRACT = Object.freeze({
   schemaVersion: 1,
-  target: 'codex',
+  target: 'portable',
   mappings: {
     mechanical: {
       claude: { model: 'haiku', effort: 'low' },
@@ -72,10 +78,17 @@ const CONTRACT = Object.freeze({
       clauses: [{ role: null, tier: 'deep' }],
     },
   ],
+  fast: {
+    mappings: {
+      claude: { model: 'sonnet', effort: 'medium' },
+      codex: { model: 'gpt-6.1-terra', reasoning_effort: 'medium' },
+    },
+    sites: ['apply-issues/nodejs-implementer'],
+  },
+  t3Pins: T3_PINS,
 });
 
 const CONTRACT_OPTIONS = { contract: CONTRACT };
-const CLAUDE_CONTRACT_OPTIONS = { contract: Object.freeze({ ...CONTRACT, target: 'claude' }) };
 
 async function cli(argv, input, deps = CONTRACT_OPTIONS) {
   const stdout = [];
@@ -173,7 +186,7 @@ test('a select wave returns ordered standalone envelopes, including errors betwe
     { ...analysis, site: 'unknown/site' },
     analysis,
     null,
-    { harness: 'codex', role: 'code-documenter', native: true },
+    { harness: 'codex', role: 'code-documenter' },
     { harness: 'claude', role: 'nodejs-reviewer', tier: 'standard', reason: 'Rejected move' },
     { harness: 'claude', fallback: true, reason: 'Unnamed handoff' },
     analysis,
@@ -311,20 +324,6 @@ test('selects a role default and uses Claude model/effort keys', async () => {
   });
 });
 
-test('native Claude retains its effective-flow role and explicit provider parameters', async () => {
-  const envelope = await executeOperation(
-    'select',
-    { harness: 'claude', role: 'code-documenter', native: true },
-    CLAUDE_CONTRACT_OPTIONS,
-  );
-  assert.equal(envelope.ok, true);
-  const selection = envelope.data;
-  assert.deepEqual(selection.spawn, {
-    role: 'effective-flow-code-documenter',
-    parameters: { model: 'sonnet', effort: 'medium' },
-  });
-});
-
 test('rejects every downshift from a deep default, even with an explicit reason', async () => {
   await rejected(
     'select',
@@ -343,7 +342,7 @@ test('rejects every downshift from a deep default, even with an explicit reason'
   );
 });
 
-test('allows a reasoned one-step standard move and rejects forbidden retry/portable modes', async () => {
+test('allows a reasoned one-step standard move and rejects a forbidden retry or harness', async () => {
   const down = await select({
     harness: 'codex',
     site: 'apply-issues/issue-analysis',
@@ -365,13 +364,13 @@ test('allows a reasoned one-step standard move and rejects forbidden retry/porta
   );
   await rejected(
     'select',
-    { harness: 'portable', site: 'apply-issues/issue-analysis', native: true },
+    { harness: 'portable', site: 'apply-issues/issue-analysis' },
     'INVALID_INPUT',
   );
 });
 
 // Invariant: `role` is the bare role name `model-selection.md` states; the rendered
-// `effective-flow-<role>` form that `data.spawn.role` returns is rejected, never normalized.
+// `effective-flow-<role>` form is rejected, never normalized.
 test('rejects the rendered prefixed role form', async () => {
   const envelope = await rejected(
     'select',
@@ -410,53 +409,31 @@ test('rejects missing selectors and site/role mismatches without guessing a defa
   );
 });
 
-test('native Codex roles select a tiered role file and omit model parameters', async () => {
-  const selection = await select({
-    harness: 'codex',
-    role: 'nodejs-reviewer',
-    native: true,
-  });
-
-  assert.deepEqual(selection.spawn, {
-    role: 'effective-flow-nodejs-reviewer',
-    parameters: {},
-  });
-});
-
-test('native Codex standard defaults use the base role and reasoned moves use tier sidecars', async () => {
-  const standard = await select({ harness: 'codex', role: 'code-documenter', native: true });
-  assert.deepEqual(standard.spawn, { role: 'effective-flow-code-documenter', parameters: {} });
-
-  const mechanical = await select({
-    harness: 'codex',
-    role: 'code-documenter',
-    tier: 'mechanical',
-    reason: 'bounded first implementation attempt',
-    native: true,
-  });
-  assert.deepEqual(mechanical.spawn, {
-    role: 'effective-flow-code-documenter-tier-mechanical',
-    parameters: {},
-  });
-
-  const deep = await select({
-    harness: 'codex',
-    role: 'code-documenter',
-    tier: 'deep',
-    reason: 'bounded first implementation attempt',
-    native: true,
-  });
-  assert.deepEqual(deep.spawn, {
-    role: 'effective-flow-code-documenter-tier-deep',
-    parameters: {},
-  });
+// Invariant: the removed `native` input is an unknown field like any other, so a caller that still
+// sends it, with either value, gets a closed-input refusal and never a generated role name.
+test('a harness selection refuses the removed native input and never names a generated role', async () => {
+  for (const harness of ['codex', 'claude']) {
+    for (const native of [true, false]) {
+      const input = { harness, role: 'code-documenter', native };
+      const result = await cli(['select'], JSON.stringify(input));
+      assert.equal(result.exitCode, 2, `${harness}, native ${native}`);
+      assert.equal(result.envelope.error.code, 'INVALID_INPUT');
+      assert.match(result.envelope.error.message, /only supported fields/);
+    }
+    const reason = 'failing cross-module validation';
+    for (const move of [{}, { tier: 'mechanical', reason }, { tier: 'deep', reason }]) {
+      const selection = await select({ harness, role: 'code-documenter', ...move });
+      assert.equal(selection.spawn.role, 'code-documenter');
+      assert.equal(selection.spawn.parameters.model, selection.expected.model);
+    }
+  }
 });
 
 // Invariant: `model-tiers` moves follow the per-default table. A `deep-fast` implementer default
 // never moves down and is never the target of a `standard` move; it reaches `deep` only as a fresh
 // retry (`retry: true`) with a reason after the packet's second counted failure (`failures` >= 2),
-// so a first-failure retry and a resume (no `retry`) cannot escalate. Codex selects the
-// `-tier-deep` sidecar for that escalation; Claude passes the `deep` values on the spawn.
+// so a first-failure retry and a resume (no `retry`) cannot escalate. The escalated spawn keeps its
+// role and passes the `deep` values.
 test('a deep-fast default escalates to deep only on a reasoned second-failure retry', async () => {
   const initial = await select({
     harness: 'claude',
@@ -493,21 +470,14 @@ test('a deep-fast default escalates to deep only on a reasoned second-failure re
   const escalated = await select({ ...escalation, retry: true, failures: 2 });
   assert.equal(escalated.defaultTier, 'deep-fast');
   assert.equal(escalated.tier, 'deep');
-  assert.deepEqual(escalated.spawn.parameters, { model: 'gpt-6.2-sol', reasoning_effort: 'high' });
+  assert.deepEqual(escalated.spawn, {
+    role: 'nodejs-implementer',
+    parameters: { model: 'gpt-6.2-sol', reasoning_effort: 'high' },
+  });
   assert.equal(escalated.request.failures, 2);
   const later = await select({ ...escalation, retry: true, failures: 3 });
   assert.equal(later.tier, 'deep');
 
-  const native = await select({ ...escalation, retry: true, failures: 2, native: true });
-  assert.deepEqual(native.spawn, {
-    role: 'effective-flow-nodejs-implementer-tier-deep',
-    parameters: {},
-  });
-  const nativeDefault = await select({ ...base, native: true });
-  assert.deepEqual(nativeDefault.spawn, {
-    role: 'effective-flow-nodejs-implementer',
-    parameters: {},
-  });
   // A first-failure retry stays on the default and needs no failure count.
   const retry = await select({ ...base, retry: true, failures: 1 });
   assert.equal(retry.tier, 'deep-fast');
@@ -522,9 +492,12 @@ test('the Fast→Quality continuation selects deep-fast', async () => {
   const claude = await select({ ...base, harness: 'claude' });
   assert.equal(claude.tier, 'deep-fast');
   assert.deepEqual(claude.spawn.parameters, { model: 'opus', effort: 'medium' });
-  const codex = await select({ ...base, harness: 'codex', native: true });
+  const codex = await select({ ...base, harness: 'codex' });
   assert.equal(codex.tier, 'deep-fast');
-  assert.deepEqual(codex.spawn, { role: 'effective-flow-nodejs-implementer', parameters: {} });
+  assert.deepEqual(codex.spawn, {
+    role: 'nodejs-implementer',
+    parameters: { model: 'gpt-6.2-sol', reasoning_effort: 'medium' },
+  });
   const escalation = { ...base, harness: 'codex', tier: 'deep', reason: 'continuation failed' };
   await rejected('select', { ...escalation, retry: true, failures: 1 }, 'TIER_POLICY');
   const firstRetry = await select({ ...base, harness: 'codex', retry: true, failures: 1 });
@@ -582,7 +555,7 @@ test('panel sites require an allowlisted panelModel distinct from the deep model
   const claude = await executeOperation(
     'select',
     { harness: 'claude', site: 'backlog-audit/panel', panelModel: 'fable' },
-    CLAUDE_CONTRACT_OPTIONS,
+    CONTRACT_OPTIONS,
   );
   assert.equal(claude.ok, true);
   assert.equal(claude.data.tier, 'deep');
@@ -592,7 +565,7 @@ test('panel sites require an allowlisted panelModel distinct from the deep model
     parameters: { model: 'fable', effort: 'high' },
   });
   const rejectedPanel = async (input, code) => {
-    const envelope = await executeOperation('select', input, CLAUDE_CONTRACT_OPTIONS);
+    const envelope = await executeOperation('select', input, CONTRACT_OPTIONS);
     assert.equal(envelope.ok, false, JSON.stringify(input));
     assert.equal(envelope.error.code, code, JSON.stringify(input));
   };
@@ -627,14 +600,14 @@ test('panel sites require an allowlisted panelModel distinct from the deep model
   const verified = await executeOperation(
     'verify',
     { selection: claude.data, ...SIMPLE_IDS },
-    CLAUDE_CONTRACT_OPTIONS,
+    CONTRACT_OPTIONS,
   );
   assert.equal(verified.error.code, 'UNVERIFIED');
   // A contract whose allowlist names the deep model is invalid, not silently honored.
   const invalid = await executeOperation(
     'select',
     { harness: 'claude', site: 'apply-issues/issue-analysis' },
-    { contract: { ...CONTRACT, panelModels: { claude: ['opus'], codex: [] } } },
+    { contract: { ...CONTRACT, panelModels: { claude: ['opus', 'fable'], codex: [] } } },
   );
   assert.equal(invalid.error.code, 'INVALID_CONTRACT');
   const noPanels = await executeOperation(
@@ -1209,29 +1182,14 @@ test('percent evidence fields remain structurally UNVERIFIED ahead of an earlier
 //
 // Invariant: a transport selection resolves the spawn site's existing tier for the harness of the
 // inherited provider instance's driver and targets that same instance. Claude aliases resolve
-// through the portable contract's `t3Pins`, Codex model IDs pass through, and the helper selects
+// through the contract's `t3Pins`, Codex model IDs pass through, and the helper selects
 // only what the bounded capabilities projection advertises, never Fast. Every refusal to resolve a
 // target is `TRANSPORT_UNAVAILABLE` with one named reason and CLI exit 3, so the orchestrator takes
 // the no-mechanism path instead of treating it as a selection error.
 
-const T3_PINS = Object.freeze({
-  haiku: 'claude-haiku-5-5',
-  sonnet: 'claude-sonnet-5-6',
-  opus: 'claude-opus-5-6',
-  fable: 'claude-fable-5-2',
-});
 const T3_CONTRACT = Object.freeze({
   ...CONTRACT,
-  target: 'portable',
   panelModels: { claude: ['fable'], codex: ['gpt-6.3-astra'] },
-  fast: {
-    mappings: {
-      claude: { model: 'sonnet', effort: 'medium' },
-      codex: { model: 'gpt-6.1-terra', reasoning_effort: 'medium' },
-    },
-    sites: ['apply-issues/nodejs-implementer'],
-  },
-  t3Pins: T3_PINS,
 });
 const T3_OPTIONS = { contract: T3_CONTRACT };
 
@@ -1280,7 +1238,7 @@ async function assertUnavailable(input, reason, extra = {}, options = T3_OPTIONS
   return envelope;
 }
 
-test('a portable select wave preserves native-spawn and T3 transport decisions independently', async () => {
+test('a select wave preserves harness-spawn and T3 transport decisions independently', async () => {
   const settings = { site: 'apply-issues/nodejs-implementer', role: 'nodejs-implementer' };
   const wave = [
     { harness: 'claude', ...settings },
@@ -1677,38 +1635,6 @@ test('an unknown driver or a missing inherited instance is unavailable', async (
   );
 });
 
-test("a contract without t3Pins is unavailable before the projection's offers are evaluated", async () => {
-  // Native targets carry no pins, whatever a well-formed projection says.
-  for (const contract of [CONTRACT, Object.freeze({ ...CONTRACT, target: 'claude' })]) {
-    await assertUnavailable(
-      transportRequest({ site: 'apply-issues/issue-analysis' }, codexProjection()),
-      'no-t3-pins',
-      {},
-      { contract },
-    );
-    await assertUnavailable(
-      transportRequest(
-        { site: 'apply-issues/issue-analysis' },
-        claudeProjection(CLAUDE_OFFERS, { inheritedProviderInstanceId: null }),
-      ),
-      'no-t3-pins',
-      {},
-      { contract },
-    );
-    // The projection is validated first: a malformed one is invalid input, never unavailable.
-    const malformed = await executeOperation(
-      'select',
-      transportRequest(
-        { site: 'apply-issues/issue-analysis' },
-        { ...codexProjection(), raw: { envelope: true } },
-      ),
-      { contract },
-    );
-    assert.equal(malformed.ok, false);
-    assert.equal(malformed.error.code, 'INVALID_INPUT');
-  }
-});
-
 test('invalid input and a tier-policy refusal precede every TRANSPORT_UNAVAILABLE reason with exit code 2', async () => {
   const unknownDriver = claudeProjection(CLAUDE_OFFERS, {
     providers: [{ providerInstanceId: CLAUDE_INSTANCE, driverKind: 'opencode' }],
@@ -1732,24 +1658,17 @@ test('invalid input and a tier-policy refusal precede every TRANSPORT_UNAVAILABL
     [{ site: 'backlog-audit/panel', panelModel: 'opus' }, 'TIER_POLICY'],
   ];
   for (const [label, projection, options, unavailable, refused] of [
-    ['native contract', codexProjection(), CONTRACT_OPTIONS, ['no-t3-pins'], invalid],
-    ['portable contract, unknown driver', unknownDriver, T3_OPTIONS, ['unknown-driver'], invalid],
+    ['unknown driver', unknownDriver, T3_OPTIONS, ['unknown-driver'], invalid],
+    ['no inherited instance', noInstance, T3_OPTIONS, ['no-inherited-instance'], invalid],
     [
-      'portable contract, no inherited instance',
-      noInstance,
-      T3_OPTIONS,
-      ['no-inherited-instance'],
-      invalid,
-    ],
-    [
-      'portable contract, no matching offer',
+      'no matching offer',
       noOffer,
       T3_OPTIONS,
       ['model-not-advertised', { model: 'claude-sonnet-5-6' }],
       [...invalid, ...panelRefused],
     ],
     [
-      'portable contract, no effort offered',
+      'no effort offered',
       noEffort,
       T3_OPTIONS,
       ['effort-not-offered'],
@@ -1775,29 +1694,21 @@ test('invalid input and a tier-policy refusal precede every TRANSPORT_UNAVAILABL
       assert.equal(result.exitCode, 2, name);
     }
   }
-  // Valid input on a native contract stays no-t3-pins; the panel allowlist depends on the derived
-  // harness, so it is checked only after availability.
-  for (const extra of [
-    { site: 'apply-issues/issue-analysis' },
-    { site: 'backlog-audit/panel', panelModel: 'sonnet' },
-  ]) {
-    await assertUnavailable(
-      transportRequest(extra, codexProjection()),
-      'no-t3-pins',
-      {},
-      CONTRACT_OPTIONS,
-    );
-  }
+  // The panel allowlist depends on the derived harness, so it is checked only after availability.
+  await assertUnavailable(
+    transportRequest({ site: 'backlog-audit/panel', panelModel: 'sonnet' }, unknownDriver),
+    'unknown-driver',
+  );
 });
 
-test('the contract validator requires t3Pins exactly on a portable contract with exactly the derived aliases', async () => {
+test('the contract validator accepts only the portable target with t3Pins for exactly the derived aliases', async () => {
   const input = transportRequest({ site: 'apply-issues/issue-analysis' });
   const { t3Pins: _pins, ...withoutPins } = T3_CONTRACT;
   const aliasSet = Object.keys(T3_PINS);
   const cases = {
-    'a native Codex contract with t3Pins': { ...CONTRACT, t3Pins: T3_PINS },
-    'a native Claude contract with t3Pins': { ...CONTRACT, target: 'claude', t3Pins: T3_PINS },
-    'a portable contract without t3Pins': withoutPins,
+    'a Codex target': { ...T3_CONTRACT, target: 'codex' },
+    'a Claude target': { ...T3_CONTRACT, target: 'claude' },
+    'a contract without t3Pins': withoutPins,
     'an extra pin': { ...T3_CONTRACT, t3Pins: { ...T3_PINS, gpt: 'gpt-catalog-1' } },
     'a missing tier pin': {
       ...T3_CONTRACT,
@@ -2024,9 +1935,6 @@ test('verify on a transport selection still checks handles, selection integrity 
   };
   const stale = await executeOperation('verify', { selection }, repinned);
   assert.equal(stale.error.code, 'INVALID_SELECTION');
-  // A transport selection never verifies on a native contract.
-  const native = await executeOperation('verify', { selection }, CLAUDE_CONTRACT_OPTIONS);
-  assert.equal(native.error.code, 'INVALID_SELECTION');
 });
 
 test('fast with a transport key is rejected as invalid input with exit code 2', async () => {
@@ -2092,13 +2000,6 @@ test('the CLI reports TRANSPORT_UNAVAILABLE with its reason, the model and exit 
       'no-inherited-instance',
       {},
     ],
-    [
-      'no t3 pins on a native build',
-      transportRequest({ site: 'apply-issues/issue-analysis' }, codexProjection()),
-      CONTRACT_OPTIONS,
-      'no-t3-pins',
-      {},
-    ],
   ]) {
     const result = await cli(['select'], JSON.stringify(input), options);
     assert.equal(result.exitCode, 3, name);
@@ -2133,31 +2034,31 @@ test('the CLI reports TRANSPORT_UNAVAILABLE with its reason, the model and exit 
   assert.equal(success.stdout.split('\n').filter(Boolean).length, 1);
 });
 
-test('plain select output is unchanged by the transport path, except the portable contract digest', async () => {
-  // The digest of a native contract has no t3Pins term, so the transport path never changes it; it
-  // moves only with the fixture contract itself (here: the four-tier fixture with `deep-fast`).
-  const NATIVE_DIGEST = 'fb5608b064b35fbafd4a8a31ad7fe35aa83ded54a49ca8acb41b1c3121d9895b';
-  const native = await executeOperation(
+test('plain select output is unchanged by the transport path and pins the contract digest', async () => {
+  // The digest moves only with the fixture contract itself (here: the four-tier fixture with
+  // `deep-fast`, the Fast values and the T3 pins).
+  const CONTRACT_DIGEST = 'bc7023fe39839118a352d0c27dec049a495e4ba92c61f48f9c8b4afcce09e211';
+  const codex = await executeOperation(
     'select',
     { harness: 'codex', site: 'apply-issues/issue-analysis' },
     CONTRACT_OPTIONS,
   );
-  assert.equal(native.data.contractDigest, NATIVE_DIGEST);
-  assert.deepEqual(native.data, {
+  assert.equal(codex.data.contractDigest, CONTRACT_DIGEST);
+  assert.deepEqual(codex.data, {
     request: { harness: 'codex', site: 'apply-issues/issue-analysis' },
-    contractDigest: NATIVE_DIGEST,
+    contractDigest: CONTRACT_DIGEST,
     defaultTier: 'standard',
     tier: 'standard',
     expected: { model: 'gpt-6.1-terra', effort: 'medium' },
     spawn: { role: null, parameters: { model: 'gpt-6.1-terra', reasoning_effort: 'medium' } },
   });
-  const portable = await executeOperation(
+  const claude = await executeOperation(
     'select',
     { harness: 'claude', role: 'nodejs-reviewer' },
     T3_OPTIONS,
   );
   assert.deepEqual(
-    { ...portable.data, contractDigest: undefined },
+    { ...claude.data, contractDigest: undefined },
     {
       request: { harness: 'claude', role: 'nodejs-reviewer' },
       contractDigest: undefined,
@@ -2166,7 +2067,7 @@ test('plain select output is unchanged by the transport path, except the portabl
       expected: { model: 'opus', effort: 'high' },
       spawn: { role: 'nodejs-reviewer', parameters: { model: 'opus', effort: 'high' } },
     },
-    'a harness select on the portable contract names the alias and no transport target',
+    'a harness select names the alias and no transport target',
   );
-  assert.notEqual(portable.data.contractDigest, NATIVE_DIGEST);
+  assert.notEqual(claude.data.contractDigest, CONTRACT_DIGEST);
 });

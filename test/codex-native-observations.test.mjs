@@ -131,7 +131,7 @@ function fixture(t) {
       harness: 'codex-cli',
       profile,
       skillRoot: skill,
-      sessions: [{ alias: 'root', path, parent: null, target: 'codex' }],
+      sessions: [{ alias: 'root', path, parent: null, target: 'portable' }],
     });
   };
   return { root, skill, command, routerRows, observe };
@@ -424,13 +424,13 @@ test('capture reports unsupported original assignment despite role profile, labe
         profile,
         skillRoot: f.skill,
         sessions: [
-          { alias: 'root', path: parentPath, parent: null, target: 'codex' },
+          { alias: 'root', path: parentPath, parent: null, target: 'portable' },
           {
             alias: 'reviewer',
             path: childPath,
             parent: 'root',
             spawnCallId: 'unit-spawn',
-            target: 'codex',
+            target: 'portable',
             roleMarker: 'independent-review',
             nativeId: '/root/unit-reviewer',
           },

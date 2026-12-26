@@ -994,37 +994,6 @@ test('completion relay rejects rewritten requirements, product drift and a forei
   );
 });
 
-test('protected admission can remain pending after verified completion archival without waiving its original remote requirement', async (t) => {
-  const fx = fixture(t);
-  fx.input.remoteValidation = {
-    protocol: 'effective-flow.protected-validation/1',
-    requiredGates: ['validation'],
-    policyDigest: contentDigest('original protected policy'),
-  };
-  const live = await preparedForTransform(t, fx);
-  const completion = {
-    completionBasis: live.prepared,
-    currentPlan: live.ref(live.root, 'archive/plan.md'),
-  };
-  const input = { ...live.common, validatorHandle: 'independent-validator', gate: 'validation' };
-  // Without explicit verified completion context the immutable original-plan guard still applies.
-  await assert.rejects(live.call('validation-await-admission', input), error('MISSING_EVIDENCE'));
-  const pending = await live.call('validation-await-admission', { ...input, ...completion });
-  assert.equal(pending.state, 'pending');
-  assert.equal(pending.bootstrapRef, null);
-  assert.equal(
-    readdirSync(path.join(live.root, '.effective-flow/build-runs/fixture-run')).some((name) =>
-      name.startsWith('gate-validation-'),
-    ),
-    false,
-  );
-  assert.deepEqual(
-    JSON.parse(readFileSync(path.join(live.created.request.root, live.created.request.path)))
-      .remoteValidation,
-    fx.input.remoteValidation,
-  );
-});
-
 for (const refusal of ['collision', 'probe-failure', 'write-failure'])
   test(`completion retains the verified original plan when archival reports ${refusal}`, async (t) => {
     const fx = fixture(t);

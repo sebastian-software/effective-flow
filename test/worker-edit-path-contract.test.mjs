@@ -1,7 +1,7 @@
 // Invariant: every worker that can change files through the harness's edit or write tools reads and
 // edits through those tools instead of shell rewrites, which hide diffs from the host, bypass its
 // stale-file check and skip edit hooks. The rule reaches a leaf only through its own built contract,
-// so every worker whose `claude.tools` has `Edit` or `Write` carries the eager `worker-edit-path`
+// so every worker that edits files carries the eager `worker-edit-path`
 // include at one fixed position, and no other agent, tool or shared fragment does.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -9,17 +9,18 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-import { collectIncludeNames, extractFrontmatter, getNestedArray } from '../build-lib.mjs';
+import { collectIncludeNames } from '../build-lib.mjs';
+import { WORKER_CAPABILITIES } from './support/worker-capabilities.mjs';
 
 const ROOT_DIR = fileURLToPath(new URL('..', import.meta.url));
 const SOURCE_DIR = join(ROOT_DIR, 'src');
 const AGENTS_DIR = join(SOURCE_DIR, 'agents');
 const FRAGMENT_NAME = 'worker-edit-path';
 
-// Exact size of the Edit/Write roster: the five implementers, the test, docs, e2e and marketing
+// Exact size of the file-editing roster: the five implementers, the test, docs, e2e and marketing
 // writers, the code documenter and the merge-conflict resolver. Update it deliberately when an
-// agent gains or loses `Edit` or `Write`.
-const EDIT_WRITE_COUNT = 11;
+// agent gains or loses the right to edit files.
+const EDITING_COUNT = 11;
 
 const fragment = readFileSync(join(SOURCE_DIR, 'shared', `${FRAGMENT_NAME}.md`), 'utf8');
 const flat = (text) => text.replace(/\s+/g, ' ');
@@ -30,33 +31,29 @@ function readAgents() {
   return files.map((file) => {
     const name = file.replace(/\.md$/, '');
     const body = readFileSync(join(AGENTS_DIR, file), 'utf8');
-    const frontmatter = extractFrontmatter(body);
-    const context = `src/agents/${file}`;
-    assert.notEqual(frontmatter, '', `${context} must have a YAML frontmatter block`);
-    const rawTools = getNestedArray(frontmatter, 'claude', 'tools', { context });
-    assert.notEqual(rawTools, '', `${context} must declare a claude.tools array`);
-    const tools = rawTools.split(',').map((tool) => tool.replace(/\(.*$/, '').trim());
+    const capabilities = WORKER_CAPABILITIES[name];
+    assert.ok(capabilities, `src/agents/${file} must have a worker-capabilities entry`);
     // Eager includes in source order, so the position check sees the real neighbours.
     const order = [...body.matchAll(/```include\n([^\n]+)\n```/g)].map(([, include]) =>
       include.trim(),
     );
-    return { name, body, editing: tools.includes('Edit') || tools.includes('Write'), order };
+    return { name, body, editing: capabilities.editsFiles, order };
   });
 }
 
 const agents = readAgents();
 const editing = agents.filter((agent) => agent.editing);
 
-test('the Edit/Write worker roster has the exact expected size', () => {
+test('the file-editing worker roster has the exact expected size', () => {
   assert.equal(
     editing.length,
-    EDIT_WRITE_COUNT,
-    `agents whose claude.tools has Edit or Write are ${editing.map((agent) => agent.name).join(', ')}; ` +
-      'if this change is intended, update EDIT_WRITE_COUNT deliberately',
+    EDITING_COUNT,
+    `agents with editsFiles in test/support/worker-capabilities.mjs are ${editing.map((agent) => agent.name).join(', ')}; ` +
+      'if this change is intended, update EDITING_COUNT deliberately',
   );
 });
 
-test('every Edit/Write worker includes worker-edit-path eagerly at the fixed position', () => {
+test('every file-editing worker includes worker-edit-path eagerly at the fixed position', () => {
   for (const agent of editing) {
     const { eager, lazy } = collectIncludeNames(agent.body);
     assert.ok(eager.has(FRAGMENT_NAME), `${agent.name} must include ${FRAGMENT_NAME} eagerly`);
@@ -79,7 +76,7 @@ test('every Edit/Write worker includes worker-edit-path eagerly at the fixed pos
     );
   }
   const resolver = editing.find((agent) => agent.name === 'merge-conflict-resolver');
-  assert.ok(resolver, 'the merge-conflict resolver is an Edit/Write worker');
+  assert.ok(resolver, 'the merge-conflict resolver is a file-editing worker');
   const at = resolver.order.indexOf(FRAGMENT_NAME);
   assert.deepEqual(resolver.order.slice(at - 1, at + 2), [
     'delegation-mandate',
@@ -88,7 +85,7 @@ test('every Edit/Write worker includes worker-edit-path eagerly at the fixed pos
   ]);
 });
 
-test('no agent without Edit or Write, no tool and no shared fragment includes worker-edit-path', () => {
+test('no agent that edits no files, no tool and no shared fragment includes worker-edit-path', () => {
   for (const agent of agents.filter((candidate) => !candidate.editing)) {
     assert.ok(!agent.body.includes(FRAGMENT_NAME), `${agent.name} must not reference the fragment`);
   }

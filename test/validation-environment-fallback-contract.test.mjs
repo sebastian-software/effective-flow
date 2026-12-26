@@ -222,22 +222,14 @@ test('under a handed rule a preflight failure is a named signature class or FAIL
   assert.match(precedence, /the targeted runs above apply only where the caller hands no rule/);
 });
 
-// Invariant: a handed merge-gate environment rule and protected validation take precedence over
-// the targeted fallback and the lane decision.
-test('merge-gate rules and protected validation take precedence', () => {
+// Invariant: a handed merge-gate environment rule takes precedence over the targeted fallback and
+// the lane decision.
+test('merge-gate rules take precedence', () => {
   assert.match(
     unsupported,
     /A caller's handed environment rule, such as the merge gate's "on an environment signature, report the check and its diagnostic; no suite split, no base comparison, no rerun", governs the signature classes it names; the targeted runs above apply only where the caller hands no rule\./,
   );
   assert.match(unsupported, /The forbidden substitutes bind in every case\./);
-  assert.match(
-    continuation,
-    /Under protected validation a local probe failure is recorded as `protected-validation` already requires\. It yields neither a stop nor a `limited` outcome, because remote full-preflight proof stays required\./,
-  );
-  assert.match(
-    prose(slice(buildRun, '**Environment lane.**', '\n2. For delegated execution', 'build')),
-    /Under protected validation this decision does not apply\./,
-  );
   assert.match(
     prose(slice(iterate, '3. **Environment preflight.**', '```lazy-include', 'iterate')),
     /A rule handed under step 5 of `iterate-review-fix-validation` governs the signature classes it names instead\./,

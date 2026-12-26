@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-import { collectIncludeNames, extractFrontmatter, getNestedArray } from '../build-lib.mjs';
+import { collectIncludeNames } from '../build-lib.mjs';
 
 const ROOT_DIR = fileURLToPath(new URL('..', import.meta.url));
 const SOURCE_DIR = join(ROOT_DIR, 'src');
@@ -53,33 +53,12 @@ const EXPECTED_EAGER_INCLUDE_TOOLS = new Set([
   'pr',
 ]);
 
-const SUB_AGENT_TOOLS = ['Agent', 'Task'];
-
 // Enumerate src/agents/ rather than hard-coding the roster, so a newly added agent is in scope
-// without a test edit and a future re-grant on an observation role fails here.
+// without a test edit.
 function readAgentSources() {
   const agentFiles = readdirSync(AGENTS_DIR).filter((name) => name.endsWith('.md'));
   assert.ok(agentFiles.length > 0, 'expected at least one agent source under src/agents/');
-
-  return agentFiles.map((file) => {
-    const body = readSource('agents', file);
-    const frontmatter = extractFrontmatter(body);
-    assert.notEqual(frontmatter, '', `src/agents/${file} must have a YAML frontmatter block`);
-    // Same accessor the build uses, so `tools:` is read from inside the `claude:` block only and
-    // a sibling block's `tools:` cannot stand in for a missing one.
-    const rawTools = getNestedArray(frontmatter, 'claude', 'tools', {
-      context: `src/agents/${file}`,
-    });
-    assert.notEqual(
-      rawTools,
-      '',
-      `src/agents/${file} must declare a claude.tools array in its frontmatter`,
-    );
-    // Drop a parenthesised argument list so a hypothetical `Edit(src/**)` still counts as `Edit`
-    // here; the raw string is kept so the dedicated guard below can still see the form it bans.
-    const tools = rawTools.split(',').map((tool) => tool.replace(/\(.*$/, ''));
-    return { body, file, rawTools, tools };
-  });
+  return agentFiles.map((file) => ({ body: readSource('agents', file), file }));
 }
 
 // Split a markdown body at a top-level heading so an assertion can name which
@@ -608,33 +587,22 @@ test('the old optional-delegation phrasing does not regress anywhere under src/'
   }
 });
 
-test('every agent source carries the eager mandate and prohibits all sub-agent grants', () => {
-  const agents = readAgentSources();
-  const violations = [];
-
-  for (const { file, body, tools } of agents) {
+// Invariant: no worker delegates. No harness enforces that, so the leaf contract must reach every
+// worker through its own text; the built portable workers are checked for it in
+// test/execution-profile-rendering.test.mjs.
+test('every agent source carries the eager mandate, whose text makes every worker a leaf', () => {
+  assertLeafWorkerHandoff(delegationMandate, 'delegation-mandate.md');
+  assert.match(
+    delegationMandate,
+    /never re-delegates its assignment or a write/,
+    'delegation-mandate.md must prohibit a worker from re-delegating',
+  );
+  for (const { file, body } of readAgentSources()) {
     assert.ok(
       collectIncludeNames(body).eager.has('delegation-mandate'),
       `src/agents/${file} must eagerly include delegation-mandate`,
     );
-
-    const subAgent = SUB_AGENT_TOOLS.filter((tool) => tools.includes(tool));
-    if (subAgent.length > 0) {
-      violations.push(
-        `src/agents/${file} lists prohibited ${subAgent.join(' and ')} in claude.tools — ` +
-          `tools: [${tools.join(', ')}]`,
-      );
-    }
   }
-
-  assert.deepEqual(
-    violations,
-    [],
-    'named workers are leaf executors, but claude.tools grants them sub-agent tools:\n' +
-      `${violations.join('\n')}\n\n` +
-      'Every src/agents role must omit Agent and Task regardless of its read/write authority. ' +
-      'Only the workflow/tool orchestrator may start workers or analysis fan-out.',
-  );
 });
 
 test('generic fallback workers return missing context upstream and ask only when invoked directly', () => {
@@ -678,22 +646,8 @@ test('generic fallback workers return missing context upstream and ask only when
   }
 });
 
-test('no agent narrows a sub-agent grant with the disproven Agent(<type>) form', () => {
-  for (const { file, rawTools } of readAgentSources()) {
-    assert.doesNotMatch(
-      rawTools,
-      /(?:Agent|Task)\(/,
-      `src/agents/${file} claude.tools must not use the parenthesised Agent(<type>)/Task(<type>) ` +
-        `form (found: ${rawTools}). It was empirically disproven as a restriction: a probe agent ` +
-        'declared with `tools: Read, Glob, Grep, Agent(Explore)` still spawned a general-purpose ' +
-        'subagent. The harness reads the parenthesised form as a plain grant and applies no type ' +
-        'restriction, so every named worker must omit Agent and Task entirely.',
-    );
-  }
-});
-
 // The mandate is the one eager carrier of the tier obligation, and its lazy pointer is what ships
-// model-tiers to every target. The pointer must name each situation the rule fragment answers, or a
+// model-tiers with the skill. The pointer must name each situation the rule fragment answers, or a
 // moved tier, a rejected parameter, a host override or an unrendered site would run unread.
 test('delegation-mandate.md binds the orchestrator to the rendered tier and lazily points at model-tiers', () => {
   assert.match(

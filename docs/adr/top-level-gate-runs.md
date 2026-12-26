@@ -64,7 +64,8 @@ The user confirmed thirteen decisions:
    the leaf's authority. Deferral requires a trusted head: the pull request author passes the
    shipped author-trust rule and the head repository is the base repository (no fork).
 10. **One delivery:** all adopting sites ship together, not staged.
-11. **Host line:** merge-gate's `Host:` line gains the value `claude-code`, so the native Claude
+11. **Host line** (amended 2026-12-26, see [below](#portable-claude-code-row-2026-12-26)):
+    merge-gate's `Host:` line gains the value `claude-code`, so the native Claude
     Code row also covers merge-gate's delegated path. `SUSPENDED deferred-gate` is allowed under both
     values; `SUSPENDED host-pr-watch` stays `t3-code` only.
 12. **Proof:** deterministic unit and contract tests prove routing; behavioral proof normally
@@ -119,9 +120,8 @@ Mechanics that follow from these decisions:
   admits only a confirmed acceptance-run opt-in; any user of the released build can give it, each
   time explicitly, and every other admission check still binds. The first `candidate` row was
   T3 Code with a Claude driver and the portable install; it became `qualified` after its recorded
-  acceptance run on release 1.87.0. The other four existing rows are qualified by the maintainer
-  decision below. A row
-  may become `qualified` only with an `authority` value and an `acceptance` entry (`doc`, `anchor`,
+  acceptance run on release 1.87.0. Every other row is qualified by a maintainer decision below.
+  A row may become `qualified` only with an `authority` value and an `acceptance` entry (`doc`, `anchor`,
   `releasedVersion`) whose document and heading exist and whose version is not newer than the
   build; a `candidate` row also needs an `authority` value and `acceptance: null`. The build checks
   both. The `candidate` flip precedes the acceptance run and ships with the mechanism; the
@@ -146,7 +146,7 @@ Mechanics that follow from these decisions:
   parameter `run_in_background` and its timeout live only in the developer guide
   ([architecture](../developer-guide/architecture.md#delegation-mandate)). The shipped
   fragments name the host's background command and its maximum background timeout, and the build's
-  harness leak guard keeps the Claude parameter out of Codex and portable output.
+  harness leak guard keeps the Claude parameter out of the portable output.
 - The lower bound of a full-suite timeout lives once, in
   [`full-suite-limits`](../../src/shared/full-suite-limits.md). It binds background and top-level
   full-suite launches only; a leaf without a qualified top-level wait keeps its ordinary foreground
@@ -171,3 +171,28 @@ record for it, `t3-project` has no active run, and no whole-suite command was ki
 foreground limit. Fix defects forward, or return a defective row to `unproven` with a note if a
 quick fix is not possible. Qualification does not relax the existing session, trust, authority,
 transport or candidate-run restrictions; native Codex outside T3 Code is not a table row.
+
+Since 2026-12-26 the three native rows named here no longer exist; see
+[Portable Claude Code row](#portable-claude-code-row-2026-12-26).
+
+## Portable Claude Code row (2026-12-26)
+
+The native builds are removed, and the portable build is the only one. The table therefore loses its
+three native rows, `INSTALL_KINDS` of the helper allows only `portable`, and the build rejects a
+native row. The two portable T3 Code rows, their evidence and the post-merge run still required for
+the Codex one stay as they were; the runs required for the native rows lapse with those rows.
+
+Claude Code outside T3 Code had only a native row, so removing it alone would have ended top-level
+long checks there. On 2026-12-26 the maintainer decided to qualify host `claude-code`, family
+`claude`, installation kind `portable`, with the authority the native row had. No acceptance run
+preceded this decision, and none is claimed: its `acceptance` entry points to this section, and
+`releasedVersion: 2.1.0` is the manifest version current at the decision, not a tested build.
+
+After the merge, the maintainer checks the row on the released build: one real interactive run in
+Claude Code outside T3 Code hands a long check to the top-level session and finishes it. If that
+fails, the row is fixed or set to `unproven`, and leaves run their gates in their own turn again.
+
+This amends decision 11: the row that also covers merge-gate's delegated path under
+`Host: claude-code` is now the portable one. The `Host:` values and the `SUSPENDED` rules of that
+decision are unchanged, and the qualification still relaxes no session, trust, authority or
+transport rule. Codex outside T3 Code still has no row.
