@@ -151,4 +151,4 @@ needs a build that differs from the portable one.
 - [Top-level gate runs](./top-level-gate-runs.md)
 - [Pragmatic test and release policy](./pragmatic-test-release-policy.md)
 - [Build system](../developer-guide/build-system.md)
-- [Switch to one portable build](../plan/2026-12-26-switch-to-one-portable-build.md)
+- [Switch to one portable build](../plan/archive/2026-12-26-switch-to-one-portable-build.md)
