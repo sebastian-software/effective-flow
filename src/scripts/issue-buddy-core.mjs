@@ -817,14 +817,17 @@ async function bindMutex(context, port) {
     }
   }
 }
+// The port must stay in 16384..32767, below the default ephemeral ranges (Linux 32768-60999, macOS
+// and Windows 49152-65535): an unrelated client connection, open or in TIME_WAIT, could otherwise hold it.
+export function mutationMutexPort(identity) {
+  return 16384 + (createHash('sha256').update(identity).digest().readUInt32BE(0) % 16384);
+}
 // Kernel ownership spans one short local read/check/write/cleanup step. All state-sharing
 // callers must use the same host/network namespace. Hash collisions deny access, never grant it.
 // The physical common Git directory is immutable across cwd, worktree and origin URL changes.
 // Only local Git reads of the runtime guard run inside; network and forge calls never do.
 async function withMutationLock(context, action) {
-  const port =
-    49152 + (createHash('sha256').update(context.identity).digest().readUInt32BE(0) % 16384);
-  const server = await bindMutex(context, port);
+  const server = await bindMutex(context, mutationMutexPort(context.identity));
   context.mutexHeld = true;
   try {
     await rejectLegacyLocks(context);

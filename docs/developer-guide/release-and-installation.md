@@ -494,9 +494,12 @@ require Node.js 22 or newer at runtime. None of them has third-party runtime dep
 existing `gh` or `gt` installations remain the remote-tracker's credential and transport boundary.
 Issue Buddy serializes every mutating operation, including retention and cleanup, through a
 dependency-free loopback mutex in `issue-buddy-core.mjs`. Its endpoint is exclusively
-`127.0.0.1:49152 + (first32bits(SHA-256(canonical physical common Git directory)) mod 16384)`;
+`127.0.0.1:16384 + (first32bits(SHA-256(canonical physical common Git directory)) mod 16384)`;
 all processes that share the runtime state must therefore use the same host and network namespace
-and have local listen permission. Bind failures stop before any directory creation or write, with
+and have local listen permission. The range 16384–32767 lies below the default ephemeral ranges of
+Linux, macOS and Windows, so an unrelated client connection does not take the port. Releases up to
+2.1.0 use a port from 49152 on and are not excluded by later ones, so concurrent passes in one
+repository must run the same release. Bind failures stop before any directory creation or write, with
 no alternate port, file fallback, invented holder identity, or trusted-payload service.
 A pass record's initial publication uses a fully written temporary file and create-only
 same-directory hardlink; later replacements use temporary-file-plus-rename. The runtime therefore

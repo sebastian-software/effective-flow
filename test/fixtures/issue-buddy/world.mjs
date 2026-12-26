@@ -1,14 +1,16 @@
 // Real primary checkout and bare Git transport; only the unavailable GitHub HTTP boundary is fake.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import * as fs from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createProcessRunner } from '../../../src/scripts/process-runner.mjs';
-import { executeOperation as buddy } from '../../../src/scripts/issue-buddy-core.mjs';
+import {
+  executeOperation as buddy,
+  mutationMutexPort,
+} from '../../../src/scripts/issue-buddy-core.mjs';
 import { executeOperation as publication } from '../../../src/scripts/plan-publication-core.mjs';
 import { executeOperation as tracker } from '../../../src/scripts/remote-tracker-core.mjs';
 import { executeOperation as lint } from '../../../src/scripts/plan-lint-core.mjs';
@@ -119,7 +121,7 @@ export async function createCrashWorld(t) {
   for (let attempt = 0; attempt < 16; attempt++) {
     const container = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), 'issue-buddy-pass-')));
     const identity = path.join(container, 'primary', '.git');
-    const port = 49152 + (createHash('sha256').update(identity).digest().readUInt32BE(0) % 16384);
+    const port = mutationMutexPort(identity);
     const probe = createServer((socket) => socket.destroy());
     try {
       probe.listen({ host: '127.0.0.1', port, exclusive: true });
