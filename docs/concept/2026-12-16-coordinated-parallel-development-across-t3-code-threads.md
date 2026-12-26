@@ -388,6 +388,16 @@ work package.
   schemas suggest. Work package 0 verifies them. Each dependent design has a fallback: no
   cross-project acceptance read without `delegatedFrom`, and no wake-up without
   `notifyOnCompletion`, so the developer calls `coordinate` again.
+- **Untested launch wave:** the host rule is met by a confirmation the developer gives, and the
+  publication thread already works this way for one thread. That one confirmation covers several
+  threads, on Claude and on Codex, is unproven. Work package 0 tests it; the fallback is one
+  confirmation per thread, which misses the interaction target.
+- **Merge behavior in launched threads:** a repository with `mergeGate.completion: merge` lets
+  every merge-gate run merge, so there `no-merge` is all that keeps an implementation thread from
+  merging. A repository with `ask`, `report` or no value gives a merge thread no authority at all.
+  No non-interactive run can mark a draft ready. Work package 0 tests the current behavior. If
+  `no-merge` does not hold in a launched thread, implementation threads stop after autopilot and
+  the gate runs only in merge threads.
 - **Host permission prompts:** launched threads inherit the caller's runtime mode. Under an
   approval-required mode, every thread stops at tool prompts. `coordinate` refuses to launch below
   the required mode and shows host waiting as its own inbox item.
@@ -439,18 +449,29 @@ work package.
 The packages target the next minor release after 2.1.0, delivered on `develop`; each plan names
 its base branch. Dependencies are written as package numbers.
 
-0. **Verify the remaining T3 host facts.**
-   - Goal: every T3 mechanism the concept relies on is verified before anything is built on it.
+0. **Verify the remaining T3 host facts and the launch and merge behavior.**
+   - Goal: every T3 mechanism and every existing launch and merge behavior the concept relies on is
+     verified before anything is built on it.
    - Scope: reading a thread by ID (status, last activity, linked PRs), `delegatedFrom` and
      `workflowRun` across projects, `outputSchema` results and `notifyOnCompletion` of
      `t3_thread_launch`. Facts already recorded for the publication thread and `schedule_task`
      are cited, not probed again. Record the results in the form of
      `docs/developer-guide/t3-delegation-transport-acceptance.md` and share them with the host
-     probe of `docs/concept/2026-12-18-cross-family-review-panel-member.md`.
+     probe of `docs/concept/2026-12-18-cross-family-review-panel-member.md`. Two tests run in a
+     disposable repository with `mergeGate.completion: merge`:
+     - Launch wave: one confirmation starts three threads, once from Claude and once from Codex.
+     - Merge behavior: a launched thread runs merge-gate with `no-merge` on a PR that is otherwise
+       ready to merge; a second one runs it without that limit on another such PR. A third runs it
+       non-interactively on a draft.
    - Done when: each fact is recorded as confirmed or refuted with the date and host version, and
-     the outdated "records no origin" statement is corrected or confirmed.
+     the outdated "records no origin" statement is corrected or confirmed. For the launch wave, the
+     record states per provider whether all three threads started without a further question. For
+     the merge behavior, it states whether the `no-merge` thread left its PR open, whether the
+     second thread merged only its own PR, and every question or permission prompt that stopped a
+     thread. A failed test selects the fallback under Risks and open questions before work
+     packages 5 and 6 are planned.
    - Dependencies: none.
-   - Handoff: `effective-flow plan "Work package 0 of concept docs/concept/2026-12-16-coordinated-parallel-development-across-t3-code-threads.md: verify the remaining T3 host facts for coordinated threads; read the concept's Verified context and Risks and open questions"`
+   - Handoff: `effective-flow plan "Work package 0 of concept docs/concept/2026-12-16-coordinated-parallel-development-across-t3-code-threads.md: verify the remaining T3 host facts and test the launch wave and the merge behavior of launched threads; read the concept's Verified context and Risks and open questions"`
 1. **Package dependencies and plan back-reference.**
    - Goal: a reader can derive package order and the plan of each package without parsing prose.
    - Scope: a machine-readable dependency line in the concept roadmap contract, written by the deep
@@ -506,7 +527,7 @@ its base branch. Dependencies are written as package numbers.
    - Done when: a concept with three dependent packages reaches approved plans with one inbox round
      per step, no thread starts without a confirmed wave, every launch stays within the cap, and a
      host without T3 receives correct invocations.
-   - Dependencies: 2, 3, 4.
+   - Dependencies: 0, 2, 3, 4.
    - Handoff: `effective-flow plan "Work package 5 of concept docs/concept/2026-12-16-coordinated-parallel-development-across-t3-code-threads.md: the coordinate tool with bundled inbox, launch-wave confirmation, approvals and planning launches; read the concept's sections Two entry points, one derivation and Interaction model"`
 6. **Implementation and merge threads.**
    - Goal: approved plans become ready PRs in parallel, and merges need only one confirmation each.
@@ -518,7 +539,7 @@ its base branch. Dependencies are written as package numbers.
    - Done when: two independent approved plans run in parallel to a merge-gate report, a blocker
      and the ready-for-review decision reach the inbox, a merge thread merges only its confirmed
      PR on GitHub and on Gitea, and no implementation thread marks ready or merges.
-   - Dependencies: 5.
+   - Dependencies: 0, 5.
    - Handoff: `effective-flow plan "Work package 6 of concept docs/concept/2026-12-16-coordinated-parallel-development-across-t3-code-threads.md: implementation threads with non-interactive merge-gate reports and merge threads with a PR-bound completion authority; read the concept's section Coordinated threads"`
 7. **Scheduled inbox report.**
    - Goal: the inbox reports itself while the developer is away.
@@ -556,14 +577,14 @@ its base branch. Dependencies are written as package numbers.
 
 The result records the second deep concept review of 2026-12-26, run against `develop` at the
 2.1.0 release. The first review of 2026-12-16 and its decisions remain part of the concept above;
-this round checked every verified-context claim against the current tree and found 15 points. Four
+this round checked every verified-context claim against the current tree and found 16 points. Five
 needed a decision; the rest were incorporated.
 
 | Area                  | Critical | Important | Note | Outcome                                                    |
 | --------------------- | -------- | --------- | ---- | ---------------------------------------------------------- |
 | Product fit           | 0        | 2         | 0    | decided (tool group), rest incorporated                    |
 | Scope                 | 0        | 0         | 2    | incorporated                                               |
-| Technical feasibility | 1        | 3         | 1    | decided (merge-gate in threads, base branch), incorporated |
+| Technical feasibility | 1        | 4         | 1    | decided (merge-gate in threads, base branch), incorporated |
 | Data and security     | 1        | 1         | 0    | decided (launch consent), rest incorporated                |
 | Risks                 | 0        | 1         | 0    | incorporated                                               |
 | Roadmap               | 1        | 0         | 2    | incorporated                                               |
@@ -578,9 +599,13 @@ Findings:
   the interactive `coordinate` asks once per launch wave; the schedule only reports the inbox and
   starts no thread.
 - **Critical – merge thread without an authority source:** merge-gate accepts merge authority only
-  from configuration, its gated answer or a relayed answer in the same session. Incorporated: a
+  from configuration, its gated answer or a relayed answer in the same session. A configured
+  `merge` covers every PR, and any other value covers none in a launched thread. Incorporated: a
   launch-carried, PR-bound completion authority is a merge-gate amendment in scope, in work
   package 6 and as an ADR candidate.
+- **Important – untested launch and merge behavior:** one confirmation for several threads and
+  `no-merge` in a launched thread were assumed. Decided: work package 0 tests both, and work
+  packages 5 and 6 depend on the result.
 - **Important – merge-gate in implementation threads:** `BLOCKED-USER` exists only for a relayed
   run in the same session. Decided: a non-interactive merge-gate under `no-merge` only reports
   blockers; ready for review and every question move to the inbox and the merge thread.
