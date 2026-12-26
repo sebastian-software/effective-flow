@@ -28,7 +28,8 @@
 - [Merge gate coordination](../adr/merge-gate-coordination.md) — The overlap notice remains active, and direct coordination awaits host qualification.
 - [Merge gate no-CI policy](../adr/merge-gate-no-ci-policy.md) — A base-specific policy governs the case where CI reports no checks.
 - [Merging requirement deltas in the delivery branch](../adr/merging-requirement-deltas-in-the-delivery-branch.md) — Delivery checks approved requirement deltas against the pinned target and candidate.
-- [Native execution-profile representation](../adr/native-execution-profile-representation.md) — Native builds represent the shared Quality and Fast intents in harness-specific forms.
+- [Native execution-profile representation](../adr/native-execution-profile-representation.md) — Superseded: the rules for Fast on the portable build live in One portable build.
+- [One portable build](../adr/one-portable-build.md) — One portable build serves Claude Code and Codex, and protected macOS validation is removed.
 - [Overview session awareness](../adr/overview-session-awareness.md) — Overview may use bounded project-session metadata and read content only after a verified association.
 - [Parallel issue planning](../adr/parallel-issue-planning.md) — A per-issue claim coordinates concurrent planning.
 - [Per-spawn model tiers](../adr/per-spawn-model-tiers.md) — Every ordinary spawn selects a provider-neutral tier from four defined tiers.

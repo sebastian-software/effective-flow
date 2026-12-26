@@ -43,7 +43,7 @@ or booleans. Copy no other field.
 
 The request carries `transport: "t3-delegate"` and the site's **Model selection site**, `role`,
 `tier`, `reason`, `retry`, `panelModel`, or `fallback` with `reason`, exactly as `model-selection`
-states them for `select`, without `harness` or `native`. The helper derives the harness from the
+states them for `select`, without `harness`. The helper derives the harness from the
 inherited instance's driver (`codex` is `codex`, `claudeAgent` is `claude`), resolves the site's
 existing tier and its rules, and targets the same provider instance: `target.providerInstanceId`
 equals `inheritedProviderInstanceId`. This contract names no model; the build-generated contract

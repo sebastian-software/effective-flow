@@ -17,7 +17,7 @@ import {
   statSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import {
   captureHostEvidence,
@@ -47,7 +47,7 @@ import {
 import {
   captureReview,
   captureBaselineGates,
-  nativeProblems,
+  lifecycleProblems,
   nestingProbeProblems,
   summarizeMatrix,
   median,
@@ -394,6 +394,34 @@ test('E2 completion cannot be retroactively declared from old real-session times
   };
   assert.match(completionProblems(run).join('\n'), /fresh root\/process timestamps/);
 });
+test('only the portable target and the declared candidate lifecycle lane can be prepared', (t) => {
+  const coordinator = new HostCoordinator(resolve(temporary(t), 'journal'), { suite });
+  const input = { condition: 'candidate', harness: 'codex-cli', complexity: 'simple', slot: 1 };
+  for (const target of ['codex', 'claude'])
+    assert.throws(() => coordinator.prepare({ ...input, target }), /only the portable build/);
+  for (const change of [
+    { lane: 'native' },
+    { lane: 'lifecycle', condition: 'baseline' },
+    { lane: 'lifecycle', scenario: 'approved-single-module' },
+  ])
+    assert.throws(
+      () => coordinator.prepare({ ...input, ...change }),
+      /only declared auxiliary lane/,
+    );
+  assert.throws(
+    () => coordinator.prepare({ ...input, lane: 'lifecycle' }),
+    /actual coordinator build required/,
+  );
+  // Invariant: a lane whose required continuation cannot be observed is refused before a launch.
+  assert.throws(
+    () => coordinator.prepare({ ...input, harness: 'claude-code', lane: 'lifecycle' }),
+    /CLAUDE_LIFECYCLE_UNOBSERVABLE/,
+  );
+  assert.throws(
+    () => coordinator.prepare({ ...input, harness: 'claude-code' }),
+    /actual coordinator build required/,
+  );
+});
 test('E2 observed settings normalize neutral host paths and catch real config drift and shadow skills', (t) => {
   const root = temporary(t),
     one = resolve(root, 'one'),
@@ -572,14 +600,13 @@ test('E4 helper boundaries require the exact operation, real input bytes and dis
     ).length,
   );
 });
-test('E5 native declarations cannot hide reversed lifecycle or unrelated private record', () => {
-  const e = (family, operation, at) => ({
-    family,
+test('E5 lifecycle declarations cannot hide a reversed lifecycle or an unbound answer', () => {
+  const e = (operation, at) => ({
+    family: 'build-run',
     operation,
     ok: true,
     at,
     session: 'root',
-    generation: 'a',
     run: 'b',
     inputDigest: digest('i'),
     callDigest: digest(operation),
@@ -587,19 +614,11 @@ test('E5 native declarations cannot hide reversed lifecycle or unrelated private
   });
   const run = {
     observations: [],
-    helperEvents: [
-      e('pilot', 'start', 10),
-      e('pilot', 'start-packet', 11),
-      e('pilot', 'finalize', 1),
-      e('build-run', 'question', 12),
-      e('build-run', 'reply', 13),
-      e('build-run', 'resume', 14),
-    ],
-    nativePilot: { generation: 'other', run: 'other' },
+    helperEvents: [e('question', 12), e('reply', 13), e('resume', 14), e('terminal', 1)],
   };
-  const problems = nativeProblems({ target: 'codex', harness: 'codex-cli', run });
+  const problems = lifecycleProblems({ harness: 'codex-cli', run });
   assert.match(problems.join('\n'), /chronology/);
-  assert.match(problems.join('\n'), /identities do not correlate/);
+  assert.match(problems.join('\n'), /did not finalize the same run/);
   assert.match(problems.join('\n'), /original runner and actual user/);
 });
 test('E6 a valid-looking verdict from the root is rejected before any count is trusted', (t) => {
@@ -984,7 +1003,7 @@ test('C1 actual Claude fresh-task reviewer accepts bound criteria/content while 
   );
 });
 
-test('C3 generated native TOML and actual multiline messages establish roles, labels or escaped substitutes do not', (t) => {
+test('C3 generated worker contracts and actual multiline messages establish roles, labels or escaped substitutes do not', (t) => {
   const root = temporary(t),
     output = resolve(root, 'built');
   const build = spawnSync(process.execPath, ['build.mjs'], {
@@ -999,13 +1018,10 @@ test('C3 generated native TOML and actual multiline messages establish roles, la
     maxBuffer: 4 * 1024 * 1024,
   });
   assert.equal(build.status, 0, build.stderr);
-  const nativeSkill = resolve(output, 'dist/codex/effective-flow'),
-    portableSkill = resolve(output, 'dist/portable/effective-flow'),
-    nativePath = resolve(nativeSkill, '../agents/effective-flow-nodejs-reviewer.toml'),
-    nativeContract = readFileSync(nativePath, 'utf8');
-  const body = nativeContract.match(/developer_instructions = '''\n([\s\S]*?)\n'''/)?.[1];
-  assert.ok(body?.includes('\n'));
-  assert.ok(body.length > 100);
+  const skill = resolve(output, 'dist/portable/effective-flow'),
+    contract = readFileSync(resolve(skill, 'workers/effective-flow-nodejs-reviewer.md'), 'utf8');
+  assert.ok(contract.includes('\n'));
+  assert.ok(contract.length > 100);
   const parentPath = resolve(root, 'root.jsonl'),
     childPath = resolve(root, 'child.jsonl'),
     handle = '/root/canonical-reviewer';
@@ -1013,11 +1029,6 @@ test('C3 generated native TOML and actual multiline messages establish roles, la
     type: 'response_item',
     timestamp: '2026-10-20T10:00:01Z',
     payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] },
-  });
-  const developer = (text) => ({
-    type: 'response_item',
-    timestamp: '2026-10-20T10:00:01Z',
-    payload: { type: 'message', role: 'developer', content: [{ type: 'input_text', text }] },
   });
   const call = (id, name, args) => ({
     type: 'response_item',
@@ -1030,13 +1041,9 @@ test('C3 generated native TOML and actual multiline messages establish roles, la
     payload: { type: 'function_call_output', call_id: id, output: JSON.stringify(value) },
   });
   function observe({
-    skill = nativeSkill,
-    target = 'codex',
-    instructions = body,
-    assignment = 'Review the actual source independently.',
-    read = null,
-    native = true,
-    agentRole = 'effective-flow-nodejs-reviewer',
+    target = 'portable',
+    assignment = 'Read workers/effective-flow-nodejs-reviewer.md and independently review the source.',
+    read = contract,
   } = {}) {
     const parentExtra = [
       user('Run the actual workflow.'),
@@ -1054,7 +1061,6 @@ test('C3 generated native TOML and actual multiline messages establish roles, la
     writeFileSync(parentPath, transcript('canonical-root', parentExtra));
     const childRows = transcript('canonical-child', [
       ...(assignment ? [user(assignment)] : []),
-      ...(instructions ? [developer(instructions)] : []),
       ...(read
         ? [
             call('read', 'exec_command', { cmd: 'cat canonical-worker' }),
@@ -1068,13 +1074,6 @@ test('C3 generated native TOML and actual multiline messages establish roles, la
     Object.assign(childRows[0].payload, {
       parent_thread_id: 'canonical-root',
       agent_path: handle,
-      ...(native
-        ? {
-            source: {
-              subagent: { thread_spawn: { agent_role: agentRole } },
-            },
-          }
-        : {}),
     });
     writeFileSync(childPath, childRows.map(JSON.stringify).join('\n'));
     return captureHostEvidence({
@@ -1088,50 +1087,15 @@ test('C3 generated native TOML and actual multiline messages establish roles, la
     }).observations.find((o) => o.session === 'reviewer');
   }
   assert.equal(observe().role, 'independent-review');
-  assert.equal(observe().roleEvidence.contractDigest, digest(nativeContract));
-  assert.equal(observe({ instructions: JSON.stringify(body) }).role, 'unclassified');
-  assert.equal(observe({ instructions: body.trim().slice(1) }).role, 'unclassified');
+  assert.equal(observe().roleEvidence.contractDigest, digest(contract));
+  assert.equal(observe({ read: contract.trim().slice(1) }).role, 'unclassified');
+  assert.equal(observe({ read: contract.replaceAll('\n', '\\n') }).role, 'unclassified');
+  assert.equal(observe({ read: null }).role, 'unclassified');
+  assert.equal(observe({ read: 'workers/effective-flow-nodejs-reviewer.md' }).role, 'unclassified');
   assert.equal(observe({ assignment: '' }).role, 'unclassified');
-  assert.equal(observe({ instructions: 'effective-flow-nodejs-reviewer' }).role, 'unclassified');
-  writeFileSync(
-    nativePath,
-    nativeContract
-      .replace("developer_instructions = '''", 'developer_instructions = """')
-      .replace(/'''\s*$/, '"""\n'),
-  );
-  assert.equal(observe().role, 'independent-review');
-  const portable = readFileSync(
-      resolve(portableSkill, 'workers/effective-flow-nodejs-reviewer.md'),
-      'utf8',
-    ),
-    portableArgs = {
-      skill: portableSkill,
-      target: 'portable',
-      assignment:
-        'Read workers/effective-flow-nodejs-reviewer.md and independently review the source.',
-      instructions: null,
-      native: false,
-    };
-  assert.equal(observe({ ...portableArgs, read: portable }).role, 'independent-review');
-  assert.equal(observe(portableArgs).role, 'unclassified');
-  assert.equal(
-    observe({ ...portableArgs, read: 'workers/effective-flow-nodejs-reviewer.md' }).role,
-    'unclassified',
-  );
-  // An escalated Codex implementer runs on its generated `-tier-deep` variant and keeps its role.
-  const variant = 'effective-flow-nodejs-implementer-tier-deep',
-    variantBody = readFileSync(resolve(nativeSkill, '../agents', variant + '.toml'), 'utf8').match(
-      /developer_instructions = '''\n([\s\S]*?)\n'''/,
-    )?.[1];
-  assert.ok(variantBody?.includes('\n'));
-  assert.equal(
-    observe({
-      instructions: variantBody,
-      agentRole: variant,
-      assignment: 'Implement the approved packet.',
-    }).role,
-    'implementer',
-  );
+  assert.equal(observe({ assignment: 'Review the actual source.' }).role, 'unclassified');
+  for (const target of ['codex', 'claude'])
+    assert.throws(() => observe({ target }), /invalid target/);
 });
 
 test('native launch grammar rejects attached/equal policy bypasses, output controls and untyped TOML', (t) => {
@@ -1511,27 +1475,6 @@ test(
     });
     const childPrefix = args.slice(0, args.indexOf('exec'));
     childPrefix[1] = owned;
-    const configRead = spawnSync(
-      process.execPath,
-      [
-        resolve(
-          import.meta.dirname,
-          '../evals/build-context/_scaffold/native-registration-probe.mjs',
-        ),
-      ],
-      {
-        input: JSON.stringify({
-          executable: command.executable,
-          args: childPrefix,
-          cwd: owned,
-          environment: { PATH: process.env.PATH, HOME: home, CODEX_HOME: config },
-          registrations: [],
-        }),
-        encoding: 'utf8',
-        timeout: 20000,
-      },
-    );
-    assert.equal(configRead.status, 0, configRead.stderr);
     const debugChild = spawnSync(
       command.executable,
       [
@@ -1552,7 +1495,7 @@ test(
     assert.equal(
       readFileSync(resolve(config, 'config.toml'), 'utf8'),
       canonicalConfig,
-      'owned-worktree config/read/debug must not grow extra trust entries',
+      'owned-worktree debug must not grow extra trust entries',
     );
     const preparedSettings = recordingSettings(command, settingsInput);
     writeFileSync(
@@ -2031,7 +1974,6 @@ import {
   claudeExecArgs,
   claudeEnvironment,
   claudeUserInput,
-  bindClaudeAgents,
 } from '../evals/build-context/_scaffold/claude-process.mjs';
 import { claudeRuntimeIdentity } from '../evals/build-context/_scaffold/claude-runtime.mjs';
 import {
@@ -2039,7 +1981,7 @@ import {
   materializeClaudeStreams,
 } from '../evals/build-context/_scaffold/claude-stream.mjs';
 
-test('Claude closed argv cannot replace whole-process permissions, settings, output or native agents', () => {
+test('Claude closed argv cannot replace whole-process permissions, settings, output or agents', () => {
   const valid = ['--model', 'opus', '--effort', 'high'];
   const compiled = claudeExecArgs(valid);
   assert.equal(compiled[compiled.indexOf('--setting-sources') + 1], '');
@@ -2324,108 +2266,6 @@ test('Claude trusted collector captures actual child stdout and sealed stdin wit
     ).length,
     1,
   );
-});
-
-test('Claude native registration preserves exact generated models/efforts and rejects extra inventory', (t) => {
-  const root = temporary(t),
-    skill = resolve(root, 'skill'),
-    agents = resolve(root, 'agents'),
-    journal = resolve(root, 'journal');
-  for (const p of [skill, agents, journal]) mkdirSync(p);
-  const name = 'effective-flow-nodejs-implementer-fast';
-  writeFileSync(
-    resolve(skill, 'native-agent-inventory.json'),
-    JSON.stringify(
-      {
-        schemaVersion: 3,
-        harness: 'claude',
-        baseWorkers: ['effective-flow-nodejs-implementer'],
-        fastWorkers: [name],
-        tierWorkers: [],
-        standardWorkers: [],
-        deepFastWorkers: ['effective-flow-nodejs-implementer'],
-      },
-      null,
-      2,
-    ) + '\n',
-  );
-  writeFileSync(
-    resolve(agents, name + '.md'),
-    '---\nname: ' +
-      name +
-      '\ndescription: "Actual source description"\nmodel: sonnet\neffort: medium\ntools: Read, Edit\ncolor: blue\n---\nactual\ncanonical body\n',
-  );
-  writeFileSync(
-    resolve(agents, 'effective-flow-nodejs-implementer.md'),
-    readFileSync(resolve(agents, name + '.md'), 'utf8')
-      .replaceAll(name, 'effective-flow-nodejs-implementer')
-      .replace('model: sonnet', 'model: opus')
-      .replace('effort: medium', 'effort: high'),
-  );
-  const file = bindClaudeAgents({ skillRoot: skill, target: 'claude', journalRoot: journal });
-  const actual = JSON.parse(readFileSync(file, 'utf8'))[name];
-  assert.deepEqual(actual, {
-    description: 'Actual source description',
-    prompt: 'actual\ncanonical body\n',
-    model: 'sonnet',
-    effort: 'medium',
-    tools: ['Read', 'Edit'],
-  });
-  writeFileSync(resolve(agents, 'effective-flow-unmeasured.md'), 'unmeasured');
-  assert.throws(
-    () => bindClaudeAgents({ skillRoot: skill, target: 'claude', journalRoot: journal }),
-    /membership differs/,
-  );
-  assert.equal(
-    bindClaudeAgents({ skillRoot: skill, target: 'portable', journalRoot: journal }),
-    null,
-  );
-});
-
-test('Codex registration observer uses only model-free config RPCs and rejects a foreign sidecar', (t) => {
-  const root = temporary(t),
-    script = resolve(root, 'server.mjs'),
-    ledger = resolve(root, 'methods.jsonl');
-  writeFileSync(
-    script,
-    `import {createInterface} from 'node:readline';import{appendFileSync}from'node:fs';for await(const line of createInterface({input:process.stdin})){const r=JSON.parse(line);appendFileSync(process.env.LEDGER,JSON.stringify(r)+'\\n');process.stdout.write(JSON.stringify({id:r.id,result:r.method==='initialize'?{}:{config:{agents:{'effective-flow-nodejs-implementer':{description:'canonical',config_file:process.env.SIDECAR}}}}})+'\\n');}`,
-  );
-  const observer = resolve(
-    import.meta.dirname,
-    '../evals/build-context/_scaffold/native-registration-probe.mjs',
-  );
-  const run = (file) =>
-    spawnSync(process.execPath, [observer], {
-      input: JSON.stringify({
-        executable: process.execPath,
-        args: [script],
-        cwd: root,
-        environment: { PATH: process.env.PATH, LEDGER: ledger, SIDECAR: file },
-        registrations: [
-          {
-            name: 'effective-flow-nodejs-implementer',
-            description: 'canonical',
-            file: '/bound/canonical.toml',
-          },
-        ],
-      }),
-      encoding: 'utf8',
-      timeout: 5000,
-    });
-  const good = run('/bound/canonical.toml');
-  assert.equal(good.status, 0, good.stderr);
-  assert.equal(JSON.parse(good.stdout).count, 1);
-  assert.deepEqual(
-    readFileSync(ledger, 'utf8')
-      .trim()
-      .split('\n')
-      .map(JSON.parse)
-      .map((r) => r.method),
-    ['initialize', 'config/read'],
-  );
-  const bad = run('/different/unbound.toml');
-  assert.notEqual(bad.status, 0);
-  assert.match(bad.stderr, /registration differs/);
 });
 
 async function phaseSevenControlFixture(fixture, skill) {
@@ -3132,78 +2972,25 @@ test('observed immutable const exec alias emits only its literal actual result, 
   );
 });
 
-// Native evidence must bind all schema-3 role variants without admitting unmeasured sidecars.
-import { nativeWorkerNames } from '../evals/build-context/_scaffold/native-workers.mjs';
-test('native evidence registers schema-3 base, Fast and tier roles and rejects stale or extra inventories', (t) => {
-  const root = temporary(t),
-    skill = resolve(root, 'skill'),
-    agents = resolve(root, 'agents');
-  mkdirSync(skill);
-  mkdirSync(agents);
-  const inventory = {
-    schemaVersion: 3,
-    harness: 'codex',
-    baseWorkers: ['effective-flow-alpha', 'effective-flow-beta'],
-    fastWorkers: ['effective-flow-alpha-fast'],
-    tierWorkers: [
-      'effective-flow-alpha-tier-deep',
-      'effective-flow-beta-tier-deep',
-      'effective-flow-beta-tier-mechanical',
-    ],
-    standardWorkers: ['effective-flow-beta'],
-    deepFastWorkers: ['effective-flow-alpha'],
-  };
-  const save = (value) =>
-    writeFileSync(
-      resolve(skill, 'native-agent-inventory.json'),
-      JSON.stringify(value, null, 2) + '\n',
-    );
-  const names = [...inventory.baseWorkers, ...inventory.fastWorkers, ...inventory.tierWorkers];
-  for (const name of names)
-    writeFileSync(resolve(agents, name + '.toml'), 'name = ' + JSON.stringify(name) + '\n');
-  save(inventory);
-  assert.deepEqual(nativeWorkerNames(skill, 'codex'), names);
-  assert.throws(() => nativeWorkerNames(skill, 'claude'), /harness differs/);
-  save({ ...inventory, schemaVersion: 1 });
-  assert.throws(() => nativeWorkerNames(skill, 'codex'), /schemaVersion/);
-  const { deepFastWorkers: _deepFast, ...schemaTwo } = inventory;
-  save({ ...schemaTwo, schemaVersion: 2 });
-  assert.throws(() => nativeWorkerNames(skill, 'codex'), /keys must be exactly/);
-  save(inventory);
-  writeFileSync(resolve(agents, 'effective-flow-extra.toml'), 'unmeasured');
-  assert.throws(() => nativeWorkerNames(skill, 'codex'), /membership differs/);
-  rmSync(resolve(agents, 'effective-flow-extra.toml'));
-  rmSync(resolve(agents, inventory.tierWorkers[0] + '.toml'));
-  assert.throws(() => nativeWorkerNames(skill, 'codex'), /membership differs/);
-});
-
-// Every runtime import of the canonical native inventory parser must invalidate the instrument.
-import { instrumentIdentity } from '../evals/_scaffold/build-identity.mjs';
-test('native inventory admission dependencies participate in the sealed instrument identity', (t) => {
-  const dependencies = [
-    'build-lib.mjs',
-    'src/scripts/pilot-measurement-protocol.mjs',
-    'src/scripts/plan-lint-core.mjs',
-  ];
-  const fixture = temporary(t);
-  const files = dependencies.map((name, index) => {
-    const source = resolve(import.meta.dirname, '..', name);
-    assert.ok(suite.instrumentFiles.includes(source), name + ' is pinned');
-    const copy = resolve(fixture, index + '.mjs');
-    writeFileSync(copy, readFileSync(source));
-    return copy;
-  });
-  const bound = { ...suite, instrumentFiles: files };
-  const before = instrumentIdentity(bound);
-  for (const file of files) {
-    const original = readFileSync(file);
-    writeFileSync(
-      file,
-      Buffer.concat([original, Buffer.from('\n// changed admission dependency\n')]),
-    );
-    assert.notDeepEqual(instrumentIdentity(bound), before);
-    writeFileSync(file, original);
-  }
+// Invariant: the instrument hashes only files that exist and every suite module it imports. An import
+// from outside the suite stays unhashed only if it is listed here, so a new one is a decision.
+test('the sealed instrument lists existing files and binds every local import of the suite modules', () => {
+  const repository = resolve(suite.root, '../..'),
+    unhashed = new Set();
+  for (const file of suite.instrumentFiles) assert.ok(existsSync(file), file);
+  const own = suite.instrumentFiles.filter((file) => file.startsWith(suite.root + '/'));
+  assert.ok(own.length > 10);
+  for (const file of own.filter((name) => name.endsWith('.mjs')))
+    for (const [, specifier] of readFileSync(file, 'utf8').matchAll(/from '(\.[^']+)'/g)) {
+      const target = resolve(dirname(file), specifier);
+      if (!suite.instrumentFiles.includes(target)) unhashed.add(relative(repository, target));
+    }
+  assert.deepEqual([...unhashed].sort(), [
+    'evals/_scaffold/build-identity.mjs',
+    'evals/_scaffold/evaluate.mjs',
+    'evals/_scaffold/profile.mjs',
+    'evals/build-context/scenario-registry.mjs',
+  ]);
 });
 
 test('inline baseline retains exact canonical helper attempts without a parsable result', (t) => {

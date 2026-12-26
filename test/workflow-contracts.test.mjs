@@ -52,6 +52,7 @@ import {
   SUCCESSOR_SETS,
   successorOf,
 } from '../src/scripts/config-resolve-core.mjs';
+import { WORKER_CAPABILITIES, requiredLimitStatement } from './support/worker-capabilities.mjs';
 import { parseWorkflowYaml } from '../src/scripts/conflict-validation-core.mjs';
 import { GATE_SKIP_REASONS } from '../src/scripts/issue-plan-core.mjs';
 import { executeOperation as remoteTrackerOperation } from '../src/scripts/remote-tracker-core.mjs';
@@ -2358,8 +2359,8 @@ test('every setup lazy pointer names the decision point that loads it', () => {
         '### Allowlist step (Claude Code only)',
         '### Step 7: Optional decisions',
       ),
-      trigger: /(?=[\s\S]*`claude`)(?=[\s\S]*`portable` running in Claude Code)/,
-      decision: 'the build-target decision that offers the allowlist step',
+      trigger: /this session runs in Claude Code/,
+      decision: 'the host decision that offers the allowlist step',
     },
   ];
   // The Targeted fragment loads the owning fragments itself, so it is the one other host they may
@@ -3678,7 +3679,7 @@ test('advanced settings still exclude Targeted from block 10 and only the Target
 // The check above is satisfied vacuously by a *deleted* pointer: a name nobody references is a
 // name nobody can dangle. That is harmless for a fragment several tools point at, and fatal for
 // one whose only route into the build's closure is a single pointer inside another fragment —
-// delete it and the fragment stops shipping to every target, with the build and the suite green.
+// delete it and the fragment stops shipping, with the build and the suite green.
 // Both such fragments are pinned here, by the trigger token of their decision point rather than by
 // the whole clause, so rewording stays free while losing the pointer or its condition fails.
 test('every fragment reachable only through a shared-fragment pointer keeps that pointer', () => {
@@ -7302,12 +7303,10 @@ test('next-steps reconciles a verified completion with an unfinished associated 
   };
 
   assertContract(flatFragment, 'source contract');
-  for (const harness of ['claude', 'codex', 'portable']) {
-    const context = `shared/next-steps.md (${harness})`;
-    const rendered = renderBody(resolved, harness, { ...refConfig, context });
-    assertNoUnresolvedEagerIncludes(rendered, { context });
-    assertContract(rendered, `${harness}: rendered contract`);
-  }
+  const context = `shared/next-steps.md`;
+  const rendered = renderBody(resolved, { ...refConfig, context });
+  assertNoUnresolvedEagerIncludes(rendered, { context });
+  assertContract(rendered, 'rendered contract');
 });
 
 test('every returning delegation announces the next-step suppression', () => {
@@ -7683,10 +7682,10 @@ test('no source cites the non-existent "Host and CLI detection" section', () => 
   }
 });
 
-test('the pr-review-integration fragment resolves through the build into all three targets', () => {
+test('the pr-review-integration fragment resolves through the build', () => {
   const fragment = source('src/shared/pr-review-integration.md');
 
-  // The fragment ships once per harness as a lazily loaded shared/pr-review-integration.md
+  // The fragment ships as a lazily loaded shared/pr-review-integration.md
   // (build.mjs's #99 guard). That path resolves nested eager includes — the fragment loads
   // `pr-review-comments` and `security-disclosure-gate` that way — and, since the shipped-fragment
   // path gained the lazy resolver, nested lazy fences as well.
@@ -7713,26 +7712,24 @@ test('the pr-review-integration fragment resolves through the build into all thr
     readFragment: (name) => source(`src/shared/${name}.md`),
   });
 
-  for (const harness of ['claude', 'codex', 'portable']) {
-    const context = `shared/pr-review-integration.md (${harness})`;
-    const rendered = renderBody(resolved, harness, { ...refConfig, context });
-    assertNoUnresolvedEagerIncludes(rendered, { context });
-    assert.match(rendered, /review-create/, harness);
-    assert.match(rendered, /<!-- effective-flow-pr-review -->/, harness);
-    assert.match(rendered, /Never approve and never request changes/, harness);
+  const context = `shared/pr-review-integration.md`;
+  const rendered = renderBody(resolved, { ...refConfig, context });
+  assertNoUnresolvedEagerIncludes(rendered, { context });
+  assert.match(rendered, /review-create/);
+  assert.match(rendered, /<!-- effective-flow-pr-review -->/);
+  assert.match(rendered, /Never approve and never request changes/);
 
-    // The security gate on this published surface is unconditional: making it switchable by a
-    // configuration key must not ship green. Pinned as the rule rather than as one sentence —
-    // any wording is accepted as long as it still binds the gate, states that no configuration
-    // key changes it, and names `delivery.prReview` as included in that.
-    const gateRule = rendered.split(/\n{2,}/).find((block) => /no configuration key/i.test(block));
-    assert.ok(
-      gateRule,
-      `${harness}: the fragment must state that no configuration key changes the security gate`,
-    );
-    assert.match(gateRule, /gate|security/i, harness);
-    assert.match(gateRule, /delivery\.prReview/, harness);
-  }
+  // The security gate on this published surface is unconditional: making it switchable by a
+  // configuration key must not ship green. Pinned as the rule rather than as one sentence —
+  // any wording is accepted as long as it still binds the gate, states that no configuration
+  // key changes it, and names `delivery.prReview` as included in that.
+  const gateRule = rendered.split(/\n{2,}/).find((block) => /no configuration key/i.test(block));
+  assert.ok(
+    gateRule,
+    'the fragment must state that no configuration key changes the security gate',
+  );
+  assert.match(gateRule, /gate|security/i);
+  assert.match(gateRule, /delivery\.prReview/);
 });
 
 test('every one of the three delivery call sites and review.md load the pr-review-integration fragment exactly once', () => {
@@ -17915,7 +17912,7 @@ test('the plan-archival fragment states its detection, states and cleanup', () =
   assert.match(fragment, /neither reads from nor writes to it/);
   assert.match(fragment, /Its one destructive\s+act is on a \*\*project\*\* file/);
   // Neither may be named as a flow that archives: they keep no plan file, so
-  // saying so would ship a false statement in all three targets.
+  // saying so would ship a false statement.
   const opening = fragment.slice(0, fragment.indexOf('### Inputs'));
   assert.match(
     opening,
@@ -33807,22 +33804,15 @@ test('the acceptance-reviewer agent is a read-only leaf with the lens areas, ver
   const raw = source('src/agents/acceptance-reviewer.md');
   const frontmatter = raw.split('---')[1];
   assert.match(frontmatter, /^tier: deep$/m);
-  assert.match(frontmatter, /sandbox_mode: read-only/);
-  const tools = frontmatter
-    .match(/tools: \[([^\]]*)\]/)[1]
-    .split(',')
-    .map((tool) => tool.trim());
-  assert.deepEqual(tools, ['SendMessage', 'Read', 'Glob', 'Grep', 'Skill']);
-  for (const forbidden of ['Agent', 'Task', 'Bash', 'Write', 'Edit', 'NotebookEdit']) {
-    assert.equal(tools.includes(forbidden), false, `${forbidden} must not be granted`);
-  }
+  const capabilities = WORKER_CAPABILITIES['acceptance-reviewer'];
+  assert.deepEqual(capabilities, { editsFiles: false, runsWritingCommands: false });
   const { eager } = collectIncludeNames(raw);
   for (const name of ['delegation-mandate', 'reviewer-assigned-change', 'skill-discovery']) {
     assert.ok(eager.has(name), `missing eager include ${name}`);
   }
   const agent = prose(raw);
   assert.match(agent, /## Recommended skills - `effective-delivery`/);
-  assert.match(agent, /Stay read only and run no command that writes/);
+  assert.match(agent, requiredLimitStatement(capabilities));
   assert.match(agent, /Area: `Acceptance` or `Architecture`, nothing else/);
   assert.match(agent, /exactly one verdict: `complete`, `incomplete` or `undetermined`/);
   assert.match(agent, /`<source>#criterion-<key8>: <verdict>/);

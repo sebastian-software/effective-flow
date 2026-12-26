@@ -42,11 +42,10 @@ before Phase 1 performs gate work.
    continue the merge gate unchanged.
 
 2. `harnessFamily` is the `model-selection` harness of the spawn tool this run holds, and
-   `installKind` is `portable` for the `{{BUILD_TARGET}}` build `portable`, else `native`. Without
-   a harness family the run records no observation and continues the merge gate unchanged. A
-   `Resumed wait:` dispatch, or another re-dispatch (a `Deferred gate result:` one included) whose
-   wisdom file holds an observation handle, reserves nothing and continues that observation per
-   "Suspended observation". A `Deferred gate result:` dispatch whose wisdom file holds no handle,
+   `installKind` is always `portable`. Without a harness family the run records no observation and
+   continues the merge gate unchanged. A `Resumed wait:` dispatch, or another re-dispatch (a
+   `Deferred gate result:` one included) whose wisdom file holds an observation handle, reserves
+   nothing and continues that observation per "Suspended observation". A `Deferred gate result:` dispatch whose wisdom file holds no handle,
    as after a finalizing `BLOCKED-USER`, is a fresh run and reserves afresh.
 3. When inventory returned exactly one present generation, invoke `start-gate-observation` with an
    stdin object containing exactly these keys:
@@ -59,7 +58,7 @@ before Phase 1 performs gate work.
      "configState": "<disabled|invalid|enabled>",
      "generationState": "<inventory generationState>",
      "mode": "<merge|report>",
-     "installKind": "<native|portable>",
+     "installKind": "portable",
      "harnessFamily": "<claude|codex>"
    }
    ```

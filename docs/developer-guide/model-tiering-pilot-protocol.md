@@ -8,8 +8,8 @@ and the guarded operations implemented by
 protocol itself activates nothing: setup (Guided or Targeted) starts a baseline only through a confirmed action,
 a measured `build`, `refactor` or `fix` run lets the helper activate that baseline automatically once its
 preregistered conditions pass, and these three are the only workflows that record runs and request
-Fast. Portable
-builds are measured like native ones and may request Fast only on a qualified harness.
+Fast. The portable
+build may request Fast only on a qualified harness.
 
 ## Authority and drift control
 
@@ -70,7 +70,7 @@ never forces a new generation. State persisted under `1.2.0` has no snapshot.
 
 The records of 2026-11-21: Claude Code portable `qualified` (host 2.1, child ran
 `claude-sonnet-5-5` at `medium` under T3 Code); Codex portable `unproven`, because the probe could
-not run. Native records keep the sidecar rendering and need no probe.
+not run. Stored records of the removed native builds stay readable and need no probe.
 
 ## Local lifecycle and operation boundary
 
@@ -386,7 +386,7 @@ fragment that owns its exact payloads:
   only for a `baseline` or `active` generation. The harness family comes only from the parameter shape
   of the spawn tool the run holds (Claude Code's Agent tool is `claude`, a Codex spawn is `codex`); a
   client surface such as T3 Code is no signal, and without the signal the run is unmeasured Quality.
-  `start` carries `installKind` (from the build target) and `harnessFamily`. A run whose trusted
+  `start` carries `installKind` (`portable`; a `native` kind is refused at admission, while stored native records stay readable) and `harnessFamily`. A run whose trusted
   caller region carries `Caller: iterate` is measured, runs Quality and records `correction-pass` at
   gate priority 0. A packet not reserved as `fast`, or whose `start-packet` carried
   `admission-changed`, reports `not-applicable`; every other `modelCompliance` value follows the
@@ -553,7 +553,7 @@ every implementation spawn.
 Each Fast packet also records `modelCompliance`: `verified` when every observed turn ran on the
 Fast alias and not on a Quality (`deep-fast` or `deep`) model, with the Fast effort, on a host whose major.minor equals
 the installed record's; `mismatch` when a check fails; `unverified` when no observation exists
-(always the case for a native Fast attempt, and for a `fast` reservation whose attempt left no
+(always the case for a stored native Fast attempt, and for a `fast` reservation whose attempt left no
 child: a spawn rejected before any child started or a Quality-only run after an unpersisted
 incident); `not-applicable` for a packet not reserved as `fast`, an
 `admission-changed` fallback or a packet that never started. `mismatch` packets keep their work but

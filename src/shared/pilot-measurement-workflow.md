@@ -59,8 +59,7 @@ inventory-proven persisted state separately as the incident target.
    classify it as `configState=disabled|invalid|enabled`. Do not repair or write it. Disabled or
    invalid selects `eligibility=not-evaluated + selectedProfile=quality` for every packet and calls
    no pilot operation.
-2. This installation is the `{{BUILD_TARGET}}` build, fixed when it was built: `installKind` is
-   `portable` for a `portable` build and `native` otherwise. `harnessFamily` is the
+2. `installKind` is always `portable`; the helper refuses any other kind. `harnessFamily` is the
    `model-selection` harness of the spawn tool this orchestrator holds; without one the run is
    unmeasured and calls no pilot operation.
 3. With `configState=enabled` and a harness family, call the read-only `inventory` operation with
@@ -113,7 +112,7 @@ inventory-proven persisted state separately as the incident target.
 
 ### Reservation
 
-Classify every initial packet completely before `start`, in this order: the native capability
+Classify every initial packet completely before `start`, in this order: the profile capability
 check, the packet snapshot gate, coupling, and the ordered exclusion gate. The packet snapshot gate
 reads a freshly rooted packet snapshot; pre-existing unattributable dirtiness in an allowed Fast
 path is `unclear-ownership`. Coupled packets share Quality; disjoint packets may mix profiles only
@@ -146,7 +145,7 @@ packet entry per classified initial packet in a fixed order:
   "generationId": "<inventory generationId>",
   "configState": "enabled",
   "workflow": "<build|refactor|fix>",
-  "installKind": "<native|portable>",
+  "installKind": "portable",
   "harnessFamily": "<claude|codex>",
   "packets": ["<one wire-shape entry per packet>"]
 }
@@ -158,7 +157,7 @@ after `LOCKED` or the `PROFILE_UNAVAILABLE` below. Any other failure creates no 
 classification is discarded, and the value-free reason is reported. The inventory-proven
 persisted state stays known and remains the incident target. Another open record or observation
 never blocks `start`; the helper only marks the overlap. `PROFILE_UNAVAILABLE` rejects a `fast`
-packet of a portable harness the generation snapshot does not qualify: reclassify that packet
+packet of a harness the generation snapshot does not qualify: reclassify that packet
 `profile-unavailable` and send `start` once more.
 
 ### Packet timing

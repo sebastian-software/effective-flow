@@ -600,8 +600,8 @@ test('terminal refuses missing gates/evidence, foreign Git identity, stale gate 
 });
 
 // Invariant: `limited` is an environment result of a validation gate only: it names its failed
-// prerequisite and never stands in for a protected remote gate's required proof.
-test('a limited receipt names its prerequisite and stays off non-validation and protected remote gates', async (t) => {
+// prerequisite.
+test('a limited receipt names its prerequisite and stays off non-validation gates', async (t) => {
   const live = await setupDelivery(await start(fixture(t)));
   const evidence = [durable(live)];
   await assert.rejects(issue(live, 'implementation', evidence, LIMITED), error('INCOMPLETE_GATES'));
@@ -621,18 +621,63 @@ test('a limited receipt names its prerequisite and stays off non-validation and 
   const value = JSON.parse(readFileSync(path.join(receipt.root, receipt.path)));
   assert.equal(value.outcome, 'limited');
   assert.equal(value.prerequisite, 'git-checkout');
+});
 
+// Invariant: a record from the removed protected remote validation is refused by name wherever it
+// enters, never as an unknown field of a closed schema.
+const REMOTE_VALIDATION = {
+  protocol: 'effective-flow.protected-validation/1',
+  requiredGates: ['final-validation'],
+  policyDigest: contentDigest('original protected policy'),
+};
+const remoteUnsupported = (failure) =>
+  failure.code === 'REMOTE_VALIDATION_UNSUPPORTED' &&
+  /protected remote validation is no longer supported/.test(failure.message);
+
+// Rewrites a retained record with a remoteValidation field and returns its matching reference, so
+// neither the digest nor the closed schema can hide the named refusal.
+function addRemoteValidation(ref, remoteValidation) {
+  const file = path.join(ref.root, ref.path);
+  const bytes = encodeControl({ ...JSON.parse(readFileSync(file)), remoteValidation });
+  writeFileSync(file, bytes);
+  return { ...ref, digest: contentDigest(bytes) };
+}
+
+test('create refuses remoteValidation by name before reserving the run', async (t) => {
   const fx = fixture(t);
-  fx.input.remoteValidation = {
-    protocol: 'effective-flow.protected-validation/1',
-    requiredGates: ['final-validation'],
-    policyDigest: contentDigest('original protected policy'),
-  };
-  const remote = await setupDelivery(await start(fx));
+  fx.input.remoteValidation = REMOTE_VALIDATION;
+  await assert.rejects(fx.call('create', fx.input), remoteUnsupported);
+  assert.equal(existsSync(path.join(fx.root, '.effective-flow', 'build-runs')), false);
+});
+
+test('a stored request with remoteValidation is refused by name', async (t) => {
+  const live = await start(fixture(t));
+  const { digest } = addRemoteValidation(live.created.request, REMOTE_VALIDATION);
   await assert.rejects(
-    issue(remote, 'final-validation', [durable(remote)], LIMITED),
-    (failure) => failure.code === 'REMOTE_VALIDATION_REQUIRED' && /limited/.test(failure.message),
+    live.call('validate', { ...live.common, requestDigest: digest }),
+    remoteUnsupported,
   );
+});
+
+test('a stored receipt with remoteValidation is refused by name', async (t) => {
+  const live = await setupDelivery(await start(fixture(t)));
+  const receipt = await issue(live, 'implementation', [durable(live)]);
+  const checkpoint = (evidence) =>
+    live.call('checkpoint', {
+      ...live.common,
+      checkpointId: 'after-implementation',
+      agentHandle: 'original-child-handle',
+      completed: ['implementation'],
+      pending: REQUIRED_GATES.filter((gate) => gate !== 'implementation'),
+      evidence,
+    });
+  const stored = addRemoteValidation(receipt, {
+    requestRef: receipt,
+    resultRef: receipt,
+    validatorHandle: 'independent-validator',
+    consumed: receipt,
+  });
+  await assert.rejects(checkpoint([stored]), remoteUnsupported);
 });
 
 // Invariant: a PR-lane run completes with limited final validation, and DONE discloses the

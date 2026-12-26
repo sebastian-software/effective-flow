@@ -1,4 +1,4 @@
-// Shared test support: the native Fast-profile declarations of build.mjs, read from its source
+// Shared test support: the Fast-profile and model-tier declarations of build.mjs, read from its source
 // because build.mjs runs the build on import. Tests that render a Fast-carrying source derive their
 // render configuration here instead of copying model names or the implementer set, so a mapping or
 // routing change reaches every such test at once. This module declares no test.
@@ -22,7 +22,7 @@ export const FAST_CAPABLE_ROUTE_IDS = Object.freeze(
   [...declaration('FAST_CAPABLE_ROUTE_IDS').matchAll(/'([^']+)'/g)].map(([, route]) => route),
 );
 
-// The native Fast mapping, in the shape `validateAgentProfileMappings` accepts.
+// The Fast mapping, in the shape `validateAgentProfileMappings` accepts.
 export const AGENT_PROFILE_MAPPINGS = (() => {
   const text = declaration('AGENT_PROFILE_MAPPINGS');
   const claude = text.match(/claude: Object\.freeze\(\{ model: '([^']+)', effort: '([^']+)' \}\)/);
@@ -88,7 +88,7 @@ export const PANEL_MODEL_ALLOWLIST = (() => {
   return Object.freeze({ claude: list('claude'), codex: list('codex') });
 })();
 
-// The T3 Code catalog pin of every Claude alias, as build.mjs writes it into the portable contract.
+// The T3 Code catalog pin of every Claude alias, as build.mjs writes it into the shipped contract.
 export const T3_MODEL_PINS = (() => {
   const text = declaration('T3_MODEL_PINS');
   const pins = [...text.matchAll(/(\w+): '([^']+)'/g)];

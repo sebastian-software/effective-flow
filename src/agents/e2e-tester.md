@@ -1,12 +1,6 @@
 ---
 description: "Thin end-to-end adapter: routes browser journeys to effective-web, non-browser API or CLI workflow tests to effective-engineering, and established-check execution to effective-delivery."
 tier: standard
-claude:
-  color: yellow
-  tools: [SendMessage, Read, Write, Edit, Bash, Glob, Grep, Skill]
-codex:
-  # danger-full-access deliberately: Playwright browser download (cache outside the workspace) and network access to the local dev server are blocked under workspace-write
-  sandbox_mode: danger-full-access
 ---
 
 # Effective Flow E2E Tester

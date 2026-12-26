@@ -86,16 +86,6 @@ function parseScalar(rawValue, key, context) {
   return value;
 }
 
-// Extract the indented block of a nested `section:` header, or null if absent.
-function sectionBlock(frontmatter, section) {
-  const sectionRe = new RegExp(`^${escapeRegex(section)}:\\s*$`, 'm');
-  const sectionMatch = sectionRe.exec(frontmatter);
-  if (!sectionMatch) return null;
-  const afterSection = frontmatter.slice(sectionMatch.index + sectionMatch[0].length);
-  const sectionEnd = afterSection.search(/^\S/m);
-  return sectionEnd === -1 ? afterSection : afterSection.slice(0, sectionEnd);
-}
-
 export function getField(frontmatter, key, { required = false, context } = {}) {
   const re = new RegExp(`^${escapeRegex(key)}:(.*)$`, 'm');
   const match = frontmatter.match(re);
@@ -108,77 +98,6 @@ export function getField(frontmatter, key, { required = false, context } = {}) {
     throw new Error(`Empty required field "${key}"${contextSuffix(context)}`);
   }
   return value;
-}
-
-export function getNested(frontmatter, section, key, { context } = {}) {
-  const block = sectionBlock(frontmatter, section);
-  if (block === null) return '';
-  const keyRe = new RegExp(`^\\s+${escapeRegex(key)}:(.*)$`, 'm');
-  const match = block.match(keyRe);
-  if (!match) return '';
-  return parseScalar(match[1], `${section}.${key}`, context);
-}
-
-export function getNestedArray(frontmatter, section, key, { context } = {}) {
-  const block = sectionBlock(frontmatter, section);
-  if (block === null) return '';
-  const keyRe = new RegExp(`^\\s+${escapeRegex(key)}:(.*)$`, 'm');
-  const keyMatch = block.match(keyRe);
-  if (!keyMatch) return '';
-  const rest = keyMatch[1].trim();
-  if (!rest.startsWith('[')) {
-    throw new Error(`Expected inline array for "${section}.${key}"${contextSuffix(context)}`);
-  }
-  if (!rest.endsWith(']')) {
-    throw new Error(`Unterminated inline array for "${section}.${key}"${contextSuffix(context)}`);
-  }
-  return rest.slice(1, -1).replace(/\s/g, '');
-}
-
-export function getNestedList(frontmatter, section, key, { context } = {}) {
-  const block = sectionBlock(frontmatter, section);
-  if (block === null) return '';
-  // `[ \t]*` (not `\s*`) so the same-line-value match cannot cross the newline
-  // and swallow the first item of a multi-line list.
-  const keyRe = new RegExp(`^(\\s+)${escapeRegex(key)}:[ \\t]*(.*)$`, 'm');
-  const keyMatch = block.match(keyRe);
-  if (!keyMatch) return '';
-  const keyIndent = keyMatch[1].length;
-  const rest = keyMatch[2].trim();
-
-  // Inline array [a, b, c]
-  if (rest.startsWith('[')) {
-    if (!rest.endsWith(']')) {
-      throw new Error(`Unterminated inline list for "${section}.${key}"${contextSuffix(context)}`);
-    }
-    const items = rest
-      .slice(1, -1)
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    return items.map((item) => `  - ${item}`).join('\n');
-  }
-
-  // Multi-line list: contiguous `- item` lines indented deeper than the key.
-  // Stops at the first blank line or dedent so it cannot absorb items from a
-  // following key or block.
-  const afterKey = block.slice(keyMatch.index + keyMatch[0].length);
-  const items = [];
-  let started = false;
-  for (const line of afterKey.split('\n')) {
-    const itemMatch = line.match(/^(\s+)-\s+(.+)/);
-    if (itemMatch && itemMatch[1].length > keyIndent) {
-      items.push(`  - ${itemMatch[2].trim()}`);
-      started = true;
-    } else if (line.trim() === '') {
-      // The newline right after the key line is not a separator; only a blank
-      // line *after* the first item ends the list.
-      if (started) break;
-    } else {
-      break; // dedent or a different key ends the list
-    }
-  }
-  return items.join('\n');
 }
 
 // Context budget (#99): every `src/tools/<name>.md` declares the line budget of its
@@ -292,28 +211,6 @@ export function firstSentence(text) {
   return (match ? match[1] : cleaned).trim();
 }
 
-export function tomlString(value) {
-  return JSON.stringify(value);
-}
-
-export function normalizeCodexSandboxMode(mode, skillName) {
-  const normalized = {
-    full: 'danger-full-access',
-    read_only: 'read-only',
-    'read-only': 'read-only',
-    'workspace-write': 'workspace-write',
-    'danger-full-access': 'danger-full-access',
-  }[mode];
-
-  if (!mode) return '';
-
-  if (!normalized) {
-    throw new Error(`Unsupported codex sandbox_mode "${mode}" for ${skillName}`);
-  }
-
-  return normalized;
-}
-
 const CLAUDE_EFFORT_LEVELS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 const CODEX_REASONING_EFFORT_LEVELS = new Set([
   'none',
@@ -398,7 +295,7 @@ export function validateAgentProfileMappings(mappings, { context } = {}) {
 // agent source declares only its default `tier:`, and every spawn instruction in `src/tools` or
 // `src/shared` carries a `<!-- spawn-site:<owner>/<id> -->` marker line whose site resolves through
 // the `## Spawn sites` table in `src/shared/model-tiers.md`. The build replaces each marker line
-// with that site's rendered tier line in the target's own form.
+// with that site's rendered tier line.
 export const MODEL_TIERS = Object.freeze(['mechanical', 'standard', 'deep-fast', 'deep']);
 // The tiers that never move down: `deep` never moves, and `deep-fast` moves only up to `deep`.
 const NO_DOWNWARD_MOVE_TIERS = Object.freeze(['deep-fast', 'deep']);
@@ -407,14 +304,9 @@ const MODEL_TIER_HARNESS_KEYS = Object.freeze({
   claude: Object.freeze(['model', 'effort']),
   codex: Object.freeze(['model', 'reasoning_effort']),
 });
-// The four per-agent fields `tier:` replaced. Any of them reappearing would be a second source
-// for a sidecar value, so each one fails the build.
-export const LEGACY_AGENT_MODEL_FIELDS = Object.freeze([
-  Object.freeze(['claude', 'model']),
-  Object.freeze(['claude', 'effort']),
-  Object.freeze(['codex', 'model']),
-  Object.freeze(['codex', 'model_reasoning_effort']),
-]);
+// The per-harness frontmatter blocks of the removed native builds. A worker's limits live in its
+// contract text and its model and effort derive from `tier:`, so a leftover block fails the build.
+const RETIRED_AGENT_BLOCK_RE = /^(["']?)(claude|codex)\1[ \t]*:/m;
 
 function assertExactKeys(value, keys, label, context) {
   assertPlainObject(value, label, context);
@@ -519,16 +411,14 @@ export function validateT3ModelPins(pins, mappings, allowlist, { context } = {})
 }
 
 // Resolve an agent source's default tier from its frontmatter. The tier is the single source of
-// the native sidecar's model and effort, so a missing, unknown or duplicate `tier:` and any legacy
-// per-harness model/effort field fail.
+// the worker's model and effort, so a missing, unknown or duplicate `tier:` and any retired
+// per-harness block fail.
 export function resolveAgentTier(frontmatter, { agentName, context } = {}) {
-  for (const [section, key] of LEGACY_AGENT_MODEL_FIELDS) {
-    const block = sectionBlock(frontmatter, section);
-    if (block !== null && new RegExp(`^\\s+${escapeRegex(key)}:`, 'm').test(block)) {
-      throw new Error(
-        `Agent "${agentName}" declares legacy field "${section}.${key}"${contextSuffix(context)}; declare one top-level "tier:" instead, its model and effort derive from MODEL_TIER_MAPPINGS`,
-      );
-    }
+  const retiredBlock = RETIRED_AGENT_BLOCK_RE.exec(frontmatter);
+  if (retiredBlock) {
+    throw new Error(
+      `Agent "${agentName}" declares the retired frontmatter block "${retiredBlock[2]}:"${contextSuffix(context)}; state the worker's limits in its contract text and declare only the top-level "tier:"`,
+    );
   }
   const tierLines = frontmatter.split('\n').filter((line) => /^tier:/.test(line));
   if (tierLines.length === 0) {
@@ -789,47 +679,29 @@ export function reconcileSpawnSites(sites, markers, { context } = {}) {
   }
 }
 
-function tierValuesPhrase(tier, harness, mappings, context) {
+function tierValuesPhrase(tier, mappings) {
   const { claude, codex } = mappings[tier];
-  if (harness === 'claude') {
-    return `pass \`model: ${claude.model}\` and \`effort: ${claude.effort}\` on the Agent tool`;
-  }
-  if (harness === 'codex') {
-    return `pass \`model: ${codex.model}\` and \`reasoning_effort: ${codex.reasoning_effort}\` on the spawn`;
-  }
-  if (harness === 'portable') {
-    return (
-      `Claude Code Agent tool \`model: ${claude.model}\`, \`effort: ${claude.effort}\`; ` +
-      `Codex spawn \`model: ${codex.model}\`, \`reasoning_effort: ${codex.reasoning_effort}\``
-    );
-  }
-  throw new Error(`Unknown rendered target "${harness}"${contextSuffix(context)}`);
+  return (
+    `Claude Code Agent tool \`model: ${claude.model}\`, \`effort: ${claude.effort}\`; ` +
+    `Codex spawn \`model: ${codex.model}\`, \`reasoning_effort: ${codex.reasoning_effort}\``
+  );
 }
 
 // A panel site's model is chosen per member from the build's panel allowlist through
 // `model-selection`, so its line names only the deep effort and never a model.
-function panelValuesPhrase(harness, mappings, context) {
+function panelValuesPhrase(mappings) {
   const { claude, codex } = mappings.deep;
-  if (harness === 'claude') {
-    return `pass the \`model-selection\` panel model and \`effort: ${claude.effort}\` on the Agent tool`;
-  }
-  if (harness === 'codex') {
-    return `pass the \`model-selection\` panel model and \`reasoning_effort: ${codex.reasoning_effort}\` on the spawn`;
-  }
-  if (harness === 'portable') {
-    return (
-      `the \`model-selection\` panel model; Claude Code Agent tool \`effort: ${claude.effort}\`; ` +
-      `Codex spawn \`reasoning_effort: ${codex.reasoning_effort}\``
-    );
-  }
-  throw new Error(`Unknown rendered target "${harness}"${contextSuffix(context)}`);
+  return (
+    `the \`model-selection\` panel model; Claude Code Agent tool \`effort: ${claude.effort}\`; ` +
+    `Codex spawn \`reasoning_effort: ${codex.reasoning_effort}\``
+  );
 }
 
-// The shape of a rendered spawn-site line; the portable provider-name guard exempts inside it only
+// The shape of a rendered spawn-site line; the provider-name guard exempts inside it only
 // the exact two-harness values phrases rendered from the mappings.
 const RENDERED_SPAWN_SITE_LINE_RE =
   /^[ \t]*Tier `[a-z]+(?:-[a-z]+)*`.* \(rules: `model-tiers`(?:, no downward move)?\)\.$/;
-// The portable Fast tier line, rendered only beside the Quality line of an authorized first
+// The Fast tier line, rendered only beside the Quality line of an authorized first
 // implementation spawn. The provider-name guard identifies it by this name, never by its values.
 export const FAST_TIER_LINE_PREFIX = 'Fast tier: ';
 const FAST_TIER_LINE_SUFFIX = ' (rules: `execution-profiles`).';
@@ -854,10 +726,10 @@ export function findRenderedFastTierLines(text) {
     .flatMap((line, index) => (RENDERED_FAST_TIER_LINE_RE.test(line) ? [index + 1] : []));
 }
 
-// The two-harness Fast values from AGENT_PROFILE_MAPPINGS.fast, in the portable phrase form.
+// The two-harness Fast values from AGENT_PROFILE_MAPPINGS.fast, in the tier phrase form.
 function fastTierValuesPhrase(profileMappings, context) {
   validateAgentProfileMappings(profileMappings, { context });
-  return tierValuesPhrase('fast', 'portable', profileMappings, context);
+  return tierValuesPhrase('fast', profileMappings);
 }
 
 export function renderFastTierLine(profileMappings, { context } = {}) {
@@ -866,37 +738,31 @@ export function renderFastTierLine(profileMappings, { context } = {}) {
 
 // Render one site's tier line. A single resolved tier renders once; differing role tiers render
 // one clause per role. A standard clause at a `Down: no` site states that it may not move down.
-export function renderSpawnSiteLine(site, harness, { mappings, context } = {}) {
+export function renderSpawnSiteLine(site, { mappings } = {}) {
   const tiers = [...new Set(site.clauses.map(({ tier }) => tier))];
   const noDown = !site.downAllowed && tiers.includes('standard');
   const suffix = ` (rules: \`model-tiers\`${noDown ? ', no downward move' : ''}).`;
   if (site.panel) {
-    return `Tier \`deep\` panel member: ${panelValuesPhrase(harness, mappings, context)}${suffix}`;
+    return `Tier \`deep\` panel member: ${panelValuesPhrase(mappings)}${suffix}`;
   }
-  const values = (tier, role) =>
-    harness === 'codex' && role
-      ? 'select the named role’s configured sidecar'
-      : tierValuesPhrase(tier, harness, mappings, context);
   if (tiers.length === 1) {
-    return `Tier \`${tiers[0]}\`: ${values(
-      tiers[0],
-      site.clauses.every(({ role }) => role),
-    )}${suffix}`;
+    return `Tier \`${tiers[0]}\`: ${tierValuesPhrase(tiers[0], mappings)}${suffix}`;
   }
   return (
     site.clauses
-      .map(({ role, tier }) => `Tier \`${tier}\` for {{AGENT:${role}}}: ${values(tier, role)}`)
+      .map(
+        ({ role, tier }) =>
+          `Tier \`${tier}\` for {{AGENT:${role}}}: ${tierValuesPhrase(tier, mappings)}`,
+      )
       .join('. ') + suffix
   );
 }
 
 // Replace every spawn-site marker line of a resolved body with its site's tier line, keeping the
-// marker's indentation. `sites` maps site id to resolved site. On the portable target a site in
-// `fastSites` (the authorized first implementation spawns) also renders the Fast tier line from
-// `profileMappings`; native targets keep their Fast sidecars and render none.
+// marker's indentation. `sites` maps site id to resolved site. A site in `fastSites` (the
+// authorized first implementation spawns) also renders the Fast tier line from `profileMappings`.
 export function renderSpawnSiteMarkers(
   body,
-  harness,
   { sites, mappings, fastSites = new Set(), profileMappings, context } = {},
 ) {
   if (!body.includes(SPAWN_SITE_MARKER_PREFIX)) return body;
@@ -908,12 +774,11 @@ export function renderSpawnSiteMarkers(
       throw new Error(`Unknown spawn-site "${id}"${contextSuffix(context)}`);
     }
     const indent = lines[line - 1].match(/^[ \t]*/)[0];
-    const fastLine =
-      harness === 'portable' && fastSites.has(id)
-        ? `${indent}${renderFastTierLine(profileMappings, { context })}\n`
-        : '';
+    const fastLine = fastSites.has(id)
+      ? `${indent}${renderFastTierLine(profileMappings, { context })}\n`
+      : '';
     lines[line - 1] =
-      `${indent}${renderSpawnSiteLine(site, harness, { mappings, context })}\n` +
+      `${indent}${renderSpawnSiteLine(site, { mappings })}\n` +
       fastLine +
       `${indent}Model selection site: \`${id}\` (\`shared/model-selection.md\`).`;
   }
@@ -925,7 +790,6 @@ export const MODEL_TIER_TABLE_END = '<!-- model-tier-table:end -->';
 export const MODEL_TIER_GENERATED_PLACEHOLDERS = Object.freeze([
   '{{MODEL_TIER_ROLE_DEFAULTS}}',
   '{{MODEL_TIER_TABLE}}',
-  '{{MODEL_TIER_ROLE_SELECTION}}',
 ]);
 
 // Role | Tier for every agent source, sorted by name.
@@ -936,43 +800,32 @@ export function renderModelTierRoleDefaults(agentTiers) {
     .join('\n');
 }
 
-// The harness values per tier between the generated-table markers: the Claude column for the
-// Claude target, the Codex column for Codex, and both, keyed by spawn mechanism, for portable.
-export function renderModelTierTable(harness, mappings, { context } = {}) {
-  const columns = {
-    claude: [
-      [
-        'Claude Code Agent tool',
-        ({ claude }) => `\`model: ${claude.model}\`, \`effort: ${claude.effort}\``,
-      ],
-    ],
-    codex: [
-      [
-        'Codex spawn',
-        ({ codex }) => `\`model: ${codex.model}\`, \`reasoning_effort: ${codex.reasoning_effort}\``,
-      ],
-    ],
-  };
-  columns.portable = [...columns.claude, ...columns.codex];
-  const selected = columns[harness];
-  if (!selected) throw new Error(`Unknown rendered target "${harness}"${contextSuffix(context)}`);
-  const header = `| Tier | ${selected.map(([title]) => title).join(' | ')} |`;
-  const separator = `| ---- | ${selected.map(() => '----').join(' | ')} |`;
-  const rows = MODEL_TIERS.map(
-    (tier) => `| \`${tier}\` | ${selected.map(([, cell]) => cell(mappings[tier])).join(' | ')} |`,
-  );
-  return [MODEL_TIER_TABLE_START, header, separator, ...rows, MODEL_TIER_TABLE_END].join('\n');
+// The harness values per tier between the generated-table markers, keyed by spawn mechanism.
+export function renderModelTierTable(mappings) {
+  const rows = MODEL_TIERS.map((tier) => {
+    const { claude, codex } = mappings[tier];
+    return (
+      `| \`${tier}\` | \`model: ${claude.model}\`, \`effort: ${claude.effort}\` ` +
+      `| \`model: ${codex.model}\`, \`reasoning_effort: ${codex.reasoning_effort}\` |`
+    );
+  });
+  return [
+    MODEL_TIER_TABLE_START,
+    '| Tier | Claude Code Agent tool | Codex spawn |',
+    '| ---- | ---- | ---- |',
+    ...rows,
+    MODEL_TIER_TABLE_END,
+  ].join('\n');
 }
 
-// All model-tier build directives for one resolved body and target: spawn-site marker lines and
+// All model-tier build directives for one resolved body: spawn-site marker lines and
 // the two generated model-tiers parts. Runs before renderBody, so a multi-role line's
-// {{AGENT:…}} references receive their target syntax there.
+// {{AGENT:…}} references are rendered there.
 export function renderModelTierDirectives(
   body,
-  harness,
   { sites, mappings, agentTiers, fastSites, profileMappings, context } = {},
 ) {
-  const withSites = renderSpawnSiteMarkers(body, harness, {
+  const withSites = renderSpawnSiteMarkers(body, {
     sites,
     mappings,
     fastSites,
@@ -984,12 +837,7 @@ export function renderModelTierDirectives(
   }
   return withSites
     .replaceAll('{{MODEL_TIER_ROLE_DEFAULTS}}', () => renderModelTierRoleDefaults(agentTiers))
-    .replaceAll('{{MODEL_TIER_TABLE}}', () => renderModelTierTable(harness, mappings, { context }))
-    .replaceAll('{{MODEL_TIER_ROLE_SELECTION}}', () =>
-      harness === 'codex'
-        ? 'For a named native role, select its base sidecar at the role default. For an allowed move of a standard role, choose `effective-flow-<role>-tier-mechanical` or `effective-flow-<role>-tier-deep`; use the base role again for standard. For an eligible escalation of a deep-fast role, choose `effective-flow-<role>-tier-deep`. These variants preserve the worker instructions and pin the selected tier. A variant retains its underlying base role for defaults and retry rules; a mechanical variant is never a new retry default. Never override a named role with spawn model or effort parameters: Codex loads the role configuration after those parameters and can silently replace them. Deep roles have no tier variants. Built-in/default spawns use the Harness values directly.'
-        : 'Pass the Harness values directly on the spawn.',
-    );
+    .replaceAll('{{MODEL_TIER_TABLE}}', () => renderModelTierTable(mappings));
 }
 
 function providerNamePattern(names) {
@@ -998,7 +846,7 @@ function providerNamePattern(names) {
 }
 
 // Provider model names in rendered text, as `{ line, name }`. With `allowGenerated`, only the
-// portable build-generated tier text rendered from `mappings` is exempt: a line between the
+// build-generated tier text rendered from `mappings` is exempt: a line between the
 // model-tier-table markers that equals a rendered table line, an exact two-harness values phrase
 // inside a rendered spawn-site line, and, with `profileMappings`, the exact Fast values phrase
 // inside a line named as the Fast tier line. The Fast exemption follows the line's name, not any
@@ -1017,8 +865,8 @@ export function findProviderModelNames(
         `findProviderModelNames needs mappings with allowGenerated${contextSuffix(context)}`,
       );
     }
-    tableLines = new Set(renderModelTierTable('portable', mappings, { context }).split('\n'));
-    valuePhrases = MODEL_TIERS.map((tier) => tierValuesPhrase(tier, 'portable', mappings, context));
+    tableLines = new Set(renderModelTierTable(mappings).split('\n'));
+    valuePhrases = MODEL_TIERS.map((tier) => tierValuesPhrase(tier, mappings));
     if (profileMappings) fastPhrase = fastTierValuesPhrase(profileMappings, context);
   }
   const findings = [];
@@ -1078,388 +926,6 @@ export function validateRefs(text, { knownTools, knownAgents, context } = {}) {
         `Unknown agent profile "${profile}" in {{AGENT_PROFILE:${agent}:${profile}}}; expected "fast"${contextSuffix(context)}`,
       );
     }
-  }
-}
-
-const NATIVE_AGENT_INVENTORY_KEYS = Object.freeze([
-  'schemaVersion',
-  'harness',
-  'baseWorkers',
-  'fastWorkers',
-  'tierWorkers',
-  'standardWorkers',
-  'deepFastWorkers',
-]);
-// The keys of each accepted schema version, in canonical order. Schema 1 and 2 are accepted only as
-// a legacy baseline (`allowLegacy`); a fresh build writes schema 3.
-const NATIVE_AGENT_INVENTORY_SCHEMA_KEYS = Object.freeze({
-  1: NATIVE_AGENT_INVENTORY_KEYS.slice(0, 4),
-  2: NATIVE_AGENT_INVENTORY_KEYS.slice(0, 6),
-  3: NATIVE_AGENT_INVENTORY_KEYS,
-});
-export const NATIVE_AGENT_INVENTORY_SCHEMA_VERSION = 3;
-const NATIVE_AGENT_STEM_RE = /^effective-flow-[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
-function assertCanonicalStringArray(value, label, context) {
-  if (!Array.isArray(value)) {
-    throw new Error(`${label} must be an array${contextSuffix(context)}`);
-  }
-  const sorted = [...value].sort();
-  for (const [index, entry] of value.entries()) {
-    if (typeof entry !== 'string' || !NATIVE_AGENT_STEM_RE.test(entry)) {
-      throw new Error(`${label} contains an invalid worker stem${contextSuffix(context)}`);
-    }
-    if (index > 0 && value[index - 1] >= entry) {
-      throw new Error(`${label} must be sorted and unique${contextSuffix(context)}`);
-    }
-    if (entry !== sorted[index]) {
-      throw new Error(`${label} must be sorted and unique${contextSuffix(context)}`);
-    }
-  }
-}
-
-function canonicalNativeAgentInventory(inventory) {
-  return `${JSON.stringify(
-    {
-      schemaVersion: inventory.schemaVersion,
-      harness: inventory.harness,
-      baseWorkers: inventory.baseWorkers,
-      fastWorkers: inventory.fastWorkers,
-      ...(inventory.schemaVersion >= 2
-        ? { tierWorkers: inventory.tierWorkers, standardWorkers: inventory.standardWorkers }
-        : {}),
-      ...(inventory.schemaVersion >= 3 ? { deepFastWorkers: inventory.deepFastWorkers } : {}),
-    },
-    null,
-    2,
-  )}\n`;
-}
-
-export function parseNativeAgentInventory(content, { context, allowLegacy = false } = {}) {
-  if (Buffer.isBuffer(content)) content = content.toString('utf8');
-  if (typeof content !== 'string') {
-    throw new Error(`Native agent inventory must be UTF-8 text${contextSuffix(context)}`);
-  }
-
-  let inventory;
-  try {
-    inventory = JSON.parse(content);
-  } catch {
-    throw new Error(`Native agent inventory must be valid JSON${contextSuffix(context)}`);
-  }
-  assertPlainObject(inventory, 'Native agent inventory', context);
-  const keys = Object.keys(inventory);
-  const legacy = allowLegacy && (inventory.schemaVersion === 1 || inventory.schemaVersion === 2);
-  const expectedKeys = legacy
-    ? NATIVE_AGENT_INVENTORY_SCHEMA_KEYS[inventory.schemaVersion]
-    : NATIVE_AGENT_INVENTORY_KEYS;
-  if (
-    keys.length !== expectedKeys.length ||
-    keys.some((key, index) => key !== expectedKeys[index])
-  ) {
-    throw new Error(
-      `Native agent inventory keys must be exactly ${expectedKeys.join(', ')} in canonical order${contextSuffix(context)}`,
-    );
-  }
-  if (inventory.schemaVersion !== NATIVE_AGENT_INVENTORY_SCHEMA_VERSION && !legacy) {
-    throw new Error(
-      `Native agent inventory schemaVersion must be ${NATIVE_AGENT_INVENTORY_SCHEMA_VERSION}${contextSuffix(context)}`,
-    );
-  }
-  if (!['claude', 'codex'].includes(inventory.harness)) {
-    throw new Error(
-      `Native agent inventory harness must be claude or codex${contextSuffix(context)}`,
-    );
-  }
-  assertCanonicalStringArray(inventory.baseWorkers, 'Native baseWorkers', context);
-  assertCanonicalStringArray(inventory.fastWorkers, 'Native fastWorkers', context);
-  if (inventory.schemaVersion >= 2) {
-    assertCanonicalStringArray(inventory.tierWorkers, 'Native tierWorkers', context);
-    assertCanonicalStringArray(inventory.standardWorkers, 'Native standardWorkers', context);
-    if (inventory.standardWorkers.some((worker) => !inventory.baseWorkers.includes(worker))) {
-      throw new Error(
-        `Native standardWorkers must be declared base workers${contextSuffix(context)}`,
-      );
-    }
-  }
-  if (inventory.schemaVersion >= 3) {
-    assertCanonicalStringArray(inventory.deepFastWorkers, 'Native deepFastWorkers', context);
-    if (inventory.deepFastWorkers.some((worker) => !inventory.baseWorkers.includes(worker))) {
-      throw new Error(
-        `Native deepFastWorkers must be declared base workers${contextSuffix(context)}`,
-      );
-    }
-    if (inventory.deepFastWorkers.some((worker) => inventory.standardWorkers.includes(worker))) {
-      throw new Error(
-        `Native standardWorkers and deepFastWorkers must be disjoint${contextSuffix(context)}`,
-      );
-    }
-  }
-  if (inventory.baseWorkers.length === 0) {
-    throw new Error(`Native baseWorkers must not be empty${contextSuffix(context)}`);
-  }
-  const all = [
-    ...inventory.baseWorkers,
-    ...inventory.fastWorkers,
-    ...(inventory.tierWorkers ?? []),
-  ];
-  const overlap = all.filter((worker, index) => all.indexOf(worker) !== index);
-  if (overlap.length > 0) {
-    throw new Error(
-      `Native baseWorkers, fastWorkers and tierWorkers must be disjoint${contextSuffix(context)}`,
-    );
-  }
-  if (content !== canonicalNativeAgentInventory(inventory)) {
-    throw new Error(`Native agent inventory bytes are not canonical${contextSuffix(context)}`);
-  }
-  return inventory;
-}
-
-function inventoryArtifactStems(artifacts, harness, context) {
-  if (!Array.isArray(artifacts)) {
-    throw new Error(`Native ${harness} artifacts must be an array${contextSuffix(context)}`);
-  }
-  const extension = harness === 'claude' ? '.md' : '.toml';
-  const stems = artifacts.map((artifact) => {
-    const artifactName = typeof artifact === 'string' ? artifact : artifact?.name;
-    if (typeof artifactName !== 'string' || !artifactName.endsWith(extension)) {
-      throw new Error(
-        `Native ${harness} artifact must use the ${extension} extension${contextSuffix(context)}`,
-      );
-    }
-    const stem = artifactName.slice(0, -extension.length);
-    if (!NATIVE_AGENT_STEM_RE.test(stem)) {
-      throw new Error(
-        `Native ${harness} artifact has an invalid worker stem${contextSuffix(context)}`,
-      );
-    }
-    if (typeof artifact === 'object' && artifact?.declaredName !== stem) {
-      throw new Error(
-        `Native ${harness} artifact declaration does not match its filename${contextSuffix(context)}`,
-      );
-    }
-    return stem;
-  });
-  const unique = [...new Set(stems)].sort();
-  if (unique.length !== stems.length) {
-    throw new Error(`Native ${harness} artifacts must be unique${contextSuffix(context)}`);
-  }
-  return unique;
-}
-
-export function reconcileNativeAgentInventories(
-  claudeInventoryOrInput,
-  codexInventoryArg,
-  options = {},
-) {
-  let claudeInventory = claudeInventoryOrInput;
-  let codexInventory = codexInventoryArg;
-  let claudeArtifacts = options.claudeArtifacts;
-  let codexArtifacts = options.codexArtifacts;
-  let context = options.context;
-  if (
-    claudeInventoryOrInput &&
-    typeof claudeInventoryOrInput === 'object' &&
-    !Array.isArray(claudeInventoryOrInput) &&
-    Object.hasOwn(claudeInventoryOrInput, 'claudeInventory')
-  ) {
-    ({ claudeInventory, codexInventory, claudeArtifacts, codexArtifacts, context } =
-      claudeInventoryOrInput);
-  }
-
-  if (claudeInventory?.harness !== 'claude' || codexInventory?.harness !== 'codex') {
-    throw new Error(
-      `Native agent inventories must be ordered claude, codex${contextSuffix(context)}`,
-    );
-  }
-  if (JSON.stringify(claudeInventory.baseWorkers) !== JSON.stringify(codexInventory.baseWorkers)) {
-    throw new Error(`Native agent inventories disagree on baseWorkers${contextSuffix(context)}`);
-  }
-  if (claudeInventory.tierWorkers.length !== 0) {
-    throw new Error(`Claude native inventory must not list tier sidecars${contextSuffix(context)}`);
-  }
-  if (JSON.stringify(claudeInventory.fastWorkers) !== JSON.stringify(codexInventory.fastWorkers)) {
-    throw new Error(`Native agent inventories disagree on fastWorkers${contextSuffix(context)}`);
-  }
-  const base = new Set(claudeInventory.baseWorkers);
-  for (const fastWorker of claudeInventory.fastWorkers) {
-    const baseWorker = fastWorker.replace(/-fast$/, '');
-    if (baseWorker === fastWorker || !base.has(baseWorker)) {
-      throw new Error(
-        `Fast worker "${fastWorker}" has no declared base worker${contextSuffix(context)}`,
-      );
-    }
-  }
-  if (
-    JSON.stringify(claudeInventory.standardWorkers) !==
-    JSON.stringify(codexInventory.standardWorkers)
-  ) {
-    throw new Error(
-      `Native agent inventories disagree on standardWorkers${contextSuffix(context)}`,
-    );
-  }
-  if (
-    JSON.stringify(claudeInventory.deepFastWorkers) !==
-    JSON.stringify(codexInventory.deepFastWorkers)
-  ) {
-    throw new Error(
-      `Native agent inventories disagree on deepFastWorkers${contextSuffix(context)}`,
-    );
-  }
-  const expectedTierWorkers = [
-    ...codexInventory.standardWorkers.flatMap((name) => [
-      `${name}-tier-mechanical`,
-      `${name}-tier-deep`,
-    ]),
-    ...codexInventory.deepFastWorkers.map((name) => `${name}-tier-deep`),
-  ].sort();
-  if (JSON.stringify(codexInventory.tierWorkers) !== JSON.stringify(expectedTierWorkers)) {
-    throw new Error(
-      `Codex tierWorkers must exactly match standard and deep-fast role variants${contextSuffix(context)}`,
-    );
-  }
-
-  if ((claudeArtifacts === undefined) !== (codexArtifacts === undefined)) {
-    throw new Error(
-      `Native artifact inventories must be supplied as a pair${contextSuffix(context)}`,
-    );
-  }
-  if (claudeArtifacts !== undefined) {
-    const actualClaude = inventoryArtifactStems(claudeArtifacts, 'claude', context);
-    const actualCodex = inventoryArtifactStems(codexArtifacts, 'codex', context);
-    const expectedClaude = [...claudeInventory.baseWorkers, ...claudeInventory.fastWorkers].sort();
-    const expectedCodex = [
-      ...codexInventory.baseWorkers,
-      ...codexInventory.fastWorkers,
-      ...codexInventory.tierWorkers,
-    ].sort();
-    if (JSON.stringify(actualClaude) !== JSON.stringify(expectedClaude)) {
-      throw new Error(
-        `Claude native artifacts do not match the inventory${contextSuffix(context)}`,
-      );
-    }
-    if (JSON.stringify(actualCodex) !== JSON.stringify(expectedCodex)) {
-      throw new Error(`Codex native artifacts do not match the inventory${contextSuffix(context)}`);
-    }
-  }
-
-  return {
-    baseWorkers: [...claudeInventory.baseWorkers],
-    claudeFastWorkers: [...claudeInventory.fastWorkers],
-    codexFastWorkers: [...codexInventory.fastWorkers],
-    codexTierWorkers: [...codexInventory.tierWorkers],
-  };
-}
-
-// --- Native sidecar configuration comparison ---
-//
-// `scripts/compare-native-agent-baseline.mjs` proves that execution-profile rendering leaves every
-// Quality base worker's harness configuration unchanged. The pure parsing and comparison it needs
-// lives here so it is unit-testable; the script keeps only argument parsing, builds and I/O.
-//
-// The proof compares native CONFIGURATION only, never the rendered prompt body. Body prose comes
-// largely from shared include fragments, and a golden byte-for-byte comparison would make every
-// legitimate shared-fragment edit churn this unrelated proof — the native-profile-rendering plan
-// warns against exactly such fixtures. Both parsers below fail closed: a sidecar shape they do not
-// recognize is an error, never a silently skipped key.
-
-function nativeSidecarConfigError(file, message) {
-  return new Error(`Unparseable native sidecar ${file}: ${message}`);
-}
-
-function setNativeSidecarConfigKey(config, key, value, file) {
-  if (Object.hasOwn(config, key)) throw nativeSidecarConfigError(file, `duplicate key "${key}"`);
-  config[key] = value;
-}
-
-// Claude sidecar: `---` frontmatter of `key: value` lines; the body after the closing `---`
-// is excluded from the comparison.
-export function parseClaudeSidecarConfig(content, file) {
-  const match = /^---\n([\s\S]*?)\n---\n/.exec(content);
-  if (!match) throw nativeSidecarConfigError(file, 'missing or unterminated frontmatter');
-  const config = Object.create(null);
-  for (const line of match[1].split('\n')) {
-    const entry = /^([A-Za-z_][\w-]*):(?: (.*))?$/.exec(line);
-    if (!entry) {
-      throw nativeSidecarConfigError(file, `unrecognized frontmatter line ${JSON.stringify(line)}`);
-    }
-    let value = entry[2] ?? '';
-    if (value.startsWith('"')) {
-      if (value.length < 2 || !value.endsWith('"')) {
-        throw nativeSidecarConfigError(file, `unterminated quoted value for "${entry[1]}"`);
-      }
-      value = value.slice(1, -1).replace(/\\"/g, '"');
-    }
-    setNativeSidecarConfigKey(config, entry[1], value, file);
-  }
-  if (Object.keys(config).length === 0) throw nativeSidecarConfigError(file, 'empty frontmatter');
-  return config;
-}
-
-export const NATIVE_SIDECAR_PROMPT_BODY_KEY = 'developer_instructions';
-
-// Codex sidecar: the minimal TOML subset build.mjs emits — top-level `key = value` lines with a
-// basic string (JSON-compatible, as `tomlString` writes it), a literal string, a boolean, or a
-// number, plus the `developer_instructions = '''…'''` multiline literal prompt body. Only the
-// presence of that body is compared, never its text.
-export function parseCodexSidecarConfig(content, file) {
-  const config = Object.create(null);
-  const lines = content.split('\n');
-  if (lines.at(-1) === '') lines.pop();
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (line.trim() === '') continue;
-    const entry = /^([A-Za-z_][\w-]*) = (.*)$/.exec(line);
-    if (!entry) throw nativeSidecarConfigError(file, `unrecognized line ${JSON.stringify(line)}`);
-    const [, key, raw] = entry;
-    let value;
-    if (raw.startsWith("'''")) {
-      const rest = [raw.slice(3), ...lines.slice(index + 1)].join('\n');
-      const end = rest.indexOf("'''");
-      if (end === -1) {
-        throw nativeSidecarConfigError(file, `unterminated multiline string for "${key}"`);
-      }
-      const consumed = rest.slice(0, end + 3).split('\n').length - 1;
-      const trailing = rest.slice(end + 3).split('\n')[0];
-      if (trailing.trim() !== '') {
-        throw nativeSidecarConfigError(file, `unexpected text after multiline string for "${key}"`);
-      }
-      value = rest.slice(0, end).replace(/^\n/, '');
-      index += consumed;
-    } else if (raw.startsWith('"')) {
-      try {
-        value = JSON.parse(raw);
-      } catch {
-        throw nativeSidecarConfigError(file, `invalid basic string for "${key}"`);
-      }
-    } else if (/^'[^'\n]*'$/.test(raw)) {
-      value = raw.slice(1, -1);
-    } else if (/^(?:true|false|[+-]?\d+(?:\.\d+)?)$/.test(raw)) {
-      value = raw;
-    } else {
-      throw nativeSidecarConfigError(file, `unrecognized value for "${key}"`);
-    }
-    setNativeSidecarConfigKey(config, key, value, file);
-  }
-  if (!Object.hasOwn(config, NATIVE_SIDECAR_PROMPT_BODY_KEY)) {
-    throw nativeSidecarConfigError(file, `missing "${NATIVE_SIDECAR_PROMPT_BODY_KEY}"`);
-  }
-  config[NATIVE_SIDECAR_PROMPT_BODY_KEY] = '<prompt body excluded>';
-  return config;
-}
-
-export const NATIVE_SIDECAR_CONFIG_PARSERS = Object.freeze({
-  claude: parseClaudeSidecarConfig,
-  codex: parseCodexSidecarConfig,
-});
-
-// The baseline build must ship exactly one `<worker>.<extension>` sidecar per base worker the
-// working inventory declares. Inputs are copied before sorting and never mutated.
-export function assertBaselineWorkerMembership(harness, baselineFiles, baseWorkers, extension) {
-  const actual = [...baselineFiles].sort();
-  const expected = baseWorkers.map((worker) => `${worker}.${extension}`).sort();
-  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-    throw new Error(`${harness} baseline worker membership differs from the working inventory`);
   }
 }
 
@@ -1984,7 +1450,6 @@ export function assertWorkflowEdgeContract(
     workflowEdges,
     pointerReferences = [],
     toolModes = {},
-    targetGraph,
   },
   { context } = {},
 ) {
@@ -1997,9 +1462,7 @@ export function assertWorkflowEdgeContract(
       new Set(
         [
           text,
-          ...[...includeClosure(text, sharedSources, targetGraph)].map((shared) =>
-            sharedSources.get(shared),
-          ),
+          ...[...includeClosure(text, sharedSources)].map((shared) => sharedSources.get(shared)),
         ].flatMap((source) => [...collectToolReferences(source).keys()]),
       ),
     ]),
@@ -2056,14 +1519,12 @@ export function assertWorkflowEdgeContract(
   }
 }
 
-function includeClosure(text, sharedSources, targetGraph) {
+function includeClosure(text, sharedSources) {
   const closure = new Set();
   const pending = [text];
   while (pending.length > 0) {
     const current = normalizeLineEndings(pending.pop());
-    const { eager, lazy } = targetGraph
-      ? targetGraph.includeNames(current)
-      : collectTargetIncludeNames(current);
+    const { eager, lazy } = collectRoutedIncludeNames(current);
     for (const name of [...eager, ...lazy]) {
       if (closure.has(name) || !sharedSources.has(name)) continue;
       closure.add(name);
@@ -2089,7 +1550,7 @@ function executedAgentRoles(text, spawnSites) {
 // `mode`: a domain owner is loaded in every mode of the tool that consumes it.
 function reachOfExposedTool(
   tool,
-  { toolSources, agentSources, sharedSources, workflowEdges, spawnSites, targetGraph },
+  { toolSources, agentSources, sharedSources, workflowEdges, spawnSites },
 ) {
   const reach = new Map();
   const add = (kind, name, scope) => {
@@ -2109,7 +1570,7 @@ function reachOfExposedTool(
   for (const current of tools) {
     const text = toolSources.get(current) ?? '';
     add('tool', current, `tools.${current}`);
-    const closure = includeClosure(text, sharedSources, targetGraph);
+    const closure = includeClosure(text, sharedSources);
     for (const name of closure) add('shared', name, `tools.${current}`);
     for (const source of [text, ...[...closure].map((name) => sharedSources.get(name))]) {
       for (const agent of executedAgentRoles(source, spawnSites)) {
@@ -2122,7 +1583,7 @@ function reachOfExposedTool(
   }
   for (const agent of agents) {
     add('agent', agent, `agents.${agent}`);
-    for (const name of includeClosure(agentSources.get(agent), sharedSources, targetGraph)) {
+    for (const name of includeClosure(agentSources.get(agent), sharedSources)) {
       add('shared', name, `agents.${agent}`);
     }
   }
@@ -2142,7 +1603,6 @@ export function deriveSetupStatusProjection(
     exposedTools,
     workflowEdges,
     spawnSites = [],
-    targetGraph,
     version,
   },
   { context } = {},
@@ -2165,7 +1625,6 @@ export function deriveSetupStatusProjection(
         sharedSources,
         workflowEdges,
         spawnSites: sites,
-        targetGraph,
       }),
     ]),
   );
@@ -4614,16 +4073,10 @@ export function assertQuotedDescription(frontmatter, { context } = {}) {
   }
 }
 
-// The three rendered consumer targets, in build order.
-export const RENDERED_TARGETS = Object.freeze(['claude', 'codex', 'portable']);
-
-// Router `{{INVOCATION_GUIDANCE}}` per rendered target. Only codex bakes its one
-// chat prefix in at build time. Neither native Claude nor portable does: a Claude
-// model also runs under wrapping hosts such as T3 Code, which take `$`. Both share
-// one copy of the surface rule: the client surface the user types into picks the
-// prefix, read from context signals only — an environment check would cost a
-// shell call (and possibly a permission prompt) at the end of nearly every run —
-// and `$` is the default in doubt.
+// Router `{{INVOCATION_GUIDANCE}}`. The build bakes no chat prefix in: a Claude model also runs under
+// wrapping hosts such as T3 Code, which take `$`. The client surface the user types into picks the
+// prefix, read from context signals only — an environment check would cost a shell call (and
+// possibly a permission prompt) at the end of nearly every run — and `$` is the default in doubt.
 const INVOCATION_SURFACE_RULE = Object.freeze([
   'Chat text you write yourself (tool catalog, deprecated-alias notice, next-step block, invocation suggestions) uses the syntax of the client surface the user types into, not of the model or provider:',
   '`/effective-flow` only when the session context identifies Claude Code itself with no wrapping host; T3 Code (its runtime information or its `t3-code` MCP tools), any other wrapping host, or no clear signal means `$effective-flow`.',
@@ -4631,36 +4084,23 @@ const INVOCATION_SURFACE_RULE = Object.freeze([
   'The form this skill was invoked with is no signal: T3 Code forwards a `$` chip as a native slash command.',
 ]);
 
-export function invocationGuidanceForHarness(harness) {
-  if (harness === 'codex') return '`$effective-flow <tool> [arguments]`';
-  if (harness === 'claude') {
-    return [
-      '- Claude Code itself (CLI, desktop, IDE): `/effective-flow <tool> [arguments]`',
-      '- T3 Code, with any provider including Claude, and every other host: `$effective-flow <tool> [arguments]`',
-      '',
-      'The instructions below write `/effective-flow <tool>` as notation.',
-      ...INVOCATION_SURFACE_RULE,
-      'Persisted artifacts (plans, issues, PRs, commits) keep the notation of these instructions, and relayed worker reports keep their wording.',
-    ].join('\n');
-  }
-  return [
-    '- Claude Code (CLI, desktop, IDE): `/effective-flow <tool> [arguments]`',
-    '- Codex: `$effective-flow <tool> [arguments]`',
-    '- T3 Code, with any provider including Claude: `$effective-flow <tool> [arguments]`',
-    '',
-    'The portable instructions below use `effective-flow <tool>` as harness-neutral notation; chat text never shows it.',
-    ...INVOCATION_SURFACE_RULE,
-    'Persisted artifacts (plans, issues, PRs, commits) keep the harness-neutral notation, and relayed worker reports keep their wording.',
-  ].join('\n');
-}
+export const INVOCATION_GUIDANCE = [
+  '- Claude Code (CLI, desktop, IDE): `/effective-flow <tool> [arguments]`',
+  '- Codex: `$effective-flow <tool> [arguments]`',
+  '- T3 Code, with any provider including Claude: `$effective-flow <tool> [arguments]`',
+  '',
+  'The portable instructions below use `effective-flow <tool>` as harness-neutral notation; chat text never shows it.',
+  ...INVOCATION_SURFACE_RULE,
+  'Persisted artifacts (plans, issues, PRs, commits) keep the harness-neutral notation, and relayed worker reports keep their wording.',
+].join('\n');
 
-// Router build guard: every rendered router body must carry its target's guidance
-// verbatim. A plain replacement string would read the portable "`$`" chip text as a
+// Router build guard: the rendered router body must carry the guidance verbatim. A plain
+// replacement string would read the "`$`" chip text as a
 // "$`" pattern and splice the preceding router text into the Invocation section.
-export function assertRouterInvocationGuidance(routerBody, harness) {
-  if (!routerBody.includes(invocationGuidanceForHarness(harness))) {
+export function assertRouterInvocationGuidance(routerBody) {
+  if (!routerBody.includes(INVOCATION_GUIDANCE)) {
     throw new Error(
-      `Router SKILL.md (${harness}) does not contain invocationGuidanceForHarness('${harness}') verbatim; ` +
+      'Router SKILL.md does not contain INVOCATION_GUIDANCE verbatim; ' +
         'insert {{INVOCATION_GUIDANCE}} through a replacer function, not a replacement string',
     );
   }
@@ -4773,39 +4213,35 @@ export function splitInlineCodeSpans(body) {
 
 // --- Reference transforms ---
 //
-// {{SKILL:X}} -> harness-specific exposed tool invocation, or
+// {{SKILL:X}} -> the harness-neutral exposed tool invocation, or
 //                `` `tools/<name>.md` `` for internal tools (loaded on demand
 //                by `apply`).
-// {{AGENT:X}} -> a namespaced worker reference. Native Claude/Codex installs
-// register that exact custom-agent name; the portable manager build maps the
-// same identifier to a bundled worker contract and the built-in/general
-// subagent mechanism.
-// {{AGENT_PROFILE:X:fast}} -> the native Fast sidecar for the target, or on
-// portable managers the bundled worker contract spawned at the rendered Fast tier.
-// {{BUILD_TARGET}} -> the rendered target itself (`claude`, `codex`, or
-// `portable`), so a shared fragment can tell a portable installation from a
-// native one deterministically even when a portable skill runs on a native host.
+// {{AGENT:X}} -> a namespaced worker reference, which identifies a bundled worker
+// contract delegated through the host's built-in general subagent mechanism.
+// {{AGENT_PROFILE:X:fast}} -> the bundled worker contract spawned at the rendered
+// Fast tier.
+// {{BUILD_TARGET}} -> `portable`, for the one digest-bound source that names it
+// (see assertBuildTargetPlaceholderSources).
 //
 // Inside an inline code span the internal-tool and agent placeholders render as
 // the bare name, so the span keeps exactly its own backtick pair: a span that is
 // exactly the placeholder renders as one pair and a longer span stays one valid
-// span. Exposed tools render the same everywhere, and the portable
+// span. Exposed tools render the same everywhere, and the
 // AGENT_PROFILE Fast-tier note follows the span instead of entering it. Fenced
 // code blocks keep the backticked rendering.
 //
-// The command name (`/<skillName>` on Claude, `$<skillName>` on Codex) and the
-// agent prefix are passed in from the single source of truth in build.mjs, so a
-// rebrand only touches those constants.
+// The command name (`skillName`) and the agent prefix are passed in from the single
+// source of truth in build.mjs, so a rebrand only touches those constants.
 const PORTABLE_ROUTE_POINTER = 'shared/t3-delegation-transport.md';
 const PORTABLE_ROUTE_TEXT = {
   'autopilot-preflight': [
     'tools/autopilot.md',
-    `For the portable build, replace the native-only requirement above with the delegation mandate's route check and ${PORTABLE_ROUTE_POINTER}; if neither route is available, stop naming both checks. With t3-delegate, admit an issue source only after the flat-planning preflight in shared/issue-buddy-flat-planning.md succeeds before run-init. Pass the selected delegationRoute to run-init, hold it for all worker leaves including architecture fit, and report the route from run-close in Phase 6.`,
+    `Apply the delegation mandate's route check with ${PORTABLE_ROUTE_POINTER}; if neither route is available, stop naming both checks. With t3-delegate, admit an issue source only after the flat-planning preflight in shared/issue-buddy-flat-planning.md succeeds before run-init. Pass the selected delegationRoute to run-init, hold it for all worker leaves including architecture fit, and report the route from run-close in Phase 6.`,
     ['issue-buddy-flat-planning'],
   ],
   'issue-buddy-preflight': [
     'tools/issue-buddy.md',
-    `For the portable build, resolve this capability before step 7 as an exception to the exact order: use the verified Autopilot caller's route or apply the delegation mandate's route check with ${PORTABLE_ROUTE_POINTER}. With neither, stop naming both checks. Before a publishing pass on t3-delegate, require the flat-planning preflight in shared/issue-buddy-flat-planning.md; include the fixed delegationRoute in pass-open.`,
+    `Resolve the route before step 7 as an exception to the exact order: use the verified Autopilot caller's route or apply the delegation mandate's route check with ${PORTABLE_ROUTE_POINTER}. A stop for no route names both checks. Before a publishing pass on t3-delegate, require the flat-planning preflight in shared/issue-buddy-flat-planning.md; include the fixed delegationRoute in pass-open.`,
     ['issue-buddy-flat-planning'],
   ],
   'issue-buddy-plan-run': [
@@ -4849,17 +4285,21 @@ const PORTABLE_ROUTE_TEXT = {
 };
 const PORTABLE_ROUTE_REF_RE = /\{\{PORTABLE_ROUTE:([^}]+)\}\}/g;
 
-// Target-only owners are reached exclusively through the explicit route edges above.
-// Shipment, ownership, model lookup and closure guards all consume this projection.
-const PORTABLE_OWNER_ARTIFACTS = {
-  'issue-buddy-flat-planning': [
-    'issue-buddy-flat-planning.mjs',
-    'issue-buddy-flat-planning-core.mjs',
-  ],
-};
+// The one source that may name `{{BUILD_TARGET}}`: its bytes are bound to an accepted host test by
+// test/fixtures/focus-digests.sha256. Every other source describes the portable build directly.
+export const BUILD_TARGET_PLACEHOLDER_SOURCE = 'shared/focus-session-contract.md';
 
-export function portableRouteDependencies(text, target = 'portable') {
-  if (target !== 'portable') return new Set();
+export function assertBuildTargetPlaceholderSources(sources) {
+  for (const { context, text } of sources) {
+    if (context !== BUILD_TARGET_PLACEHOLDER_SOURCE && text.includes('{{BUILD_TARGET}}')) {
+      throw new Error(
+        `{{BUILD_TARGET}} is reserved for ${BUILD_TARGET_PLACEHOLDER_SOURCE}; ${context} must describe the portable build directly`,
+      );
+    }
+  }
+}
+
+export function portableRouteDependencies(text) {
   const names = new Set();
   for (const [, key] of text.matchAll(PORTABLE_ROUTE_REF_RE)) {
     const entry = Object.hasOwn(PORTABLE_ROUTE_TEXT, key) && PORTABLE_ROUTE_TEXT[key];
@@ -4869,53 +4309,11 @@ export function portableRouteDependencies(text, target = 'portable') {
   return names;
 }
 
-function collectTargetIncludeNames(text, target = 'portable') {
+// A source's include names, with the fragments its portable routes load on demand.
+function collectRoutedIncludeNames(text) {
   const { eager, lazy } = collectIncludeNames(text);
-  for (const name of portableRouteDependencies(text, target)) lazy.add(name);
+  for (const name of portableRouteDependencies(text)) lazy.add(name);
   return { eager, lazy };
-}
-
-export function projectTargetGraph({
-  target,
-  sources,
-  spawnSites = [],
-  runtimeScriptFiles = [],
-  workflowEdges = [],
-  manifest,
-}) {
-  if (!RENDERED_TARGETS.includes(target)) throw new Error(`Unknown rendered target "${target}"`);
-  const owners = new Set(Object.values(PORTABLE_ROUTE_TEXT).flatMap((entry) => entry[2] ?? []));
-  const applies = (owner) => target === 'portable' || !owners.has(owner);
-  const projectText = (text) =>
-    target === 'portable'
-      ? text
-      : text.replace(/^\| `([^`]+)\/[^`]+`[^\n]*\n/gm, (row, owner) => (applies(owner) ? row : ''));
-  const projectedSources = new Map(
-    [...sources]
-      .filter(([path]) => !path.startsWith('shared/') || applies(path.slice(7, -3)))
-      .map(([path, text]) => [path, projectText(text)]),
-  );
-  const includeNames = (text) => collectTargetIncludeNames(text, target);
-  return {
-    target,
-    sources: projectedSources,
-    workflowEdges,
-    applies,
-    projectText,
-    includeNames,
-    spawnSites: spawnSites.filter(({ id }) => applies(id.split('/')[0])),
-    runtimeScriptFiles: [
-      ...runtimeScriptFiles,
-      ...[...owners].filter(applies).flatMap((owner) => PORTABLE_OWNER_ARTIFACTS[owner] ?? []),
-    ],
-    manifest: manifest && {
-      ...manifest,
-      relationships: manifest.relationships.map((relationship) => ({
-        ...relationship,
-        consumers: relationship.consumers.filter(({ consumer }) => applies(consumer)),
-      })),
-    },
-  };
 }
 
 export function assertPortableRouteSources(sources) {
@@ -4935,7 +4333,7 @@ export function assertPortableRouteSources(sources) {
     if (!seen.has(key)) throw new Error(`Unused portable route "${key}"`);
 }
 
-export function assertAutopilotSpawnRoutes(sources, workflowEdges, targetGraph) {
+export function assertAutopilotSpawnRoutes(sources, workflowEdges) {
   const workflowHandoffs = new Set(['build/delegated-run', 'issue-buddy/plan-run']);
   const gatedSites = new Set([
     'autopilot-issue-source/issue-classification',
@@ -4999,9 +4397,7 @@ export function assertAutopilotSpawnRoutes(sources, workflowEdges, targetGraph) 
     seen.add(context);
     const text = byPath.get(context);
     if (text === undefined) throw new Error(`Missing source in Autopilot closure: ${context}`);
-    const { eager, lazy } = targetGraph
-      ? targetGraph.includeNames(text)
-      : collectTargetIncludeNames(text);
+    const { eager, lazy } = collectRoutedIncludeNames(text);
     for (const fragment of [...eager, ...lazy]) pending.push(`shared/${fragment}.md`);
     for (const { from, to } of workflowEdges) {
       if (context !== `tools/${from}.md`) continue;
@@ -5033,7 +4429,6 @@ export function assertAutopilotSpawnRoutes(sources, workflowEdges, targetGraph) 
 
 export function transformRefs(
   body,
-  harness,
   {
     exposedTools,
     agentPrefix,
@@ -5071,24 +4466,19 @@ export function transformRefs(
       }
     }
   }
-  const command =
-    harness === 'codex' ? `$${skillName}` : harness === 'portable' ? skillName : `/${skillName}`;
-  const skillInvocation = (raw) => `${command} ${raw}`;
-  if (/\{\{BUILD_TARGET\}\}/.test(body) && !RENDERED_TARGETS.includes(harness)) {
-    throw new Error(`Unknown rendered target "${harness}"${contextSuffix(context)}`);
-  }
-  const portableProfileNotice = ' at the Fast tier';
-  // `code` renders a placeholder inside a code span: the bare name, with any portable
+  const skillInvocation = (raw) => `${skillName} ${raw}`;
+  const fastTierNotice = ' at the Fast tier';
+  // `code` renders a placeholder inside a code span: the bare name, with any
   // AGENT_PROFILE note collected in `notices` for placement after the span.
   const render = (text, { code = false, notices = [] } = {}) => {
     const span = (name) => (code ? name : `\`${name}\``);
     return text
-      .replace(/\{\{FLOW\}\}/g, () => command)
-      .replace(/\{\{BUILD_TARGET\}\}/g, () => harness)
+      .replace(/\{\{FLOW\}\}/g, () => skillName)
+      .replace(/\{\{BUILD_TARGET\}\}/g, () => 'portable')
       .replace(PORTABLE_ROUTE_REF_RE, (_, key) => {
         if (!Object.hasOwn(PORTABLE_ROUTE_TEXT, key))
           throw new Error(`Unknown portable route "${key}"${contextSuffix(context)}`);
-        if (harness !== 'portable' || /^(?:agents|workers)\//.test(context ?? '')) return '';
+        if (/^(?:agents|workers)\//.test(context ?? '')) return '';
         if (key === 'delegation-mandate' && context === 'tools/focus.md') return '';
         return ` ${PORTABLE_ROUTE_TEXT[key][1]}`;
       })
@@ -5097,14 +4487,9 @@ export function transformRefs(
       )
       .replace(AGENT_PROFILE_REF_RE, (_, raw) => {
         const name = agentName(raw);
-        if (harness === 'claude') return span(`${name}-fast`);
-        if (harness === 'codex') return span(`${name}-fast`);
-        if (harness === 'portable') {
-          if (!code) return `${span(name)}${portableProfileNotice}`;
-          if (!notices.includes(portableProfileNotice)) notices.push(portableProfileNotice);
-          return name;
-        }
-        throw new Error(`Unknown rendered target "${harness}"${contextSuffix(context)}`);
+        if (!code) return `${span(name)}${fastTierNotice}`;
+        if (!notices.includes(fastTierNotice)) notices.push(fastTierNotice);
+        return name;
       })
       .replace(/\{\{AGENT:([^}]+)\}\}/g, (_, raw) => span(agentName(raw)));
   };
@@ -5124,8 +4509,8 @@ export const PORTABLE_WORKER_DELEGATION = [
 ].join('\n');
 
 // Enumerate exact rendered worker identifiers. Build-time completeness guards
-// use this on every rendered router/tool/shared/worker file, so a missing native
-// sidecar or portable contract cannot hide behind source-level validation.
+// use this on every rendered router/tool/shared/worker file, so a missing
+// worker contract cannot hide behind source-level validation.
 // Besides a span that is exactly the identifier, an identifier inside a longer code span counts when
 // whitespace, a span edge or one of `,.;:()` delimits it, because transformRefs renders a
 // placeholder there as the bare name.
@@ -5145,30 +4530,21 @@ export function collectRenderedWorkerRefs(text, agentPrefix = 'effective-flow-',
   return [...refs].sort();
 }
 
-// Native command tools expose different invocation parameters. Shared and
-// portable instructions must not leak one harness's parameter contract into
-// another target. Keep this registry explicit so adding a parameter or target
-// is a data change rather than another ad-hoc guard.
+// Command tools expose different invocation parameters per harness. The portable
+// instructions must not leak one harness's parameter contract. Keep this registry
+// explicit so adding a parameter is a data change rather than another ad-hoc guard.
 export const HARNESS_TOOL_PARAMETER_OWNERSHIP = Object.freeze({
   run_in_background: Object.freeze(['claude']),
   'yield-time_ms': Object.freeze(['codex']),
   sandbox_permissions: Object.freeze(['codex']),
 });
 
-const TOOL_PARAMETER_TARGETS = Object.freeze(['claude', 'codex', 'portable']);
-
-export function findForeignHarnessToolParameters(text, target) {
-  if (!TOOL_PARAMETER_TARGETS.includes(target)) {
-    throw new Error(`Unknown rendered target "${target}"`);
-  }
-
+export function findForeignHarnessToolParameters(text) {
   const findings = [];
   const identifierCharacter = /[A-Za-z0-9_-]/;
   const lines = normalizeLineEndings(text).split('\n');
 
   for (const [parameter, owners] of Object.entries(HARNESS_TOOL_PARAMETER_OWNERSHIP)) {
-    if (owners.includes(target)) continue;
-
     for (const [lineIndex, line] of lines.entries()) {
       let searchFrom = 0;
       while (searchFrom < line.length) {
@@ -5192,14 +4568,13 @@ export function findForeignHarnessToolParameters(text, target) {
 // --- Repository-only reference guard (#497) ---
 //
 // Shipped text must not name a file that exists only in this source repository:
-// no build target carries `docs/developer-guide/`, `test/` or `build.mjs`, so a
+// the build output carries no `docs/developer-guide/`, `test/` or `build.mjs`, so a
 // relative link or an inline code span naming one is dead for every consumer.
-// The guard has two halves, both run over each rendered file of each target:
+// The guard has two halves, both run over each rendered file:
 //
 // - links: an inline link, image or reference definition whose relative target
-//   does not resolve to a file of the same target's payload (or escapes it), and
-//   every root-absolute target. Native agent sidecars (`agents/*`) are installed
-//   apart from the skill directory, so every relative link in one is a finding.
+//   does not resolve to a file of the payload (or escapes it), and every
+//   root-absolute target.
 // - code spans: a span whose normalized content is exactly a repository-only
 //   file. Payload resolution takes precedence, so a shipped runtime script such
 //   as `scripts/remote-tracker.mjs` never counts as repository-only.
@@ -5340,7 +4715,7 @@ function unwrapAngleBrackets(target) {
 
 export function findRepositoryOnlyReferences(
   content,
-  { filePath, payloadFiles, repositoryOnlyFiles, sidecar = false },
+  { filePath, payloadFiles, repositoryOnlyFiles },
 ) {
   const findings = [];
   const directory = posix.dirname(filePath);
@@ -5356,7 +4731,7 @@ export function findRepositoryOnlyReferences(
     const target = reference.replace(/[#?].*$/, '');
     if (target === '') return;
     let dead;
-    if (target.startsWith('/') || sidecar) {
+    if (target.startsWith('/')) {
       dead = true;
     } else {
       const resolved = posix.normalize(posix.join(directory, target));
@@ -5435,9 +4810,7 @@ export function findVerbatimSourceLocations(reference, sources) {
 // is what makes the retired name reachable at all, and it is also the only
 // place that licenses the alias to read a second tool file.
 //
-// The three harnesses spell an invocation differently, so the caller passes its
-// own `skillInvocation(name)`; nothing about the harness is decided here and no
-// target can drift out of sync with another.
+// The caller passes its own `skillInvocation(name)`, so the notation is decided in one place.
 export function renderDeprecatedAliasClause(aliases, skillInvocation) {
   if (!Array.isArray(aliases)) {
     throw new Error('Deprecated alias list must be an array');
@@ -5734,59 +5107,22 @@ export function renderScoringInstruction(language, unscored = []) {
 const ASK_SCAFFOLDING = Object.freeze({
   en: Object.freeze({
     condition: 'If',
-    claudeIntro: 'Use the `AskUserQuestion` tool with the following parameters:',
-    approvalLabel: 'Yes',
-    approvalDescription: 'Approval granted',
-    adjustLabel: 'Adjust',
-    adjustDescription: 'Enter feedback as free text',
-    codexQuestion: 'Ask the user',
-    codexApproval: 'Answer with "Yes" or enter feedback as free text.',
+    userQuestion: 'Ask the user',
+    approvalAnswer: 'Answer with "Yes" or enter feedback as free text.',
   }),
   de: Object.freeze({
     condition: 'Wenn',
-    claudeIntro: 'Verwende das `AskUserQuestion`-Tool mit folgenden Parametern:',
-    approvalLabel: 'Ja',
-    approvalDescription: 'Freigabe erteilt',
-    adjustLabel: 'Anpassen',
-    adjustDescription: 'Feedback als Freitext eingeben',
-    codexQuestion: 'Frage den User',
-    codexApproval: 'Antworte mit "Ja" oder gib Feedback als Freitext.',
+    userQuestion: 'Frage den User',
+    approvalAnswer: 'Antworte mit "Ja" oder gib Feedback als Freitext.',
   }),
 });
 
-// Both renderers add the scoring instruction line for `type: scored` only, so
-// `options` and `approval` fences render byte-identically to the pre-scoring
-// output. That keeps the digest of the `merge-gate` eval load set stable (the
-// eval hashes the built load set, not this file), which is why that load set
-// must never contain a scored fence; `test/merge-gate-eval.test.mjs` enforces
-// it. Claude puts the line first, before the intro, so a `when:` condition
-// wraps it with the block; Codex (and portable, which reuses it) puts it right
-// after the question line, so the inline `when:` prefix stays on the first line.
-export function transformAskClaude(body, { context } = {}) {
-  return body.replace(/```ask\n([\s\S]*?)```/g, (_, block) => {
-    const { header, question, type, when, language, options, unscored } = parseAskBlock(block, {
-      context,
-    });
-    const copy = ASK_SCAFFOLDING[language];
-    let out = type === 'scored' ? `${renderScoringInstruction(language, unscored)}\n` : '';
-    out += `${copy.claudeIntro}\n`;
-    out += `- header: "${header}"\n`;
-    out += `- question: "${question}"\n`;
-    out += '- multiSelect: false\n';
-    out += '- options:\n';
-    if (type === 'approval') {
-      out += `  - label: "${copy.approvalLabel}", description: "${copy.approvalDescription}"\n`;
-      out += `  - label: "${copy.adjustLabel}", description: "${copy.adjustDescription}"`;
-    } else {
-      out += options
-        .map((o) => `  - label: "${o.label}", description: "${o.description}"`)
-        .join('\n');
-    }
-    return when ? `${copy.condition} ${when}:\n\n${out}` : out;
-  });
-}
-
-export function transformAskCodex(body, { context } = {}) {
+// The renderer adds the scoring instruction line, right after the question line, for `type: scored`
+// only, so `options` and `approval` fences render byte-identically to the pre-scoring output. That
+// keeps the digest of the `merge-gate` eval load set stable (the eval hashes the built load set, not
+// this file), which is why that load set must never contain a scored fence;
+// `test/merge-gate-eval.test.mjs` enforces it.
+function transformAsk(body, { context } = {}) {
   return body.replace(/```ask\n([\s\S]*?)```/g, (_, block) => {
     const { question, type, when, language, options, unscored } = parseAskBlock(block, {
       context,
@@ -5794,26 +5130,22 @@ export function transformAskCodex(body, { context } = {}) {
     const copy = ASK_SCAFFOLDING[language];
     const prefix = when ? `${copy.condition} ${when}: ` : '';
     if (type === 'approval') {
-      return `${prefix}${copy.codexQuestion}: **${question}** ${copy.codexApproval}`;
+      return `${prefix}${copy.userQuestion}: **${question}** ${copy.approvalAnswer}`;
     }
-    let out = `${copy.codexQuestion}: **${question}**\n`;
+    let out = `${copy.userQuestion}: **${question}**\n`;
     if (type === 'scored') out += `${renderScoringInstruction(language, unscored)}\n`;
     out += options.map((o) => `- ${o.label} -- ${o.description}`).join('\n');
     return prefix ? `${prefix}${out}` : out;
   });
 }
 
-// Full body pipeline per harness: ask blocks, then references.
-export function renderBody(resolvedBody, harness, config = {}) {
-  const withAsk =
-    harness === 'codex' || harness === 'portable'
-      ? transformAskCodex(resolvedBody, { context: config.context })
-      : transformAskClaude(resolvedBody, { context: config.context });
-  const withWorkerResolution =
-    harness === 'portable' && /\{\{AGENT(?:_PROFILE)?:[^}]+\}\}/.test(withAsk)
-      ? `${PORTABLE_WORKER_DELEGATION}\n\n${withAsk.replace(/^\n/, '')}`
-      : withAsk;
-  return transformRefs(withWorkerResolution, harness, config);
+// Full body pipeline: ask blocks, then references.
+export function renderBody(resolvedBody, config = {}) {
+  const withAsk = transformAsk(resolvedBody, { context: config.context });
+  const withWorkerResolution = /\{\{AGENT(?:_PROFILE)?:[^}]+\}\}/.test(withAsk)
+    ? `${PORTABLE_WORKER_DELEGATION}\n\n${withAsk.replace(/^\n/, '')}`
+    : withAsk;
+  return transformRefs(withWorkerResolution, config);
 }
 
 // Documentation categories whose curated README.md landing page is mandatory
@@ -5992,7 +5324,7 @@ export function resolveEagerIncludes(body, { context, readFragment } = {}) {
 
 // A ```lazy-include fence defers a mode-gated shared fragment. Instead of
 // inlining `src/shared/<name>.md` eagerly (```include), the build ships the
-// fragment once per harness as a loadable `shared/<name>.md` and replaces the
+// fragment as a loadable `shared/<name>.md` and replaces the
 // directive with a conditional load pointer at the decision point, so a routine
 // invocation that never reaches the mode never loads the fragment. See
 // docs/developer-guide/build-system.md ("Progressive disclosure beyond the

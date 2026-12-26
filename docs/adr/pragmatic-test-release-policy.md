@@ -45,6 +45,120 @@ acceptance is the strict verifier for `merge-gate` and `iterate` plus report mod
 explicit owner decision for minimal coverage and an exception to the no-test-removal sentence below,
 which governs every other test.
 
+Status note, December 26, 2026: the owner removed the native Claude Code and Codex builds and the
+protected macOS validation ([One portable build](./one-portable-build.md)) and decided the removal
+of the tests that protected only those parts. This is an exception to the no-test-removal sentence
+below, and it covers exactly the files, cases and assertions listed here. Every other assertion of
+the touched files stays as it was, and the tests for ordinary planned-build validation, limited
+evidence and completion recovery keep their expectations.
+
+- **Twelve deleted test files:** `protected-macos-workflow`, `protected-validation`,
+  `protected-validation-host`, `protected-validation-operator`, `protected-validation-runner`,
+  `build-run-protected-validation`, `build-context-provisional-host`,
+  `build-context-provisional-release`, `native-agent-inventory`, `native-sidecar-config`,
+  `compare-native-agent-baseline` and `codex-native-profiles` (all `test/<name>.test.mjs`). They
+  protected the protected validation lane and its host, the historical provisional release check of
+  `build-context` that depended on it, and the native inventories, sidecar configuration, baseline
+  comparison and Codex role profiles. Assertions that also protected portable output moved to the
+  matching portable tests before deletion.
+- **Removed cases and assertions in remaining test files**, each with the removed part it protected:
+  - `build-run`: in the limited-receipt case, the assertion that a protected remote gate refuses
+    `limited` (`remoteValidation.requiredGates`).
+  - `build-run-evidence-completion`: the case that protected admission can remain pending after
+    verified completion archival (`validation-await-admission`).
+  - `build-validation-budget-contract`: the case that the protected bridge keeps its full-candidate
+    proof (the bridge paragraph of `build-delegated-run.md`).
+  - `validation-environment-fallback-contract`: two "Under protected validation ..." assertions
+    (sentences removed from `validation-environment-continuation.md` and `build-delegated-run.md`).
+  - `execution-profile-contract`: two entries of the shipped-script list (the deleted helpers).
+  - `workflow-contract-tests`: the generated case for the key `scripts/compare-native-agent-baseline.mjs`
+    and the expected selections `compare-native-agent-baseline` and `codex-native-profiles`, also in
+    the worker-fragment assertion and the PR #966 history case (the native baseline and native Codex
+    profile tests).
+  - `build-context-eval`: the native compatibility case (replaced by lifecycle cases), the native
+    sidecar and inventory drift assertions (replaced by lifecycle drift and native refusal), and the
+    Fast tier and pilot escalation assertions (the native Fast lane).
+  - `plan-lint-core.mjs` mapping: the `build-context-evidence-contract` expectation for
+    `src/scripts/plan-lint-core.mjs`, which that test no longer reads.
+  - `worktree-lifecycle-contract`: the harness-comparison assertion, which could not fail.
+  - `build-context-evidence-contract`: the Claude native registration, Codex registration observer
+    and schema-3 role inventory cases (sidecars and inventory); the inventory dependency case
+    (replaced by the instrument-list check); the E5 correlation with the pilot record (the native
+    pilot record); the C3 TOML and `-tier-deep` assertions (Codex sidecars; C3 now runs on the
+    portable worker); the macOS-only owned-worktree config and read assertion (the registration
+    probe).
+  - `local-common`: the cases "copy and link record every generated Fast sidecar in the Claude
+    ownership manifest" (Fast sidecar install), "native inventory validation is the mutation-free
+    deployment preflight" (native inventory), "failed native installs retain ownership evidence for
+    recovery without claiming neighbors" (sidecar recovery manifest), "native Codex copy and link
+    install variants and remove only previously owned variants" (Codex variants) and "missing or
+    malformed native agent artifacts fail before changing installed skills" with its seven subcases
+    (native inventory validation, replaced by incomplete-build cases). Also the assertions in the
+    main install case on sidecar references, locations, copies, links and new manifests, and in
+    "repeated installs remove only manifest-owned stale agents" on upgraded manifests (sidecar
+    installation).
+  - `pilot-measurement-adoption`: a new native Fast start succeeding without a qualification
+    (native Fast admission); the rule that a native Fast packet accepts only `unverified` moved to
+    the stored-native test.
+  - `command-run-state`: the five-row count, the native `claude-code` row, and the acceptance and
+    eligibility checks of the three native rows.
+  - `top-level-gate-run-contract`: the `{{BUILD_TARGET}}` and native wording, replaced by "always
+    portable".
+  - `execution-profile-rendering`: the case that the executable baseline proof preserves every
+    Quality native configuration (native sidecars against release `6055c94`).
+  - `workflow-contracts`, acceptance-reviewer case: the `sandbox_mode`, the exact Claude tool list
+    and the forbidden tools (frontmatter; replaced by the roster entry and the limit sentence).
+  - `worker-git-history-contract` and `worker-edit-path-contract`: the `claude.tools`,
+    `codex.sandbox_mode` and frontmatter-block existence checks (replaced by the roster entry).
+  - `delegation-mandate-contract`: the sub-agent grant checks in frontmatter (the leaf rule is now
+    checked on the mandate text and the eager include).
+  - `subagent-progress-contract`: the frontmatter `Agent` and `Task` check (replaced by the leaf
+    clause and the eager include).
+  - `codex-native-observations`, `install-dalo`: nothing removed; only the fixture target or one
+    message expectation changed.
+  - `execution-profile-rendering`: the cases for native inventories, Claude Fast sidecar fields, native
+    base-worker metadata and tool grants, a generated Fast name collision, native selector and tier
+    lines, native ban variants, native coverage columns and the per-target build name in the pilot
+    fragments (native sidecars, inventories and targets).
+  - `build-lib`: the cases for nested frontmatter readers, Codex sandbox mode, `AskUserQuestion` and
+    `/` or `$` reference rendering, native invocation guidance, native tier lines and tables, the
+    target graph projection, per-target parameter exemptions, unknown-target errors and sidecar links
+    (native rendering). The legacy model field case became the leftover-block check, and portable
+    reachability stays covered.
+  - `model-tiers-contract`: native selector contracts without T3 pins or Fast, the native
+    `no-t3-pins` refusal, native worker files and the provider separation per target.
+  - `execution-profile-contract`: native file lists, Fast and tier sidecar sets and the Codex
+    override ban, besides the two entries above.
+  - `delegation-mandate-contract` and `subagent-progress-contract`: the remaining frontmatter grant
+    cases and the native coverage columns.
+  - `validation-case-order-contract`: the native worker variants.
+  - `check-exit-status-contract`, `build-source-repository`, `diff-baseline`,
+    `generated-memory-state-contract`, `retro-contracts` and `top-level-gate-run-contract`: the checks
+    of the native output copies.
+  - `command-run-state`: the overlay refusal per native skill directory.
+  - `setup-allowlist-contract`: the offer per build target; it now checks that the step is offered
+    only in Claude Code.
+  - `execution-location-contract`, `memory-state-contract`, `runtime-dir-migration-contract`,
+    `runtime-state-safety-contract`, `session-contracts`, `unattended-planning-contract`,
+    `worktree-lifecycle-contract` and `workflow-contracts`: the repeated native renders of the same
+    text.
+  - `model-selection`: the cases for the generated Claude role name, the tiered Codex role files, the
+    Codex tier sidecars and a contract without T3 pins; the assertions on native sidecar names, the
+    `no-t3-pins` rows, a transport selection on a native contract and the native contract digest
+    (native role selection).
+  - `model-selection-fast`: the native `PROFILE_UNAVAILABLE` assertion.
+  - `execution-profile-workflow-contract`: "a native run reads no qualification", the native install
+    kind default and the fourth `finish-packet` entry (native Fast). Every other case now runs as
+    portable.
+  - The build and the distribution suite lose the Fast worker name collision check, the
+    foreign-provider guard per native target, the native transport-text baseline, the native
+    inventory, sidecar and nested-agent checks, the version equality across three routers and the
+    check that flat planning stays out of native targets.
+- **Planned-build delegation** stays disabled. Its activation bar now names one portable lifecycle
+  lane each for Claude Code and Codex, without Fast, instead of the native Fast compatibility lanes,
+  in addition to the paired Quality measurements. Existing evidence made stale by the changed
+  sources is visible debt under this policy.
+
 ## Context
 
 Package acceptance and experimental execution qualification answer different questions. A
@@ -62,9 +176,9 @@ host-driver race retain their original meaning.
 
 Format, full unit/integration tests including host-driver cases, build guards, distribution and
 installation smoke, Shellcheck, generated README checks and existing required-check reporting
-remain mandatory. Other jobs retain their current required/advisory status. Except for the owner-decided eval scenario reduction in the December 20, 2026 note and the instrument tests that served only those scenarios, this policy permits
+remain mandatory. Other jobs retain their current required/advisory status. Except for the owner-decided eval scenario reduction in the December 20, 2026 note and the instrument tests that served only those scenarios, and for the owner-decided removal listed in the December 26, 2026 note, this policy permits
 no test removal, selected-only acceptance, deadline increase, assertion weakening or protection
-bypass. Routine package acceptance uses the existing CI environment; additional native/provider
+bypass. Routine package acceptance uses the existing CI environment; additional provider or host
 validation belongs to changes whose capability contract requires that boundary.
 
 CI verifies and reports all five behavioural suites (`merge-gate`, `iterate`, `next-steps`,
@@ -117,7 +231,7 @@ For `focus`, use the trajectory suite to measure judgement quality and the
 
 Existing supported baseline behaviour gains no blanket recording prerequisite. New or materially
 changed experimental execution paths remain disabled until their applicable behavioural and host
-acceptance passes. Planned-build workflow delegation is currently disabled across targets: the
+acceptance passes. Planned-build workflow delegation is currently disabled on every harness: the
 caller selects the complete inline Quality phases 2–7 before mutation, preserving specialists,
 review, validation and delivery. Fast default-off does not qualify Quality delegation. Mandatory
 helper failures and post-mutation transport loss retain their stop/recovery boundaries.

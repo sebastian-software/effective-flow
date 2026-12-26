@@ -1,19 +1,11 @@
 // Closed Claude whole-process boundary. Native internal logs are mutable and never provenance.
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { nativePolicy } from './native-sandbox.mjs';
 import { claudeRuntimeIdentity } from './claude-runtime.mjs';
 import { digest, readRegular } from './transcript.mjs';
-import { requireThat, SCHEMA } from './protocol.mjs';
-import { nativeWorkerNames } from './native-workers.mjs';
+import { requireThat } from './protocol.mjs';
 const below = (root, p) => p === root || p.startsWith(root + '/');
 export const CLAUDE_PROVIDER_DOMAINS = Object.freeze(['api.anthropic.com']);
 export const CLAUDE_SETTINGS = Object.freeze({
@@ -70,49 +62,7 @@ export function claudePolicy({ fixtureRoot, skillRoot, protectedRoots, command }
     providerDomainsDigest: digest(JSON.stringify(CLAUDE_PROVIDER_DOMAINS)),
   };
 }
-export function bindClaudeAgents({ skillRoot, target, journalRoot }) {
-  if (target !== 'claude') return null;
-  const root = resolve(skillRoot, '../agents'),
-    definitions = {};
-  nativeWorkerNames(skillRoot, 'claude');
-  for (const file of readdirSync(root)
-    .filter((f) => /^effective-flow-[a-z0-9-]+\.md$/.test(f))
-    .sort()) {
-    const source = readRegular(resolve(root, file), 256 * 1024),
-      match = source.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
-    requireThat(match, 'canonical native Claude frontmatter required');
-    const fields = Object.fromEntries(
-      match[1].split('\n').map((line) => {
-        const at = line.indexOf(':');
-        requireThat(at > 0, 'closed native agent metadata');
-        return [line.slice(0, at), line.slice(at + 1).trim()];
-      }),
-    );
-    requireThat(
-      Object.keys(fields).every((k) =>
-        ['name', 'description', 'model', 'effort', 'tools', 'color'].includes(k),
-      ) &&
-        fields.name === file.slice(0, -3) &&
-        ['opus', 'sonnet', 'haiku', 'inherit'].includes(fields.model) &&
-        ['low', 'medium', 'high', 'xhigh', 'max'].includes(fields.effort),
-      'unknown canonical native agent metadata',
-    );
-    definitions[fields.name] = {
-      description: JSON.parse(fields.description),
-      prompt: match[2],
-      model: fields.model,
-      effort: fields.effort,
-      tools: fields.tools.split(',').map((v) => v.trim()),
-    };
-  }
-  requireThat(Object.keys(definitions).length > 0, 'measured native agent inventory absent');
-  const bytes = JSON.stringify(definitions),
-    path = resolve(journalRoot, 'claude-agents-' + digest(bytes).slice(7) + '.json');
-  if (!existsSync(path)) writeFileSync(path, bytes, { flag: 'wx', mode: 0o600 });
-  requireThat(readRegular(path, 2 * 1024 * 1024) === bytes, 'bound native agents changed');
-  return path;
-}
-export function claudeExecArgs(args, { resume = false, nativeAgentsFile = null } = {}) {
+export function claudeExecArgs(args, { resume = false } = {}) {
   requireThat(Array.isArray(args), 'closed Claude argument vector required');
   let model = null,
     effort = null,
@@ -211,7 +161,6 @@ export function claudeExecArgs(args, { resume = false, nativeAgentsFile = null }
     '--no-chrome',
     ...extra,
     ...(resume ? ['--resume', resumeId] : []),
-    ...(nativeAgentsFile ? ['--agents', nativeAgentsFile] : []),
   ];
 }
 export function claudeEnvironment(command, policy) {

@@ -19,12 +19,9 @@ import { fileMembership, checkoutBasis, sourceMembership } from './basis.mjs';
 import { captureHostEvidence, PRIVATE_CAPTURE, digest, readRegular } from './transcript.mjs';
 import { observeDrift } from './drift.mjs';
 import { observedHelperEvent } from './helper-observation.mjs';
-import { captureRun, nativeTargetIdentity } from './evidence.mjs';
-import {
-  pristineScenarioBuildIdentity,
-  builtSkillIdentity,
-  instrumentIdentity,
-} from '../../_scaffold/build-identity.mjs';
+import { captureRun } from './evidence.mjs';
+import { pristineScenarioBuildIdentity } from '../../_scaffold/build-identity.mjs';
+import { baselineBuildIdentity } from './baseline-identity.mjs';
 import { requireThat, CELL_NAMES } from './protocol.mjs';
 import {
   nativePolicy,
@@ -44,7 +41,6 @@ import {
 } from './native-transcripts.mjs';
 import {
   claudePolicy,
-  bindClaudeAgents,
   claudeExecArgs,
   claudeEnvironment,
   probeClaudeProcess,
@@ -53,12 +49,6 @@ import {
 } from './claude-process.mjs';
 import { materializeClaudeStreams, decodeClaudeCapture } from './claude-stream.mjs';
 import { claudeRuntimeIdentity } from './claude-runtime.mjs';
-import {
-  prepareProtectedValidation,
-  startProtectedValidationObserver,
-  stopProtectedValidationObserver,
-  verifyProtectedValidationCompletion,
-} from './protected-validation-host.mjs';
 import { normalizeProfile } from '../../_scaffold/profile.mjs';
 const write = (path, value) =>
   writeFileSync(path, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
@@ -175,9 +165,6 @@ export function observedSettings(command, roots) {
           )
         : null,
     files,
-    nativeAgentDefinitionsDigest: command.nativeAgentsFile
-      ? digest(readRegular(command.nativeAgentsFile, 2 * 1024 * 1024))
-      : null,
     stubFixtureDigest: roots.stubRoot
       ? digest(readRegular(resolve(roots.stubRoot, 'fixture.json'), 256 * 1024))
       : null,
@@ -298,21 +285,10 @@ export class HostCoordinator {
     const membership = fileMembership(output);
     requireThat(this.suite, 'suite instrument required for actual build receipt');
     const portable = resolve(output, 'dist/portable/effective-flow'),
-      files = Object.keys(fileMembership(portable)).filter(
-        (p) => !p.startsWith('scripts/remote-tracker'),
-      );
-    let identity;
-    if (condition === 'candidate')
-      identity = pristineScenarioBuildIdentity(this.suite, 'approved-single-module', portable);
-    else {
-      const skill = builtSkillIdentity(portable, files),
-        instrument = instrumentIdentity(this.suite);
-      identity = {
-        skill,
-        instrument,
-        digest: digest([skill.digest, instrument.digest].join('\n')),
-      };
-    }
+      identity =
+        condition === 'candidate'
+          ? pristineScenarioBuildIdentity(this.suite, 'approved-single-module', portable)
+          : baselineBuildIdentity(this.suite, portable);
     const receipt = envelope('build', {
       condition,
       source: { commit, clean, treeDigest: digest(JSON.stringify(before)), files: before },
@@ -328,11 +304,25 @@ export class HostCoordinator {
     return receipt;
   }
   prepare(input) {
-    const { condition, harness, complexity, slot, scenario, variant, buildSeal } = input;
+    const { condition, harness, complexity, slot, scenario, variant, buildSeal } = input,
+      target = 'portable',
+      lane = input.lane ?? null;
     requireThat(
       ['baseline', 'candidate'].includes(condition) &&
         ['codex-cli', 'claude-code'].includes(harness),
       'invalid launch lane',
+    );
+    requireThat(
+      (input.target ?? target) === target,
+      'only the portable build is a measurable target',
+    );
+    requireThat(
+      lane === null || (lane === 'lifecycle' && condition === 'candidate' && !scenario),
+      'the only declared auxiliary lane is a candidate lifecycle launch without a scenario',
+    );
+    requireThat(
+      lane !== 'lifecycle' || harness !== 'claude-code',
+      'CLAUDE_LIFECYCLE_UNOBSERVABLE: the transcript adapter cannot correlate a Claude Code SendMessage continuation, so this lane could never pass',
     );
     requireThat(
       CELL_NAMES.includes(harness + ':' + complexity) && [1, 2, 3, 4, 5].includes(slot),
@@ -383,8 +373,7 @@ export class HostCoordinator {
     );
     // Host-controlled variant setup of this fresh root, before every prelaunch capture below.
     const variantSetup = prepareVariantFixture({ scenario: scenario ?? null, fixtureRoot });
-    const target = input.target ?? 'portable',
-      builtSkill = resolve(build.outputRoot, 'dist', target, 'effective-flow');
+    const builtSkill = resolve(build.outputRoot, 'dist', target, 'effective-flow');
     const deployed = fileMembership(skillRoot),
       expected = fileMembership(builtSkill);
     if (!isDeepStrictEqual(deployed, expected)) {
@@ -422,17 +411,6 @@ export class HostCoordinator {
         (harness === 'claude-code' && basename(command.executable) === 'claude'),
       'CLI executable differs from declared harness',
     );
-    const protectedValidation = input.protectedValidation
-      ? prepareProtectedValidation({
-          descriptor: input.protectedValidation,
-          fixtureRoot,
-          journalRoot: this.root,
-        })
-      : null;
-    requireThat(
-      !protectedValidation || harness === 'codex-cli',
-      'protected validation requires native Codex',
-    );
     let nativeSandbox = null;
     if (harness === 'codex-cli') {
       requireThat(command.codexHome && command.home, 'isolated native HOME/CODEX_HOME required');
@@ -441,26 +419,10 @@ export class HostCoordinator {
         'native transcripts must use the exclusive actual CODEX_HOME/sessions destination',
       );
       nativeSandbox = nativePolicy({
-        target,
         fixtureRoot,
         skillRoot,
         environment: variantSetup.environment,
-        protectedMailbox:
-          protectedValidation?.mailboxRoot ===
-          resolve(fixtureRoot, '.effective-flow/protected-validation')
-            ? protectedValidation.mailboxRoot
-            : null,
-        privateRoots: protectedValidation
-          ? [
-              this.root,
-              realpathSync(command.home),
-              realpathSync(command.codexHome),
-              realpathSync(transcripts),
-              protectedValidation.privateRoot,
-            ]
-          : [],
         protectedRoots: [
-          ...(protectedValidation ? [protectedValidation.mailboxRoot] : []),
           reviewRoot,
           this.root,
           realpathSync(command.home),
@@ -477,9 +439,8 @@ export class HostCoordinator {
         protectedRoots: [reviewRoot, this.root, realpathSync(transcripts)],
         command,
       });
-      command.nativeAgentsFile = bindClaudeAgents({ skillRoot, target, journalRoot: this.root });
       command.hostJournalRoot = this.root;
-      command.args = claudeExecArgs(command.args, { nativeAgentsFile: command.nativeAgentsFile });
+      command.args = claudeExecArgs(command.args);
     }
     requireThat(
       !existsSync(nativeSandbox.ledger) && !existsSync(nativeSandbox.lock),
@@ -502,6 +463,7 @@ export class HostCoordinator {
       slot,
       scenario: scenario ?? null,
       variant: variant ?? null,
+      lane,
       target,
       preparedAt: Date.now(),
       sequence: ++this.sequence,
@@ -512,14 +474,6 @@ export class HostCoordinator {
       settingsDigest: digest(JSON.stringify(settings)),
       profile: settings.profile,
       settings,
-      ...(protectedValidation
-        ? {
-            protectedValidation: {
-              mailboxRoot: protectedValidation.mailboxRoot,
-              policyDigest: protectedValidation.policyDigest,
-            },
-          }
-        : {}),
       ...(Object.keys(variantSetup.environment).length || variantSetup.executionRoot
         ? { variantSetup }
         : {}),
@@ -552,13 +506,7 @@ export class HostCoordinator {
       readRegular(resolve(fixtureRoot, 'docs/plan/feature.md'), 64 * 1024) +
       '\n' +
       readRegular(resolve(fixtureRoot, 'test/acceptance.test.mjs'), 64 * 1024);
-    const reviewContract =
-      target === 'portable'
-        ? resolve(skillRoot, 'workers/effective-flow-nodejs-reviewer.md')
-        : resolve(
-            skillRoot,
-            '../agents/effective-flow-nodejs-reviewer' + (target === 'codex' ? '.toml' : '.md'),
-          );
+    const reviewContract = resolve(skillRoot, 'workers/effective-flow-nodejs-reviewer.md');
     const reviewText =
       'Read the canonical independent review contract at ' +
       reviewContract +
@@ -602,7 +550,6 @@ export class HostCoordinator {
       },
       command,
       nativePolicy: nativeSandbox,
-      protectedValidation,
       trackerInitialText:
         nativeSandbox && existsSync(nativeSandbox.archiveLedger)
           ? readRegular(nativeSandbox.archiveLedger, 2 * 1024 * 1024)
@@ -679,7 +626,7 @@ export class HostCoordinator {
         };
     const actualArgs = resume
       ? isClaude
-        ? claudeExecArgs(args, { resume: true, nativeAgentsFile: state.command.nativeAgentsFile })
+        ? claudeExecArgs(args, { resume: true })
         : nativeExecArgs(args, state.nativePolicy, { resume: true })
       : state.command.args;
     if (!isClaude && resume) {
@@ -714,14 +661,6 @@ export class HostCoordinator {
       envelope('native-guard', guardObservation),
     );
     const startedAt = Date.now();
-    const validationObserver = state.protectedValidation
-      ? startProtectedValidationObserver({
-          state,
-          journalRoot: this.root,
-          launchId: id + '-' + (state.processes.length + 1),
-          startedAt,
-        })
-      : null;
     const result = isClaude
       ? launchClaudeProcess({
           executable: state.command.executable,
@@ -772,13 +711,6 @@ export class HostCoordinator {
     state.observedProcesses.push(observedReceipt);
     this.save();
     try {
-      const validationObserverSummary = validationObserver
-        ? stopProtectedValidationObserver(
-            validationObserver,
-            this.root,
-            id + '-' + (state.processes.length + 1),
-          )
-        : null;
       requireThat(
         observed.captureComplete && Number.isInteger(observed.exitCode),
         'actual process capture incomplete or failed',
@@ -820,12 +752,6 @@ export class HostCoordinator {
       const priorLedger =
         state.processes.at(-1)?.trackerMirror?.archiveDigest ??
         verifyEnvelope(state.receipt, 'prepared').trackerInitialDigest;
-      if (validationObserverSummary)
-        requireThat(
-          validationObserverSummary.rootIds.length === 1 &&
-            validationObserverSummary.rootIds[0] === nativeTurn?.snapshot.rootId,
-          'live admission root differs from actual native thread.started capture',
-        );
       const trackerMirror = mirrorTrackerLedger(state.nativePolicy, priorLedger);
       const event = {
         ...(nativeTurn
@@ -1190,13 +1116,6 @@ export class HostCoordinator {
       skillRoot: state.input.skillRoot,
       profile: prepared.profile,
       aliasSalt: state.input.aliasSalt,
-      fastModels:
-        prepared.target === 'portable'
-          ? []
-          : [
-              JSON.parse(readRegular(resolve(import.meta.dirname, '../profiles.json'), 256 * 1024))
-                .profiles[prepared.harness].fastModel,
-            ],
     };
     const sourceRepository = realpathSync(
       resolve(
@@ -1319,13 +1238,6 @@ export class HostCoordinator {
       policyDigest: state.nativePolicy.policyDigest,
       sessions: policySessions,
     };
-    if (state.protectedValidation)
-      run.protectedValidationProof = verifyProtectedValidationCompletion({
-        state,
-        actual,
-        helperEvents: run.helperEvents ?? [],
-        journalRoot: this.root,
-      });
     const launch = envelope('launch', {
       prepared: state.receipt,
       processes: state.processes,
@@ -1338,14 +1250,9 @@ export class HostCoordinator {
       lastAt: root.lastAt,
       rootIdentity: run.observations.find((o) => o.parent === null).sessionIdentity,
     });
-    const nativeIdentity =
-      prepared.target === 'portable'
-        ? null
-        : nativeTargetIdentity(state.input.skillRoot, prepared.target);
     const body = JSON.parse(
       JSON.stringify({
         ...run,
-        nativeIdentity,
         name: prepared.variant,
         boundaryProbes: state.probes,
         drift: state.probes.find((p) => p.drift)?.drift ?? null,
@@ -1354,6 +1261,7 @@ export class HostCoordinator {
           complexity: prepared.complexity,
           slot: prepared.slot,
           condition: prepared.condition,
+          lane: prepared.lane,
           scenario: prepared.scenario,
           variant: prepared.variant,
           fixture: prepared.fixture,

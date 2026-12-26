@@ -604,8 +604,7 @@ finalize or reconcile it. An orphaned workflow reservation blocks activation unt
 observation until cleanup removes it once it is older than 24 hours and no wisdom file names it.
 A leftover timing receipt blocks it until the generation is reviewed and discarded with the pilot
 disabled, which loses its evidence; for an orphaned observation that discard is only the last
-resort. Portable (DALO) installations offer the same actions as
-native ones.
+resort. Portable (DALO) installations offer the same actions.
 
 Declining, skipping, or a non-interactive run sends nothing. No action changes the configuration
 row, and the final report names the opt-in value, the stored generation state, and each offered

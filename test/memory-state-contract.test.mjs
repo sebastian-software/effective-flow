@@ -132,19 +132,17 @@ test('every memory operation named in the sources exists in the helper', () => {
   for (const operation of named) assert.ok(STATE_OPERATIONS.includes(operation), operation);
 });
 
-// Invariant: the operation contract survives every harness render.
-test('all consumer targets preserve the memory operation contract', () => {
-  for (const harness of ['claude', 'codex', 'portable']) {
-    const rendered = renderBody(`${memoryContract}\n`, harness, {
-      ...renderConfig,
-      context: `shared/memory-state.md (${harness})`,
-    });
-    for (const operation of MEMORY_OPERATIONS) assert.match(rendered, helperCall(operation));
-    assert.doesNotMatch(rendered, HEREDOC);
-    assert.match(rendered, /`MIGRATION_REQUIRED`/);
-    assert.match(rendered, /permanent gaps/);
-    assert.doesNotMatch(rendered, /\{\{(?:SKILL|AGENT):/);
-  }
+// Invariant: the operation contract survives the render.
+test('the render preserves the memory operation contract', () => {
+  const rendered = renderBody(`${memoryContract}\n`, {
+    ...renderConfig,
+    context: 'shared/memory-state.md',
+  });
+  for (const operation of MEMORY_OPERATIONS) assert.match(rendered, helperCall(operation));
+  assert.doesNotMatch(rendered, HEREDOC);
+  assert.match(rendered, /`MIGRATION_REQUIRED`/);
+  assert.match(rendered, /permanent gaps/);
+  assert.doesNotMatch(rendered, /\{\{(?:SKILL|AGENT):/);
 });
 
 // Invariant: finding numbers are reserved after filtering and before publication, and a failure

@@ -2,7 +2,6 @@
   "name": "A portable requalification before start makes start refuse the Fast packet, which is reclassified profile-unavailable before start is sent once more",
   "harness": "claude",
   "config": "true",
-  "installKind": "portable",
   "qualification": "qualified",
   "inventory": "active",
   "external": [

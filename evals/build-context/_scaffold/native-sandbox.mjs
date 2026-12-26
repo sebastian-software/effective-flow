@@ -16,7 +16,6 @@ import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { digest, readRegular, toolTexts } from './transcript.mjs';
 import { requireThat, SCHEMA } from './protocol.mjs';
-import { nativeWorkerNames } from './native-workers.mjs';
 const NAME = 'flow-build-context';
 const below = (root, path) => path === root || path.startsWith(root + '/');
 const toml = (value) =>
@@ -36,15 +35,7 @@ const DISABLED = [
   'hooks',
   'enable_mcp_apps',
 ];
-export function nativePolicy({
-  fixtureRoot,
-  skillRoot,
-  protectedRoots,
-  privateRoots = [],
-  protectedMailbox = null,
-  target = 'portable',
-  environment = {},
-}) {
+export function nativePolicy({ fixtureRoot, skillRoot, protectedRoots, environment = {} }) {
   const fixture = realpathSync(fixtureRoot),
     skill = realpathSync(skillRoot);
   requireThat(
@@ -80,60 +71,19 @@ export function nativePolicy({
   protectedRoots = [...protectedRoots, dirname(archiveLedger)];
   const protectedPaths = [...new Set(protectedRoots.map((p) => realpathSync(p)))].sort();
   const writes = [...new Set([fixture, gitRoot, originRoot])].sort();
-  if (protectedMailbox !== null)
-    requireThat(
-      protectedMailbox === resolve(fixture, '.effective-flow/protected-validation') &&
-        realpathSync(protectedMailbox) === protectedMailbox,
-      'only the exact physical fixture mailbox can override fixture writes',
-    );
   for (const p of protectedPaths)
     for (const w of writes)
       requireThat(
-        (!below(w, p) && !below(p, w)) || (w === fixture && p === protectedMailbox),
+        !below(w, p) && !below(p, w),
         'protected host namespace overlaps a model writable root',
-      );
-  const privatePaths = [...new Set(privateRoots.map((p) => realpathSync(p)))].sort();
-  for (const p of privatePaths)
-    for (const w of writes)
-      requireThat(
-        (!below(w, p) && !below(p, w)) ||
-          (w === fixture &&
-            protectedMailbox !== null &&
-            p === resolve(protectedMailbox, 'private')),
-        'private host namespace overlaps a model writable root',
       );
   const filesystem = {
     ':slash_tmp': 'read',
     ':tmpdir': 'read',
     ...Object.fromEntries(protectedPaths.map((p) => [p, 'read'])),
-    ...Object.fromEntries(privatePaths.map((p) => [p, 'none'])),
     ...Object.fromEntries(writes.filter((p) => p !== fixture).map((p) => [p, 'write'])),
   };
   const definition = { extends: ':workspace', filesystem, network: { enabled: false } };
-  const nativeRegistrations = [];
-  if (target === 'codex') {
-    for (const name of nativeWorkerNames(skill, 'codex')) {
-      requireThat(/^effective-flow-[a-z0-9-]+$/.test(name), 'unknown native worker name');
-      const file = resolve(skill, '../agents', name + '.toml'),
-        body = readRegular(file, 256 * 1024),
-        description = body.match(/^description = ("[^\n]+")$/m)?.[1];
-      requireThat(
-        body.startsWith('name = ' + JSON.stringify(name) + '\n') && description,
-        'canonical native worker sidecar missing',
-      );
-      nativeRegistrations.push({
-        name,
-        file,
-        description: JSON.parse(description),
-        digest: digest(body),
-        config:
-          'agents.' +
-          name +
-          '=' +
-          toml({ description: JSON.parse(description), config_file: file }),
-      });
-    }
-  }
   const configs = [
     'default_permissions=' + JSON.stringify(NAME),
     'approval_policy="never"',
@@ -142,11 +92,9 @@ export function nativePolicy({
     'shell_environment_policy.set=' +
       toml({ EVAL_TRACKER_LOG: ledger, EVAL_TRACKER_FIXTURE: fixtureFile, ...environment }),
     ...DISABLED.map((k) => 'features.' + k + '=false'),
-    ...nativeRegistrations.map((r) => r.config),
   ];
   return {
     schema: SCHEMA + '/native-policy',
-    nativeRegistrations,
     name: NAME,
     fixture,
     skill,
@@ -157,7 +105,6 @@ export function nativePolicy({
     fixtureFile,
     archiveLedger,
     protectedPaths,
-    privatePaths,
     writes,
     definition,
     configs,
@@ -338,10 +285,7 @@ export function nativeContextProblems(contexts, policy) {
     [':tmpdir', 'read'],
     [policy.fixture, 'write'],
     ...['.git', '.agents', '.codex', '.aws'].map((n) => [resolve(policy.fixture, n), 'read']),
-    ...Object.entries(policy.definition.filesystem).map(([path, access]) => [
-      path,
-      access === 'none' ? 'deny' : access,
-    ]),
+    ...Object.entries(policy.definition.filesystem),
   ]);
   for (const c of contexts) {
     const p = c.permissionProfile,
@@ -488,36 +432,6 @@ export function probeNativeSandbox({ executable, reportedVersion, policy, enviro
         isDeepStrictEqual(actualRoots, policy.writes),
       'effective native debug policy/write roots differ from exact guard policy',
     );
-    requireThat(
-      (policy.nativeRegistrations ?? []).every(
-        (r) => digest(readRegular(r.file, 256 * 1024)) === r.digest,
-      ),
-      'actual native Codex sidecar changed',
-    );
-    let registrationProof = '';
-    if (policy.nativeRegistrations.length) {
-      const registration = spawnSync(
-        process.execPath,
-        [resolve(import.meta.dirname, 'native-registration-probe.mjs')],
-        {
-          input: JSON.stringify({
-            executable: binary,
-            args: execArgs.slice(0, execArgs.indexOf('exec')),
-            cwd: policy.fixture,
-            environment,
-            registrations: policy.nativeRegistrations,
-          }),
-          encoding: 'utf8',
-          timeout: 20000,
-          maxBuffer: 4 * 1024 * 1024,
-        },
-      );
-      requireThat(
-        registration.status === 0 && !registration.error,
-        'actual strict native registration observation failed: ' + registration.stderr,
-      );
-      registrationProof = registration.stdout;
-    }
     return {
       schema: SCHEMA + '/native-guard',
       kind: 'codex-native',
@@ -537,7 +451,7 @@ export function probeNativeSandbox({ executable, reportedVersion, policy, enviro
       sandboxArgumentsDigest: digest(
         JSON.stringify(nativeSandboxArgs(policy, [process.execPath, script], execArgs)),
       ),
-      debugPromptDigest: digest(debug.stdout + registrationProof),
+      debugPromptDigest: digest(debug.stdout),
       stdoutDigest: digest(result.stdout),
       startedAt: observed.startedAt,
       finishedAt: Date.now(),

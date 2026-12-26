@@ -1,7 +1,7 @@
 ---
 description: "Writes actionable local implementation plans without generating code. A single issue reference is always planned as one local plan file with an issue header, reusing an existing plan for that issue; several references stop with a recommendation to split the call. Records the recommended implementation workflow in the plan header."
 catalogHint: "Writes actionable local plans and can publish them; `plan #N` plans an issue as one local plan file."
-contextBudget: 878
+contextBudget: 873
 ---
 
 <!-- progress-context-receiver:1 -->

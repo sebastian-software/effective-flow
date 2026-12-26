@@ -17,7 +17,7 @@ session id of this run's wisdom file, and `<snapshot>` is
 `{"head":"<sha>","indexTree":"<tree sha>","statusDigest":"<sha256>"}`.
 
 ```text
-eligibility {"host":"<host>","harnessFamily":"<claude|codex>","installKind":"<native|portable>","delegationState":"<top-level|delegated-orchestrator|transport-child>","callerGrant":<true|false>,"sessionMode":"<interactive|non-interactive|headless>","forPr":<true|false>,"prAuthorTrusted":<true|false|null>,"headRepoIsBase":<true|false|null>,"acceptanceRun":<true|false>}
+eligibility {"host":"<host>","harnessFamily":"<claude|codex>","installKind":"portable","delegationState":"<top-level|delegated-orchestrator|transport-child>","callerGrant":<true|false>,"sessionMode":"<interactive|non-interactive|headless>","forPr":<true|false>,"prAuthorTrusted":<true|false|null>,"headRepoIsBase":<true|false|null>,"acceptanceRun":<true|false>}
 register {"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","workflow":"<workflow>","round":<n|null>,"executionRoot":"<absolute execution root>","entries":[<the Deferred commands: entries>],"deferral":<snapshot>}
 attach {"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","runId":"<runId>","token":"<token>","hostTaskId":"<host task id>","start":<snapshot>}
 complete {"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","runId":"<runId>","token":"<token>","termination":"<exited|timeout|unconfirmed>","exitCode":<0-255|null>,"completion":<snapshot>,"current":<replay-only snapshot>}
@@ -36,9 +36,8 @@ stands only in the replay before acceptance; the first `complete` omits it.
    native Claude Code, else the host's own lowercase name. A delegated `merge-gate` run, `iterate`
    round or `fix` run takes it from its caller's `Host:` line under the host-identity rule of
    `host-pr-watch`.
-   For `harnessFamily`, use the `model-selection` harness of the spawn tool this run holds. The
-   target of this build is `{{BUILD_TARGET}}`, and `installKind` is `portable` exactly when that
-   is `portable`, else `native`. Add the delegation state (`top-level`, `delegated-orchestrator`, or `transport-child`).
+   For `harnessFamily`, use the `model-selection` harness of the spawn tool this run holds.
+   `installKind` is always `portable`. Add the delegation state (`top-level`, `delegated-orchestrator`, or `transport-child`).
    A delegated orchestrator sets `callerGrant: true` only for an ordinary or acceptance-run grant
    accepted per `deferred-gate-continuation` and takes `sessionMode: interactive` from the eligible
    top-level session that issued it. Otherwise take `sessionMode` from this run's own harness session.

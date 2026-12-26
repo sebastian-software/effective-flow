@@ -8,7 +8,7 @@ site names it literally.
 
 ## Tier rules
 
-- Apply the tier through "Harness values" and the role selection rule below; the rendered site line is authoritative, and
+- Apply the tier through "Harness values" below; the rendered site line is authoritative, and
   "Spawn sites" below is its source. A spawn without a rendered line, such as a correction or
   respawn, takes its role default for a named worker, otherwise the tier of the row whose Spawn
   entry describes it; without one, `standard`.
@@ -64,7 +64,7 @@ site names it literally.
 
 {{MODEL_TIER_TABLE}}
 
-{{MODEL_TIER_ROLE_SELECTION}}
+Pass the Harness values directly on the spawn.
 
 The orchestrator obtains these values through the executable `model-selection` contract before
 dispatch and checks independent host execution evidence at result acceptance. The rendered values

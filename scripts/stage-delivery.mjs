@@ -2,8 +2,8 @@
 
 // Materialize exactly what the default delivery branch publishes: one portable
 // effective-flow skill, consumer documentation, and narrowly scoped trusted
-// automation. Native harness artifacts remain release-archive-only and are
-// deliberately removed from the staged tree.
+// automation. The native harness directories an earlier release may have left on
+// the branch are removed from the staged tree.
 
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';

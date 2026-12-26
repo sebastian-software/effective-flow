@@ -57,7 +57,6 @@ const expected = {
   ],
   fix: [
     'build-validation-budget-contract',
-    'codex-native-profiles',
     'diff-baseline',
     'execution-location-contract',
     'execution-profile-rendering',
@@ -96,7 +95,6 @@ const expected = {
   refactor: [
     'build-validation-budget-contract',
     'capacity-refusal-retry-contract',
-    'codex-native-profiles',
     'diff-baseline',
     'execution-location-contract',
     'execution-profile-rendering',
@@ -160,15 +158,10 @@ const expectedPaths = {
     'setup-status-core',
     'workflow-contracts',
   ],
-  'scripts/compare-native-agent-baseline.mjs': [
-    'compare-native-agent-baseline',
-    'execution-profile-rendering',
-  ],
   'src/agents/code-validator.md': [
     'build-lib',
     'build-validation-budget-contract',
     'capacity-refusal-retry-contract',
-    'compare-native-agent-baseline',
     'delegation-mandate-contract',
     'execution-profile-rendering',
     'full-suite-limits-contract',
@@ -177,16 +170,17 @@ const expectedPaths = {
     'merge-gate-eval',
     'top-level-gate-run-contract',
     'validation-environment-fallback-contract',
+    'worker-capabilities',
   ],
   'src/agents/test-writer.md': [
     'build-lib',
     'build-validation-budget-contract',
-    'compare-native-agent-baseline',
     'delegation-mandate-contract',
     'execution-profile-rendering',
     'full-suite-limits-contract',
     'top-level-gate-run-contract',
     'validation-environment-fallback-contract',
+    'worker-capabilities',
   ],
   'src/scripts/claude-settings-core.mjs': [
     ...scriptScans,
@@ -291,7 +285,6 @@ const expectedPaths = {
   ],
   'src/scripts/plan-lint-core.mjs': [
     ...scriptScans,
-    'build-context-evidence-contract',
     'build-lib',
     'new-required-dependency-contract',
     'plan-lint',
@@ -359,7 +352,6 @@ const expectedPaths = {
     'build-validation-budget-contract',
     'capacity-refusal-retry-contract',
     'check-exit-status-contract',
-    'codex-native-profiles',
     'diff-baseline',
     'effective-flow-mechanics',
     'execution-location-contract',
@@ -376,7 +368,6 @@ const expectedPaths = {
   'src/shared/deferred-gate-continuation.md': [...sharedScans, 'merge-gate-eval'],
   'src/shared/delegation-mandate.md': [
     ...sharedScans,
-    'compare-native-agent-baseline',
     'execution-profile-rendering',
     'focus-digest-guard',
     'merge-gate-eval',
@@ -385,14 +376,12 @@ const expectedPaths = {
     ...sharedScans,
     'build-validation-budget-contract',
     'capacity-refusal-retry-contract',
-    'compare-native-agent-baseline',
     'execution-profile-rendering',
     'merge-gate-conflict-validation-contract',
   ],
   'src/shared/full-suite-limits.md': [
     ...sharedScans,
     'build-validation-budget-contract',
-    'compare-native-agent-baseline',
     'execution-profile-rendering',
   ],
   'src/shared/host-pr-watch.md': [...sharedScans, 'capture-contract'],
@@ -415,7 +404,6 @@ const expectedPaths = {
     'backlog-audit-contract',
     'build-validation-budget-contract',
     'capture-contract',
-    'codex-native-profiles',
     'execution-profile-rendering',
     'scored-decisions-contract',
     'setup-status-core',
@@ -497,9 +485,9 @@ test('every mapped test file exists in the checkout', () => {
   for (const file of all.files) assert.ok(existsSync(join(root, file)), file);
 });
 
-// Invariant: a mapped fragment eagerly included in a native worker body changes rendered agent
-// bodies, so its key selects the native baseline and rendering tests.
-test('mapped fragments included by worker bodies select the native rendering tests', () => {
+// Invariant: a mapped fragment eagerly included in a worker body changes rendered agent bodies, so
+// its key selects the rendering tests.
+test('mapped fragments included by worker bodies select the rendering tests', () => {
   const root = fileURLToPath(new URL('..', import.meta.url));
   const agents = join(root, 'src/agents');
   const included = new Set();
@@ -510,10 +498,11 @@ test('mapped fragments included by worker bodies select the native rendering tes
   }
   const mapped = [...included].filter((source) => Object.hasOwn(expectedPaths, source));
   assert.ok(mapped.includes('src/shared/full-suite-limits.md'));
-  for (const source of mapped) {
-    for (const name of ['compare-native-agent-baseline', 'execution-profile-rendering'])
-      assert.ok(expectedPaths[source].includes(name), `${source}: missing ${name}`);
-  }
+  for (const source of mapped)
+    assert.ok(
+      expectedPaths[source].includes('execution-profile-rendering'),
+      `${source}: missing execution-profile-rendering`,
+    );
 });
 
 function invoke(argv, overrides = {}) {
@@ -553,7 +542,8 @@ const historicalCases = [
       'src/tools/fix.md',
       'docs/developer-guide/build-system.md',
     ],
-    failures: ['compare-native-agent-baseline', 'merge-gate-eval', 'workflow-contracts'],
+    // The third historical failure, the native baseline comparison, was removed with its test.
+    failures: ['merge-gate-eval', 'workflow-contracts'],
   },
   {
     pr: 967,

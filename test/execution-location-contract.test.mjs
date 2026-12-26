@@ -71,36 +71,31 @@ test('delivery and apply-review paths include the canonical execution-location c
   assert.match(applyReview, /execution-location receipt per component/);
 });
 
-test('the execution-location contract survives every harness render unchanged', () => {
-  for (const harness of ['claude', 'codex', 'portable']) {
-    const context = `shared/execution-location.md (${harness})`;
-    const renderedContract = renderBody(`${contract}\n`, harness, { ...renderConfig, context });
-    const renderedDelivery = renderBody(resolvedDeliveryFragment, harness, {
-      ...renderConfig,
-      context: `shared/worktree-integration.md (${harness})`,
-    });
-    const renderedApplyReview = renderBody(resolvedApplyReviewMechanics, harness, {
-      ...renderConfig,
-      context: `tools/apply-review-commit-mechanics.md (${harness})`,
-    });
+test('the execution-location contract survives the render unchanged', () => {
+  const context = `shared/execution-location.md`;
+  const renderedContract = renderBody(`${contract}\n`, { ...renderConfig, context });
+  const renderedDelivery = renderBody(resolvedDeliveryFragment, {
+    ...renderConfig,
+    context: 'shared/worktree-integration.md',
+  });
+  const renderedApplyReview = renderBody(resolvedApplyReviewMechanics, {
+    ...renderConfig,
+    context: 'tools/apply-review-commit-mechanics.md',
+  });
 
-    assert.equal(
-      renderedContract
-        .trim()
-        .replaceAll('`/effective-flow setup`', '`{{SKILL:setup}}`')
-        .replaceAll('`$effective-flow setup`', '`{{SKILL:setup}}`')
-        .replaceAll('`effective-flow setup`', '`{{SKILL:setup}}`')
-        .replaceAll('`/effective-flow deliver`', '`{{SKILL:deliver}}`')
-        .replaceAll('`$effective-flow deliver`', '`{{SKILL:deliver}}`')
-        .replaceAll('`effective-flow deliver`', '`{{SKILL:deliver}}`'),
-      contract,
-    );
-    assert.ok(renderedDelivery.includes(renderedContract.trim()), `delivery output for ${harness}`);
-    assert.ok(
-      renderedApplyReview.includes(renderedContract.trim()),
-      `apply-review output for ${harness}`,
-    );
-  }
+  assert.equal(
+    renderedContract
+      .trim()
+      .replaceAll('`/effective-flow setup`', '`{{SKILL:setup}}`')
+      .replaceAll('`$effective-flow setup`', '`{{SKILL:setup}}`')
+      .replaceAll('`effective-flow setup`', '`{{SKILL:setup}}`')
+      .replaceAll('`/effective-flow deliver`', '`{{SKILL:deliver}}`')
+      .replaceAll('`$effective-flow deliver`', '`{{SKILL:deliver}}`')
+      .replaceAll('`effective-flow deliver`', '`{{SKILL:deliver}}`'),
+    contract,
+  );
+  assert.ok(renderedDelivery.includes(renderedContract.trim()), 'delivery output');
+  assert.ok(renderedApplyReview.includes(renderedContract.trim()), 'apply-review output');
 });
 
 test('the canonical receipt fails closed and roots every write-capable operation', () => {
@@ -193,23 +188,21 @@ test('every local report consumer retains and uses the absolute main-checkout ha
   );
 });
 
-// Invariant: the separate execution and runtime roots survive every harness render.
-test('the dual-root contract survives every harness render', () => {
-  for (const harness of ['claude', 'codex', 'portable']) {
-    const renderedDelivery = renderBody(resolvedDeliveryFragment, harness, {
-      ...renderConfig,
-      context: `shared/worktree-integration.md dual roots (${harness})`,
-    });
-    const renderedApplyReview = renderBody(resolvedApplyReviewMechanics, harness, {
-      ...renderConfig,
-      context: `tools/apply-review-commit-mechanics.md dual roots (${harness})`,
-    });
+// Invariant: the separate execution and runtime roots survive the render.
+test('the dual-root contract survives the render', () => {
+  const renderedDelivery = renderBody(resolvedDeliveryFragment, {
+    ...renderConfig,
+    context: 'shared/worktree-integration.md dual roots',
+  });
+  const renderedApplyReview = renderBody(resolvedApplyReviewMechanics, {
+    ...renderConfig,
+    context: 'tools/apply-review-commit-mechanics.md dual roots',
+  });
 
-    for (const rendered of [renderedDelivery, renderedApplyReview]) {
-      assert.match(rendered, /`EXECUTION_ROOT` and `RUNTIME_STATE_ROOT`/);
-      assert.match(rendered, /first record of `git worktree list --porcelain`/);
-      assert.match(rendered, /never remove, rename, or otherwise alter `RUNTIME_STATE_ROOT`/);
-    }
+  for (const rendered of [renderedDelivery, renderedApplyReview]) {
+    assert.match(rendered, /`EXECUTION_ROOT` and `RUNTIME_STATE_ROOT`/);
+    assert.match(rendered, /first record of `git worktree list --porcelain`/);
+    assert.match(rendered, /never remove, rename, or otherwise alter `RUNTIME_STATE_ROOT`/);
   }
 });
 

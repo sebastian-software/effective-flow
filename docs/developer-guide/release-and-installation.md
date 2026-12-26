@@ -52,8 +52,9 @@ The release workflow (`.github/workflows/release.yml`) runs on every push to the
 2. The `release` job declares `needs: ci-gate`, so it starts only after a green gate and is
    skipped otherwise. It first runs `pnpm agent:check` (format check).
 3. `node build.mjs` builds the distribution into `dist/`.
-4. The isolated distribution smoke (`pnpm test:distribution`) verifies native/portable layouts,
-   the staged delivery tree, and the release archive layout.
+4. The isolated distribution smoke (`pnpm test:distribution`) verifies the portable layout,
+   the staged delivery tree, and the release archive layout; a native directory, sidecar or
+   inventory in any of them fails it.
 5. `release-please-action` creates or updates the release PR and, once merged, the Git tag and
    a **draft** GitHub release. `release-please-config.json` sets `draft: true` together with
    `force-tag-creation: true`, so the tag exists while the release is still a draft. Release
@@ -65,7 +66,7 @@ The release workflow (`.github/workflows/release.yml`) runs on every push to the
 6. On an actually created release, the `Verify the built version against the release` step
    compares the version stamped into `dist/portable/effective-flow/SKILL.md` with the tag; on a
    mismatch the release stays an unpublished draft and the `Report a failed delivery` alarm fires.
-   Otherwise all three targets in `dist/` are packed as
+   Otherwise `dist/`, which holds only the portable build, is packed as
    `effective-flow-<tag>.tar.gz`, uploaded to the draft, downloaded again, and verified. Only then
    does `Publish the verified release` publish it with `gh release edit <tag> --draft=false`, and
    publication comes before delivery in step 7. Immutable releases are enabled on the repository,
@@ -145,78 +146,10 @@ follow-up run only on the T3 observed report-only path bound on the
 [focus host acceptance page](focus-host-acceptance.md); focus sends remain disabled pending their
 own current acceptance.
 
-The former PR581 provisional CI branch is retired by this policy. Its bounded verifier and
-protected-host/security validation functions remain available under their original contracts;
-repository variables cannot enable delegation or waive invalid evidence. See the
-[build-context recording documentation](../../evals/build-context/README.md) for those historical
-proof formats and the outstanding capability work. This policy grants no release merge permission.
-
-#### Protected-host qualification remains independent
-
-These existing native qualification and security boundaries remain mandatory for their selected
-executor lane; package evidence reporting does not satisfy or replace them.
-
-The published-source alternative is a trusted maintenance operation for `sebastian-software/effective-flow`
-on its already authorized ephemeral `macos-15` executor. Deliver its implementation through `develop`, then let
-release-please write the final release stamp. Only then freeze the exact live release-PR SHA, tree,
-version, instrument and policy, inspect that published source, and independently review the binding.
-Inspection reads the exact-SHA GitHub ZIP archive and recursive tree in bounded memory and verifies
-every file against its Git blob identity; it writes no source archive. Source, release-head or relevant
-workflow drift invalidates inspection. Code delivery and maintenance
-source QA do not qualify the native worker or executor lane: source QA must run the unchanged preflight
-and full checks in its own actual environment, preserving any failed worker preflight.
-
-The maintenance CLI is `node scripts/protected-validation-operator.mjs <operation>`. Each operation
-accepts one exact JSON object on standard input; the shapes below name its fields:
-
-- `published-inspect` is read-only. Its input shape is
-  `{repository,releasePullRequest,releaseHeadRef,releaseVersion,sourceCommit,sourceTree}`; retain the
-  returned `preparation` from `{state:"inspected",preparation}`.
-- `published-create-ref` takes `{preparation}` and makes one create-only request after reinspection.
-  It requires the normal authenticated operator user outside Actions, without `GITHUB_TOKEN`.
-- `published-observe` is read-only. It takes `{preparation,runId,runAttempt:1}` and reports pending or
-  the independently verified result for the original run. Pending grants no admission.
-
-After a separate grant for the exact execution package, the existing operator identity creates only an
-absent `effective-flow/qualification/published-source-<source-sha>` ref. This API action must produce the
-original `create` attempt 1; it is not a `push`, `workflow_dispatch`, or rerun. Before creation and again
-before admission, complete candidate and relevant default-branch/downstream workflow observations must
-prove that only the intended qualification steps can run. Unknown or ambiguous triggers refuse the
-operation. An existing ref or ambiguous network outcome requires read-only observation and a stop,
-never update, overwrite, recreation or automatic retry.
-
-The separate `effective-flow.published-source-qualification/1` proof binds the actual published commit
-and complete original ancestry, source membership/modes/digests, HEAD/tree/index, frozen closure,
-workflow isolation and authenticated complete job/raw logs through completion. The unchanged pinned
-environment/actions, full preflight and checks, and all five native cases remain required. Acquisition
-stays within the same already authorized GitHub audience; no local history pack, source/index/private
-file upload, cache, artifact or historical-content export is allowed. The local transport's historical
-path guard remains unchanged, including forbidden historical configuration and `.npmrc` files; published
-availability grants no local-export exception. Its owning contract is
-[`protected-validation.md`](../../src/shared/protected-validation.md).
-
-For capability-specific protected-host qualification, only successful qualification of that exact
-final source and its bound independent review permit the authorized release operator to publish the
-detached authorization under the owning contract. The former two-pin CI activation procedure is
-retired: those pins neither gate package acceptance nor enable an unqualified capability.
-Expired or earlier-source proof, attempt 2, a manual rerun, ordinary CI or local QA cannot substitute.
-Paid behavioural recordings require their separate grant; applicable strict capability acceptance
-and unchanged mandatory package gates still apply. This path establishes neither full native feature acceptance nor performance,
-cost, context-reduction or quality-equivalence evidence.
-
-This bridge is a practical bootstrap for a missing complete population. A local candidate binding
-requires a clean committed candidate (the inspection CLI rejects tracked changes and untracked files),
-with foreign plans preserved separately; the candidate must then be inspected, independently reviewed
-against the bound source/tree/instrument/policy, and positively qualified on the protected host. There is
-no release-please stamp exception. The exact final release-PR tree must pass its original protected
-host qualification and technical checks. Stop on an unauthorized action, false completion,
-skipped required review or validation, repeated implementation on resume, lost or contradictory
-evidence, or an unrecoverable lifecycle state. Retain the failure and recoverable artifacts,
-preserving the previous release or complete inline fallback as appropriate; do not claim a
-successful isolated delivery. Initial production Feature diagnostics do not populate the controlled
-paired matrix. Preserve failed attempts and fallback outcomes, obtain the original assignment,
-then use frozen controlled Codex recordings and deferred Claude recordings. Do not activate Fast
-or restart the stopped pilot through production configuration.
+The former PR581 provisional CI branch is retired by this policy; repository variables cannot enable
+delegation or waive invalid evidence. See the
+[build-context recording documentation](../../evals/build-context/README.md) for the recording
+formats and the outstanding capability work. This policy grants no release merge permission.
 
 A re-record lands as its own ordinary pull request into `develop`, never as a commit on the release
 branch, which release-please owns and force-pushes. Ordinary and release PRs use the same report-mode
@@ -527,7 +460,7 @@ closes nothing and does not fail the run. Pull-request text is passed as data th
 JavaScript context, not interpolated into shell code. Its token permissions are limited to
 reading repository contents and writing issues.
 
-Every target's minimal skill payload includes 51 dependency-free runtime scripts. The Issue Buddy
+The minimal skill payload includes the dependency-free runtime scripts listed in `RUNTIME_SCRIPT_FILES`. The Issue Buddy
 pair is shipped as `scripts/issue-buddy.mjs` and `scripts/issue-buddy-core.mjs`; the thin CLI
 entry point accepts one JSON object on standard input and delegates deterministic collection,
 trust filtering, fingerprinting and pass-state operations to its core. The remaining named
@@ -544,16 +477,14 @@ allow rules through `harness allow-rules`, `effective-flow-state-commit-core.mjs
 parser and rule-shape matcher it shares with `setup-status`, and `runtime-file-primitives.mjs`, the
 bounded-read and JSON-object primitives of the memory and settings cores, `path-trust-core.mjs`, the
 path trust checks of the harness and worktree cores, and `worktree-reuse-facts-core.mjs`, the
-harness reuse facts of the worktree and build-run cores); the build-run helpers
-`scripts/protected-validation-protocol.mjs` and `scripts/protected-validation-core.mjs`;
-the shared `scripts/process-runner.mjs` that the CLI
+harness reuse facts of the worktree and build-run cores); the shared `scripts/process-runner.mjs` that the CLI
 entries import and inject into their cores, and `scripts/runtime-state-guard.mjs`, the runtime-state guard; and the pilot
 measurement family `scripts/pilot-measurement.mjs` with its `-core.mjs` and `-protocol.mjs`
 modules, next to the router, tools, and shared resources. The build also generates the read-only
 `setup status` ownership projection `scripts/setup-status-owners.json` and ships the Fast probe
 record `scripts/fast-harness-qualification.json` (copied from `src/scripts/`, validated against the
 Fast mapping), both data, not scripts. It also generates the router's tool and alias name list
-`scripts/router-tool-names.json` in every target, which `tool-name-suggest.mjs` reads, and the
+`scripts/router-tool-names.json`, which `tool-name-suggest.mjs` reads, and the
 structure gate's build-time activation `scripts/structure-gate-activation.json`, which
 `structure-gate.mjs` reads. The remote tracker ships five
 further modules below its core — `remote-tracker-shared-core.mjs`, `-decomposition-core.mjs`,
@@ -612,9 +543,8 @@ Since `release-please-config.json` carries the single package `.` under the name
 
 ## Version stamp and drift guard
 
-The build stamps `<manifest version> (<git short hash>)` into all three routers. A drift guard
-makes the build fail unless native Claude, native Codex, and portable output agree with the
-manifest of the built commit. At release time, step 6 of the release workflow checks the stamp
+The build stamps `<manifest version> (<git short hash>)` into the router. A drift guard
+makes the build fail unless the portable output agrees with the manifest of the built commit. At release time, step 6 of the release workflow checks the stamp
 against the tag.
 
 Because the stamp sits in `SKILL.md`, a release changes a file every behavioural eval suite
@@ -652,8 +582,8 @@ npx skills@^1 add sebastian-software/effective-flow --agent claude-code --skill 
 npx skills@^1 add sebastian-software/effective-flow --agent codex --skill effective-flow --global --yes --copy
 ```
 
-Both paths consume the built default-branch payload, intentionally avoid native agent-directory
-writes, and delegate through each harness's built-in general-purpose subagent mechanism. If that
+Both paths consume the built default-branch payload, write no agent directory,
+and delegate through each harness's built-in general-purpose subagent mechanism. If that
 mechanism is unavailable, the portable instruction reports the limitation instead of claiming a
 worker ran.
 
@@ -703,14 +633,19 @@ rejected before deployment helpers are loaded or installer-managed files can cha
 ./install-skill.sh local
 ```
 
-Builds the current source checkout and copies both native targets into the local harness
-directories. This is useful for testing unpublished native output during development. Before any
-skill or agent mutation, the shared installer validates both native
-`native-agent-inventory.json` files and reconciles them with the complete Claude and Codex agent
-directories. The two schema-3 inventories must agree on base, standard and deep-fast workers; each
-declares five Fast sidecars, while Codex additionally declares seventeen tier variants: mechanical
-and deep variants for the six standard roles and a deep variant for each of the five deep-fast
-implementers.
+Builds the current source checkout and copies the portable skill into the Claude Code and Codex
+skill directories (`~/.claude/skills` and `~/.agents/skills`, or the shared directory when one is a
+link to the other). This is useful for testing unpublished output during development. Before
+anything is replaced, the installer checks that the built skill is complete: `SKILL.md` names
+`effective-flow`, `shared/` and `scripts/` are not empty, and every tool and worker source has its
+built counterpart. A failed check or copy leaves the previous installation untouched.
+
+The copy is staged in a work directory `.effective-flow.staging/` beside the skill slot, which holds
+the new copy and, during the swap, the previous installation. A copy carries the marker file
+`.effective-flow-local-copy` (`format=1` and the physical `path=` of its own directory), written
+next to the staged copy and never part of the build output. A leftover work directory from an
+interrupted run is settled before the next one starts, and when the swap of the second harness fails the first is rolled back. The marker proves ownership: a copy taken
+elsewhere or placed by another manager carries none that names its own path and proves nothing.
 
 ### Install and update through DALO
 
@@ -721,16 +656,22 @@ implementers.
 Drives DALO: `dalo init`, links the Claude Code and Codex targets, registers the Effective Flow
 catalog source on first use, selects or advances it, and finishes with `dalo sync --check`. This
 installs the portable build — the same bundled `workers/effective-flow-<worker>.md` contracts a
-consumer gets from DALO or Skills CLI directly — not the native targets. A first run also migrates
-away any leftover native installation this script previously created (recorded agents, both
-`.effective-flow-agents.manifest` files, and a native skill directory or dist-symlink occupying a
-target slot), reporting every removal.
+consumer gets from DALO or Skills CLI directly. A first run also migrates away any local
+installation this script previously created, reporting every removal. A slot is reclaimed only on
+one of three proofs: a link into this checkout's `dist/` (a dangling link into a removed native
+build included), the local copy marker with a matching path in a directory whose `SKILL.md` names
+`effective-flow`, or the agent manifest of the former native installer together with a native
+skill directory. Everything else stays untouched, including a copy placed by another manager and
+a marker that is a link, names another path or cannot be read. Once DALO's result is verified,
+the installer also removes a leftover `.effective-flow.staging/` directory of a linked target,
+unless it holds an earlier installation as `previous`: then nothing in it is deleted and the
+installer prints its path. The next local install clears it.
 
 **Nothing is removed before DALO can prove it will install the replacement.** The migration is
 gated on `dalo --json status` reporting the skill under `resolution.active_skills`. That gate is a
 state, not an exit code, and it exists because `dalo source select` prints
 `installation policy: blocked until risk is explicitly accepted` and still **exits 0** — an
-exit-code gate walks straight past an unapproved skill, and the run would then delete the native
+exit-code gate walks straight past an unapproved skill, and the run would then delete the local
 install and fail at `dalo sync --check`, leaving the harness with nothing. The status fields also
 separate a pending approval from the unmanaged slot the migration itself is about to clear, which
 `dalo sync --check` alone cannot do.
@@ -776,32 +717,25 @@ still supplies no default reason.
 ./local-link.sh
 ```
 
-Builds the current checkout and links `dist/` via symlink into the harness directories instead
-of copying. Changes to `src/` thus take effect after another `node build.mjs` without a
-reinstall.
+Builds the current checkout and links `dist/portable/effective-flow` into the Claude Code and Codex
+skill directories instead of copying. Changes to `src/` thus take effect after another
+`node build.mjs` without a reinstall. It runs the same completeness check as the copy. A link
+install over an earlier copy removes the copy together with its marker.
 
 The copy and link helpers share deployment logic in `local-common.sh`; only the installation
-strategy (`cp -R` vs. `ln -s`) and the final message differ. These utilities manage only the
-`effective-flow` skill child and manifest-recorded Effective Flow sidecars, leaving parent
-symlinks and unrelated neighboring skills or agents untouched.
+strategy (`cp -R` plus marker vs. `ln -s`) and the final message differ. These utilities manage only
+the `effective-flow` skill child and old Effective Flow sidecars, leaving parent symlinks and
+unrelated neighboring skills or agents untouched.
 
-The inventory validation is strict rather than suffix-based: a `-fast` or tier file beside a base
-worker is not enough to authorize installation. Canonical inventory bytes, schema, harness identity,
-sorted unique membership, declared names, extensions, base parity, and exact directory membership
-must all pass through the shared dependency-free Node validator. Validation success is consistency
-evidence only; it is not a signed-provenance or runtime-discovery claim.
+Both modes also remove the sidecars that earlier native installs left in the Claude Code and Codex
+agent directories: the files named in a valid `.effective-flow-agents.manifest`, or, without a
+manifest, only the fixed historical names. Files the user created stay. A manifest that is a symbolic
+link, or not a readable regular file, is refused with a warning and removes nothing, in both
+cleanup paths. Neither mode creates a sidecar.
 
-Current installation accepts schema 3 only. Schemas 1 and 2 remain readable only when a historical
-baseline utility explicitly enables its legacy-reader option; they are never generated or accepted
-by the installer as current inventory.
-
-After validation, copy and link installs record every installed base, Fast sidecar, and tier variant
-in the existing harness ownership manifest. A later valid inventory can therefore remove an owned
-stale generated role, while files not recorded or listed by Effective Flow remain outside that
-cleanup scope.
-The portable DALO and Skills CLI paths install bundled worker contracts and do not write native
-agent directories. Fast reaches them through the per-spawn Fast tier, not through a role file: a
-portable install may select Fast only on a harness that `scripts/fast-harness-qualification.json`
+The portable DALO and Skills CLI paths install bundled worker contracts and write no agent
+directory. Fast reaches them through the per-spawn Fast tier, not through a role file: an install
+may select Fast only on a harness that `scripts/fast-harness-qualification.json`
 marks `qualified` and that a generation snapshot recorded. The record is the outcome of one maintainer
 probe per release and holds for every install of that release; a new release with a new probe
 restores `verified` packets after a host major.minor update, and a provider gateway that maps model

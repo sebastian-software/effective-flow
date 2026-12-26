@@ -460,13 +460,12 @@ spawn tool's parameter shape) triggers the read-only helper `inventory` that yie
 state. `none`, `suspended`, and `review`
 select Quality without a record; only `baseline` and `active` classify and measure packets, and a
 `baseline` is first offered to the helper's automatic `activate`. The
-build emits the native capability this needs—five generated Fast sidecars for each native harness,
-Codex tier variants, strict schema-3 native inventories, and the local measurement helper. Portable
-output renders a per-spawn Fast tier line at the same two sites and is measured; it selects Fast only
+build ships the local measurement helper and renders a per-spawn Fast tier line at the same two
+sites; the portable build is measured and selects Fast only
 on a harness that the shipped qualification record marks `qualified` and the generation snapshot
 recorded. The key stays the only configuration: it carries no harness, install kind or threshold,
-and the qualification record is build metadata, not configuration. The existence of native artifacts or a valid inventory neither
-activates Fast nor proves that the running host can discover or accept the representation.
+and the qualification record is build metadata, not configuration. A rendered Fast tier line neither
+activates Fast nor proves that the running host accepts the representation.
 
 Pilot generation state and evidence are owned below
 `<RUNTIME_STATE_ROOT>/.effective-flow/model-tiering-pilot/`, and the helper's observation
@@ -686,7 +685,7 @@ outcome, interactively with the code and recovery hint, unattended with the line
 New admissions are added only as entries of `STRUCTURE_GATE_ALLOWLIST_EXTENSIONS` in the core.
 
 The gate's activation is the build-time constant `STRUCTURE_GATE_ACTIVE` in `build.mjs`, projected
-into `scripts/structure-gate-activation.json` of every target. No configuration key, environment
+into `scripts/structure-gate-activation.json`. No configuration key, environment
 variable or argument changes it, so users have no opt-out. While it is `false`, every entry still
 computes its outcome (reported as `wouldBlock`) and every decision is `proceed`; the build's wiring
 guard is described in the [build system guide](./build-system.md#guards).

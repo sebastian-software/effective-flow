@@ -28,6 +28,11 @@ import {
   PILOT_MEASUREMENT_PROTOCOL_VERSION,
   canonicalizeJson,
 } from '../src/scripts/pilot-measurement-protocol.mjs';
+import {
+  storeNativeObservation,
+  storeNativeRun,
+  writeQualifiedCodex,
+} from './support/pilot-records.mjs';
 
 // Orphaned-reservation contract of the pilot measurement helper: a later cleanup session, which
 // holds no run capability, lists open workflow reservations with their owner's liveness and age and
@@ -195,7 +200,7 @@ async function startWorkflow(fx, generationId, deps = fx.deps) {
         configState: 'enabled',
         workflow: 'build',
         harnessFamily: 'codex',
-        installKind: 'native',
+        installKind: 'portable',
         packets: [
           {
             selectedProfile: 'quality',
@@ -1102,7 +1107,7 @@ test('an abandonment whose receipt drain failed is listed as pending and finishe
         configState: 'enabled',
         workflow: 'build',
         harnessFamily: 'codex',
-        installKind: 'native',
+        installKind: 'portable',
         packets: [
           {
             selectedProfile: 'quality',
@@ -1183,6 +1188,7 @@ test('an identical retry of an abandonment whose drain failed finishes it', asyn
 
 test('abandon-reservation keeps an admission-changed receipt as that fallback', async (t) => {
   const fx = fixture(t);
+  fx.deps.harnessQualificationPath = writeQualifiedCodex(t);
   const { generationId } = await beginBaseline(fx);
   const stateTarget = join(generationRoot(fx, generationId), 'state.json');
   writeJson(stateTarget, {
@@ -1204,7 +1210,7 @@ test('abandon-reservation keeps an admission-changed receipt as that fallback', 
         configState: 'enabled',
         workflow: 'fix',
         harnessFamily: 'codex',
-        installKind: 'native',
+        installKind: 'portable',
         packets: [fast, fast],
       },
       fx.deps,
@@ -1345,7 +1351,7 @@ async function startObservation(fx, generationId, mode = 'merge') {
         generationState: 'baseline',
         mode,
         harnessFamily: 'codex',
-        installKind: 'native',
+        installKind: 'portable',
       },
       fx.deps,
     )
@@ -1972,4 +1978,54 @@ test('one unreadable wisdom file makes every observation unknown, not just the o
     'INVALID_STATE',
   );
   assert.equal(existsSync(observationPath(fx, generationId, other.observationId)), true);
+});
+
+// Invariant: evidence of a removed native installation is never stranded: its open run, its open
+// packet and its open gate observation are listed like portable ones and can be removed.
+test('a stored native run and observation are listed and can be removed', async (t) => {
+  const fx = fixture(t);
+  const { generationId } = await beginBaseline(fx);
+  const reservation = await startWorkflow(fx, generationId);
+  await executeOperation('start-packet', packetInput(fx, generationId, reservation), fx.deps);
+  storeNativeRun(join(recordsDirectory(fx, generationId), `${reservation.runId}.json`));
+  const observation = await startObservation(fx, generationId);
+  const observationTarget = observationPath(fx, generationId, observation.observationId);
+  storeNativeObservation(observationTarget);
+  alignMtime(fx, observationTarget);
+  assert.equal(readRecord(fx, generationId, reservation.runId).installKind, 'native');
+  assert.equal(readJson(observationTarget).installKind, 'native');
+  const counts = (await inventory(fx, generationId)).incompleteCounts;
+  assert.deepEqual(
+    [counts.workflowRecords, counts.packetTimings, counts.gateObservations],
+    [1, 1, 1],
+  );
+
+  fx.clock.wallMs += 25 * HOUR_MS;
+  const listing = await listObservations(fx);
+  assert.equal(listing.observations.length, 1);
+  const observed = itemOf(listing, generationId, observation);
+  assert.equal(observed.eligible, true);
+  await executeOperation(
+    'abandon-observation',
+    abandonObservationInput(fx, generationId, observed),
+    fx.deps,
+  );
+  assert.equal(existsSync(observationTarget), false);
+
+  const gone = { ...fx.deps, ...processes({}) };
+  const { reservations } = await list(fx, gone);
+  assert.equal(reservations.length, 1);
+  await executeOperation(
+    'abandon-reservation',
+    abandonInput(fx, generationId, reservations[0]),
+    gone,
+  );
+  const record = readRecord(fx, generationId, reservation.runId);
+  assert.deepEqual(
+    [record.kind, record.installKind, record.completionStatus],
+    ['workflow-record', 'native', 'abandoned'],
+  );
+  assert.deepEqual(timingReceipts(fx, generationId), []);
+  assert.deepEqual((await list(fx, gone)).reservations, []);
+  assert.equal(existsSync(join(generationRoot(fx, generationId), 'suspension.json')), false);
 });

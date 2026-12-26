@@ -239,18 +239,16 @@ test('setup triggers the shared migration only for a locator-selected legacy con
   );
 });
 
-// Invariant: the migration marker and its helper call survive every harness render.
-test('native and portable renders preserve the same migration marker and behavior clauses', () => {
-  for (const harness of ['claude', 'codex', 'portable']) {
-    const rendered = renderBody(`${migrationContract}\n`, harness, {
-      ...renderConfig,
-      context: `shared/effective-flow-dir-migration.md (${harness})`,
-    });
+// Invariant: the migration marker and its helper call survive the render.
+test('the render preserves the migration marker and behavior clauses', () => {
+  const rendered = renderBody(`${migrationContract}\n`, {
+    ...renderConfig,
+    context: 'shared/effective-flow-dir-migration.md',
+  });
 
-    assert.match(rendered, /runtimeMigration\.directory\.version: 1/);
-    assert.match(rendered, /call `memory migrate-directory`/);
-    assert.match(rendered, /`MIGRATION_INCOMPLETE`/);
-    assert.match(rendered, /excluding\s+`\.worktrees\/`/);
-    assert.doesNotMatch(rendered, /\{\{(?:SKILL|AGENT):/);
-  }
+  assert.match(rendered, /runtimeMigration\.directory\.version: 1/);
+  assert.match(rendered, /call `memory migrate-directory`/);
+  assert.match(rendered, /`MIGRATION_INCOMPLETE`/);
+  assert.match(rendered, /excluding\s+`\.worktrees\/`/);
+  assert.doesNotMatch(rendered, /\{\{(?:SKILL|AGENT):/);
 });

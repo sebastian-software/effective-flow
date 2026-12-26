@@ -6,8 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  extractFrontmatter,
-  resolveAgentTier,
   parseExecutionProfileContract,
   assertExecutionProfileContract,
   EXECUTION_PROFILE_GATE_REASONS,
@@ -195,6 +193,8 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'foundation-core.mjs',
   'foundation.mjs',
   'issue-buddy-core.mjs',
+  'issue-buddy-flat-planning-core.mjs',
+  'issue-buddy-flat-planning.mjs',
   'issue-buddy.mjs',
   'issue-intake-core.mjs',
   'issue-plan-core.mjs',
@@ -229,8 +229,6 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'plan-publication.mjs',
   'pr-delivery-git-core.mjs',
   'process-runner.mjs',
-  'protected-validation-core.mjs',
-  'protected-validation-protocol.mjs',
   'remote-tracker-core.mjs',
   'remote-tracker-decomposition-core.mjs',
   'remote-tracker-forgejo-core.mjs',
@@ -1114,7 +1112,7 @@ test('the build assertion precedes the actual atomic swap and only the adopted p
       .map((name) => name.slice(0, -3))
       .sort(),
     EXPECTED_WORKERS,
-    'native capability must not add or remove source worker registrations',
+    'the Fast capability must not add or remove source worker registrations',
   );
   for (const path of collectFiles(fileURLToPath(new URL('src/tools', ROOT)))) {
     const source = readFileSync(path, 'utf8');
@@ -1145,161 +1143,92 @@ test('an isolated build ships Fast only through the adopted build, refactor and 
   });
   assert.equal(build.status, 0, `${build.stdout}\n${build.stderr}`);
 
-  const dist = join(outputRoot, 'dist');
-  const targetRoots = {
-    claude: join(dist, 'claude', 'effective-flow'),
-    codex: join(dist, 'codex', 'effective-flow'),
-    portable: join(dist, 'portable', 'effective-flow'),
-  };
-  for (const [target, root] of Object.entries(targetRoots)) {
-    assert.deepEqual(
-      readdirSync(root).sort(),
-      target === 'portable'
-        ? ['LICENSE', 'SKILL.md', 'scripts', 'shared', 'tools', 'workers']
-        : ['LICENSE', 'SKILL.md', 'native-agent-inventory.json', 'scripts', 'shared', 'tools'],
-      `${target} top-level artifact inventory changed`,
-    );
-    assert.deepEqual(
-      readdirSync(join(root, 'tools'))
-        .filter((name) => name.endsWith('.md'))
-        .map((name) => name.slice(0, -3))
-        .sort(),
-      EXPECTED_TOOLS,
-      `${target} tool inventory changed`,
-    );
-    // Runtime data is generated from the same validated ownership and model-selection sources.
-    const expectedRuntimeScripts = [
+  const root = join(outputRoot, 'dist', 'portable', 'effective-flow');
+  assert.deepEqual(
+    readdirSync(root).sort(),
+    ['LICENSE', 'SKILL.md', 'scripts', 'shared', 'tools', 'workers'],
+    'top-level artifact inventory changed',
+  );
+  assert.deepEqual(
+    readdirSync(join(root, 'tools'))
+      .filter((name) => name.endsWith('.md'))
+      .map((name) => name.slice(0, -3))
+      .sort(),
+    EXPECTED_TOOLS,
+    `tool inventory changed`,
+  );
+  // Runtime data is generated from the same validated ownership and model-selection sources.
+  assert.deepEqual(
+    readdirSync(join(root, 'scripts')).sort(),
+    [
       ...EXPECTED_RUNTIME_SCRIPTS,
-      ...(target === 'portable'
-        ? ['issue-buddy-flat-planning.mjs', 'issue-buddy-flat-planning-core.mjs']
-        : []),
-    ];
+      'setup-status-owners.json',
+      'model-selection-contract.json',
+      'router-tool-names.json',
+      'structure-gate-activation.json',
+      'fast-harness-qualification.json',
+      'long-check-host-qualification.json',
+      't3-pr-watch-qualification.json',
+    ].sort(),
+    `runtime-script inventory changed`,
+  );
+  for (const file of EXPECTED_RUNTIME_SCRIPTS) {
     assert.deepEqual(
-      readdirSync(join(root, 'scripts')).sort(),
-      [
-        ...expectedRuntimeScripts,
-        'setup-status-owners.json',
-        'model-selection-contract.json',
-        'router-tool-names.json',
-        'structure-gate-activation.json',
-        'fast-harness-qualification.json',
-        'long-check-host-qualification.json',
-        't3-pr-watch-qualification.json',
-      ].sort(),
-      `${target} runtime-script inventory changed`,
+      readFileSync(join(root, 'scripts', file)),
+      readFileSync(new URL(`src/scripts/${file}`, ROOT)),
+      `scripts/${file} must be byte-identical to its source`,
     );
-    for (const file of expectedRuntimeScripts) {
-      assert.deepEqual(
-        readFileSync(join(root, 'scripts', file)),
-        readFileSync(new URL(`src/scripts/${file}`, ROOT)),
-        `${target} scripts/${file} must be byte-identical to its source`,
+  }
+  for (const fragment of ['execution-profiles.md', 'pilot-measurement-workflow.md']) {
+    assert.ok(
+      readdirSync(join(root, 'shared')).includes(fragment),
+      `must ship shared/${fragment} for the adopted load pointers`,
+    );
+  }
+  for (const [tool, { name }] of Object.entries(ADOPTED_PHASES)) {
+    const phase = adoptedPhase(tool, readFileSync(join(root, tool), 'utf8'));
+    for (const fragment of ['execution-profiles', 'pilot-measurement-workflow']) {
+      assert.equal(
+        phase.split(`**Load on demand:** Read \`shared/${fragment}.md\``).length - 1,
+        1,
+        `${name} must render one ${fragment} load pointer`,
       );
     }
-    for (const fragment of ['execution-profiles.md', 'pilot-measurement-workflow.md']) {
-      assert.ok(
-        readdirSync(join(root, 'shared')).includes(fragment),
-        `${target} must ship shared/${fragment} for the adopted load pointers`,
+    for (const worker of EXPECTED_FAST_WORKERS) {
+      assert.equal(
+        phase.split(`\`effective-flow-${worker}-fast\``).length - 1,
+        0,
+        `${name} must not reference a Fast worker variant of ${worker}`,
       );
-    }
-    for (const [tool, { name }] of Object.entries(ADOPTED_PHASES)) {
-      const phase = adoptedPhase(tool, readFileSync(join(root, tool), 'utf8'));
-      for (const fragment of ['execution-profiles', 'pilot-measurement-workflow']) {
-        assert.equal(
-          phase.split(`**Load on demand:** Read \`shared/${fragment}.md\``).length - 1,
-          1,
-          `${target} ${name} must render one ${fragment} load pointer`,
-        );
-      }
-      for (const worker of EXPECTED_FAST_WORKERS) {
-        assert.equal(
-          phase.split(`\`effective-flow-${worker}-fast\``).length - 1,
-          target === 'portable' ? 0 : 1,
-          `${target} ${name} must reference effective-flow-${worker}-fast only on native targets`,
-        );
-        if (target === 'codex') {
-          const selector = phase
-            .split('\n')
-            .find((line) => line.includes(`\`effective-flow-${worker}-fast\``));
-          assert.ok(
-            selector.endsWith(`Fast: \`effective-flow-${worker}-fast\`.`),
-            `${target} ${name} must select the registered Fast sidecar directly`,
-          );
-        }
-      }
-      if (target === 'codex') {
-        assert.doesNotMatch(
-          phase,
-          /\b(?:model|reasoning_effort)\s*:/,
-          `${target} ${name} must not combine base roles with ineffective Fast spawn overrides`,
-        );
-      }
     }
   }
 
-  const generatedWorkers = {
-    claude: readdirSync(join(dist, 'claude', 'agents')).map((name) =>
-      name.slice('effective-flow-'.length, -'.md'.length),
-    ),
-    codex: readdirSync(join(dist, 'codex', 'agents')).map((name) =>
-      name.slice('effective-flow-'.length, -'.toml'.length),
-    ),
-    portable: readdirSync(join(targetRoots.portable, 'workers')).map((name) =>
-      name.slice('effective-flow-'.length, -'.md'.length),
-    ),
-  };
   assert.deepEqual(
-    generatedWorkers.claude.sort(),
-    [...EXPECTED_WORKERS, ...EXPECTED_FAST_WORKERS.map((worker) => `${worker}-fast`)].sort(),
-    'Claude capability must add only the five sanctioned Fast sidecars',
-  );
-  // A standard role gets mechanical and deep variants, a deep-fast implementer its deep escalation
-  // variant, and a deep role none.
-  const tierVariants = { standard: ['mechanical', 'deep'], 'deep-fast': ['deep'] };
-  const tierWorkers = EXPECTED_WORKERS.flatMap((worker) =>
-    (
-      tierVariants[
-        resolveAgentTier(
-          extractFrontmatter(readFileSync(new URL(`src/agents/${worker}.md`, ROOT), 'utf8')),
-          { agentName: worker },
-        )
-      ] ?? []
-    ).map((tier) => `${worker}-tier-${tier}`),
-  );
-  assert.deepEqual(
-    generatedWorkers.codex.sort(),
-    [
-      ...EXPECTED_WORKERS,
-      ...EXPECTED_FAST_WORKERS.map((worker) => `${worker}-fast`),
-      ...tierWorkers,
-    ].sort(),
-    'Codex must retain Quality workers and add exactly the sanctioned Fast, standard-role and deep-fast tier sidecars',
-  );
-  assert.deepEqual(
-    generatedWorkers.portable.sort(),
+    readdirSync(join(root, 'workers'))
+      .map((name) => name.slice('effective-flow-'.length, -'.md'.length))
+      .sort(),
     EXPECTED_WORKERS,
-    'portable membership must remain the source worker set',
+    'worker membership must remain the source worker set',
   );
 
-  for (const targetRoot of Object.values(targetRoots)) {
-    for (const path of collectFiles(targetRoot)) {
-      if (!/\.(?:md|mjs|toml)$/.test(path)) continue;
-      const output = readFileSync(path, 'utf8');
-      const relativePath = path.slice(targetRoot.length + 1);
-      if (relativePath !== 'shared/execution-profiles.md') {
-        assert.doesNotMatch(
-          output,
-          /<!-- execution-profile-/,
-          `${path} emitted policy tables outside the shipped policy fragment`,
-        );
-      }
-      if (!PROFILE_POLICY_OUTPUTS.includes(relativePath)) {
-        assert.deepEqual(
-          findProhibitedFastActivations(withoutAdoptedPhase(relativePath, output)),
-          [],
-          `${path} requests a Fast spawn, model, profile, or worker outside an adopted phase`,
-        );
-      }
-      assert.doesNotMatch(output, /\{\{AGENT_PROFILE:/, `${path} retained a profile token`);
+  for (const path of collectFiles(root)) {
+    if (!/\.(?:md|mjs|toml)$/.test(path)) continue;
+    const output = readFileSync(path, 'utf8');
+    const relativePath = path.slice(root.length + 1);
+    if (relativePath !== 'shared/execution-profiles.md') {
+      assert.doesNotMatch(
+        output,
+        /<!-- execution-profile-/,
+        `${path} emitted policy tables outside the shipped policy fragment`,
+      );
     }
+    if (!PROFILE_POLICY_OUTPUTS.includes(relativePath)) {
+      assert.deepEqual(
+        findProhibitedFastActivations(withoutAdoptedPhase(relativePath, output)),
+        [],
+        `${path} requests a Fast spawn, model, profile, or worker outside an adopted phase`,
+      );
+    }
+    assert.doesNotMatch(output, /\{\{AGENT_PROFILE:/, `${path} retained a profile token`);
   }
 });

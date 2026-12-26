@@ -403,10 +403,10 @@ test('CLI: a directory outside any repository is an unsafe target (exit 3)', (t)
   assert.equal(singleEnvelope(result).error.code, 'UNSAFE_TARGET');
 });
 
-// The shipped half of the lazy wiring: every target carries the rendered pointer in the three
+// The shipped half of the lazy wiring: the built skill carries the rendered pointer in the three
 // consuming tools and ships the fragment it names. The build runs into a private output root, so
 // the test never reads or races the checkout's own `dist/`.
-test('every target renders the diff-baseline pointer and ships the fragment', (t) => {
+test('the build renders the diff-baseline pointer and ships the fragment', (t) => {
   const outputRoot = tempDir(t);
   const build = spawnSync(process.execPath, ['build.mjs'], {
     cwd: fileURLToPath(new URL('..', import.meta.url)),
@@ -419,25 +419,23 @@ test('every target renders the diff-baseline pointer and ships the fragment', (t
   });
   assert.equal(build.status, 0, `${build.stdout}\n${build.stderr}`);
   const pointer = '**Load on demand:** Read `shared/diff-baseline.md`';
-  for (const target of ['claude', 'codex', 'portable']) {
-    const skill = join(outputRoot, 'dist', target, 'effective-flow');
-    for (const tool of ['build', 'fix', 'refactor']) {
-      const body = readFileSync(
-        join(
-          skill,
-          tool === 'build' ? 'shared' : 'tools',
-          tool === 'build' ? 'build-delegated-run.md' : `${tool}.md`,
-        ),
-        'utf8',
-      );
-      assert.equal(body.split(pointer).length - 1, 1, `${target} tools/${tool}.md pointer`);
-      assert.doesNotMatch(body, /```lazy-include/, `${target} tools/${tool}.md`);
-    }
-    const fragment = join(skill, 'shared', 'diff-baseline.md');
-    assert.ok(existsSync(fragment), `${target} must ship shared/diff-baseline.md`);
-    const shipped = readFileSync(fragment, 'utf8');
-    assert.match(shipped, /^## Diff baseline$/m, target);
-    assert.doesNotMatch(shipped, /```(?:lazy-)?include|\{\{(?:SKILL|AGENT):/, target);
-    assert.match(shipped, /scripts\/diff-baseline\.mjs/, target);
+  const skill = join(outputRoot, 'dist', 'portable/effective-flow');
+  for (const tool of ['build', 'fix', 'refactor']) {
+    const body = readFileSync(
+      join(
+        skill,
+        tool === 'build' ? 'shared' : 'tools',
+        tool === 'build' ? 'build-delegated-run.md' : `${tool}.md`,
+      ),
+      'utf8',
+    );
+    assert.equal(body.split(pointer).length - 1, 1, `tools/${tool}.md pointer`);
+    assert.doesNotMatch(body, /```lazy-include/, `tools/${tool}.md`);
   }
+  const fragment = join(skill, 'shared', 'diff-baseline.md');
+  assert.ok(existsSync(fragment), 'must ship shared/diff-baseline.md');
+  const shipped = readFileSync(fragment, 'utf8');
+  assert.match(shipped, /^## Diff baseline$/m);
+  assert.doesNotMatch(shipped, /```(?:lazy-)?include|\{\{(?:SKILL|AGENT):/);
+  assert.match(shipped, /scripts\/diff-baseline\.mjs/);
 });

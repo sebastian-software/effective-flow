@@ -5,16 +5,24 @@ import {
   mkdtemp,
   readFile,
   readlink,
+  realpath,
+  rename,
   rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+
+import {
+  COPY_MARKER,
+  STAGING_DIR,
+  createPortableDistribution,
+} from './support/portable-distribution.mjs';
 
 const ROOT_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const CATALOG_URL = 'https://github.com/sebastian-software/effective-flow.git';
@@ -353,7 +361,7 @@ test('DALO driver: a harness whose target did not link keeps its native install'
   ]) {
     assert.equal(await pathExists(survivor), true, `should survive: ${survivor}`);
   }
-  assert.match(result.stdout, /Left the native Codex install in place/);
+  assert.match(result.stdout, /Left the local Codex install in place/);
 });
 
 test('DALO driver: a failing source list stops the installer and never masks the failure as unregistered', async (t) => {
@@ -781,7 +789,7 @@ async function runMigration(sandbox, targets = 'claude codex') {
     '/bin/sh',
     [
       '-c',
-      '. "$ROOT_DIR/local-common.sh"; effective_flow_migrate_native_install "$1"',
+      '. "$ROOT_DIR/local-common.sh"; effective_flow_migrate_local_install "$1"',
       'sh',
       targets,
     ],
@@ -793,7 +801,7 @@ async function runMigration(sandbox, targets = 'claude codex') {
   );
 }
 
-test('effective_flow_migrate_native_install removes only provably owned artifacts', async (t) => {
+test('effective_flow_migrate_local_install removes only provably owned artifacts', async (t) => {
   const sandbox = await mkdtemp(join(tmpdir(), 'effective-flow-dalo-migrate-'));
   t.after(() => rm(sandbox, { recursive: true, force: true }));
 
@@ -811,7 +819,6 @@ test('effective_flow_migrate_native_install removes only provably owned artifact
     mkdir(codexAgents, { recursive: true }),
     mkdir(claudeSkills, { recursive: true }),
     mkdir(codexSkills, { recursive: true }),
-    mkdir(join(distRoot, 'codex/effective-flow'), { recursive: true }),
   ]);
 
   // Manifest-recorded agents: one owned name, one path-traversal entry, and
@@ -838,7 +845,8 @@ test('effective_flow_migrate_native_install removes only provably owned artifact
   // (copy-mode leftover).
   await mkdir(join(claudeSkills, 'effective-flow'), { recursive: true });
   await writeFile(join(claudeSkills, 'effective-flow/SKILL.md'), NATIVE_SKILL_MD);
-  // Codex's slot is a symlink into this checkout's dist/ (link-mode leftover).
+  // Codex's slot is a symlink into this checkout's dist/ (link-mode leftover). It
+  // dangles, because a rebuild removes the former native output.
   await symlink(join(distRoot, 'codex/effective-flow'), join(codexSkills, 'effective-flow'));
   // An unrelated neighboring skill must survive untouched.
   await mkdir(join(claudeSkills, 'other-skill'), { recursive: true });
@@ -868,7 +876,7 @@ test('effective_flow_migrate_native_install removes only provably owned artifact
   }
 });
 
-test('effective_flow_migrate_native_install leaves a non-dist symlink untouched', async (t) => {
+test('effective_flow_migrate_local_install leaves a non-dist symlink untouched', async (t) => {
   const sandbox = await mkdtemp(join(tmpdir(), 'effective-flow-dalo-migrate-symlink-'));
   t.after(() => rm(sandbox, { recursive: true, force: true }));
 
@@ -888,7 +896,7 @@ test('effective_flow_migrate_native_install leaves a non-dist symlink untouched'
   assert.equal(await readlink(slot), externalStore);
 });
 
-test('effective_flow_migrate_native_install keeps a manager-owned skill directory', async (t) => {
+test('effective_flow_migrate_local_install keeps a manager-owned skill directory', async (t) => {
   const sandbox = await mkdtemp(join(tmpdir(), 'effective-flow-dalo-migrate-workers-'));
   t.after(() => rm(sandbox, { recursive: true, force: true }));
 
@@ -925,7 +933,7 @@ test('effective_flow_migrate_native_install keeps a manager-owned skill director
   assert.match(result.stdout, new RegExp(`Left ${escapeRegExp(managedSlot)} untouched`));
 });
 
-test('effective_flow_migrate_native_install keeps a directory without the native name declaration', async (t) => {
+test('effective_flow_migrate_local_install keeps a directory without the native name declaration', async (t) => {
   const sandbox = await mkdtemp(join(tmpdir(), 'effective-flow-dalo-migrate-foreign-'));
   t.after(() => rm(sandbox, { recursive: true, force: true }));
 
@@ -949,7 +957,7 @@ test('effective_flow_migrate_native_install keeps a directory without the native
   }
 });
 
-test('effective_flow_migrate_native_install keeps a native-looking directory this installer never recorded', async (t) => {
+test('effective_flow_migrate_local_install keeps a native-looking directory this installer never recorded', async (t) => {
   const sandbox = await mkdtemp(join(tmpdir(), 'effective-flow-dalo-migrate-unrecorded-'));
   t.after(() => rm(sandbox, { recursive: true, force: true }));
 
@@ -971,7 +979,7 @@ test('effective_flow_migrate_native_install keeps a native-looking directory thi
   assert.match(result.stdout, /no Claude agent manifest proves this installer created it/);
 });
 
-test('effective_flow_migrate_native_install does not accept a symlinked manifest as ownership evidence', async (t) => {
+test('effective_flow_migrate_local_install does not accept a symlinked manifest as ownership evidence', async (t) => {
   const sandbox = await mkdtemp(join(tmpdir(), 'effective-flow-dalo-migrate-linked-manifest-'));
   t.after(() => rm(sandbox, { recursive: true, force: true }));
 
@@ -986,15 +994,321 @@ test('effective_flow_migrate_native_install does not accept a symlinked manifest
   const elsewhere = join(sandbox, 'elsewhere.manifest');
   await writeFile(elsewhere, 'effective-flow-test-writer.md\n');
   await symlink(elsewhere, join(agents, '.effective-flow-agents.manifest'));
+  const agent = join(agents, 'effective-flow-test-writer.md');
+  await writeFile(agent, 'must survive');
 
   const result = await runMigration(sandbox);
   assert.equal(result.status, 0, result.stderr);
 
   assert.equal(await pathExists(slot), true, `should survive: ${slot}`);
   assert.match(result.stdout, /no Claude agent manifest proves this installer created it/);
+  // The sidecar cleanup must not follow the link either.
+  assert.equal(await readFile(agent, 'utf8'), 'must survive');
+  assert.equal(await readlink(join(agents, '.effective-flow-agents.manifest')), elsewhere);
+  assert.match(result.stderr, /Warning: .*because it is a symbolic link/);
 });
 
-test('effective_flow_migrate_native_install reports nothing and exits 0 when there is nothing to migrate', async (t) => {
+// Install through the real local deployment, so the proof the DALO path checks is
+// the one the local commands write.
+async function deployLocally(sandbox, mode) {
+  const env = { ...isolatedEnvironment(sandbox), INSTALL_MODE: mode };
+  await createPortableDistribution(env.DIST_ROOT, ROOT_DIR);
+  const result = spawnSync(
+    '/bin/sh',
+    ['-c', '. "$ROOT_DIR/local-common.sh"; effective_flow_deploy_from_dist'],
+    { cwd: ROOT_DIR, encoding: 'utf8', env: { ...process.env, ...env } },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return [
+    join(env.CLAUDE_HOME, 'skills/effective-flow'),
+    join(env.HOME, '.agents/skills/effective-flow'),
+  ];
+}
+
+test('DALO driver: a local copy or link gives its slots back to DALO', async (t) => {
+  for (const mode of ['copy', 'link']) {
+    await t.test(mode, async (t) => {
+      const sandbox = await mkdtemp(join(tmpdir(), 'effective-flow-dalo-return-'));
+      t.after(() => rm(sandbox, { recursive: true, force: true }));
+      const slots = await deployLocally(sandbox, mode);
+      for (const slot of slots) assert.equal(await pathExists(slot), true, slot);
+
+      const result = await runDriver(sandbox, [
+        { match: '--json source list', exit: 0, stdout: '{"sources":[]}\n' },
+        STATUS_RESOLVABLE,
+      ]);
+      assert.equal(result.status, 0, result.stderr);
+      for (const slot of slots) {
+        assert.equal(await pathExists(slot), false, `should be removed: ${slot}`);
+      }
+      assert.equal(
+        await pathExists(join(sandbox, 'dist/portable/effective-flow/SKILL.md')),
+        true,
+        'removing a link never removes the build it points at',
+      );
+      assert.deepEqual(result.log.at(-1), ['sync', '--check']);
+    });
+  }
+});
+
+test('DALO driver: local installs behind symlinked skills directories are given back', async (t) => {
+  // The marker stores the physical path, while the DALO path starts from the
+  // configured one.
+  for (const mode of ['copy', 'link']) {
+    for (const shared of [false, true]) {
+      await t.test(`${mode}, ${shared ? 'shared' : 'separate'}`, async (t) => {
+        const sandbox = await mkdtemp(join(tmpdir(), 'effective-flow-dalo-parent-'));
+        t.after(() => rm(sandbox, { recursive: true, force: true }));
+        const externalClaude = join(sandbox, 'external-claude');
+        const externalCodex = shared ? externalClaude : join(sandbox, 'external-codex');
+        for (const directory of [externalClaude, externalCodex, 'claude', 'home/.agents']) {
+          await mkdir(resolve(sandbox, directory), { recursive: true });
+        }
+        await symlink(externalClaude, join(sandbox, 'claude/skills'));
+        await symlink(externalCodex, join(sandbox, 'home/.agents/skills'));
+        await deployLocally(sandbox, mode);
+        for (const external of [externalClaude, externalCodex]) {
+          assert.equal(await pathExists(join(external, 'effective-flow')), true);
+        }
+
+        const result = await runDriver(sandbox, [
+          { match: '--json source list', exit: 0, stdout: '{"sources":[]}\n' },
+          STATUS_RESOLVABLE,
+        ]);
+        assert.equal(result.status, 0, result.stderr);
+        for (const external of [externalClaude, externalCodex]) {
+          assert.equal(await pathExists(join(external, 'effective-flow')), false);
+        }
+        assert.equal(await readlink(join(sandbox, 'claude/skills')), externalClaude);
+        assert.equal(await readlink(join(sandbox, 'home/.agents/skills')), externalCodex);
+      });
+    }
+  }
+});
+
+test('effective_flow_migrate_local_install lets a refused manifest authorize nothing', async (t) => {
+  const manifestShapes = [['a directory', (path) => mkdir(path)]];
+  // Permission bits do not stop a superuser from reading.
+  if (process.getuid?.() !== 0) {
+    manifestShapes.push([
+      'an unreadable file',
+      async (path) => {
+        await writeFile(path, 'effective-flow-test-writer.md\n');
+        await chmod(path, 0o000);
+      },
+    ]);
+  }
+
+  for (const [name, createManifest] of manifestShapes) {
+    await t.test(name, async (t) => {
+      const sandbox = await mkdtemp(join(tmpdir(), 'effective-flow-dalo-refused-'));
+      t.after(() => rm(sandbox, { recursive: true, force: true }));
+      const slot = join(sandbox, 'claude/skills/effective-flow');
+      const agents = join(sandbox, 'claude/agents');
+      await mkdir(slot, { recursive: true });
+      await mkdir(agents, { recursive: true });
+      await writeFile(join(slot, 'SKILL.md'), NATIVE_SKILL_MD);
+      await writeFile(join(agents, 'effective-flow-test-writer.md'), 'keep');
+      await createManifest(join(agents, '.effective-flow-agents.manifest'));
+
+      const result = await runMigration(sandbox);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stderr, /Warning: .*because it is not a readable regular file/);
+      for (const survivor of [
+        join(slot, 'SKILL.md'),
+        join(agents, 'effective-flow-test-writer.md'),
+        join(agents, '.effective-flow-agents.manifest'),
+      ]) {
+        assert.equal(await pathExists(survivor), true, `should survive: ${survivor}`);
+      }
+    });
+  }
+});
+
+test('DALO driver: an interrupted local install is dropped only after a verified result', async (t) => {
+  // A DALO-managed link already fills the slot, as after a successful sync.
+  async function prepare(t) {
+    const sandbox = await mkdtemp(join(tmpdir(), 'effective-flow-dalo-staging-'));
+    t.after(() => rm(sandbox, { recursive: true, force: true }));
+    const store = join(sandbox, 'store/effective-flow');
+    await mkdir(store, { recursive: true });
+    const skills = [join(sandbox, 'claude/skills'), join(sandbox, 'home/.agents/skills')];
+    for (const directory of skills) {
+      await mkdir(join(directory, STAGING_DIR, 'new'), { recursive: true });
+      await symlink(store, join(directory, 'effective-flow'));
+    }
+    return { sandbox, staging: skills.map((directory) => join(directory, STAGING_DIR)), skills };
+  }
+  const plan = [
+    { match: '--json source list', exit: 0, stdout: '{"sources":[]}\n' },
+    STATUS_RESOLVABLE,
+  ];
+
+  await t.test('linked targets are cleaned', async (t) => {
+    const { sandbox, staging, skills } = await prepare(t);
+    const result = await runDriver(sandbox, plan);
+    assert.equal(result.status, 0, result.stderr);
+    for (const path of staging) assert.equal(await pathExists(path), false, path);
+    for (const directory of skills) {
+      assert.equal(await pathExists(join(directory, 'effective-flow')), true);
+    }
+  });
+
+  // The filled slot is DALO's, so `previous` may be the only copy of an
+  // installation the user made, whatever its shape.
+  for (const [name, createPrevious] of [
+    [
+      'a directory',
+      async (path) => {
+        await mkdir(path);
+        await writeFile(join(path, 'local-change.md'), 'keep');
+      },
+    ],
+    ['a file', (path) => writeFile(path, 'keep')],
+    ['a link', (path) => symlink(ROOT_DIR, path)],
+    ['a dangling link', (path) => symlink(join(ROOT_DIR, 'does-not-exist'), path)],
+  ]) {
+    await t.test(`an earlier installation kept as ${name} survives and is named`, async (t) => {
+      const { sandbox, staging } = await prepare(t);
+      const previous = join(staging[0], 'previous');
+      await createPrevious(previous);
+      const result = await runDriver(sandbox, plan);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(await pathExists(previous), true);
+      assert.equal(await pathExists(join(staging[0], 'new')), true, 'nothing is deleted');
+      if (name === 'a directory') {
+        assert.equal(await readFile(join(previous, 'local-change.md'), 'utf8'), 'keep');
+      }
+      assert.equal(result.stdout.split('\n').filter((line) => line.includes(previous)).length, 1);
+      assert.equal(await pathExists(staging[1]), false, 'the other harness is still cleaned');
+    });
+  }
+
+  await t.test('an unlinked target keeps it', async (t) => {
+    const { sandbox, staging } = await prepare(t);
+    const result = await runDriver(sandbox, [{ match: 'target link codex', exit: 1 }, ...plan]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(await Promise.all(staging.map(pathExists)), [false, true]);
+  });
+
+  await t.test('a failed sync keeps it', async (t) => {
+    const { sandbox, staging } = await prepare(t);
+    const result = await runDriver(sandbox, [...plan, { match: 'sync --check', exit: 1 }]);
+    assert.notEqual(result.status, 0);
+    assert.deepEqual(await Promise.all(staging.map(pathExists)), [true, true]);
+  });
+
+  await t.test('an empty slot keeps it', async (t) => {
+    const { sandbox, staging, skills } = await prepare(t);
+    await rm(join(skills[0], 'effective-flow'));
+    const result = await runDriver(sandbox, plan);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(await Promise.all(staging.map(pathExists)), [true, false]);
+  });
+
+  await t.test('a dangling slot link or a foreign staging link keeps it', async (t) => {
+    const { sandbox, staging, skills } = await prepare(t);
+    await rm(join(skills[0], 'effective-flow'));
+    await symlink(join(sandbox, 'gone'), join(skills[0], 'effective-flow'));
+    const foreign = join(sandbox, 'foreign');
+    await rename(staging[1], foreign);
+    await symlink(foreign, staging[1]);
+    const result = await runDriver(sandbox, plan);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(await pathExists(join(staging[0], 'new')), true);
+    assert.equal(await readlink(staging[1]), foreign);
+    assert.equal(await pathExists(join(foreign, 'new')), true);
+  });
+});
+
+test('effective_flow_migrate_local_install accepts a copy marker only at its own place', async (t) => {
+  const cases = [
+    [
+      'a copy moved elsewhere keeps the old path',
+      async ({ slot, other }) => {
+        await rm(slot, { recursive: true });
+        await rename(other, slot);
+      },
+    ],
+    [
+      'another manager replaced the copy',
+      async ({ slot }) => {
+        await rm(slot, { recursive: true });
+        await mkdir(join(slot, 'workers'), { recursive: true });
+        await writeFile(join(slot, 'SKILL.md'), NATIVE_SKILL_MD);
+      },
+    ],
+    [
+      'the marker is a link to a valid one',
+      async ({ slot, sandbox }) => {
+        await rename(join(slot, COPY_MARKER), join(sandbox, 'valid-marker'));
+        await symlink(join(sandbox, 'valid-marker'), join(slot, COPY_MARKER));
+      },
+    ],
+    [
+      'the marker is a directory',
+      async ({ slot }) => {
+        await rm(join(slot, COPY_MARKER));
+        await mkdir(join(slot, COPY_MARKER));
+      },
+    ],
+    [
+      'the marker is empty',
+      async ({ slot }) => {
+        await writeFile(join(slot, COPY_MARKER), '');
+      },
+    ],
+    [
+      'the marker has an unknown format',
+      async ({ slot }) => {
+        const marker = await readFile(join(slot, COPY_MARKER), 'utf8');
+        await writeFile(join(slot, COPY_MARKER), marker.replace('format=1', 'format=2'));
+      },
+    ],
+    [
+      'the marker carries extra content',
+      async ({ slot }) => {
+        const marker = await readFile(join(slot, COPY_MARKER), 'utf8');
+        await writeFile(join(slot, COPY_MARKER), `${marker}path=/elsewhere\n`);
+      },
+    ],
+    [
+      'the marked directory holds another skill',
+      async ({ slot }) => {
+        await writeFile(join(slot, 'SKILL.md'), foreignSkillMd('other-flow'));
+      },
+    ],
+  ];
+  // Permission bits do not stop a superuser from reading.
+  if (process.getuid?.() !== 0) {
+    cases.push([
+      'the marker is unreadable',
+      async ({ slot }) => {
+        await chmod(join(slot, COPY_MARKER), 0o000);
+      },
+    ]);
+  }
+
+  for (const [name, mutate] of cases) {
+    await t.test(name, async (t) => {
+      const sandbox = await mkdtemp(join(tmpdir(), 'effective-flow-dalo-marker-'));
+      t.after(() => rm(sandbox, { recursive: true, force: true }));
+      const [slot, other] = await deployLocally(sandbox, 'copy');
+      assert.equal(
+        await readFile(join(slot, COPY_MARKER), 'utf8'),
+        `format=1\npath=${await realpath(slot)}\n`,
+      );
+      await mutate({ slot, other, sandbox });
+
+      const result = await runMigration(sandbox);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(await pathExists(join(slot, 'SKILL.md')), true, `should survive: ${slot}`);
+      assert.match(result.stdout, new RegExp(`Left ${escapeRegExp(slot)} untouched`));
+    });
+  }
+});
+
+test('effective_flow_migrate_local_install reports nothing and exits 0 when there is nothing to migrate', async (t) => {
   const sandbox = await mkdtemp(join(tmpdir(), 'effective-flow-dalo-migrate-empty-'));
   t.after(() => rm(sandbox, { recursive: true, force: true }));
 

@@ -22,7 +22,7 @@ Effective Flow owns routing, artifact state, delegation, worktrees and delivery.
 
 ### Build and worker contracts
 
-`build.mjs` renders tools, shared fragments and worker contracts for native Claude Code, native Codex and portable installations. Native targets use harness-specific sidecars. Portable installations bundle worker contracts.
+`build.mjs` renders tools, shared fragments and worker contracts into one portable skill for Claude Code and Codex. The skill bundles each worker contract, states its limits in its text and starts it through the harness's built-in subagents or, where eligible, through T3 Code.
 
 ### Runtime scripts
 
@@ -32,7 +32,7 @@ Effective Flow owns routing, artifact state, delegation, worktrees and delivery.
 
 ### Build and release
 
-One source tree produces three targets. The release archive retains all three for verification and maintenance. Release automation publishes the portable target and consumer documentation on `main`.
+One source tree produces one portable build. The release archive retains it for verification and maintenance. Release automation publishes it and the consumer documentation on `main`. Local installation places the same build in both harnesses.
 
 ### Plan to delivery
 

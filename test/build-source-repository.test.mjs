@@ -1,4 +1,4 @@
-// The router SKILL.md of every target carries the repository the skill's source lives in, as
+// The router SKILL.md carries the repository the skill's source lives in, as
 // frontmatter `metadata.source-repository`. `capture` reads that entry from the installed skill
 // roots to map a skill named as a finding's owner to the repository that takes the issue, so the
 // shipped value must equal the one source of truth, the root `package.json` `repository`, and a
@@ -15,11 +15,6 @@ import { extractFrontmatter } from '../build-lib.mjs';
 import { copyRepository } from './support/repository-copy.mjs';
 
 const ROOT_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
-const TARGETS = [
-  ['claude', 'claude/effective-flow'],
-  ['codex', 'codex/effective-flow'],
-  ['portable', 'portable/effective-flow'],
-];
 let sandbox;
 let checkout;
 let distRoot;
@@ -59,27 +54,23 @@ after(() => {
   rmSync(sandbox, { recursive: true, force: true });
 });
 
-// Invariant: every shipped router skill states the repository of `package.json`, the single
-// source of truth, as `metadata.source-repository`, whichever harness it is built for.
-test('every target router SKILL.md carries package.json repository as metadata.source-repository', () => {
+// Invariant: the shipped router skill states the repository of `package.json`, the single
+// source of truth, as `metadata.source-repository`.
+test('the router SKILL.md carries package.json repository as metadata.source-repository', () => {
   const { repository } = JSON.parse(readFileSync(join(ROOT_DIR, 'package.json'), 'utf8'));
   assert.match(repository, /^https:\/\/[^/]+\/[^/]+\/[^/]+$/);
-  for (const [target, path] of TARGETS) {
-    const frontmatter = extractFrontmatter(readFileSync(join(distRoot, path, 'SKILL.md'), 'utf8'));
-    assert.ok(frontmatter, `${target}: SKILL.md frontmatter`);
-    assert.match(
-      frontmatter,
-      /^metadata:\n {2}source-repository: "([^"\n]+)"$/m,
-      `${target}: metadata block`,
-    );
-    assert.equal(
-      frontmatter.match(/^ {2}source-repository: "([^"\n]+)"$/m)[1],
-      repository,
-      `${target}: source-repository`,
-    );
-    // The entry is a nested key of the frontmatter, never a top-level field beside `name`.
-    assert.doesNotMatch(frontmatter, /^source-repository:/m, target);
-  }
+  const frontmatter = extractFrontmatter(
+    readFileSync(join(distRoot, 'portable/effective-flow/SKILL.md'), 'utf8'),
+  );
+  assert.ok(frontmatter, `SKILL.md frontmatter`);
+  assert.match(frontmatter, /^metadata:\n {2}source-repository: "([^"\n]+)"$/m, `metadata block`);
+  assert.equal(
+    frontmatter.match(/^ {2}source-repository: "([^"\n]+)"$/m)[1],
+    repository,
+    `source-repository`,
+  );
+  // The entry is a nested key of the frontmatter, never a top-level field beside `name`.
+  assert.doesNotMatch(frontmatter, /^source-repository:/m);
 });
 
 // Invariant: only the plain canonical form is shipped (an https URL of exactly host, owner and
@@ -122,7 +113,7 @@ test('the build refuses a package.json repository that is missing or not a plain
       const result = runBuild(destination);
       assert.equal(result.status, 0, `${value}: ${result.stdout}\n${result.stderr}`);
       const frontmatter = extractFrontmatter(
-        readFileSync(join(destination, 'dist', 'claude', 'effective-flow', 'SKILL.md'), 'utf8'),
+        readFileSync(join(destination, 'dist', 'portable', 'effective-flow', 'SKILL.md'), 'utf8'),
       );
       assert.ok(frontmatter.includes(`  source-repository: "${value}"`), value);
     }

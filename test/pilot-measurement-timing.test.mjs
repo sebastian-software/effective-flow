@@ -94,7 +94,7 @@ async function workflowFixture(t, packetCount = 1) {
       configState: 'enabled',
       workflow: 'build',
       harnessFamily: 'codex',
-      installKind: 'native',
+      installKind: 'portable',
       packets: Array.from({ length: packetCount }, () => ({
         selectedProfile: 'quality',
         wouldBeFastEligible: true,
@@ -557,7 +557,7 @@ test('a timing receipt no terminal record binds still fails the inventory closed
     configState: 'enabled',
     workflow: 'build',
     harnessFamily: 'codex',
-    installKind: 'native',
+    installKind: 'portable',
     packets: [
       {
         selectedProfile: 'quality',

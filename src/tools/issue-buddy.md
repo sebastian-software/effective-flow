@@ -169,7 +169,7 @@ Perform these checks in this exact order:
    credential, reachable by unsandboxed model steps; checks are advisory. This is no credential
    isolation or branch-rule guarantee; scheduled publication waits for WP6b/WP7, while scheduled
    implementation of approved plans follows `issue-buddy-scheduled-implementation`.
-10. **Subagent capability.** Require a built-in subagent mechanism. No mechanism or a later
+10. **Subagent capability.** Require a native or T3 subagent route. No route or a later
     declined spawn is a pass-level environment stop, never inline judgment/planning or an issue
     retry. This deliberately overrides the delegation mandate's inline fallback.{{PORTABLE_ROUTE:issue-buddy-preflight}}
 

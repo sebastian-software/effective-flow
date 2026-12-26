@@ -6,8 +6,10 @@ pilot evidence, evaluate the protocol gates, and remove one reviewed generation 
 starts by itself: you opt in and start the baseline through a confirmed action in
 `/effective-flow setup` (a Targeted request or Guided), and a later `build`, `refactor` or `fix` run
 activates the generation automatically once the preregistered baseline conditions pass. These three
-are the only workflows that record runs and may select Fast. The pilot works in native installations and in the portable build that DALO
-installs, where Fast needs a qualified harness (see "Portable Fast and harness qualification").
+are the only workflows that record runs and may select Fast. The pilot runs on the portable build, where Fast
+needs a qualified harness (see "Portable Fast and harness qualification"). Records written by
+earlier native installations stay readable and can be completed, reviewed and discarded; new runs
+and observations are recorded as portable only.
 
 ## Where evidence lives
 
@@ -25,7 +27,7 @@ exactly one, or an ambiguous error. It never picks one of several generation dir
 a baseline is serialized separately, so two current generations cannot be created concurrently.
 
 A minimal workflow record contains bounded, structured measurements such as the baseline or pilot
-cohort, install kind (native or portable), harness family, selected profile, eligibility and first gate reason, duration availability, fallback,
+cohort, install kind (portable; earlier records may say native), harness family, selected profile, eligibility and first gate reason, duration availability, fallback,
 an `overlapped` flag, a per-packet model-compliance outcome,
 validation and review summaries, completion status, and correction counts. It excludes prompts,
 diffs, source, paths, command text or output, environment values, model aliases, URLs, and personal,

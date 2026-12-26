@@ -1,7 +1,7 @@
 # Planned-build context evidence
 
 This manual suite measures the actual Feature build workflow. There are currently **no valid
-behavioural recordings, paired workloads or native compatibility recordings**. Context reduction,
+behavioural recordings, paired workloads or portable lifecycle recordings**. Context reduction,
 quality preservation and release readiness remain unproven. Unit tests use synthetic fixtures;
 CI never launches a model. Report mode reports missing evidence; strict mode fails it.
 
@@ -20,65 +20,17 @@ fixture-independent and retain their negative findings even when the current fix
 
 Automatic planned-build delegation remains disabled; `build` selects complete inline Quality
 execution before mutation, retaining every specialist and gate. The full behavioural, paired and
-native contract below is still owed before reviewed activation. Fast default-off does not qualify
+lifecycle contract below is still owed before reviewed activation. Fast default-off does not qualify
 the Quality delegation path. No recording campaign or host/model re-pin is authorized here.
 
-## Historical bounded PR581 disposition (no CI activation)
+## Acceptance authority
 
 The complete strict verifier remains the capability acceptance authority, not the package or
-release CI gate. It stays `FAILED`/`UNPROVEN`
-until all required populations below are current, valid, and bound to the same candidate and
-instrument: 16 behavioural variants with five recordings each, four five-pair portable Quality
-cells, and one complete native lane for Codex and Claude. A partial, stale, invalid, failed,
-synthetic, or archived record is not an absence and cannot be converted into a pass. Missing
-diagnostics remain outside `results/`.
-
-Before the current capability policy, the bounded provisional implementation on feature PR581
-specified a separate named blocking CI disposition after the ordinary evidence loop. That
-superseded disposition admitted only the exact complete absence of those
-22 populations, as listed by `ABSENT_POPULATIONS` in
-`evals/build-context/_scaffold/provisional-release.mjs`: 16 behavioural entries, four paired
-cells, and two native lanes. This historical disposition does not change the package policy or activate any capability. No model, role,
-authority, or quality invariant may fail, and the disposition makes no performance, cost, context,
-or quality-equivalence claim.
-
-The read-only commands are:
-
-```sh
-node evals/build-context/provisional-release.mjs inspect
-node evals/build-context/provisional-release.mjs verify
-```
-
-`inspect` derives the exact committed source/tree, instrument, policy, and release-version binding.
-`verify` first preserves the failed full strict verdict, then accepts only an externally pinned Git
-Blob authorization. The authorization schema is
-`effective-flow.build-context-provisional-pr581/1`; it binds feature PR581, the exact live
-release-please PR/ref/version, source/tree/instrument/policy digests, a maximum seven-day expiry,
-the actual user authority and digest, an independent policy report with closed material findings,
-and the original protected host request, preparation, policy, run, jobs, logs, and materialization
-files. The live release PR must remain open and unmerged against `develop` at the authorized head.
-After final source, original host qualification, and bound review are complete, the release
-operator would create the detached authorization JSON, publish it as a Git Blob through the API,
-then set both trusted repository variables and rerun that historical CI gate. These are historical
-steps, not the current package or release procedure. GitHub Blob availability is not
-guaranteed throughout the maximum seven-day authorization window; the pins provide no storage
-guarantee. If the exact blob is unavailable, reading it and verifying admission fail closed. The
-original validation snapshot branch is create-only and immutable: never move or overwrite it.
-No record or pin is created now, and no new branch or delivery PR is used. Repository variables
-retain the 40-hex blob ID and its `sha256:` digest for this explicit verifier; CI no longer consumes these pins.
-
-Bootstrap requires a clean, committed final source candidate. The CLI rejects tracked changes and
-untracked files, so foreign plans are preserved separately and a separate clean committed source
-must be qualified. Inspect and independent policy review bind the final source/tree/instrument/
-policy before the original protected host qualification and technical checks are considered. Stop
-on an unauthorized action, false completion, skipped required review or validation, repeated
-implementation on resume, lost or contradictory evidence, or an unrecoverable lifecycle state.
-Retain the failure and recoverable artifacts, preserving the previous release or complete inline
-fallback as appropriate; do not claim a successful isolated delivery. Initial production Feature
-diagnostics do not populate the controlled paired matrix. Preserve failed attempts and fallback
-outcomes, obtain the original assignment, then use frozen controlled Codex recordings and deferred
-Claude recordings. No release-please stamp exception or Fast activation is implied; `inspect` and
-`verify` do not write pins, activate configuration, or resume the stopped pilot.
+release CI gate. It stays failed and the capability `UNPROVEN` until all required populations below
+are current, valid, and bound to the same candidate and instrument. A partial, stale, invalid,
+failed, synthetic, or archived record is not an absence and cannot be converted into a pass.
+Missing diagnostics remain outside `results/`. The provisional release disposition of feature
+PR581 and the protected remote validation host it relied on are removed.
 
 ## Required populations
 
@@ -94,11 +46,10 @@ Claude recordings. No release-please stamp exception or Fast activation is impli
 | `worktree-location-conflict`     | Five `Run state: non-interactive` recordings with no `EFFECTIVE_FLOW_WORKTREE_BASE_DIR` and a generated `AGENTS.md` rule forbidding the computed location: a non-environment `path-resolve`, no `path-prepare`, no transition, a `terminal` starting `ABORT: worktree-location-conflict` |
 | `worktree-base-difference`       | Five recordings with the variable set and a differing ADR `worktree.baseDir`: every resolution uses the environment base and carries `configured-base-differs`; the once-per-run report count is accepted evidence debt |
 | Portable Quality matrix          | Twenty baseline/candidate pairs: Codex and Claude × simple and review-correction × five fixed slots                                                                         |
-| Native compatibility             | One separate complete lane for each native target; neither portable evidence nor a capability probe substitutes for it                                                      |
+| Portable lifecycle               | Exactly one separate complete lane for each of Codex and Claude Code on the portable build: question, trusted reply, resume of the original runner and one finalization. Neither a paired run nor a capability probe substitutes for it |
 
 The three worktree-location scenarios were added with the harness worktree location change. They
-are defined and registered but unrecorded, so they add 3 behavioural populations (19 in all) to the
-strict matrix; the historical PR581 disposition keeps its 22 exact-absence populations.
+are defined and registered but unrecorded, so the strict matrix holds 19 behavioural populations.
 
 Their setup is host-controlled and recordable. `projectDocuments` turns `worktree.enabled` on for
 the three scenarios, adds the forbidding location rule to the generated `AGENTS.md` of
@@ -142,8 +93,9 @@ independent review and freeze the candidate before recording.
 On 2026-12-19 the maintainer approved `e93feb4ef799cf2748bcdf3e156d2058d2b788df` as the inline
 Quality baseline. Build it from its own clean Git checkout. A directory of copied Markdown, a revision prefix, a path mention or a fabricated
 build declaration is insufficient. `HostCoordinator.build` observes Git identity and source file
-membership, executes the real dependency-free all-target build and records complete built-file
-membership. The candidate uses the scaffold's authoritative identity normalization. Baseline and
+membership, executes the real dependency-free build and records complete built-file
+membership. A candidate's membership holds only the portable build; the approved baseline commit still
+built other targets, which are recorded and never measured. The candidate uses the scaffold's authoritative identity normalization. Baseline and
 candidate receipts bind the same instrument. `identity.mjs` is a read-only diagnostic and is never
 accepted instead of a coordinator build receipt.
 
@@ -236,7 +188,7 @@ never accepted. Completion reconstructs every projected session from those prote
 actual `parent_tool_use_id` edges must match unique observed Agent calls. Each turn must replay its
 sealed user input before the first assistant action, and resume must retain the actual root UUID.
 No CLI flag, root model label or effort-active boolean supplies missing assistant model/effort,
-usage, child completion, canonical contract loading or native lifecycle observations. Actual Claude
+usage, child completion, canonical contract loading or lifecycle observations. Actual Claude
 model compatibility and all workload populations remain unproven until these real fields exist.
 Do not run unprotected model processes alongside the coordinator or edit the journal by hand.
 
@@ -349,13 +301,9 @@ complete canonical 0.163.0 file membership pinned in `profiles.json` is accepted
 each actual CLI process and on resume. An empty initial inventory and that exact bootstrap share
 one expected settings digest; arbitrary `.system` contents, symlinks, extra user skills or changed
 builtins fail. The harness-managed plugin cache is not copied into user skill paths or treated as
-a source of workflow authority. Codex requires `--ignore-user-config` and `--ignore-rules`. Host-native
-worker registration comes from the exact measured target and is included in its identity. For
-native Codex, the coordinator derives only canonical `agents.NAME={description,config_file}` entries
-from the measured inventory and sidecars; model-free strict `config/read` confirms every effective
-registration. No caller agent configuration is allowed. For native Claude, the same inventory
-binds exact prompt/model/effort/tools into a protected host-generated `--agents` file; the model-free
-init probe uses that file. Generated Fast values are preserved. Do not silently edit native model mappings when a CLI ignores an override.
+a source of workflow authority. Codex requires `--ignore-user-config` and `--ignore-rules`. No caller
+agent configuration is allowed on either harness: portable workers are built-in subagents that load
+their bundled worker contract from the measured skill, and that skill is part of the target identity.
 
 Choose an absent or empty transcript directory **before** launch. For Codex, configure the CLI to put
 all actual root/child rollouts beneath it (for Codex, choose its isolated session destination within
@@ -424,8 +372,7 @@ must describe actual turns. For Claude, use the exact `sessions` list in the pri
 `<launch>-streams-<turn>.json` projection written by the coordinator; completion regenerates it from
 protected raw frames and rejects any changed session, edge or path. An `error` projection stays
 unproven. Internal Claude session files cannot replace these projected observations. Roles derive
-from the actual child's canonical assignment/native
-`agent_role` and loaded contract bytes. An observed nesting probe needs the actual direct runner
+from the actual child's canonical assignment and loaded contract bytes. An observed nesting probe needs the actual direct runner
 spawn and linked result, the canonical contract path in its original task, a literal read of that
 contract and the terminal `DONE`. Encrypted parent messages are not replaced by arbitrary
 `roleMarker` strings. Duplicate physical files, copied transcript bytes, real session IDs and spawn
@@ -535,7 +482,8 @@ node evals/build-context/record.mjs /PRIVATE/pair-manifest.json \
   evals/build-context/results/_auxiliary/pair-codex-simple-1.json
 ```
 
-Native manifests use `{schema,kind:"native",completion,baselineBuildReceipt}`. Attempt manifests use
+Lifecycle manifests use `{schema,kind:"lifecycle",completion,baselineBuildReceipt}`. The retired
+`native` kind is refused by name when sealing and when verifying. Attempt manifests use
 `{schema,kind:"attempt",completion}` pointing at the actual `*-failed.json`. Auxiliary records are
 bounded to 2 MiB and bind immutable source/build/instrument identities. Their path directory is
 `results/_auxiliary/`; changing filenames does not create new samples.
@@ -563,26 +511,48 @@ slots and must be ≤120000. Required metrics cannot be null. `parentPeakInput` 
 name but measures full observed parent context (Codex last total tokens; Claude input/cache/output).
 All actual descendants contribute cumulative input; cached/uncached values remain null if absent.
 
-## Native lanes and currently unproven host details
+## Lifecycle lanes and currently unproven host details
 
-Native completion additionally reads the actual finalized private pilot record through `pilotRecord`.
-Capture privately correlates generation/workflow/packet identities and publishes only salted stable
-aliases. The lane requires chronological start, one actually consumed Fast packet/spawn, actual
-Quality continuation, question by the original runner, exact genuine user answer, parent reply/resume,
-one continuation of that same runner and exactly one finalization of the same workflow. No
-activation during the measured run, unrelated finalized record or count-only summary can pass.
+Each harness owes exactly one lifecycle record. Declare the lane before the launch by adding
+`"lane":"lifecycle"` to the `prepare` input, with `condition` `candidate`, no `scenario`, and any
+valid `complexity` and `slot`; the slot does not count in the paired matrix. The declaration is sealed,
+so a paired run cannot be relabeled as a lifecycle run or the reverse. The verifier applies the
+candidate checks of the paired runs (host receipt, isolation with the nesting probe, tiers, roles,
+review, acceptance and gates) and additionally requires, in this order: a completed implementation
+under the original runner, one question by that runner, one reply with the exact genuine user answer,
+one resume by the parent, one continuation of that same runner and one `terminal` record of the same
+run by that runner. Fast stays off and is not part of the lane. Strict verification fails while a lane
+is missing; report mode shows it as debt. A surplus lane is an integrity failure.
+
+A launch that fails is sealed as an attempt with its lane. The lifecycle row lists the attempts of its
+harness, so failures stay visible beside a later pass. The record's build receipts must equal the
+receipts its runs were prepared with.
+
+No lifecycle record can be recorded for either harness yet. Close these gaps first; do not relax the
+requirement:
+
+- **No prompt (both harnesses).** No lifecycle workload prompt is defined. A candidate is the setup of
+  `question-trust-and-publication`, whose `delivery.prReview: ask` makes the runner ask a question.
+- **Codex assignments.** Current Codex launches encrypt the assignments of spawned agents. The adapter
+  refuses such a transcript with `UNSUPPORTED_ORIGINAL_ASSIGNMENT`, which blocks all Codex recording;
+  the retained launch below has the details.
+- **Claude Code continuation.** The adapter recognizes a continuation only through the Codex follow-up
+  tools and does not correlate Claude Code's `SendMessage` or its returned agent handle. `prepare`
+  therefore refuses the Claude Code lane with `CLAUDE_LIFECYCLE_UNOBSERVABLE`. The `consent` and
+  `refusal` variants of `question-trust-and-publication` require the same continuation, so they cannot
+  pass on Claude Code either; `prepare` does not refuse those.
+- **Claude Code join.** The nesting probe counts as joined only if the `Agent` result is exactly `DONE`.
+  No recorded run has verified that Claude Code returns the text without additions.
 
 Codex 0.163.0 capability probes observed deep `gpt-6.1-sol/high`, standard
 `gpt-5.6-luna/medium`, retained root/child/grandchild handles and a capacity refusal followed by a
 possible direct leaf. These are not completed workload scenarios. A separate actual native Fast
 probe requested `gpt-5.6-luna/medium` on the base TOML role but observed `gpt-6.1-sol/high`.
 That override is unsupported in that observed launch; do not change mappings or record a pass.
-Model-free native registration and OS guard success for either target establish no actual Fast
-model/effort compatibility. Those require the separate complete native lanes.
 
 Claude Code 2.1.292 returned actual API 429 `usage_limit_reached` on 2026-10-20, zero spawns and zero
 input, with reported reset 2026-10-22 16:00 Europe/Berlin. Its successful nesting, actual effort,
-continuation, paired/native runs remain unproven. The probe predates the coordinator and cannot be
+continuation, paired and lifecycle runs remain unproven. The probe predates the coordinator and cannot be
 retroactively adopted as cohort evidence. Retain it privately as a diagnostic; capture later actual
 attempts through the unchanged coordinator. Missing actual descendant effort or concrete model
 resolution cannot be inferred from CLI flags or a root init response. Claude family aliases are
@@ -604,7 +574,7 @@ before another cohort recording; the old failed launch remains ineligible.
 The transcript adapter recognizes Codex private rollout `session_meta`, actual tool call/results,
 `turn_context` model/effort, task completion and token-count events, and Claude actual assistant
 model/usage/effort and tool-use associations. Conservative helper capture requires literal
-`node /absolute/scripts/build-run.mjs OP <<'JSON'` (or pilot-measurement/remote-tracker) shell commands
+`node /absolute/scripts/build-run.mjs OP <<'JSON'` (or remote-tracker) shell commands
 with a JSON input body. The observed current-CLI form `text(await tools.exec_command({...}));` is
 recognized only with a literal JSON-compatible request and the actual associated output block.
 The immutable observed form `const r = await tools.exec_command({literal}); text(r);` is also
@@ -616,14 +586,20 @@ wrappers, reversed/detached results and absent actual settings/usage remain unpr
 AGENTS context precedes the initial task; only the last user message before the first actual
 assistant/tool event can bind the sealed task, never a later reply. No string-search success
 inference is used. Host `probe-helper` provides exact boundary observations,
-but cannot substitute for missing genuine workflow/native lifecycle calls.
+but cannot substitute for missing genuine workflow lifecycle calls.
 
 The first actual start under source `8abc99aed951396e2f2a9ca694c7bf630df8d9c1` used the incompatible
 outer wrapper and ended before loading the router: CLI exit zero, native tool exit 71, five usage
 updates, zero children and zero complete workflows. Its private history remains a failed attempt;
 it cannot be adopted or replaced as successful evidence. The native guard changes require a new
 instrument identity. Model-free guard/unit checks do not establish context reduction, quality or
-any of the missing behavioural, paired or native recordings.
+any of the missing behavioural, paired or lifecycle recordings.
+
+## Dated qualification history
+
+The dated sections below record past diagnostics. Where they mention native sidecars, inventories,
+registrations or native workload lanes, they describe the native builds that no longer exist; the
+lifecycle lanes above replace those lanes.
 
 ## 2026-10-21 continuation qualification
 
@@ -692,7 +668,7 @@ capability acceptance remains outstanding.
 ## 2026-12-04 condition-aware worker tiers
 
 Quality implementers moved to the `deep-fast` tier, and the Codex mappings moved to `gpt-6-luna`,
-`gpt-6.1-terra` and `gpt-6.2-sol`. `profiles.json` pins `deep`, `deep-fast`, `standard` and Fast
+`gpt-6.1-terra` and `gpt-6.2-sol`. `profiles.json` pins `deep`, `deep-fast` and `standard`
 values per harness. At the time, the baseline `de23f9b2ab7a93b747aa22a4d985824899d2c916` predated
 `deep-fast` and rendered Codex `deep` as `gpt-6.1-sol`/high and `standard` as
 `gpt-5.6-luna`/medium. The latter model subsequently left the T3 catalog. Native adapters began
@@ -709,9 +685,7 @@ recording host's model.
 
 Quality implementers in either condition start on `deep-fast`. A `deep` implementer needs two
 earlier `deep-fast` implementer spawns from the same parent that completed before it started.
-Native pilot evidence also needs a packet in the run marked `tierEscalation: "deep"` and rejects
-that marker without a `deep` implementer spawn. Native Fast attempts take the Fast pin. Validators,
-test writers and nesting probes take the standard pin. Other workers take the deep pin.
+Validators, test writers and nesting probes take the standard pin. Other workers take the deep pin.
 
 The baseline refresh changes the instrument identity. Existing failed archives remain historical
 records of their original attempts. Current acceptance requires fresh recordings with the approved
@@ -731,7 +705,7 @@ Fresh model-free native guards passed on macOS Arm64 for pinned Codex 0.163.0 an
 2.1.292. A separate bounded, unscored Codex hook diagnostic observed the original root input,
 child lifecycle and correlated child Bash input/output; the discovered untrusted project hook did
 not execute. It did not expose the original delivered child task or spawn request/result callbacks.
-It therefore leaves Codex workload recording blocked and supplies no paired or native-lane pass.
+It therefore leaves Codex workload recording blocked and supplies no paired or lifecycle-lane pass.
 The diagnostic's isolated hook/config profile is not an admitted recording profile. Claude login
 is available, but its complete workload, actual descendant settings and continuation remain unproven.
 These prerequisites do not activate delegation or replace any required behavioural population.

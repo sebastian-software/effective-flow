@@ -509,8 +509,8 @@ const sliceBetween = (text, from, to) => {
   return text.slice(start, end);
 };
 
-// Invariant: merge-gate's closed `Host:` line admits the native Claude Code host beside T3 Code, so
-// the native row also covers the delegated path, and the delegated run's Entry accepts it.
+// Invariant: merge-gate's closed `Host:` line admits Claude Code without T3 Code beside T3 Code, so
+// that host's row also covers the delegated path, and the delegated run's Entry accepts it.
 test('merge-gate Host line accepts claude-code at dispatch and Entry', () => {
   const gate = readSource('tools', 'merge-gate.md');
   const dispatch = sliceBetween(
@@ -662,14 +662,12 @@ const filesUnder = (directory) =>
     return statSync(path).isDirectory() ? filesUnder(path) : [path];
   });
 
-// Invariant: the Claude-only background parameter never reaches a Codex or portable install, so the
+// Invariant: the Claude-only background parameter never reaches the build, so the
 // harness-neutral start-and-await text stays token-free there.
-test('no Codex or portable built output names the Claude-only background parameter', () => {
-  for (const target of ['codex', 'portable']) {
-    for (const path of filesUnder(join(distRoot, target))) {
-      if (!/\.(md|toml|json)$/.test(path)) continue;
-      assert.doesNotMatch(readFileSync(path, 'utf8'), /\brun_in_background\b/, path);
-    }
+test('no built output names the Claude-only background parameter', () => {
+  for (const path of filesUnder(distRoot)) {
+    if (!/\.(md|toml|json)$/.test(path)) continue;
+    assert.doesNotMatch(readFileSync(path, 'utf8'), /\brun_in_background\b/, path);
   }
   for (const name of ['top-level-gate-run', 'deferred-gate-continuation', 'deferred-gate-return']) {
     assert.doesNotMatch(readSource('shared', `${name}.md`), /\brun_in_background\b/, name);
@@ -929,10 +927,7 @@ test('the documented command-run shapes match the helper key sets', () => {
   assert.deepEqual(continuation.previous, ['runId', 'token']);
   assert.deepEqual(continuation.show, [...OPERATION_KEYS['command-run show']]);
   const text = prose(readSource('shared', 'top-level-gate-run.md'));
-  assert.match(
-    text,
-    /this build is `\{\{BUILD_TARGET\}\}`, and `installKind` is `portable` exactly when that is `portable`, else `native`/,
-  );
+  assert.match(text, /`installKind` is always `portable`/);
   assert.match(text, /`register` returns `runId`, `token` and the absolute `logPath`/);
   assert.match(text, /> '<logPath>' 2>&1/);
 });

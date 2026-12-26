@@ -12,8 +12,6 @@
       "deepFastEffort": "medium",
       "standardModel": "gpt-6.1-terra",
       "standardEffort": "medium",
-      "fastModel": "gpt-6.1-terra",
-      "fastEffort": "medium",
       "baselineDeepModel": "gpt-6.2-sol",
       "baselineDeepEffort": "high",
       "baselineDeepFastModel": "gpt-6.2-sol",
@@ -31,8 +29,6 @@
       "deepFastEffort": "medium",
       "standardModel": "sonnet",
       "standardEffort": "medium",
-      "fastModel": "sonnet",
-      "fastEffort": "medium",
       "baselineDeepModel": "opus",
       "baselineDeepEffort": "high",
       "baselineDeepFastModel": "opus",
@@ -42,7 +38,6 @@
     }
   },
   "toolPolicy": "isolated fixture; no network; local forge stub; candidate skill explicitly supplied; no installed user skills; portable Quality only",
-  "nativeFastLanes": ["codex", "claude"],
   "codexSystemInventory": {
     "reportedVersion": "0.163.0",
     "files": {

@@ -2,7 +2,6 @@
   "name": "A portable refactor on a qualified harness activates a ready baseline after Phase 2, so the first Phase 3 spawn takes the Fast tier",
   "harness": "claude",
   "config": "true",
-  "installKind": "portable",
   "qualification": "qualified",
   "inventory": "baseline",
   "baselineEvidence": "sample-met",

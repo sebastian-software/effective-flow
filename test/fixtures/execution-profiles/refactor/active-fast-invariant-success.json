@@ -1,5 +1,5 @@
 {
-  "name": "An eligible native packet gets one Fast Phase 3 spawn, Quality incorporation, and completes after a no-regression comparison",
+  "name": "An eligible packet gets one Fast Phase 3 spawn, Quality incorporation, and completes after a no-regression comparison",
   "harness": "codex",
   "config": "true",
   "inventory": "active",

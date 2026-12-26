@@ -10,12 +10,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-import {
-  collectIncludeNames,
-  extractFrontmatter,
-  getNested,
-  getNestedArray,
-} from '../build-lib.mjs';
+import { collectIncludeNames } from '../build-lib.mjs';
+import { WORKER_CAPABILITIES } from './support/worker-capabilities.mjs';
 
 const ROOT_DIR = fileURLToPath(new URL('..', import.meta.url));
 const SOURCE_DIR = join(ROOT_DIR, 'src');
@@ -29,8 +25,8 @@ const FRAGMENT_NAME = 'worker-git-history';
 // second copy of them. Moving the resolver onto the fragment would be a separate, deliberate change.
 const EXCEPTION_AGENTS = Object.freeze(['merge-conflict-resolver']);
 
-// Exact size of the write-capable roster: ten Bash workers, code-documenter (Codex workspace-write)
-// and the excepted resolver. Update it deliberately when a write-capable agent is added or removed.
+// Exact size of the write-capable roster: every worker that may run writing commands, the excepted
+// resolver included. Update it deliberately when a write-capable agent is added or removed.
 const WRITE_CAPABLE_COUNT = 12;
 
 function readAgents() {
@@ -40,17 +36,9 @@ function readAgents() {
   return files.map((file) => {
     const name = file.replace(/\.md$/, '');
     const body = readFileSync(join(AGENTS_DIR, file), 'utf8');
-    const frontmatter = extractFrontmatter(body);
-    assert.notEqual(frontmatter, '', `src/agents/${file} must have a YAML frontmatter block`);
-    const context = `src/agents/${file}`;
-    const rawTools = getNestedArray(frontmatter, 'claude', 'tools', { context });
-    assert.notEqual(rawTools, '', `${context} must declare a claude.tools array`);
-    // `Bash(git:*)` still counts as `Bash`.
-    const tools = rawTools.split(',').map((tool) => tool.replace(/\(.*$/, ''));
-    // Scalar, so getNested, not getNestedArray. Fail closed on a missing value.
-    const sandboxMode = getNested(frontmatter, 'codex', 'sandbox_mode', { context });
-    assert.notEqual(sandboxMode, '', `${context} must declare codex.sandbox_mode`);
-    const writeCapable = tools.includes('Bash') || sandboxMode !== 'read-only';
+    const capabilities = WORKER_CAPABILITIES[name];
+    assert.ok(capabilities, `src/agents/${file} must have a worker-capabilities entry`);
+    const writeCapable = capabilities.runsWritingCommands;
     const { eager } = collectIncludeNames(body);
     return { name, writeCapable, eager };
   });
@@ -63,7 +51,7 @@ test('the write-capable worker roster has the exact expected size', () => {
   assert.equal(
     writeCapable.length,
     WRITE_CAPABLE_COUNT,
-    `write-capable agents (claude.tools has Bash, or codex.sandbox_mode is not read-only) are ` +
+    `write-capable agents (runsWritingCommands in test/support/worker-capabilities.mjs) are ` +
       `${writeCapable.map((agent) => agent.name).join(', ')}; if this change is intended, update ` +
       `WRITE_CAPABLE_COUNT in this test deliberately`,
   );

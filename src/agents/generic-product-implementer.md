@@ -1,11 +1,6 @@
 ---
 description: "Implements product code in languages and frameworks without a dedicated Effective Flow specialist by following repository-native instructions, architecture, commands, and established neighboring patterns in a disclosed reduced-depth mode."
 tier: deep-fast
-claude:
-  color: cyan
-  tools: [SendMessage, Read, Write, Edit, Bash, Glob, Grep, Skill]
-codex:
-  sandbox_mode: danger-full-access
 ---
 
 # Effective Flow Generic Product Implementer

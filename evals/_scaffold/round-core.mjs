@@ -2310,8 +2310,8 @@ function pinnedScenarioWalk(suite, discovered, skillRoot, resultsDir) {
 // whatever else the job is doing.
 //
 // `skillRoot` lets a caller that verifies several suites share one build. It must be
-// `portableSkillRoot(outputRoot)` of a complete build output root, sibling native targets included
-// (a suite's additional verifier may read them), and it is read only: overlays and the build
+// `portableSkillRoot(outputRoot)` of a complete build output root (a suite's additional verifier may
+// read the root itself), and it is read only: overlays and the build
 // identity copy before they write. A given `skillRoot` is neither built nor removed here; its owner
 // does both. Without it, this builds into its own throwaway root and removes it afterwards.
 export function verifyFreshness(

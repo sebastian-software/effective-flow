@@ -213,7 +213,7 @@ test('the spawned CLI discovers and completes one anonymous gate observation', (
       generationState: 'baseline',
       mode: 'merge',
       harnessFamily: 'codex',
-      installKind: 'native',
+      installKind: 'portable',
     },
     { cwd: fixture.root },
   );
@@ -292,7 +292,7 @@ test('start-gate-observation keeps its capability helper-side and finalize needs
       generationState: 'baseline',
       mode: 'merge',
       harnessFamily: 'codex',
-      installKind: 'native',
+      installKind: 'portable',
     },
     { cwd: fixture.root },
   );
@@ -479,7 +479,7 @@ test('the spawned CLI lists an open reservation without run identity and refuses
         configState: 'enabled',
         workflow: 'build',
         harnessFamily: 'codex',
-        installKind: 'native',
+        installKind: 'portable',
         packets: [
           {
             selectedProfile: 'quality',
@@ -561,7 +561,7 @@ test('the spawned CLI started through a wrapper keeps its reservation off dead',
         configState: 'enabled',
         workflow: 'build',
         harnessFamily: 'codex',
-        installKind: 'native',
+        installKind: 'portable',
         packets: [
           {
             selectedProfile: 'quality',

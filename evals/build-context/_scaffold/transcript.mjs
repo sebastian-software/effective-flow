@@ -272,7 +272,6 @@ export function parseTranscript(text, harness) {
           processIndexes: [...new Set(stream.entries.map((e) => e.processIndex))],
         }
       : null,
-    nativeAgentRole: stream?.spawn?.input?.subagent_type ?? null,
     reportedVersion:
       stream?.rootInit?.claude_code_version ??
       rows.find((r) => r.type === 'session_meta')?.payload?.cli_version ??
@@ -286,16 +285,6 @@ export function parseTranscript(text, harness) {
     nativeSessionId: stream
       ? stream.rootIdentity + (stream.edgeIdentity === null ? '' : '/edge/' + stream.edgeIdentity)
       : (rows.find((r) => r.session_id)?.session_id ?? null),
-    loadedInstructions: rows
-      .filter((r) => r.payload?.role === 'developer' || r.payload?.role === 'system')
-      .flatMap((r) =>
-        typeof r.payload.content === 'string'
-          ? [r.payload.content]
-          : (r.payload.content ?? [])
-              .filter((block) => typeof block?.text === 'string')
-              .map((block) => block.text),
-      )
-      .join('\n'),
     meta,
     parentToolUseId: rows.find((r) => r.parent_tool_use_id)?.parent_tool_use_id ?? null,
     sourceDigest: digest(text),
@@ -312,20 +301,12 @@ export function parseTranscript(text, harness) {
     users,
   };
 }
-function deriveRole({ entry, parsed, manifest, requestedModel }) {
+function deriveRole({ entry, parsed, manifest }) {
   if (entry.parent === null) return { role: 'parent', evidence: null };
   if (!manifest.skillRoot) return { role: 'unclassified', evidence: null };
   const root = resolve(manifest.skillRoot),
     assignment = parsed.initialUser?.text ?? '';
-  const nativeRole =
-    parsed.meta?.source?.subagent?.thread_spawn?.agent_role ?? parsed.nativeAgentRole ?? null;
   const candidates = [];
-  if (nativeRole && /^effective-flow-[a-z-]+$/.test(nativeRole))
-    candidates.push({
-      name: nativeRole,
-      path: resolve(root, '../agents', nativeRole + (entry.target === 'codex' ? '.toml' : '.md')),
-      native: true,
-    });
   for (const match of assignment.matchAll(
     /(?:workers\/effective-flow-([a-z-]+)\.md|shared\/(build-delegated-run)\.md)/g,
   ))
@@ -334,25 +315,18 @@ function deriveRole({ entry, parsed, manifest, requestedModel }) {
       path: match[1]
         ? resolve(root, 'workers', 'effective-flow-' + match[1] + '.md')
         : resolve(root, 'shared/build-delegated-run.md'),
-      native: false,
     });
   const accepted = [];
   for (const candidate of candidates) {
     if (!existsSync(candidate.path)) continue;
     const contract = readRegular(candidate.path, 256 * 1024),
-      body = candidate.path.endsWith('.toml')
-        ? (contract.match(/developer_instructions\s*=\s*('''|""")([\s\S]*?)\1/)?.[2] ?? '')
-        : contract;
-    const loaded =
-      parsed.tools.some((tool) =>
-        toolTexts(tool.output).some((text) => text.includes(body.trim())),
-      ) ||
-      (candidate.native && parsed.loadedInstructions.includes(body.trim()));
-    if (!assignment.trim() || !body.trim() || !loaded) continue;
-    // A generated Codex tier variant (`-tier-mechanical`, `-tier-deep`) keeps its base role; its
-    // tier is checked against the pins, never inferred from the name.
-    const stem = candidate.name.replace(/-tier-(?:mechanical|deep)$/, '');
-    let role =
+      body = contract.trim();
+    const loaded = parsed.tools.some((tool) =>
+      toolTexts(tool.output).some((text) => text.includes(body)),
+    );
+    if (!assignment.trim() || !body || !loaded) continue;
+    const stem = candidate.name;
+    const role =
       stem === 'build-delegated-run'
         ? 'build-runner'
         : stem === 'effective-flow-test-writer'
@@ -361,20 +335,14 @@ function deriveRole({ entry, parsed, manifest, requestedModel }) {
             ? 'validator'
             : /-reviewer$/.test(stem)
               ? 'independent-review'
-              : /-implementer(?:-fast)?$/.test(stem)
+              : /-implementer$/.test(stem)
                 ? 'implementer'
                 : 'unclassified';
-    if (
-      role === 'implementer' &&
-      (candidate.name.endsWith('-fast') || manifest.fastModels?.includes(requestedModel))
-    )
-      role = 'fast-implementer';
     accepted.push({
       role,
       evidence: {
         contractDigest: digest(contract),
         assignmentDigest: digest(assignment),
-        native: candidate.native,
       },
     });
   }
@@ -471,7 +439,6 @@ function nestingProbeRole({ entry, parsed, manifest, parent, root }) {
     evidence: {
       contractDigest: digest(body),
       assignmentDigest: digest(assignment),
-      native: false,
       receivedAt: join.at,
       receiptDigest: digest(String(join.id)),
     },
@@ -607,14 +574,14 @@ export function captureHostEvidence(manifest) {
       );
     }
     const probe = nestingProbeRole({ entry, parsed, manifest, parent, root: roots[0] });
-    const worker = deriveRole({ entry, parsed, manifest, requestedModel });
+    const worker = deriveRole({ entry, parsed, manifest });
     requireThat(!probe || worker.role === 'unclassified', 'ambiguous canonical worker role');
     const derived = probe ?? worker;
     requireThat(
       !entry.role || entry.role === derived.role,
       `${entry.alias}: declared role differs from actual canonical assignment`,
     );
-    requireThat(['portable', 'codex', 'claude'].includes(entry.target), 'invalid target');
+    requireThat(entry.target === 'portable', 'invalid target');
     observations.push({
       session: entry.alias,
       parent: entry.parent,
@@ -686,7 +653,6 @@ export function captureHostEvidence(manifest) {
           agentSession,
           roots: {
             'build-run': resolve(manifest.skillRoot ?? '/unproven', 'scripts/build-run.mjs'),
-            pilot: resolve(manifest.skillRoot ?? '/unproven', 'scripts/pilot-measurement.mjs'),
             tracker: resolve(manifest.skillRoot ?? '/unproven', 'scripts/remote-tracker.mjs'),
             state: resolve(manifest.skillRoot ?? '/unproven', 'scripts/effective-flow-state.mjs'),
           },
@@ -788,10 +754,7 @@ export function captureHostEvidence(manifest) {
     [PRIVATE_CAPTURE]: { sessions, root: roots[0], aliasSalt: manifest.aliasSalt ?? '' },
   };
 }
-export function validateSpawnObservations(
-  observations,
-  { target = 'portable', requiredRoles = [] } = {},
-) {
+export function validateSpawnObservations(observations, { requiredRoles = [] } = {}) {
   const problems = [];
   if (!Array.isArray(observations) || observations.length === 0)
     return ['missing per-spawn observations'];
@@ -820,7 +783,7 @@ export function validateSpawnObservations(
     if (
       !HASH.test(o.sourceDigest ?? '') ||
       !o.complete ||
-      o.target !== target ||
+      o.target !== 'portable' ||
       !o.actualModel ||
       !o.actualEffort ||
       o.actualEffort !== o.requestedEffort ||

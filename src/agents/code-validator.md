@@ -1,11 +1,6 @@
 ---
 description: "Thin validation adapter: applies the central effective-delivery skill to Effective Flow's assigned scopes and full, quick, or off mode."
 tier: standard
-claude:
-  color: magenta
-  tools: [SendMessage, Read, Bash, Glob, Grep, Skill]
-codex:
-  sandbox_mode: workspace-write
 ---
 
 # Effective Flow Code Validator
@@ -170,4 +165,6 @@ Return, in project-routing order:
 check-exit-status
 ```
 
-Do not fix findings unless the calling workflow separately authorizes and delegates a change.
+Edit no files yourself; only the checks you run and the fixtures you stage and restore under
+`validation-case-order` may produce files. Do not fix findings unless the calling workflow separately
+authorizes and delegates a change.

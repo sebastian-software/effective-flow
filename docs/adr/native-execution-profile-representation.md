@@ -2,7 +2,12 @@
 
 ## Status
 
-Active
+Superseded by [One portable build](./one-portable-build.md), December 26, 2026.
+
+The native Claude Code and Codex builds, their Fast and tier sidecars and their inventories are
+removed. The rules below for Fast on the portable build remain in force and are carried forward by
+the superseding decision; everything about native targets is history and describes the state until
+that date.
 
 ## Context
 
@@ -113,7 +118,7 @@ record. The per-spawn trigger is satisfied by the Codex host check recorded in
 - [Per-spawn model tiers](./per-spawn-model-tiers.md)
 - [Pilot protocol](../developer-guide/model-tiering-pilot-protocol.md)
 - [Getting started: calling model](../user-guide/getting-started.md#recommended-calling-model)
-- [Native and portable worker rendering](../developer-guide/build-system.md#native-and-portable-worker-rendering)
+- [Worker rendering](../developer-guide/build-system.md#worker-rendering)
 
-This is a living decision. Update this file in place when the current representation changes;
-repository history preserves earlier states.
+This record is superseded and no longer updated. Change the current rules in
+[One portable build](./one-portable-build.md).

@@ -1,11 +1,6 @@
 ---
 description: "Runs a specialized frontend review – accessibility, performance, UI patterns, design system, CSS and state architecture – with Effective Flow confidence, design-decision filter, and report format; the central effective-web skill provides the browser domain depth."
 tier: deep
-claude:
-  color: red
-  tools: [SendMessage, Read, Glob, Grep, Skill]
-codex:
-  sandbox_mode: read-only
 ---
 
 # Effective Flow Frontend Reviewer
@@ -73,7 +68,7 @@ For each finding:
 - justify the concrete impact on users or developers
 - cleanly separate must-fix from optional
 - for excessive file length or file complexity, recommend file splitting instead of compression
-- read only, do not change production code
+- stay read only: change no files and run no command that writes
 - write finding prose in the review output language supplied by the orchestrator and keep
   identifiers, paths, and severity values language-stable; only a direct invocation resolves the
   shared language rule itself

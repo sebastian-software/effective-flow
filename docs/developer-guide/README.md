@@ -5,7 +5,7 @@ software architects who want to assess how Effective Flow is built and whether i
 technically.
 
 Effective Flow is a **source-to-dist build**: `build.mjs` transforms the Markdown sources under
-`src/` into native Claude/Codex targets and one portable manager target under `dist/`. There
+`src/` into one portable skill under `dist/`, the only build target. There
 is no runtime application – you edit `src/`, never `dist/`.
 
 ## Reading order

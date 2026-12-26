@@ -14,19 +14,14 @@ import {
   extractBody,
   normalizeLineEndings,
   getField,
-  getNested,
-  getNestedArray,
-  getNestedList,
   cleanDescription,
   firstSentence,
-  normalizeCodexSandboxMode,
   normalizeClaudeEffort,
   normalizeCodexReasoningEffort,
   validateAgentProfileMappings,
   validateModelTierMappings,
   resolveAgentTier,
   MODEL_TIERS,
-  LEGACY_AGENT_MODEL_FIELDS,
   collectSpawnSiteMarkers,
   parseSpawnSiteTable,
   validatePanelModelAllowlist,
@@ -47,12 +42,12 @@ import {
   assertQuotedDescription,
   transformRefs,
   assertPortableRouteSources,
-  projectTargetGraph,
+  assertBuildTargetPlaceholderSources,
+  BUILD_TARGET_PLACEHOLDER_SOURCE,
   portableRouteDependencies,
   assertAutopilotSpawnRoutes,
-  invocationGuidanceForHarness,
+  INVOCATION_GUIDANCE,
   assertRouterInvocationGuidance,
-  RENDERED_TARGETS,
   parseAskBlock,
   renderBody,
   missingCategoryReadmes,
@@ -159,7 +154,7 @@ import {
   MODEL_TIER_MAPPINGS,
   PANEL_MODEL_ALLOWLIST,
   T3_MODEL_PINS,
-} from './support/native-profile-config.mjs';
+} from './support/profile-config.mjs';
 
 const DELIVERY = { repo: 'sebastian-software/effective-flow', sourceBranch: 'develop' };
 
@@ -218,38 +213,6 @@ test('getField rejects an unterminated quoted value', () => {
   assert.throws(() => getField('description: "oops', 'description'), /Unterminated quoted value/);
 });
 
-// --- getNested / getNestedArray / getNestedList ---
-
-const agentFm =
-  'description: "d"\nclaude:\n  model: opus\n  tools: [Read, Write, Edit]\n  skills: [frontend-design]\ncodex:\n  model: gpt\n';
-
-test('getNested reads a nested scalar', () => {
-  assert.equal(getNested(agentFm, 'claude', 'model'), 'opus');
-  assert.equal(getNested(agentFm, 'codex', 'model'), 'gpt');
-  assert.equal(getNested(agentFm, 'claude', 'color'), '');
-});
-
-test('getNestedArray parses an inline array', () => {
-  assert.equal(getNestedArray(agentFm, 'claude', 'tools'), 'Read,Write,Edit');
-});
-
-test('getNestedArray throws on a non-inline array', () => {
-  const fm = 'claude:\n  tools:\n    - Read\n    - Write\n';
-  assert.throws(
-    () => getNestedArray(fm, 'claude', 'tools', { context: 'a.md' }),
-    /Expected inline array.*a\.md/,
-  );
-});
-
-test('getNestedList parses an inline list', () => {
-  assert.equal(getNestedList(agentFm, 'claude', 'skills'), '  - frontend-design');
-});
-
-test('getNestedList does not bleed past a blank line or dedent', () => {
-  const fm = 'claude:\n  skills:\n    - one\n    - two\n\n  model: opus\n';
-  assert.equal(getNestedList(fm, 'claude', 'skills'), '  - one\n  - two');
-});
-
 // --- cleanDescription / firstSentence ---
 
 test('cleanDescription strips SKILL/AGENT/profile refs', () => {
@@ -263,14 +226,6 @@ test('cleanDescription strips SKILL/AGENT/profile refs', () => {
 
 test('firstSentence returns the first sentence only', () => {
   assert.equal(firstSentence('First. Second.'), 'First.');
-});
-
-// --- normalizeCodexSandboxMode ---
-
-test('normalizeCodexSandboxMode maps and rejects', () => {
-  assert.equal(normalizeCodexSandboxMode('full', 'a'), 'danger-full-access');
-  assert.equal(normalizeCodexSandboxMode('', 'a'), '');
-  assert.throws(() => normalizeCodexSandboxMode('bogus', 'a'), /Unsupported codex sandbox_mode/);
 });
 
 // --- normalizeClaudeEffort ---
@@ -2765,92 +2720,55 @@ test('assertQuotedDescription rejects a missing description', () => {
 
 // --- transformRefs ---
 
-test('transformRefs maps exposed vs internal tools and agents per harness', () => {
-  assert.equal(transformRefs('{{SKILL:fix}}', 'claude', refConfig), '/effective-flow fix');
-  assert.equal(transformRefs('{{SKILL:fix}}', 'codex', refConfig), '$effective-flow fix');
+test('transformRefs maps exposed vs internal tools and agents', () => {
+  assert.equal(transformRefs('{{SKILL:fix}}', refConfig), 'effective-flow fix');
+  assert.equal(transformRefs('{{FLOW}} plan #118', refConfig), 'effective-flow plan #118');
+  assert.equal(transformRefs('{{SKILL:apply-plan}}', refConfig), '`tools/apply-plan.md`');
   assert.equal(
-    transformRefs('{{FLOW}} plan #118', 'claude', refConfig),
-    '/effective-flow plan #118',
-  );
-  assert.equal(
-    transformRefs('{{FLOW}} plan #118', 'codex', refConfig),
-    '$effective-flow plan #118',
-  );
-  assert.equal(transformRefs('{{SKILL:apply-plan}}', 'claude', refConfig), '`tools/apply-plan.md`');
-  assert.equal(transformRefs('{{SKILL:apply-plan}}', 'codex', refConfig), '`tools/apply-plan.md`');
-  assert.equal(
-    transformRefs('{{AGENT:nodejs-implementer}}', 'claude', refConfig),
-    '`effective-flow-nodejs-implementer`',
-  );
-  assert.equal(
-    transformRefs('{{AGENT:nodejs-implementer}}', 'codex', refConfig),
-    '`effective-flow-nodejs-implementer`',
-  );
-  assert.equal(
-    transformRefs('{{AGENT:nodejs-implementer}}', 'portable', refConfig),
+    transformRefs('{{AGENT:nodejs-implementer}}', refConfig),
     '`effective-flow-nodejs-implementer`',
   );
 });
 
-test('portable refs use harness-neutral tool notation', () => {
-  assert.equal(transformRefs('{{FLOW}} fix', 'portable', refConfig), 'effective-flow fix');
-  assert.equal(transformRefs('{{SKILL:fix}}', 'portable', refConfig), 'effective-flow fix');
-});
-
-test('profile refs render the exact Claude, Codex, and portable contracts', () => {
-  const token = '{{AGENT_PROFILE:nodejs-implementer:fast}}';
+test('profile refs render the worker at the Fast tier', () => {
   assert.equal(
-    transformRefs(token, 'claude', profileRefConfig),
-    '`effective-flow-nodejs-implementer-fast`',
-  );
-  assert.equal(
-    transformRefs(token, 'codex', profileRefConfig),
-    '`effective-flow-nodejs-implementer-fast`',
-  );
-  assert.equal(
-    transformRefs(token, 'portable', profileRefConfig),
+    transformRefs('{{AGENT_PROFILE:nodejs-implementer:fast}}', profileRefConfig),
     '`effective-flow-nodejs-implementer` at the Fast tier',
   );
 });
 
 // Invariant: a placeholder inside an inline code span renders as the bare name, so the span keeps
 // exactly its own backtick pair: an exact span is one pair, never doubled, and a longer span stays
-// one valid span in every target.
+// one valid span.
 test('transformRefs renders internal placeholders in code spans without extra backticks', () => {
-  for (const target of ['claude', 'codex', 'portable']) {
-    assert.equal(
-      transformRefs('Run `{{SKILL:apply-plan}}` now.', target, refConfig),
-      'Run `tools/apply-plan.md` now.',
-    );
-    assert.equal(
-      transformRefs('- `plan` → `{{SKILL:apply-plan}} <arg>`', target, refConfig),
-      '- `plan` → `tools/apply-plan.md <arg>`',
-    );
-    assert.equal(
-      transformRefs('Ask `{{AGENT:nodejs-implementer}}`.', target, refConfig),
-      'Ask `effective-flow-nodejs-implementer`.',
-    );
-    assert.equal(
-      transformRefs(
-        '`Use the {{AGENT:nodejs-implementer}} skill for this phase.`',
-        target,
-        refConfig,
-      ),
-      '`Use the effective-flow-nodejs-implementer skill for this phase.`',
-    );
-    assert.equal(
-      transformRefs('``a `{{AGENT:code-validator}}` b``', target, refConfig),
-      '``a `effective-flow-code-validator` b``',
-    );
-    // Outside a span the backticked rendering stays, also next to a span on the same line.
-    assert.equal(
-      transformRefs('`x` then {{SKILL:apply-plan}} and `y`', target, refConfig),
-      '`x` then `tools/apply-plan.md` and `y`',
-    );
-  }
+  assert.equal(
+    transformRefs('Run `{{SKILL:apply-plan}}` now.', refConfig),
+    'Run `tools/apply-plan.md` now.',
+  );
+  assert.equal(
+    transformRefs('- `plan` → `{{SKILL:apply-plan}} <arg>`', refConfig),
+    '- `plan` → `tools/apply-plan.md <arg>`',
+  );
+  assert.equal(
+    transformRefs('Ask `{{AGENT:nodejs-implementer}}`.', refConfig),
+    'Ask `effective-flow-nodejs-implementer`.',
+  );
+  assert.equal(
+    transformRefs('`Use the {{AGENT:nodejs-implementer}} skill for this phase.`', refConfig),
+    '`Use the effective-flow-nodejs-implementer skill for this phase.`',
+  );
+  assert.equal(
+    transformRefs('``a `{{AGENT:code-validator}}` b``', refConfig),
+    '``a `effective-flow-code-validator` b``',
+  );
+  // Outside a span the backticked rendering stays, also next to a span on the same line.
+  assert.equal(
+    transformRefs('`x` then {{SKILL:apply-plan}} and `y`', refConfig),
+    '`x` then `tools/apply-plan.md` and `y`',
+  );
   // A lone backtick opens no span, and a span never crosses a blank line.
   assert.equal(
-    transformRefs('a ` b {{AGENT:code-validator}}\n\n` c', 'claude', refConfig),
+    transformRefs('a ` b {{AGENT:code-validator}}\n\n` c', refConfig),
     'a ` b `effective-flow-code-validator`\n\n` c',
   );
 });
@@ -2868,16 +2786,16 @@ test('transformRefs ends span candidates at block starts and skips escaped backt
     ['> a `x\n> {{AGENT:code-validator}} `y\n', `> a \`x\n> ${name} \`y\n`],
     ['a \\`{{AGENT:code-validator}}` b', `a \\\`${name}\` b`],
   ]) {
-    assert.equal(transformRefs(source, 'claude', refConfig), expected, JSON.stringify(source));
+    assert.equal(transformRefs(source, refConfig), expected, JSON.stringify(source));
   }
   // A list item's continuation line still belongs to its span, and a double backslash escapes
   // only itself.
   assert.equal(
-    transformRefs('- a `x\n  {{AGENT:code-validator}}` b', 'claude', refConfig),
+    transformRefs('- a `x\n  {{AGENT:code-validator}}` b', refConfig),
     '- a `x\n  effective-flow-code-validator` b',
   );
   assert.equal(
-    transformRefs('a \\\\`{{AGENT:code-validator}}` b', 'claude', refConfig),
+    transformRefs('a \\\\`{{AGENT:code-validator}}` b', refConfig),
     'a \\\\`effective-flow-code-validator` b',
   );
 });
@@ -2885,40 +2803,20 @@ test('transformRefs ends span candidates at block starts and skips escaped backt
 // Invariant: an exposed tool renders its invocation the same inside and outside a code span.
 test('transformRefs keeps the exposed-tool rendering inside code spans', () => {
   assert.equal(
-    transformRefs('`{{SKILL:fix}} <arg>` and `{{SKILL:build}}`', 'claude', refConfig),
-    '`/effective-flow fix <arg>` and `/effective-flow build`',
-  );
-  assert.equal(
-    transformRefs('`{{SKILL:fix}} <arg>`', 'codex', refConfig),
-    '`$effective-flow fix <arg>`',
-  );
-  assert.equal(
-    transformRefs('`{{SKILL:fix}} <arg>`', 'portable', refConfig),
-    '`effective-flow fix <arg>`',
+    transformRefs('`{{SKILL:fix}} <arg>` and `{{SKILL:build}}`', refConfig),
+    '`effective-flow fix <arg>` and `effective-flow build`',
   );
 });
 
-// Invariant: inside a code span the Fast profile renders the bare native name, and the portable
-// Quality-only notice follows the span instead of entering it.
-test('transformRefs places the portable AGENT_PROFILE notice after the code span', () => {
-  const exact = '`{{AGENT_PROFILE:nodejs-implementer:fast}}`.';
-  const longer = '`spawn {{AGENT_PROFILE:nodejs-implementer:fast}} now`.';
-  for (const target of ['claude', 'codex']) {
-    assert.equal(
-      transformRefs(exact, target, profileRefConfig),
-      '`effective-flow-nodejs-implementer-fast`.',
-    );
-    assert.equal(
-      transformRefs(longer, target, profileRefConfig),
-      '`spawn effective-flow-nodejs-implementer-fast now`.',
-    );
-  }
+// Invariant: inside a code span the Fast profile renders the bare worker name, and the Fast-tier
+// notice follows the span instead of entering it.
+test('transformRefs places the AGENT_PROFILE notice after the code span', () => {
   assert.equal(
-    transformRefs(exact, 'portable', profileRefConfig),
+    transformRefs('`{{AGENT_PROFILE:nodejs-implementer:fast}}`.', profileRefConfig),
     '`effective-flow-nodejs-implementer` at the Fast tier.',
   );
   assert.equal(
-    transformRefs(longer, 'portable', profileRefConfig),
+    transformRefs('`spawn {{AGENT_PROFILE:nodejs-implementer:fast}} now`.', profileRefConfig),
     '`spawn effective-flow-nodejs-implementer now` at the Fast tier.',
   );
 });
@@ -2927,34 +2825,45 @@ test('transformRefs places the portable AGENT_PROFILE notice after the code span
 test('transformRefs keeps the backticked rendering inside fenced code blocks', () => {
   const fenced = '1. Run:\n\n   ```text\n   {{AGENT:code-validator}} `x`\n   ```\n';
   assert.equal(
-    transformRefs(fenced, 'claude', refConfig),
+    transformRefs(fenced, refConfig),
     '1. Run:\n\n   ```text\n   `effective-flow-code-validator` `x`\n   ```\n',
   );
 });
 
-// Invariant: `{{BUILD_TARGET}}` renders the consumer target itself, so a shared fragment can tell a
-// portable installation from a native one without inferring it from the host that runs it.
-test('BUILD_TARGET renders the consumer target and rejects an unknown one', () => {
-  for (const target of ['claude', 'codex', 'portable']) {
-    assert.equal(
-      transformRefs('This is the `{{BUILD_TARGET}}` build.', target, refConfig),
-      `This is the \`${target}\` build.`,
-    );
-  }
-  assert.throws(
-    () => transformRefs('{{BUILD_TARGET}}', 'native', { ...refConfig, context: 'target.md' }),
-    /Unknown rendered target "native" \(in target\.md\)/,
+// Invariant: `{{BUILD_TARGET}}` renders `portable`, and only the focus contract may use it, because
+// its bytes are bound to an accepted host test; every other source describes the build directly.
+test('BUILD_TARGET renders portable and is reserved for the focus contract', () => {
+  assert.equal(BUILD_TARGET_PLACEHOLDER_SOURCE, 'shared/focus-session-contract.md');
+  const text = 'This is the `{{BUILD_TARGET}}` build.';
+  assert.equal(transformRefs(text, refConfig), 'This is the `portable` build.');
+  assert.doesNotThrow(() =>
+    assertBuildTargetPlaceholderSources([
+      { context: BUILD_TARGET_PLACEHOLDER_SOURCE, text },
+      { context: 'tools/setup.md', text: 'No placeholder.' },
+    ]),
   );
+  for (const context of [
+    'tools/setup.md',
+    'shared/focus.md',
+    'agents/rust-reviewer.md',
+    'SKILL.md',
+  ])
+    assert.throws(
+      () => assertBuildTargetPlaceholderSources([{ context, text }]),
+      new RegExp(
+        `\\{\\{BUILD_TARGET\\}\\} is reserved for shared/focus-session-contract\\.md; ${escapeRegex(context)} must describe the portable build directly`,
+      ),
+    );
 });
 
 test('profile refs reject ineligible agents and missing mapping guards', () => {
   assert.throws(
-    () => transformRefs('{{AGENT_PROFILE:code-validator:fast}}', 'claude', profileRefConfig),
+    () => transformRefs('{{AGENT_PROFILE:code-validator:fast}}', profileRefConfig),
     /Agent "code-validator" is not eligible for the Fast profile/,
   );
   assert.throws(
     () =>
-      transformRefs('{{AGENT_PROFILE:nodejs-implementer:fast}}', 'claude', {
+      transformRefs('{{AGENT_PROFILE:nodejs-implementer:fast}}', {
         ...refConfig,
         fastProfileAgents: profileRefConfig.fastProfileAgents,
       }),
@@ -2962,7 +2871,7 @@ test('profile refs reject ineligible agents and missing mapping guards', () => {
   );
   assert.throws(
     () =>
-      transformRefs('{{AGENT_PROFILE:nodejs-implementer:fast}}', 'claude', {
+      transformRefs('{{AGENT_PROFILE:nodejs-implementer:fast}}', {
         ...refConfig,
         profileMappings,
       }),
@@ -2973,82 +2882,68 @@ test('profile refs reject ineligible agents and missing mapping guards', () => {
 // Rendering must apply the same guard as validation: the known-name sets are
 // required, so transformRefs can never render an unvalidated reference (#106).
 test('transformRefs requires the known-name sets', () => {
-  for (const harness of ['claude', 'codex']) {
-    assert.throws(
-      () =>
-        transformRefs('{{SKILL:fix}}', harness, {
-          exposedTools: refConfig.exposedTools,
-          agentPrefix: refConfig.agentPrefix,
-          skillName: refConfig.skillName,
-          context: 'x.md',
-        }),
-      /transformRefs requires knownTools and knownAgents.*x\.md/,
-    );
-  }
+  assert.throws(
+    () =>
+      transformRefs('{{SKILL:fix}}', {
+        exposedTools: refConfig.exposedTools,
+        agentPrefix: refConfig.agentPrefix,
+        skillName: refConfig.skillName,
+        context: 'x.md',
+      }),
+    /transformRefs requires knownTools and knownAgents.*x\.md/,
+  );
 });
 
 // No accepted placeholder can render a non-existent target: legacy sf- refs are
-// rejected for exposed tools, internal tools, and agents, on both harnesses.
-test('transformRefs rejects legacy sf- refs for exposed, internal, and agent names on both harnesses', () => {
+// rejected for exposed tools, internal tools, and agents.
+test('transformRefs rejects legacy sf- refs for exposed, internal, and agent names', () => {
   const legacyRefs = [
     '{{SKILL:sf-fix}}', // exposed tool
     '{{SKILL:sf-apply-plan}}', // internal tool
     '{{AGENT:sf-test-writer}}', // agent
   ];
-  for (const harness of ['claude', 'codex']) {
-    for (const ref of legacyRefs) {
-      assert.throws(
-        () => transformRefs(ref, harness, refConfig),
-        /Legacy placeholder .* is no longer supported/,
-        `${ref} on ${harness}`,
-      );
-    }
+  for (const ref of legacyRefs) {
+    assert.throws(
+      () => transformRefs(ref, refConfig),
+      /Legacy placeholder .* is no longer supported/,
+      ref,
+    );
   }
 });
 
-// --- invocationGuidanceForHarness ---
-
-test('invocationGuidanceForHarness pins the single native prefix for codex', () => {
-  assert.equal(invocationGuidanceForHarness('codex'), '`$effective-flow <tool> [arguments]`');
-});
+// --- INVOCATION_GUIDANCE ---
 
 // Protects the invariant that chat text the model writes itself uses `/effective-flow` only
 // when the session context identifies Claude Code itself with no wrapping host, and
 // `$effective-flow` for T3 Code (any provider), any other wrapping host, or no clear signal:
-// the dollar prefix is the default in doubt, for the native Claude and the portable target.
+// the dollar prefix is the default in doubt.
 // Each marker is the smallest stable phrase of one property, so rewording stays free.
-for (const harness of ['claude', 'portable']) {
-  test(`invocationGuidanceForHarness ${harness} defaults to the dollar prefix in doubt`, () => {
-    const text = invocationGuidanceForHarness(harness);
-    const prose = text.replace(/\s+/g, ' ');
-    assert.ok(text.includes('`/effective-flow'), `${harness}: slash prefix is named`);
-    assert.ok(text.includes('`$effective-flow'), `${harness}: dollar prefix is named`);
-    assert.match(
-      text,
-      /^- T3 Code[^\n]*`\$effective-flow/m,
-      `${harness}: T3 Code takes the dollar prefix`,
-    );
-    assert.match(prose, /no wrapping host/, `${harness}: slash only without a wrapping host`);
-    assert.match(
-      prose,
-      /no clear signal[^.]*`\$effective-flow`/,
-      `${harness}: dollar is the default without a clear signal`,
-    );
-    assert.match(
-      prose,
-      /shell or environment check/,
-      `${harness}: no shell or environment check identifies the surface`,
-    );
-    assert.doesNotMatch(prose, /native syntax/, `${harness}: the native-syntax fallback is gone`);
-  });
-}
+test('INVOCATION_GUIDANCE defaults to the dollar prefix in doubt', () => {
+  const text = INVOCATION_GUIDANCE;
+  const prose = text.replace(/\s+/g, ' ');
+  assert.ok(text.includes('`/effective-flow'), 'slash prefix is named');
+  assert.ok(text.includes('`$effective-flow'), 'dollar prefix is named');
+  assert.match(text, /^- T3 Code[^\n]*`\$effective-flow/m, 'T3 Code takes the dollar prefix');
+  assert.match(prose, /no wrapping host/, 'slash only without a wrapping host');
+  assert.match(
+    prose,
+    /no clear signal[^.]*`\$effective-flow`/,
+    'dollar is the default without a clear signal',
+  );
+  assert.match(
+    prose,
+    /shell or environment check/,
+    'no shell or environment check identifies the surface',
+  );
+  assert.doesNotMatch(prose, /native syntax/, 'the native-syntax fallback is gone');
+});
 
-// Protects the invariant that the portable router, the only target without a baked-in
-// prefix, tells the model to pick the chat prefix from the client surface, not the
-// model or provider: T3 Code runs Claude models but takes the Codex-style `$` prefix.
+// Protects the invariant that the router, which has no baked-in prefix, tells the model to pick the
+// chat prefix from the client surface, not the model or provider: T3 Code runs Claude models but
+// takes the Codex-style `$` prefix.
 // Each marker is the smallest stable phrase of one property, so rewording stays free.
-test('invocationGuidanceForHarness portable text carries the surface rule', () => {
-  const text = invocationGuidanceForHarness('portable');
+test('INVOCATION_GUIDANCE carries the surface rule', () => {
+  const text = INVOCATION_GUIDANCE;
   const prose = text.replace(/\s+/g, ' ');
   const surfaceLines = [
     [/^- Claude Code\b[^\n]*`\/effective-flow/m, 'Claude Code takes the `/` prefix'],
@@ -3056,7 +2951,7 @@ test('invocationGuidanceForHarness portable text carries the surface rule', () =
     [/^- T3 Code[^\n]*`\$effective-flow/m, 'T3 Code takes the `$` prefix'],
   ];
   for (const [pattern, property] of surfaceLines) {
-    assert.match(text, pattern, `portable invocation guidance lost: ${property}`);
+    assert.match(text, pattern, `invocation guidance lost: ${property}`);
   }
   const rules = [
     [/client surface/, 'the client surface picks the prefix'],
@@ -3070,39 +2965,27 @@ test('invocationGuidanceForHarness portable text carries the surface rule', () =
     ],
   ];
   for (const [pattern, property] of rules) {
-    assert.match(prose, pattern, `portable invocation guidance lost: ${property}`);
+    assert.match(prose, pattern, `invocation guidance lost: ${property}`);
   }
 });
 
-// Protects the router build guard: build.mjs runs assertRouterInvocationGuidance on every
+// Protects the router build guard: build.mjs runs assertRouterInvocationGuidance on the
 // rendered router, so an `{{INVOCATION_GUIDANCE}}` insertion that alters the guidance fails
-// the build. A plain replacement string is the known hazard: it reads the portable "`$`"
+// the build. A plain replacement string is the known hazard: it reads the "`$`"
 // chip text as a "$`" pattern and splices the preceding router text into the section.
 test('assertRouterInvocationGuidance rejects guidance that was not inserted verbatim', () => {
   const raw = '## Invocation\n\n{{INVOCATION_GUIDANCE}}\n\n## Dispatch rule\n';
   const placeholder = /\{\{INVOCATION_GUIDANCE\}\}/g;
-  for (const harness of RENDERED_TARGETS) {
-    const guidance = invocationGuidanceForHarness(harness);
-    assert.doesNotThrow(
-      () =>
-        assertRouterInvocationGuidance(
-          raw.replace(placeholder, () => guidance),
-          harness,
-        ),
-      `verbatim ${harness} guidance must pass the guard`,
-    );
-  }
-  assert.throws(
-    () =>
-      assertRouterInvocationGuidance(
-        raw.replace(placeholder, invocationGuidanceForHarness('portable')),
-        'portable',
-      ),
-    /does not contain invocationGuidanceForHarness\('portable'\) verbatim/,
-    'a pattern-expanded portable insertion must fail the guard',
+  assert.doesNotThrow(() =>
+    assertRouterInvocationGuidance(raw.replace(placeholder, () => INVOCATION_GUIDANCE)),
   );
   assert.throws(
-    () => assertRouterInvocationGuidance(raw, 'codex'),
+    () => assertRouterInvocationGuidance(raw.replace(placeholder, INVOCATION_GUIDANCE)),
+    /does not contain INVOCATION_GUIDANCE verbatim/,
+    'a pattern-expanded insertion must fail the guard',
+  );
+  assert.throws(
+    () => assertRouterInvocationGuidance(raw),
     /verbatim/,
     'an unrendered placeholder must fail the guard',
   );
@@ -3110,39 +2993,26 @@ test('assertRouterInvocationGuidance rejects guidance that was not inserted verb
 
 // --- renderDeprecatedAliasClause ---
 
-// Mirror the three per-harness invocation spellings build.mjs's own
-// skillInvocation(harness, name) produces, so a drift in either place would
-// show up as a mismatch here rather than being masked by a shared helper.
-const HARNESS_INVOCATIONS = {
-  claude: (name) => `/effective-flow ${name}`,
-  codex: (name) => `$effective-flow ${name}`,
-  portable: (name) => `effective-flow ${name}`,
-};
+// Mirror the invocation spelling build.mjs's own skillInvocation(name) produces, so a drift in
+// either place would show up as a mismatch here rather than being masked by a shared helper.
+const skillInvocation = (name) => `effective-flow ${name}`;
 
 test('renderDeprecatedAliasClause renders one bullet per alias, using the caller invocation syntax', () => {
-  const aliases = [{ alias: 'pr-review', replacement: 'merge-gate' }];
-  for (const [harness, skillInvocation] of Object.entries(HARNESS_INVOCATIONS)) {
-    const clause = renderDeprecatedAliasClause(aliases, skillInvocation);
-    // Every harness must name the alias's own invocation and the replacement's invocation in
-    // that harness's exact spelling — a hard-coded `/effective-flow` here would pass on Claude
-    // and silently mis-render on Codex/portable.
-    assert.match(
-      clause,
-      new RegExp(`\`${escapeRegex(skillInvocation('pr-review'))}\``),
-      `${harness}: must render the alias invocation`,
-    );
-    assert.match(
-      clause,
-      new RegExp(`\`${escapeRegex(skillInvocation('merge-gate'))}\``),
-      `${harness}: must render the replacement invocation`,
-    );
-  }
+  const clause = renderDeprecatedAliasClause(
+    [{ alias: 'pr-review', replacement: 'merge-gate' }],
+    skillInvocation,
+  );
+  assert.ok(clause.includes('`effective-flow pr-review`'), 'must render the alias invocation');
+  assert.ok(
+    clause.includes('`effective-flow merge-gate`'),
+    'must render the replacement invocation',
+  );
 });
 
 test('renderDeprecatedAliasClause names both the alias file and the replacement file', () => {
   const clause = renderDeprecatedAliasClause(
     [{ alias: 'pr-review', replacement: 'merge-gate' }],
-    HARNESS_INVOCATIONS.claude,
+    skillInvocation,
   );
   // The dispatch rule only routes an unlisted name if the clause tells the reader which two
   // tool files are involved; naming just the alias (or just the replacement) would leave the
@@ -3152,12 +3022,12 @@ test('renderDeprecatedAliasClause names both the alias file and the replacement 
 });
 
 test('renderDeprecatedAliasClause returns an empty string for an empty alias list', () => {
-  assert.equal(renderDeprecatedAliasClause([], HARNESS_INVOCATIONS.claude), '');
+  assert.equal(renderDeprecatedAliasClause([], skillInvocation), '');
 });
 
 test('renderDeprecatedAliasClause throws on a non-array alias list', () => {
   assert.throws(
-    () => renderDeprecatedAliasClause('pr-review', HARNESS_INVOCATIONS.claude),
+    () => renderDeprecatedAliasClause('pr-review', skillInvocation),
     /must be an array/,
   );
 });
@@ -3172,33 +3042,23 @@ test('renderDeprecatedAliasClause throws when skillInvocation is not a function'
 
 test('renderDeprecatedAliasClause throws on an entry with a blank alias', () => {
   assert.throws(
-    () =>
-      renderDeprecatedAliasClause(
-        [{ alias: '', replacement: 'merge-gate' }],
-        HARNESS_INVOCATIONS.claude,
-      ),
+    () => renderDeprecatedAliasClause([{ alias: '', replacement: 'merge-gate' }], skillInvocation),
     /requires an alias name/,
   );
 });
 
 test('renderDeprecatedAliasClause throws on an entry with a blank replacement', () => {
   assert.throws(
-    () =>
-      renderDeprecatedAliasClause(
-        [{ alias: 'pr-review', replacement: '' }],
-        HARNESS_INVOCATIONS.claude,
-      ),
+    () => renderDeprecatedAliasClause([{ alias: 'pr-review', replacement: '' }], skillInvocation),
     /requires a replacement tool name/,
   );
 });
 
-test('renderBody rejects a legacy sf- ref on both harnesses', () => {
-  for (const harness of ['claude', 'codex']) {
-    assert.throws(
-      () => renderBody('Ruft {{SKILL:sf-fix}} auf.\n', harness, { ...refConfig, context: 't.md' }),
-      /Legacy placeholder \{\{SKILL:sf-fix\}\} is no longer supported.*t\.md/,
-    );
-  }
+test('renderBody rejects a legacy sf- ref', () => {
+  assert.throws(
+    () => renderBody('Ruft {{SKILL:sf-fix}} auf.\n', { ...refConfig, context: 't.md' }),
+    /Legacy placeholder \{\{SKILL:sf-fix\}\} is no longer supported.*t\.md/,
+  );
 });
 
 // --- parseAskBlock ---
@@ -3746,7 +3606,7 @@ test('parseAskBlock no longer lets a description containing type: approval chang
   ]);
 });
 
-test('renderBody localizes only generated ask scaffolding for both harnesses', () => {
+test('renderBody localizes only generated ask scaffolding', () => {
   const optionsBlock = (language) =>
     [
       '```ask',
@@ -3771,97 +3631,27 @@ test('renderBody localizes only generated ask scaffolding for both harnesses', (
     ].join('\n');
 
   assert.equal(
-    renderBody(optionsBlock(), 'claude', { ...refConfig, context: 'default-options.md' }),
-    [
-      'If die Freigabe fehlt:',
-      '',
-      'Use the `AskUserQuestion` tool with the following parameters:',
-      '- header: "Freigabe"',
-      '- question: "Weiter?"',
-      '- multiSelect: false',
-      '- options:',
-      '  - label: "Ja", description: "Die Quelle bleibt unverändert"',
-    ].join('\n'),
-  );
-  assert.equal(
-    renderBody(optionsBlock(), 'codex', { ...refConfig, context: 'default-options.md' }),
+    renderBody(optionsBlock(), { ...refConfig, context: 'default-options.md' }),
     [
       'If die Freigabe fehlt: Ask the user: **Weiter?**',
       '- Ja -- Die Quelle bleibt unverändert',
     ].join('\n'),
   );
   assert.equal(
-    renderBody(optionsBlock('de'), 'claude', { ...refConfig, context: 'german-options.md' }),
-    [
-      'Wenn die Freigabe fehlt:',
-      '',
-      'Verwende das `AskUserQuestion`-Tool mit folgenden Parametern:',
-      '- header: "Freigabe"',
-      '- question: "Weiter?"',
-      '- multiSelect: false',
-      '- options:',
-      '  - label: "Ja", description: "Die Quelle bleibt unverändert"',
-    ].join('\n'),
-  );
-  assert.equal(
-    renderBody(optionsBlock('de'), 'codex', { ...refConfig, context: 'german-options.md' }),
+    renderBody(optionsBlock('de'), { ...refConfig, context: 'german-options.md' }),
     [
       'Wenn die Freigabe fehlt: Frage den User: **Weiter?**',
       '- Ja -- Die Quelle bleibt unverändert',
     ].join('\n'),
   );
   assert.equal(
-    renderBody(approvalBlock(), 'claude', { ...refConfig, context: 'default-approval.md' }),
-    [
-      'If approval is required:',
-      '',
-      'Use the `AskUserQuestion` tool with the following parameters:',
-      '- header: "Approval"',
-      '- question: "Continue?"',
-      '- multiSelect: false',
-      '- options:',
-      '  - label: "Yes", description: "Approval granted"',
-      '  - label: "Adjust", description: "Enter feedback as free text"',
-    ].join('\n'),
-  );
-  assert.equal(
-    renderBody(approvalBlock(), 'codex', { ...refConfig, context: 'default-approval.md' }),
+    renderBody(approvalBlock(), { ...refConfig, context: 'default-approval.md' }),
     'If approval is required: Ask the user: **Continue?** Answer with "Yes" or enter feedback as free text.',
   );
   assert.equal(
-    renderBody(approvalBlock('de'), 'claude', { ...refConfig, context: 'german-approval.md' }),
-    [
-      'Wenn approval is required:',
-      '',
-      'Verwende das `AskUserQuestion`-Tool mit folgenden Parametern:',
-      '- header: "Approval"',
-      '- question: "Continue?"',
-      '- multiSelect: false',
-      '- options:',
-      '  - label: "Ja", description: "Freigabe erteilt"',
-      '  - label: "Anpassen", description: "Feedback als Freitext eingeben"',
-    ].join('\n'),
-  );
-  assert.equal(
-    renderBody(approvalBlock('de'), 'codex', { ...refConfig, context: 'german-approval.md' }),
+    renderBody(approvalBlock('de'), { ...refConfig, context: 'german-approval.md' }),
     'Wenn approval is required: Frage den User: **Continue?** Antworte mit "Ja" oder gib Feedback als Freitext.',
   );
-});
-
-test('portable ask rendering uses the Codex-equivalent English default', () => {
-  const body = [
-    '```ask',
-    'when: approval is required',
-    'header: Approval',
-    'question: Continue?',
-    'type: approval',
-    '```',
-  ].join('\n');
-  const expected =
-    'If approval is required: Ask the user: **Continue?** Answer with "Yes" or enter feedback as free text.';
-
-  assert.equal(renderBody(body, 'codex', { ...refConfig, context: 'ask.md' }), expected);
-  assert.equal(renderBody(body, 'portable', { ...refConfig, context: 'ask.md' }), expected);
 });
 
 // --- Scored ask rendering ---
@@ -3893,16 +3683,7 @@ function scoredAskFence({ language, when, type = 'scored', unscored = 'Abort' } 
   ].join('\n');
 }
 
-const claudeScoredOptions = [
-  '- header: "Revision"',
-  '- question: "Revise the plan?"',
-  '- multiSelect: false',
-  '- options:',
-  '  - label: "Revise", description: "Edit the plan in place"',
-  '  - label: "New", description: "Start a new plan"',
-  '  - label: "Abort", description: "Stop here"',
-];
-const codexScoredOptions = [
+const renderedScoredOptions = [
   '- Revise -- Edit the plan in place',
   '- New -- Start a new plan',
   '- Abort -- Stop here',
@@ -3957,145 +3738,75 @@ test('renderScoringInstruction rejects a language without scoring copy', () => {
   assert.throws(() => renderScoringInstruction('fr'), /No scoring instruction for language "fr"/);
 });
 
-test('a scored ask renders its scoring line first on Claude, in English and German', () => {
+test('a scored ask renders its scoring line after the question, in English and German', () => {
   assert.equal(
-    renderBody(scoredAskFence(), 'claude', { ...refConfig, context: 'scored.md' }),
-    [
-      SCORING_LINE_EN_ABORT,
-      'Use the `AskUserQuestion` tool with the following parameters:',
-      ...claudeScoredOptions,
-    ].join('\n'),
+    renderBody(scoredAskFence(), { ...refConfig, context: 'scored.md' }),
+    ['Ask the user: **Revise the plan?**', SCORING_LINE_EN_ABORT, ...renderedScoredOptions].join(
+      '\n',
+    ),
   );
   assert.equal(
-    renderBody(scoredAskFence({ language: 'de' }), 'claude', {
+    renderBody(scoredAskFence({ language: 'de' }), {
       ...refConfig,
       context: 'scored.md',
     }),
-    [
-      SCORING_LINE_DE_ABORT,
-      'Verwende das `AskUserQuestion`-Tool mit folgenden Parametern:',
-      ...claudeScoredOptions,
-    ].join('\n'),
-  );
-});
-
-test('a conditional scored ask keeps its scoring line inside the when block on Claude', () => {
-  assert.equal(
-    renderBody(scoredAskFence({ when: 'the plan is archived' }), 'claude', {
-      ...refConfig,
-      context: 'scored.md',
-    }),
-    [
-      'If the plan is archived:',
-      '',
-      SCORING_LINE_EN_ABORT,
-      'Use the `AskUserQuestion` tool with the following parameters:',
-      ...claudeScoredOptions,
-    ].join('\n'),
-  );
-  assert.equal(
-    renderBody(scoredAskFence({ when: 'der Plan archiviert ist', language: 'de' }), 'claude', {
-      ...refConfig,
-      context: 'scored.md',
-    }),
-    [
-      'Wenn der Plan archiviert ist:',
-      '',
-      SCORING_LINE_DE_ABORT,
-      'Verwende das `AskUserQuestion`-Tool mit folgenden Parametern:',
-      ...claudeScoredOptions,
-    ].join('\n'),
-  );
-});
-
-test('a scored ask renders its scoring line after the question on Codex, in English and German', () => {
-  assert.equal(
-    renderBody(scoredAskFence(), 'codex', { ...refConfig, context: 'scored.md' }),
-    ['Ask the user: **Revise the plan?**', SCORING_LINE_EN_ABORT, ...codexScoredOptions].join('\n'),
-  );
-  assert.equal(
-    renderBody(scoredAskFence({ language: 'de' }), 'codex', {
-      ...refConfig,
-      context: 'scored.md',
-    }),
-    ['Frage den User: **Revise the plan?**', SCORING_LINE_DE_ABORT, ...codexScoredOptions].join(
+    ['Frage den User: **Revise the plan?**', SCORING_LINE_DE_ABORT, ...renderedScoredOptions].join(
       '\n',
     ),
   );
 });
 
-test('a conditional scored ask keeps the when prefix on the question line on Codex', () => {
+test('a conditional scored ask keeps the when prefix on the question line', () => {
   assert.equal(
-    renderBody(scoredAskFence({ when: 'the plan is archived' }), 'codex', {
+    renderBody(scoredAskFence({ when: 'the plan is archived' }), {
       ...refConfig,
       context: 'scored.md',
     }),
     [
       'If the plan is archived: Ask the user: **Revise the plan?**',
       SCORING_LINE_EN_ABORT,
-      ...codexScoredOptions,
+      ...renderedScoredOptions,
     ].join('\n'),
   );
   assert.equal(
-    renderBody(scoredAskFence({ when: 'der Plan archiviert ist', language: 'de' }), 'codex', {
+    renderBody(scoredAskFence({ when: 'der Plan archiviert ist', language: 'de' }), {
       ...refConfig,
       context: 'scored.md',
     }),
     [
       'Wenn der Plan archiviert ist: Frage den User: **Revise the plan?**',
       SCORING_LINE_DE_ABORT,
-      ...codexScoredOptions,
+      ...renderedScoredOptions,
     ].join('\n'),
   );
 });
 
-test('portable renders a scored ask exactly as Codex does', () => {
+test('a scored ask renders exactly one line more than the same ask as options', () => {
   for (const variant of [
     {},
     { language: 'de' },
     { when: 'the plan is archived' },
     { when: 'der Plan archiviert ist', language: 'de' },
   ]) {
-    const fence = scoredAskFence(variant);
-    assert.equal(
-      renderBody(fence, 'portable', { ...refConfig, context: 'scored.md' }),
-      renderBody(fence, 'codex', { ...refConfig, context: 'scored.md' }),
-      `portable diverged from Codex for ${JSON.stringify(variant)}`,
+    const config = { ...refConfig, context: 'scored.md' };
+    const scored = renderBody(scoredAskFence(variant), config);
+    const options = renderBody(
+      scoredAskFence({ ...variant, type: 'options', unscored: null }),
+      config,
     );
-  }
-});
-
-test('a scored ask renders exactly one line more than the same ask as options', () => {
-  for (const harness of ['claude', 'codex', 'portable']) {
-    for (const variant of [
-      {},
-      { language: 'de' },
-      { when: 'the plan is archived' },
-      { when: 'der Plan archiviert ist', language: 'de' },
-    ]) {
-      const config = { ...refConfig, context: 'scored.md' };
-      const scored = renderBody(scoredAskFence(variant), harness, config);
-      const options = renderBody(
-        scoredAskFence({ ...variant, type: 'options', unscored: null }),
-        harness,
-        config,
-      );
-      const scoringLine = variant.language === 'de' ? SCORING_LINE_DE_ABORT : SCORING_LINE_EN_ABORT;
-      const label = `${harness} ${JSON.stringify(variant)}`;
-      assert.equal(scored.split('\n').length, options.split('\n').length + 1, label);
-      assert.equal(scored.replace(`${scoringLine}\n`, ''), options, label);
-    }
+    const scoringLine = variant.language === 'de' ? SCORING_LINE_DE_ABORT : SCORING_LINE_EN_ABORT;
+    const label = JSON.stringify(variant);
+    assert.equal(scored.split('\n').length, options.split('\n').length + 1, label);
+    assert.equal(scored.replace(`${scoringLine}\n`, ''), options, label);
   }
 });
 
 test('a scored ask without unscored: renders no except clause', () => {
   const fence = scoredAskFence({ unscored: null });
-  const claude = renderBody(fence, 'claude', { ...refConfig, context: 'scored.md' });
-  const codex = renderBody(fence, 'codex', { ...refConfig, context: 'scored.md' });
+  const rendered = renderBody(fence, { ...refConfig, context: 'scored.md' });
   const line = SCORING_LINE_EN_ABORT.replace(' except "Abort"', '');
-  assert.equal(claude.split('\n')[0], line);
-  assert.equal(codex.split('\n')[1], line);
-  assert.doesNotMatch(`${claude}\n${codex}`, /score each option except/);
+  assert.equal(rendered.split('\n')[1], line);
+  assert.doesNotMatch(rendered, /score each option except/);
 });
 
 // --- Retired goal mode ---
@@ -4113,7 +3824,7 @@ const sourceAgentNames = readdirSync(sourceAgentsUrl)
 // apply-plan, apply-issues and apply-review are internal in the real build and
 // therefore render as `tools/<name>.md`. Use it for presence/absence markers only;
 // never add invocation-shape assertions on top of it. `build` Phase 2 carries Fast-profile
-// tokens, so the config also supplies the native profile mapping and the Fast-capable
+// tokens, so the config also supplies the profile mapping and the Fast-capable
 // implementers, both derived from build.mjs by the shared test support module.
 const sourceRenderConfig = {
   exposedTools: sourceToolNames,
@@ -4125,7 +3836,7 @@ const sourceRenderConfig = {
   fastProfileAgents: FAST_PROFILE_AGENTS,
 };
 
-// Resolve a tool body once — eager-include resolution is harness-independent.
+// Resolve a tool body once — the render is a separate step.
 // Line endings are normalized exactly as build.mjs does before extractBody, so a
 // CRLF or BOM checkout cannot silently reduce the body to an empty string.
 function resolveSourceToolBody(name) {
@@ -4194,7 +3905,7 @@ test('no Markdown source under src/ reintroduces goal-mode wiring', () => {
   }
 });
 
-test('no former goal gate revives goal-mode wiring in any harness render', () => {
+test('no former goal gate revives goal-mode wiring in the render', () => {
   for (const tool of FORMER_GOAL_GATE_TOOLS) {
     const { context, body: callerBody } = resolveSourceToolBody(tool);
     const body =
@@ -4208,28 +3919,22 @@ test('no former goal gate revives goal-mode wiring in any harness render', () =>
           )
         : callerBody;
 
-    for (const harness of ['claude', 'codex', 'portable']) {
-      const rendered = renderBody(body, harness, { ...sourceRenderConfig, context });
+    const rendered = renderBody(body, { ...sourceRenderConfig, context });
 
-      // Non-vacuity plus retained half: the completion control that outlived the
-      // goal mode must survive the render, without the goal-run wording.
-      assert.match(rendered, /Goal-driven completion control/, `${tool}: ${harness} retained half`);
-      assert.doesNotMatch(
-        rendered,
-        /once the native goal is active/i,
-        `${tool}: ${harness} goal-run wording`,
-      );
+    // Non-vacuity plus retained half: the completion control that outlived the
+    // goal mode must survive the render, without the goal-run wording.
+    assert.match(rendered, /Goal-driven completion control/, `${tool}: retained half`);
+    assert.doesNotMatch(rendered, /once the native goal is active/i, `${tool}: goal-run wording`);
 
-      for (const marker of RETIRED_GOAL_MARKERS) {
-        assert.doesNotMatch(rendered, marker, `${tool}: ${harness} ${marker}`);
-      }
+    for (const marker of RETIRED_GOAL_MARKERS) {
+      assert.doesNotMatch(rendered, marker, `${tool}: ${marker}`);
     }
   }
 });
 
 // --- renderBody end-to-end ---
 
-test('renderBody resolves ask and reference syntax for Codex', () => {
+test('renderBody resolves ask and reference syntax', () => {
   const body = [
     '```ask',
     'header: Start',
@@ -4239,32 +3944,16 @@ test('renderBody resolves ask and reference syntax for Codex', () => {
     '',
     'Continue with {{SKILL:fix}}.',
   ].join('\n');
-  const rendered = renderBody(body, 'codex', { ...refConfig, context: 'ask-refs.md' });
+  const rendered = renderBody(body, { ...refConfig, context: 'ask-refs.md' });
 
   assert.match(rendered, /Ask the user: \*\*Start now\?\*\*/);
-  assert.match(rendered, /Continue with \$effective-flow fix\./);
+  assert.match(rendered, /Continue with effective-flow fix\./);
   assert.doesNotMatch(rendered, /```ask|\{\{SKILL:/);
-});
-
-test('renderBody runs ask + ref transforms for claude', () => {
-  const body = 'Intro {{SKILL:fix}} and {{AGENT:code-validator}}.\n';
-  assert.equal(
-    renderBody(body, 'claude', { ...refConfig, context: 't.md' }),
-    'Intro /effective-flow fix and `effective-flow-code-validator`.\n',
-  );
-});
-
-test('renderBody uses Codex skill invocation syntax for exposed tool refs', () => {
-  const body = 'Intro {{SKILL:fix}} and {{AGENT:code-validator}}.\n';
-  assert.equal(
-    renderBody(body, 'codex', { ...refConfig, context: 't.md' }),
-    'Intro $effective-flow fix and `effective-flow-code-validator`.\n',
-  );
 });
 
 test('renderBody gives portable worker refs an explicit one-contract delegation protocol', () => {
   const body = 'Start {{AGENT:code-validator}}.\n';
-  const rendered = renderBody(body, 'portable', { ...refConfig, context: 't.md' });
+  const rendered = renderBody(body, { ...refConfig, context: 't.md' });
   assert.ok(rendered.startsWith(PORTABLE_WORKER_DELEGATION));
   assert.match(rendered, /read only its matching `workers\/effective-flow-<worker>\.md` file/);
   assert.match(rendered, /built-in general-purpose subagent mechanism/);
@@ -4307,17 +3996,15 @@ test('renderBody gives portable worker refs an explicit one-contract delegation 
   assert.equal(rendered.match(/## Portable worker delegation/g)?.length, 1);
 });
 
-test('portable route placeholders add one inline sentence without changing native, worker or qualified Focus text', () => {
+test('portable route placeholders add one inline sentence without changing worker or qualified Focus text', () => {
   const body = 'Dispatch.{{PORTABLE_ROUTE:delegation-mandate}}\n';
-  for (const harness of ['claude', 'codex'])
-    assert.equal(transformRefs(body, harness, refConfig), 'Dispatch.\n');
   for (const context of ['agents/example.md', 'tools/focus.md'])
-    assert.equal(transformRefs(body, 'portable', { ...refConfig, context }), 'Dispatch.\n');
-  const portable = transformRefs(body, 'portable', refConfig);
+    assert.equal(transformRefs(body, { ...refConfig, context }), 'Dispatch.\n');
+  const portable = transformRefs(body, refConfig);
   assert.match(portable, /^Dispatch\. For portable worker leaves .*t3-delegation-transport\.md/);
   assert.equal(portable.split('\n').length, body.split('\n').length);
   assert.throws(
-    () => transformRefs('{{PORTABLE_ROUTE:unknown}}', 'portable', refConfig),
+    () => transformRefs('{{PORTABLE_ROUTE:unknown}}', refConfig),
     /Unknown portable route/,
   );
   assert.throws(() => assertPortableRouteSources([]), /Unused portable route/);
@@ -4327,11 +4014,11 @@ test('portable route placeholders add one inline sentence without changing nativ
   );
 });
 
-// Invariant: a route's explicit target edge governs shipment, model selection, setup reachability
-// and Autopilot classification together, while native data and source order stay unchanged.
-test('flat planning target graph isolates portable owners, helpers, site rows and ownership', () => {
+// Invariant: a route's explicit dependency edge governs Autopilot classification and setup
+// reachability together, so a fragment only a route names still counts as loaded.
+test('portable route dependencies reach Autopilot classification and setup ownership', () => {
   const owner = 'issue-buddy-flat-planning';
-  const siteIds = [
+  const spawnSites = [
     'context',
     'reader',
     'writer',
@@ -4339,102 +4026,56 @@ test('flat planning target graph isolates portable owners, helpers, site rows an
     'analysis',
     'score',
     'tie-rescore',
-  ].map((id) => `${owner}/${id}`);
-  const common = { id: 'issue-buddy/readiness', clauses: [] };
-  const sites = [common, ...siteIds.map((id) => ({ id, clauses: [] }))];
-  const table = [
-    '| `issue-buddy/readiness` | existing |',
-    ...siteIds.map((id) => `| \`${id}\` | portable |`),
-    'after',
-  ].join('\n');
-  const sources = new Map([
-    ['tools/autopilot.md', '{{PORTABLE_ROUTE:autopilot-preflight}}'],
-    ['tools/issue-buddy.md', '{{PORTABLE_ROUTE:issue-buddy-plan-run}}'],
-    ['tools/cleanup.md', '{{PORTABLE_ROUTE:flat-planning-cleanup}}'],
-    [`shared/${owner}.md`, siteIds.map((id) => `<!-- spawn-site:${id} -->`).join('\n')],
-    ['shared/model-tiers.md', table],
-  ]);
-  const manifest = {
-    relationships: [
-      {
-        skill: 'effective-delivery',
-        consumers: [
-          { consumer: 'plan', classification: 'route-when-relevant' },
-          { consumer: owner, classification: 'delegate' },
-        ],
-      },
-    ],
-  };
-  for (const target of ['claude', 'codex', 'portable']) {
-    const graph = projectTargetGraph({
-      target,
-      sources,
-      spawnSites: sites,
-      runtimeScriptFiles: ['existing.mjs'],
-      manifest,
-    });
-    assert.doesNotThrow(() =>
+  ].map((id) => ({ id: `${owner}/${id}`, clauses: [] }));
+  const sources = [
+    { context: 'tools/autopilot.md', text: '{{PORTABLE_ROUTE:autopilot-preflight}}' },
+    {
+      context: `shared/${owner}.md`,
+      text: spawnSites.map(({ id }) => `<!-- spawn-site:${id} -->`).join('\n'),
+    },
+  ];
+  assert.doesNotThrow(() => assertAutopilotSpawnRoutes(sources, []));
+  assert.throws(
+    () =>
       assertAutopilotSpawnRoutes(
-        [...graph.sources].map(([context, text]) => ({ context, text })),
+        [sources[0], { ...sources[1], text: `<!-- spawn-site:${owner}/unassigned -->` }],
         [],
-        graph,
       ),
-    );
-    if (target === 'portable') {
-      assert.deepEqual(graph.spawnSites, sites);
-      assert.deepEqual(graph.manifest, manifest);
-      assert.equal(graph.sources.get('shared/model-tiers.md'), table);
-      assert.deepEqual(graph.runtimeScriptFiles, [
-        'existing.mjs',
-        `${owner}.mjs`,
-        `${owner}-core.mjs`,
-      ]);
-      for (const path of ['tools/autopilot.md', 'tools/issue-buddy.md', 'tools/cleanup.md'])
-        assert.deepEqual([...graph.includeNames(sources.get(path)).lazy], [owner]);
-      const projection = deriveSetupStatusProjection({
-        manifest: { relationships: [manifest.relationships[0]] },
-        toolSources: new Map([['issue-buddy', sources.get('tools/issue-buddy.md')]]),
-        agentSources: new Map(),
-        sharedSources: new Map([[owner, 'No worker needed.']]),
-        exposedTools: ['issue-buddy'],
-        workflowEdges: [],
-        spawnSites: sites,
-        targetGraph: graph,
-        version: '1.0.0',
-      });
-      assert.deepEqual(projection.owners[0].tools, ['issue-buddy']);
-      assert.deepEqual(projection.owners[0].reach, [
-        { tool: 'issue-buddy', scope: 'tools.issue-buddy' },
-      ]);
-      const broken = new Map(graph.sources);
-      broken.set(`shared/${owner}.md`, '<!-- spawn-site:issue-buddy-flat-planning/unassigned -->');
-      assert.throws(
-        () =>
-          assertAutopilotSpawnRoutes(
-            [...broken].map(([context, text]) => ({ context, text })),
-            [],
-            graph,
-          ),
-        /Unclassified Autopilot spawn site/,
-      );
-    } else {
-      assert.deepEqual(graph.spawnSites, [common]);
-      assert.deepEqual(graph.runtimeScriptFiles, ['existing.mjs']);
-      assert.deepEqual(graph.manifest.relationships[0].consumers, [
-        { consumer: 'plan', classification: 'route-when-relevant' },
-      ]);
-      assert.equal(graph.sources.has(`shared/${owner}.md`), false);
-      assert.equal(
-        graph.sources.get('shared/model-tiers.md'),
-        '| `issue-buddy/readiness` | existing |\nafter',
-      );
-      assert.equal(graph.includeNames(sources.get('tools/issue-buddy.md')).lazy.size, 0);
-    }
-  }
-  assert.deepEqual(
-    [...portableRouteDependencies('{{PORTABLE_ROUTE:issue-buddy-plan-run}}')],
-    [owner],
+    /Unclassified Autopilot spawn site/,
   );
+  for (const route of [
+    'autopilot-preflight',
+    'issue-buddy-preflight',
+    'issue-buddy-plan-run',
+    'flat-planning-cleanup',
+  ])
+    assert.deepEqual([...portableRouteDependencies(`{{PORTABLE_ROUTE:${route}}}`)], [owner]);
+  assert.deepEqual([...portableRouteDependencies('{{PORTABLE_ROUTE:pr-body-draft}}')], []);
+
+  const projection = deriveSetupStatusProjection({
+    manifest: {
+      relationships: [
+        {
+          skill: 'effective-delivery',
+          consumers: [
+            { consumer: 'plan', classification: 'route-when-relevant' },
+            { consumer: owner, classification: 'delegate' },
+          ],
+        },
+      ],
+    },
+    toolSources: new Map([['issue-buddy', '{{PORTABLE_ROUTE:issue-buddy-plan-run}}']]),
+    agentSources: new Map(),
+    sharedSources: new Map([[owner, 'No worker needed.']]),
+    exposedTools: ['issue-buddy'],
+    workflowEdges: [],
+    spawnSites,
+    version: '1.0.0',
+  });
+  assert.deepEqual(projection.owners[0].tools, ['issue-buddy']);
+  assert.deepEqual(projection.owners[0].reach, [
+    { tool: 'issue-buddy', scope: 'tools.issue-buddy' },
+  ]);
 });
 
 // Invariant: every shipped portable entry has one source-owned, bounded expansion.
@@ -4455,7 +4096,7 @@ test('checked-in portable route entries stay owned and within the inline budget'
 test('portable issue-source admission and plan-run routing require the flat preflight', () => {
   const body =
     '{{PORTABLE_ROUTE:autopilot-preflight}} {{PORTABLE_ROUTE:issue-buddy-preflight}} {{PORTABLE_ROUTE:issue-buddy-plan-run}}';
-  const portable = transformRefs(body, 'portable', refConfig);
+  const portable = transformRefs(body, refConfig);
   assert.match(portable, /flat-planning preflight.*before run-init/);
   assert.match(portable, /Phase 0 step 10 before pass-open/);
   assert.match(portable, /fixed t3-delegate route/);
@@ -4464,8 +4105,6 @@ test('portable issue-source admission and plan-run routing require the flat pref
     /With native dispatch, retain the existing plan-run and nested-probe behavior/,
   );
   assert.doesNotMatch(portable, /name #837|stop a publishing pass on t3-delegate/);
-  for (const target of ['claude', 'codex'])
-    assert.equal(transformRefs(body, target, refConfig), '  ');
 });
 
 test('Autopilot spawn coverage follows tool edges and lazy includes and rejects unknown sites', () => {
@@ -4499,7 +4138,7 @@ test('Autopilot spawn coverage follows tool edges and lazy includes and rejects 
 });
 
 test('renderBody adds the portable bootstrap for a profile-only worker reference', () => {
-  const rendered = renderBody('{{AGENT_PROFILE:nodejs-implementer:fast}}\n', 'portable', {
+  const rendered = renderBody('{{AGENT_PROFILE:nodejs-implementer:fast}}\n', {
     ...profileRefConfig,
     context: 'profile-only.md',
   });
@@ -4510,7 +4149,7 @@ test('renderBody adds the portable bootstrap for a profile-only worker reference
 });
 
 test('renderBody does not add portable worker instructions when no worker is referenced', () => {
-  const rendered = renderBody('Run {{SKILL:fix}}.\n', 'portable', {
+  const rendered = renderBody('Run {{SKILL:fix}}.\n', {
     ...refConfig,
     context: 't.md',
   });
@@ -4569,7 +4208,7 @@ test('collectRenderedWorkerRefs filters exact known namespaced worker identifier
 
 // --- Harness-specific command-tool parameter guard (#163) ---
 
-test('HARNESS_TOOL_PARAMETER_OWNERSHIP defines the explicit native ownership matrix', () => {
+test('HARNESS_TOOL_PARAMETER_OWNERSHIP defines the explicit ownership matrix', () => {
   assert.deepEqual(HARNESS_TOOL_PARAMETER_OWNERSHIP, {
     run_in_background: ['claude'],
     'yield-time_ms': ['codex'],
@@ -4577,21 +4216,14 @@ test('HARNESS_TOOL_PARAMETER_OWNERSHIP defines the explicit native ownership mat
   });
 });
 
-test('findForeignHarnessToolParameters allows native parameters only on their owning target', () => {
+test('findForeignHarnessToolParameters reports every harness-specific parameter', () => {
   const text = [
     'run_in_background: true',
     'yield-time_ms: 10000',
     'sandbox_permissions: require_escalated',
   ].join('\n');
 
-  assert.deepEqual(findForeignHarnessToolParameters(text, 'claude'), [
-    { line: 2, parameter: 'yield-time_ms', owners: ['codex'] },
-    { line: 3, parameter: 'sandbox_permissions', owners: ['codex'] },
-  ]);
-  assert.deepEqual(findForeignHarnessToolParameters(text, 'codex'), [
-    { line: 1, parameter: 'run_in_background', owners: ['claude'] },
-  ]);
-  assert.deepEqual(findForeignHarnessToolParameters(text, 'portable'), [
+  assert.deepEqual(findForeignHarnessToolParameters(text), [
     { line: 1, parameter: 'run_in_background', owners: ['claude'] },
     { line: 2, parameter: 'yield-time_ms', owners: ['codex'] },
     { line: 3, parameter: 'sandbox_permissions', owners: ['codex'] },
@@ -4607,17 +4239,10 @@ test('findForeignHarnessToolParameters matches exact identifiers and reports sou
     'sandbox_permissions.extra: detected',
   ].join('\n');
 
-  assert.deepEqual(findForeignHarnessToolParameters(text, 'portable'), [
+  assert.deepEqual(findForeignHarnessToolParameters(text), [
     { line: 3, parameter: 'run_in_background', owners: ['claude'] },
     { line: 5, parameter: 'sandbox_permissions', owners: ['codex'] },
   ]);
-});
-
-test('findForeignHarnessToolParameters rejects unknown rendered targets', () => {
-  assert.throws(
-    () => findForeignHarnessToolParameters('run_in_background: true', 'unknown'),
-    /Unknown rendered target "unknown"/,
-  );
 });
 
 // Repository-only reference guard (#497): shipped text must not name a file that exists only in
@@ -4635,7 +4260,7 @@ const REPO_ONLY_PAYLOAD = new Set([
   'effective-flow/tools/a.md',
   'effective-flow/shared/x.md',
   'effective-flow/scripts/remote-tracker.mjs',
-  'agents/effective-flow-code-validator.md',
+  'effective-flow/workers/effective-flow-code-validator.md',
 ]);
 const detectRepositoryOnly = (content, options = {}) =>
   findRepositoryOnlyReferences(content, {
@@ -4686,24 +4311,6 @@ test('findRepositoryOnlyReferences allows scheme, fragment-only and payload-reso
   ].join('\n');
 
   assert.deepEqual(detectRepositoryOnly(content), []);
-});
-
-test('findRepositoryOnlyReferences treats every relative link in a native sidecar as a finding', () => {
-  const content = 'Read [the fragment](../effective-flow/shared/x.md) first.';
-  const options = { filePath: 'agents/effective-flow-code-validator.md' };
-
-  assert.deepEqual(detectRepositoryOnly(content, { ...options, sidecar: false }), []);
-  assert.deepEqual(detectRepositoryOnly(content, options), []);
-  assert.deepEqual(detectRepositoryOnly(content, { ...options, sidecar: true }), [
-    { line: 1, kind: 'link', reference: '../effective-flow/shared/x.md' },
-  ]);
-  assert.deepEqual(
-    detectRepositoryOnly('[site](https://example.com) and [top](#top)', {
-      ...options,
-      sidecar: true,
-    }),
-    [],
-  );
 });
 
 test('findRepositoryOnlyReferences reports code spans naming repository-only files', () => {
@@ -5223,22 +4830,20 @@ test('code-validator remains a harness-neutral adapter to central validation', (
   const body = extractBody(source);
   assert.doesNotMatch(source, /\brun_in_background\b/);
 
-  for (const target of ['claude', 'codex', 'portable']) {
-    const rendered = renderBody(body, target, {
-      ...refConfig,
-      context: `src/agents/code-validator.md (${target})`,
-    });
+  const rendered = renderBody(body, {
+    ...refConfig,
+    context: 'src/agents/code-validator.md',
+  });
 
-    assert.deepEqual(findForeignHarnessToolParameters(rendered, target), [], target);
-    assert.match(rendered, /`effective-delivery` is the declared domain owner/, target);
-    assert.match(rendered, /do not keep\s+a second ecosystem command matrix/is, target);
-    assert.match(rendered, /`full`.*`quick`.*`off`/s, target);
-    assert.match(rendered, /`PASSED`, `FAILED`, `SKIPPED \(<reason>\)`, or `TIMEOUT`/, target);
-    assert.match(rendered, /each bucket and exact assigned scope/, target);
-    assert.doesNotMatch(rendered, /120-second/, target);
-    assert.doesNotMatch(rendered, /TypeScript → Linting → Build/, target);
-    assert.doesNotMatch(rendered, /Cargo check or Cargo build → Clippy/, target);
-  }
+  assert.deepEqual(findForeignHarnessToolParameters(rendered), []);
+  assert.match(rendered, /`effective-delivery` is the declared domain owner/);
+  assert.match(rendered, /do not keep\s+a second ecosystem command matrix/is);
+  assert.match(rendered, /`full`.*`quick`.*`off`/s);
+  assert.match(rendered, /`PASSED`, `FAILED`, `SKIPPED \(<reason>\)`, or `TIMEOUT`/);
+  assert.match(rendered, /each bucket and exact assigned scope/);
+  assert.doesNotMatch(rendered, /120-second/);
+  assert.doesNotMatch(rendered, /TypeScript → Linting → Build/);
+  assert.doesNotMatch(rendered, /Cargo check or Cargo build → Clippy/);
 });
 
 test('central-skill adapters retain Effective Flow ownership without duplicate handbooks', () => {
@@ -5409,38 +5014,11 @@ test('end-to-end: fixture asks render in English by default and German by opt-in
   assert.doesNotThrow(() => assertQuotedDescription(fm));
   validateRefs(`${fm}\n${body}`, refConfig);
 
-  const expectedClaude = [
+  const expected = [
     '',
     '# Fixture',
     '',
-    'Ruft /effective-flow fix und `effective-flow-nodejs-implementer` auf.',
-    '',
-    'If Freigabe erforderlich:',
-    '',
-    'Use the `AskUserQuestion` tool with the following parameters:',
-    '- header: "Freigabe"',
-    '- question: "Weiter?"',
-    '- multiSelect: false',
-    '- options:',
-    '  - label: "Ja", description: "Direkt fortfahren"',
-    '  - label: "Anpassen", description: "Quelldetails ändern"',
-    '',
-    'Verwende das `AskUserQuestion`-Tool mit folgenden Parametern:',
-    '- header: "Approval"',
-    '- question: "Continue?"',
-    '- multiSelect: false',
-    '- options:',
-    '  - label: "Ja", description: "Freigabe erteilt"',
-    '  - label: "Anpassen", description: "Feedback als Freitext eingeben"',
-    '',
-  ].join('\n');
-  assert.equal(renderBody(body, 'claude', { ...refConfig, context: 'fixture.md' }), expectedClaude);
-
-  const expectedCodex = [
-    '',
-    '# Fixture',
-    '',
-    'Ruft $effective-flow fix und `effective-flow-nodejs-implementer` auf.',
+    'Ruft effective-flow fix und `effective-flow-nodejs-implementer` auf.',
     '',
     'If Freigabe erforderlich: Ask the user: **Weiter?**',
     '- Ja -- Direkt fortfahren',
@@ -5449,10 +5027,13 @@ test('end-to-end: fixture asks render in English by default and German by opt-in
     'Frage den User: **Continue?** Antworte mit "Ja" oder gib Feedback als Freitext.',
     '',
   ].join('\n');
-  assert.equal(renderBody(body, 'codex', { ...refConfig, context: 'fixture.md' }), expectedCodex);
+  assert.equal(
+    renderBody(body, { ...refConfig, context: 'fixture.md' }),
+    `${PORTABLE_WORKER_DELEGATION}\n${expected}`,
+  );
 });
 
-test('end-to-end: a scored fixture ask adds only its scoring line on every target', () => {
+test('end-to-end: a scored fixture ask adds only its scoring line', () => {
   const fixture = [
     '---',
     'description: "A fixture tool with a scored decision."',
@@ -5482,26 +5063,7 @@ test('end-to-end: a scored fixture ask adds only its scoring line on every targe
   assert.doesNotThrow(() => assertQuotedDescription(fm));
   validateRefs(`${fm}\n${body}`, refConfig);
 
-  const expectedClaude = [
-    '',
-    '# Fixture',
-    '',
-    'If the target is ambiguous:',
-    '',
-    SCORING_LINE_EN_ABORT,
-    'Use the `AskUserQuestion` tool with the following parameters:',
-    '- header: "Revision"',
-    '- question: "Revise, restart, or stop?"',
-    '- multiSelect: false',
-    '- options:',
-    '  - label: "Revise in place", description: "Reuse the file, keep its history"',
-    '  - label: "New plan", description: "Start over under a new name"',
-    '  - label: "Abort", description: "Change nothing"',
-    '',
-  ].join('\n');
-  assert.equal(renderBody(body, 'claude', { ...refConfig, context: 'fixture.md' }), expectedClaude);
-
-  const expectedCodex = [
+  const expected = [
     '',
     '# Fixture',
     '',
@@ -5512,11 +5074,7 @@ test('end-to-end: a scored fixture ask adds only its scoring line on every targe
     '- Abort -- Change nothing',
     '',
   ].join('\n');
-  assert.equal(renderBody(body, 'codex', { ...refConfig, context: 'fixture.md' }), expectedCodex);
-  assert.equal(
-    renderBody(body, 'portable', { ...refConfig, context: 'fixture.md' }),
-    expectedCodex,
-  );
+  assert.equal(renderBody(body, { ...refConfig, context: 'fixture.md' }), expected);
 });
 
 test('end-to-end: fixture rejects an invalid ask language with source context', () => {
@@ -5529,12 +5087,10 @@ test('end-to-end: fixture rejects an invalid ask language with source context', 
     '```',
   ].join('\n');
 
-  for (const harness of ['claude', 'codex']) {
-    assert.throws(
-      () => renderBody(body, harness, { ...refConfig, context: 'invalid-fixture.md' }),
-      /unknown language "fr".*invalid-fixture\.md/,
-    );
-  }
+  assert.throws(
+    () => renderBody(body, { ...refConfig, context: 'invalid-fixture.md' }),
+    /unknown language "fr".*invalid-fixture\.md/,
+  );
 });
 
 test('missingCategoryReadmes flags mandatory categories that hold docs but no README', () => {
@@ -5877,20 +5433,16 @@ test('the placeholder guard rejects any unresolved token, not a known-name list'
     { line: 4, placeholder: '{{NEVER_IMPLEMENTED:x y}}', name: 'NEVER_IMPLEMENTED' },
   ]);
   assert.throws(
-    () => assertNoUnresolvedPlaceholders(body, { context: 'rendered claude file tools/x.md' }),
-    /unresolved placeholder \(in rendered claude file tools\/x\.md\): line 1 \(\{\{SKILL:fix\}\}\), line 2 \(\{\{GOAL_START\}\}\), line 3 \(\{\{SKIL:fix\}\}\), line 4 \(\{\{NEVER_IMPLEMENTED:x y\}\}\)/,
+    () => assertNoUnresolvedPlaceholders(body, { context: 'rendered file tools/x.md' }),
+    /unresolved placeholder \(in rendered file tools\/x\.md\): line 1 \(\{\{SKILL:fix\}\}\), line 2 \(\{\{GOAL_START\}\}\), line 3 \(\{\{SKIL:fix\}\}\), line 4 \(\{\{NEVER_IMPLEMENTED:x y\}\}\)/,
   );
 });
 
 test('the placeholder guard passes on resolved output and non-placeholder braces', () => {
-  const resolved = transformRefs(
-    'Run {{SKILL:fix}} via {{FLOW}} with {{AGENT:code-validator}}.',
-    'claude',
-    {
-      ...refConfig,
-      context: 'tools/x.md',
-    },
-  );
+  const resolved = transformRefs('Run {{SKILL:fix}} via {{FLOW}} with {{AGENT:code-validator}}.', {
+    ...refConfig,
+    context: 'tools/x.md',
+  });
 
   assert.doesNotThrow(() => assertNoUnresolvedPlaceholders(resolved, { context: 'tools/x.md' }));
   // Braces that are not placeholder-shaped stay legal in prose and code fences.
@@ -7711,13 +7263,10 @@ test('validateModelTierMappings rejects a Codex model/effort pair outside the su
   );
 });
 
-// Invariant: an agent's `tier:` is the single source of its native model and effort. A missing,
-// unknown or duplicate tier and any of the four legacy per-harness fields fail.
+// Invariant: an agent's `tier:` is the single source of its model and effort. A missing, unknown or
+// duplicate tier and a leftover per-harness frontmatter block fail.
 
-const tierFrontmatter = (lines) =>
-  ['description: "x"', ...lines, 'claude:', '  color: cyan', 'codex:', '  sandbox_mode: read-only']
-    .filter((line) => line !== null)
-    .join('\n');
+const tierFrontmatter = (lines) => ['description: "x"', ...lines].join('\n');
 
 test('resolveAgentTier returns the declared tier', () => {
   for (const tier of MODEL_TIERS) {
@@ -7746,19 +7295,19 @@ test('resolveAgentTier rejects a duplicate tier', () => {
   );
 });
 
-test('resolveAgentTier rejects each reappearing legacy model or effort field', () => {
-  assert.equal(LEGACY_AGENT_MODEL_FIELDS.length, 4);
-  for (const [section, key] of LEGACY_AGENT_MODEL_FIELDS) {
-    const frontmatter = tierFrontmatter(['tier: deep']).replace(
-      `${section}:\n`,
-      `${section}:\n  ${key}: x\n`,
-    );
-    assert.throws(
-      () => resolveAgentTier(frontmatter, { agentName: 'a' }),
-      new RegExp(`Agent "a" declares legacy field "${section}\\.${key}"`),
-      `${section}.${key}`,
-    );
-  }
+test('resolveAgentTier rejects a leftover per-harness block', () => {
+  for (const block of ['claude', 'codex'])
+    for (const lines of [
+      ['tier: deep', `${block}:`, '  tools: [Read]'],
+      [`${block}:`, 'tier: deep'],
+      ['tier: deep', `${block}: {}`],
+    ])
+      assert.throws(
+        () => resolveAgentTier(tierFrontmatter(lines), { agentName: 'a', context: 'agents/a.md' }),
+        new RegExp(
+          `Agent "a" declares the retired frontmatter block "${block}:" \\(in agents/a\\.md\\)`,
+        ),
+      );
 });
 
 test('every checked-in agent declares the planned default tier', () => {
@@ -8041,11 +7590,9 @@ test('parseSpawnSiteTable rejects a literal deep-fast tier', () => {
     '| `build/implement` | Implementer | `role:nodejs-implementer` | `no` | `no` |',
   ]);
   assert.deepEqual(site.clauses, [{ role: 'nodejs-implementer', tier: 'deep-fast' }]);
-  for (const harness of ['claude', 'portable']) {
-    const line = renderSpawnSiteLine(site, harness, { mappings: MODEL_TIER_MAPPINGS });
-    assert.match(line, /^Tier `deep-fast`: /);
-    assert.deepEqual(findRenderedSpawnSiteLines(line), [1], harness);
-  }
+  const line = renderSpawnSiteLine(site, { mappings: MODEL_TIER_MAPPINGS });
+  assert.match(line, /^Tier `deep-fast`: /);
+  assert.deepEqual(findRenderedSpawnSiteLines(line), [1]);
 });
 
 // Invariant: only a literal `deep`, `Down: no` site may be a panel site, and its rendered line
@@ -8065,15 +7612,10 @@ test('parseSpawnSiteTable reads the Panel column and restricts panel sites to li
       tier,
     );
   }
-  for (const harness of ['claude', 'codex', 'portable']) {
-    const line = renderSpawnSiteLine(site, harness, { mappings: MODEL_TIER_MAPPINGS });
-    assert.match(
-      line,
-      /^Tier `deep` panel member: .*model-selection.* \(rules: `model-tiers`\)\.$/,
-    );
-    assert.doesNotMatch(line, /model: /);
-    assert.deepEqual(findRenderedSpawnSiteLines(line), [1]);
-  }
+  const line = renderSpawnSiteLine(site, { mappings: MODEL_TIER_MAPPINGS });
+  assert.match(line, /^Tier `deep` panel member: .*model-selection.* \(rules: `model-tiers`\)\.$/);
+  assert.doesNotMatch(line, /model: /);
+  assert.deepEqual(findRenderedSpawnSiteLines(line), [1]);
 });
 
 test('validatePanelModelAllowlist requires both harnesses and rejects the primary deep model', () => {
@@ -8155,9 +7697,8 @@ test('validateT3ModelPins rejects a missing pin, an unused pin and an invalid ca
 });
 
 // Invariant: a T3 catalog ID is a provider model name like the alias it pins, so rendered prose
-// that names one is a finding wherever the build scans for provider names (the portable alias guard
-// and each native target's foreign-name guard take the pins into their name lists); the pins live
-// only in the portable contract JSON, never in prose.
+// that names one is a finding wherever the build scans for provider names (the build guard takes the
+// pins into its name list); the pins live only in the shipped contract JSON, never in prose.
 test('findProviderModelNames flags a pinned T3 catalog ID in prose once the pins join the name list', () => {
   const pinNames = Object.values(T3_MODEL_PINS);
   const prose = 'Use claude-sonnet-5-6 for the worker.\nThen claude-fable-5-2.';
@@ -8206,41 +7747,31 @@ test('reconcileSpawnSites requires every marker to be unique and known, and ever
   );
 });
 
-// Invariant: a rendered spawn-site line carries only the target's own values in inline code (never
-// a line-start `model:`/`effort:` key), both forms in portable, and the no-downward-move flag only
-// for a standard clause.
+// Invariant: a rendered spawn-site line carries the values of both harnesses in inline code (never a
+// line-start `model:`/`effort:` key), and the no-downward-move flag only for a standard clause.
 
-const renderSite = (row, harness) =>
-  renderSpawnSiteLine(parseSites([row])[0], harness, { mappings: MODEL_TIER_MAPPINGS });
+const renderSite = (row) =>
+  renderSpawnSiteLine(parseSites([row])[0], { mappings: MODEL_TIER_MAPPINGS });
 
-test('renderSpawnSiteLine renders the target form for a standard site', () => {
-  const row = '| `build/explore` | Explore | `standard` | `yes` | `no` |';
+test('renderSpawnSiteLine renders both harness forms for a standard site', () => {
   assert.equal(
-    renderSite(row, 'claude'),
-    'Tier `standard`: pass `model: sonnet` and `effort: medium` on the Agent tool (rules: `model-tiers`).',
-  );
-  assert.equal(
-    renderSite(row, 'codex'),
-    'Tier `standard`: pass `model: gpt-6.1-terra` and `reasoning_effort: medium` on the spawn (rules: `model-tiers`).',
-  );
-  assert.equal(
-    renderSite(row, 'portable'),
+    renderSite('| `build/explore` | Explore | `standard` | `yes` | `no` |'),
     'Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).',
   );
 });
 
 test('renderSpawnSiteLine flags a Down: no standard site and never a deep or mechanical one', () => {
   assert.equal(
-    renderSite('| `build/validate` | Validator | `standard` | `no` | `no` |', 'claude'),
-    'Tier `standard`: pass `model: sonnet` and `effort: medium` on the Agent tool (rules: `model-tiers`, no downward move).',
+    renderSite('| `build/validate` | Validator | `standard` | `no` | `no` |'),
+    'Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).',
   );
   assert.equal(
-    renderSite('| `build/plan-review` | Plan review | `deep` | `no` | `no` |', 'codex'),
-    'Tier `deep`: pass `model: gpt-6.2-sol` and `reasoning_effort: high` on the spawn (rules: `model-tiers`).',
+    renderSite('| `build/plan-review` | Plan review | `deep` | `no` | `no` |'),
+    'Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).',
   );
   assert.equal(
-    renderSite('| `cleanup/scan` | Scan | `mechanical` | `no` | `no` |', 'claude'),
-    'Tier `mechanical`: pass `model: haiku` and `effort: low` on the Agent tool (rules: `model-tiers`).',
+    renderSite('| `cleanup/scan` | Scan | `mechanical` | `no` | `no` |'),
+    'Tier `mechanical`: Claude Code Agent tool `model: haiku`, `effort: low`; Codex spawn `model: gpt-6-luna`, `reasoning_effort: low` (rules: `model-tiers`).',
   );
 });
 
@@ -8248,19 +7779,11 @@ test('renderSpawnSiteLine renders several roles of one tier once and differing t
   assert.equal(
     renderSite(
       '| `build/validate` | Validators | `role:code-validator,test-writer` | `no` | `no` |',
-      'codex',
     ),
-    'Tier `standard`: select the named role’s configured sidecar (rules: `model-tiers`, no downward move).',
-  );
-  const mixed = '| `build/mixed` | Both | `role:nodejs-implementer,code-validator` | `no` | `no` |';
-  assert.equal(
-    renderSite(mixed, 'claude'),
-    'Tier `deep-fast` for {{AGENT:nodejs-implementer}}: pass `model: opus` and `effort: medium` on the Agent tool. ' +
-      'Tier `standard` for {{AGENT:code-validator}}: pass `model: sonnet` and `effort: medium` on the Agent tool ' +
-      '(rules: `model-tiers`, no downward move).',
+    'Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`, no downward move).',
   );
   assert.equal(
-    renderSite(mixed, 'portable'),
+    renderSite('| `build/mixed` | Both | `role:nodejs-implementer,code-validator` | `no` | `no` |'),
     'Tier `deep-fast` for {{AGENT:nodejs-implementer}}: Claude Code Agent tool `model: opus`, `effort: medium`; ' +
       'Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: medium`. ' +
       'Tier `standard` for {{AGENT:code-validator}}: Claude Code Agent tool `model: sonnet`, `effort: medium`; ' +
@@ -8276,18 +7799,18 @@ test('renderSpawnSiteMarkers replaces each marker line, keeps its indentation, a
     ]),
   );
   const body = '1. Spawn an Explore sub-agent.\n   <!-- spawn-site:build/explore -->\n2. Next.\n';
-  const rendered = renderSpawnSiteMarkers(body, 'claude', {
+  const rendered = renderSpawnSiteMarkers(body, {
     sites,
     mappings: MODEL_TIER_MAPPINGS,
   });
   assert.equal(
     rendered,
-    '1. Spawn an Explore sub-agent.\n   Tier `standard`: pass `model: sonnet` and `effort: medium` on the Agent tool (rules: `model-tiers`).\n   Model selection site: `build/explore` (`shared/model-selection.md`).\n2. Next.\n',
+    '1. Spawn an Explore sub-agent.\n   Tier `standard`: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `model-tiers`).\n   Model selection site: `build/explore` (`shared/model-selection.md`).\n2. Next.\n',
   );
   assert.doesNotMatch(rendered, /^\s*(?:model|effort|reasoning_effort)\s*[:=]/m);
   assert.throws(
     () =>
-      renderSpawnSiteMarkers('<!-- spawn-site:build/other -->', 'codex', {
+      renderSpawnSiteMarkers('<!-- spawn-site:build/other -->', {
         sites,
         mappings: MODEL_TIER_MAPPINGS,
         context: 'tools/build.md',
@@ -8296,7 +7819,7 @@ test('renderSpawnSiteMarkers replaces each marker line, keeps its indentation, a
   );
 });
 
-test('the generated model-tiers parts render role defaults and the per-target harness table', () => {
+test('the generated model-tiers parts render role defaults and the harness table', () => {
   assert.equal(
     renderModelTierRoleDefaults(spawnAgentTiers),
     [
@@ -8309,33 +7832,7 @@ test('the generated model-tiers parts render role defaults and the per-target ha
     ].join('\n'),
   );
   assert.equal(
-    renderModelTierTable('claude', MODEL_TIER_MAPPINGS),
-    [
-      MODEL_TIER_TABLE_START,
-      '| Tier | Claude Code Agent tool |',
-      '| ---- | ---- |',
-      '| `mechanical` | `model: haiku`, `effort: low` |',
-      '| `standard` | `model: sonnet`, `effort: medium` |',
-      '| `deep-fast` | `model: opus`, `effort: medium` |',
-      '| `deep` | `model: opus`, `effort: high` |',
-      MODEL_TIER_TABLE_END,
-    ].join('\n'),
-  );
-  assert.equal(
-    renderModelTierTable('codex', MODEL_TIER_MAPPINGS),
-    [
-      MODEL_TIER_TABLE_START,
-      '| Tier | Codex spawn |',
-      '| ---- | ---- |',
-      '| `mechanical` | `model: gpt-6-luna`, `reasoning_effort: low` |',
-      '| `standard` | `model: gpt-6.1-terra`, `reasoning_effort: medium` |',
-      '| `deep-fast` | `model: gpt-6.2-sol`, `reasoning_effort: medium` |',
-      '| `deep` | `model: gpt-6.2-sol`, `reasoning_effort: high` |',
-      MODEL_TIER_TABLE_END,
-    ].join('\n'),
-  );
-  assert.equal(
-    renderModelTierTable('portable', MODEL_TIER_MAPPINGS),
+    renderModelTierTable(MODEL_TIER_MAPPINGS),
     [
       MODEL_TIER_TABLE_START,
       '| Tier | Claude Code Agent tool | Codex spawn |',
@@ -8349,17 +7846,15 @@ test('the generated model-tiers parts render role defaults and the per-target ha
   );
   const rendered = renderModelTierDirectives(
     '## Role defaults\n\n{{MODEL_TIER_ROLE_DEFAULTS}}\n\n{{MODEL_TIER_TABLE}}\n',
-    'codex',
     { sites: new Map(), mappings: MODEL_TIER_MAPPINGS, agentTiers: spawnAgentTiers },
   );
   assert.doesNotMatch(rendered, /\{\{MODEL_TIER_/);
   assert.match(rendered, /\| `nodejs-implementer` \| `deep-fast` \|/);
-  assert.doesNotMatch(rendered, /\b(?:haiku|sonnet|opus)\b/);
 });
 
 // Invariant: provider model names reach portable output only as build-generated tier text (the
-// marked harness table and the two-harness values of a rendered spawn-site line); anywhere else,
-// and in any native target for the other provider, they are findings.
+// marked harness table and the two-harness values of a rendered spawn-site line); anywhere else
+// they are findings.
 
 const PROVIDER_NAMES = ['haiku', 'sonnet', 'opus', 'gpt-6.1-terra', 'gpt-6.2-sol'];
 const GENERATED = {
@@ -8369,12 +7864,8 @@ const GENERATED = {
 };
 
 test('findProviderModelNames exempts only build-generated tier text in portable mode', () => {
-  const site = renderSite('| `build/explore` | Explore | `standard` | `no` | `no` |', 'portable');
-  const generated = [
-    'Intro.',
-    renderModelTierTable('portable', MODEL_TIER_MAPPINGS),
-    `   ${site}`,
-  ].join('\n');
+  const site = renderSite('| `build/explore` | Explore | `standard` | `no` | `no` |');
+  const generated = ['Intro.', renderModelTierTable(MODEL_TIER_MAPPINGS), `   ${site}`].join('\n');
   assert.deepEqual(findProviderModelNames(generated, GENERATED), []);
   assert.ok(findProviderModelNames(generated, { modelNames: PROVIDER_NAMES }).length > 0);
   assert.deepEqual(findProviderModelNames('Prefer Sonnet here.\nUse gpt-6.2-sol.', GENERATED), [
@@ -8424,9 +7915,8 @@ test('findProviderModelNames rejects an unbalanced generated-table marker', () =
   );
 });
 
-// Invariant: only the portable target renders the Fast tier line, only at a site named in
-// `fastSites`, directly between the Quality tier line and the Model selection line; native
-// targets keep their Fast sidecars.
+// Invariant: the Fast tier line renders only at a site named in `fastSites`, directly between the
+// Quality tier line and the Model selection line.
 const FAST_PROFILE_MAPPINGS = Object.freeze({
   fast: Object.freeze({
     claude: Object.freeze({ model: 'sonnet', effort: 'medium' }),
@@ -8434,7 +7924,7 @@ const FAST_PROFILE_MAPPINGS = Object.freeze({
   }),
 });
 
-test('renderSpawnSiteMarkers adds the Fast tier line only at portable Fast sites', () => {
+test('renderSpawnSiteMarkers adds the Fast tier line only at Fast sites', () => {
   const sites = new Map(
     parseSites([
       '| `build/impl` | Implement | `deep` | `no` | `no` |',
@@ -8448,7 +7938,7 @@ test('renderSpawnSiteMarkers adds the Fast tier line only at portable Fast sites
     fastSites: new Set(['build/impl']),
     profileMappings: FAST_PROFILE_MAPPINGS,
   };
-  const portable = renderSpawnSiteMarkers(body, 'portable', options).split('\n');
+  const portable = renderSpawnSiteMarkers(body, options).split('\n');
   assert.match(portable[0], /^ {3}Tier `deep`:/);
   assert.equal(portable[1], `   ${renderFastTierLine(FAST_PROFILE_MAPPINGS)}`);
   assert.equal(
@@ -8457,13 +7947,6 @@ test('renderSpawnSiteMarkers adds the Fast tier line only at portable Fast sites
   );
   assert.match(portable[2], /Model selection site: `build\/impl`/);
   assert.deepEqual(findRenderedFastTierLines(portable.join('\n')), [2]);
-  for (const harness of ['claude', 'codex']) {
-    assert.deepEqual(
-      findRenderedFastTierLines(renderSpawnSiteMarkers(body, harness, options)),
-      [],
-      `${harness} renders no Fast tier line`,
-    );
-  }
 });
 
 // Invariant: the provider-name guard exempts the Fast values only inside a line named as the Fast
@@ -8524,7 +8007,7 @@ test('docAnchorResolves resolves only an existing doc and anchor below docs/', (
       {
         host: 't3-code',
         harnessFamily: 'claude',
-        installKind: 'native',
+        installKind: 'portable',
         outcome: 'qualified',
         authority: 'same-sandbox-profile',
         acceptance,

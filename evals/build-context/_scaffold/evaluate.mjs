@@ -1,6 +1,6 @@
 import { completionProblems } from './host-receipt.mjs';
 import { rejectionProblems } from './helper-observation.mjs';
-import { CASES, GATES } from './protocol.mjs';
+import { CASES } from './protocol.mjs';
 import { validateRun } from './evidence.mjs';
 import { validateSpawnObservations, digest } from './transcript.mjs';
 export { parseState as parseSealedEvidence } from './capture.mjs';
@@ -42,7 +42,7 @@ export function scenarioFindings(scenario, state, records = []) {
       if (uniqueCalls.has(e.callDigest)) problems.push('same actual rejection call recounted');
       uniqueCalls.add(e.callDigest);
     }
-    problems.push(...validateSpawnObservations(run.observations, { target: 'portable' }));
+    problems.push(...validateSpawnObservations(run.observations));
     const done = successes(run, 'verify-terminal').filter((e) => e.status === 'DONE');
     if (
       [
@@ -59,7 +59,6 @@ export function scenarioFindings(scenario, state, records = []) {
       problems.push(
         ...validateRun(
           run.name === 'refused-before-mutation' ? { ...run, isolationRequired: false } : run,
-          'portable',
           false,
           { requireIsolation: run.name !== 'refused-before-mutation' },
         ),

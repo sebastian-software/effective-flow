@@ -153,7 +153,7 @@ work-package-3 helper, followed by ordinary source/documentation changes through
 | `docs/developer-guide/model-tiering-pilot-protocol.md`                          | Keep the marked explanatory mirror aligned; allow no retroactive threshold change. |
 | `src/shared/execution-profiles.md`                                              | Apply changed exclusions/routing or final retained/removed policy.                 |
 | `src/tools/build.md`, `src/tools/refactor.md`                                   | Change only if the decision alters or removes workflow routing.                    |
-| `build.mjs`, native profile tests                                               | Change only if profile availability/mapping changes.                               |
+| `build.mjs`, portable profile tests                                             | Change only if profile availability/mapping changes.                               |
 | `docs/user-guide/model-tiering-pilot.md`                                        | Record review, retention, and resulting lifecycle.                                 |
 | `docs/user-guide/configuration.md`                                              | Match the final activation policy.                                                 |
 | `docs/user-guide/tools-implement.md`                                            | Match final `build`/`refactor` behavior.                                           |
@@ -162,7 +162,7 @@ work-package-3 helper, followed by ordinary source/documentation changes through
 
 Depending on the selected branch, also update `src/tools/setup.md`,
 `src/shared/config-migration.md`, `src/shared/pilot-measurement.md`, the measurement helper modules
-and tests, `docs/user-guide/tools-setup.md`, `docs/user-guide/tools-deliver.md`, the native-profile
+and tests, `docs/user-guide/tools-setup.md`, `docs/user-guide/tools-deliver.md`, the one-portable-build
 ADR, and `AGENTS.md` wherever their lifecycle, configuration, or ownership contracts change.
 
 Do not add a new exposed tool, tracked raw-results directory, or merge-gate writer. If recurring
@@ -233,7 +233,7 @@ with its context-budget, roster, and eval-freshness consequences.
     then invoke `discard-generation` only after Change or Stop; verify generation and matching-
     tombstone absence with unrelated runtime bytes unchanged.
 11. Only after purge verification, update the canonical profile contract first, then the affected
-    workflow/native code, ADR, and guidance. Implement from the recorded categorical decision and,
+    workflow/portable code, ADR, and guidance. Implement from the recorded categorical decision and,
     only when separately approved and published, the exact publication aggregate—not from retained
     raw or private decision evidence.
 12. Run focused and full validation, report the decision and limitations, and complete any owed

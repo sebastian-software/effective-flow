@@ -51,8 +51,7 @@ See [Configuration](../user-guide/configuration.md#block-language) for the user-
 ## Source-to-dist model
 
 Effective Flow is **not** a runtime product but a build: `build.mjs` reads the Markdown sources
-under `src/` and generates two harness-native artifacts plus one portable manager target under
-`dist/`.
+under `src/` and generates one portable skill under `dist/portable/`, the only build target.
 
 - Only `src/` is edited. `dist/` is generated and gitignored – changes there are lost on the
   next build.
@@ -94,7 +93,7 @@ checkpoints, `session-title` and `session-rename` loaded through two `lazy-inclu
 emitting tool, whose trigger referred to itself ("whether a session title is due must be decided").
 No phase step forced it, so runs skipped the load and both the rename and the suggestion line
 disappeared without a trace. The router is the one file every invocation loads before the tool
-file, on every harness and target, so one eager core there reaches every tool. The accepted cost:
+file, on every harness, so one eager core there reaches every tool. The accepted cost:
 catalog-only invocations and the silent tools pay for the core again, offset by the 34 pointer
 fences the 17 tools no longer carry. Both retired fragments live on only in this core, which carries
 its own failure path, because a fragment ships only when some source lazy-includes it.
@@ -157,7 +156,7 @@ continuing that agent with `SendMessage` — and that resume is not a retry; `me
 `iterate` return that is still keyword-less after its one resume as a whole-run `ABORT` instead of
 Retry 1–3. Its receiver rule reads outcomes only from the resumed turn's final return, never from
 the interim keyword-less text. The shipped fragments name no harness tool or parameter: the build's
-harness leak guard fails the Codex and portable targets on `run_in_background`.
+harness leak guard fails the build on `run_in_background`.
 
 The leaf rule against background commands has the same Claude Code reason: a sub-agent is not
 reliably woken by a background command it started, so it would hand its caller a keyword-less
@@ -184,10 +183,10 @@ rule itself is unchanged: a deferred gate is a command the leaf leaves unstarted
 run. The mechanism is rendered per host: on Claude the start uses the background parameter
 `run_in_background` with the host's maximum background timeout (currently 7 200 000 ms), the wait
 is `t3_background_wait` on T3 Code with a Claude driver, T3's notification run on T3 Code with a
-Codex driver, and the background command's completion notification on native Claude Code. The
-sources name only the host's background command and its maximum background timeout, no per-target
+Codex driver, and the background command's completion notification on Claude Code. The
+sources name only the host's background command and its maximum background timeout, no per-harness
 rendering block exists for the parameter, and the leak guard keeps `run_in_background` out of the
-Codex and portable targets, so the parameter is named here only. `merge-gate`'s delegated run,
+built skill, so the parameter is named here only. `merge-gate`'s delegated run,
 which cannot await, hands the gate up through `SUSPENDED deferred-gate` and resumes from a stored
 `resume` object when the caller re-dispatches it. A host row of
 `src/scripts/long-check-host-qualification.json` admits the mechanism when it is `qualified`. An
@@ -196,8 +195,10 @@ invoked the tool with the line `Long-gate acceptance run` and confirmed one ques
 `row-candidate` verdict; `command-run eligibility` then returns `eligible` with reason
 `acceptance-run`, and a delegated orchestrator receives the opt-in only through the grant
 `Deferred gate: eligible; acceptance-run`. A recorded acceptance run normally qualifies the row
-([acceptance procedure](t3-acceptance-runs.md#long-gate-acceptance-per-host-row)); four existing
-rows were instead promoted by [maintainer decision](../adr/top-level-gate-runs.md#promotion-by-maintainer-decision),
+([acceptance procedure](t3-acceptance-runs.md#long-gate-acceptance-per-host-row)); two of the three
+rows were instead qualified by maintainer decision
+([Codex driver](../adr/top-level-gate-runs.md#promotion-by-maintainer-decision),
+[Claude Code](../adr/top-level-gate-runs.md#portable-claude-code-row-2026-12-26)),
 with post-merge proof required. This supersedes
 the #841 decision that no workflow runs a handed-back command; the ADR
 [`top-level-gate-runs.md`](../adr/top-level-gate-runs.md) records the decision and the answer to its
@@ -280,12 +281,10 @@ the spawn tool at its depth limit and refuse only the call: the Codex CLI answer
 delegation under the delegation mandate, never a tier-parameter rejection
 ([`model-tiers`](../../src/shared/model-tiers.md), "Host overrides").
 
-Every Claude worker omits `Agent` and `Task` from `claude.tools`, regardless of its own read/write
-authority. Withholding the capability is the enforceable Claude boundary: if a worker receives a
-sub-agent tool, prose cannot prevent it from starting a child with that child's own capabilities,
-and the parenthesised `Agent(<type>)` form is an unrestricted grant rather than a type filter.
-Codex and portable workers carry the same leaf contract in their instructions; their worker
-metadata does not expose an equivalent per-role tool-list boundary. Inline execution stays
+Every worker carries the leaf contract in its instructions, regardless of its own read/write
+authority. The portable build runs workers in the harness's built-in subagents, which offer no
+per-role tool list, so nothing technical withholds a sub-agent tool and the contract text is the
+whole boundary. Inline execution stays
 legitimate only as a disclosed orchestrator fallback — never silent. Workflow-to-workflow
 delegation (`apply-plan`, `merge-gate` → `iterate`) keeps the receiving tool's mechanics and gates
 and is out of scope for this mandate — which is why `merge-gate` carries the include for its
@@ -320,7 +319,7 @@ The active overview owner can enable sparse progress during longer ordinary work
 work through the [`subagent-progress`](../../src/shared/subagent-progress.md) contract. Eligibility
 requires an actual addressed native channel at both ends and observed
 pre-completion delivery during an ordinary parent event wait in that execution shape. A model,
-tier, generated inventory, installed CLI version or parent-side tool alone establishes no support.
+tier, installed CLI version or parent-side tool alone establishes no support.
 Host version is optional existing authoritative metadata and is never probed for this feature.
 Missing, denied, incompatible or unverified channels retain the known-phase fallback.
 
@@ -343,8 +342,8 @@ or overwrite newer state. Existing terminal checks, authority and leaf boundarie
 Counts require fixed comparable units; ETA requires a credible external source and scope. The
 contract owns those metric rules. It adds no timers, polling, transcript reads, status stores,
 progress-only agents or clock-only calls, and promises no periodic update during one blocking call.
-Native Claude allowlists add only the approved `SendMessage` capability; `Agent` and `Task` remain
-omitted. Whole workflow delegations, strict dispatches and nested relays now carry optional,
+A worker sends progress only when its host offers the messaging tool, and the contract text alone
+forbids it to start agents. Whole workflow delegations, strict dispatches and nested relays now carry optional,
 versioned metadata only after receiver selection verifies support; unverified receivers retain the
 legacy header-free format and phase fallback. Transport activation remains blocked for unobserved
 target/mode shapes. Broader coverage is not planned
@@ -432,7 +431,7 @@ not a model or tier classification.
 The complete source-derived role, spawn-site, analysis, returning-adapter, transfer, and recovery
 inventory is in [Subagent progress coverage](subagent-progress-coverage.md). Its rows distinguish
 static contract coverage from live evidence and preserve the actual mode of each site; the source
-register and generated inventories remain the omission detectors for future additions. Matched
+register and the spawn-site markers remain the omission detectors for future additions. Matched
 complete shipped old/new cost evidence for contract loading, eligibility, direct and nested
 reporting, busy delivery, long fallback, and short controls is currently unavailable. Historical
 paired measurements remain archived evidence and do not establish a readiness cap or reliability
@@ -505,8 +504,8 @@ separates recommendation behavior from source-write/re-entry proof.
 ```text
 src/
 ├── SKILL.md      # Router: catalog + dispatch + universal worker bootstrap
-├── tools/        # one .md per tool → every consumer target's tools/<name>.md
-├── agents/       # one .md contract per worker → native sidecars + portable resources
+├── tools/        # one .md per tool → tools/<name>.md
+├── agents/       # one .md contract per worker → portable workers/<name>.md
 └── shared/       # include fragments, embedded via `include` fence
 ```
 
@@ -526,11 +525,12 @@ src/
   carrying no gate logic of its own. It is removed with the next deliberate major release.
 - **`src/agents/<name>.md`**: Workers are **not** `/effective-flow` tools. Workflow tools call
   them internally as subagents. The frontmatter carries one top-level `tier:` (the role's default
-  model tier) and the remaining native configuration under `claude:` (color, tools) and `codex:`
-  (sandbox mode); the body is also the single contract rendered into the portable target. The
-  native model and effort derive from the tier, so a per-agent model or effort field fails the
-  build. Claude tool lists omit `Agent` and `Task` because every worker is a leaf. The `tier:`
-  fields are the canonical worker-profile assignments.
+  model tier) and nothing else; the body is the single contract rendered into the portable build.
+  Model and effort derive from the tier, so a per-agent model or effort field, and any `claude:` or
+  `codex:` block, fails the build. Every worker is a leaf, and its limits (read only, no
+  delegation) live in the contract text, which tests read through the roster
+  `test/support/worker-capabilities.mjs`. The `tier:` fields are the canonical worker-profile
+  assignments.
 - **`src/shared/<name>.md`**: Include fragments embedded via the ` ```include ` fence into tools
   and agents (e.g. `delegation-mandate`, `task-tracking`, `skill-discovery`, `goal-completion`)
   or deferred via a ` ```lazy-include ` pointer (e.g. `worktree-integration`, which every one of
@@ -1007,40 +1007,33 @@ remains in that final inventory even though it is excluded as a removal target. 
 entry carries its checkout identity, observed status, individual retention reason, and safe next
 step.
 
-## Three consumer targets
+## One portable build
 
-The build generates three independent outputs from the same source:
+The build generates a single output from the source: `dist/portable/effective-flow/`, with bundled
+`workers/effective-flow-<name>.md` contracts that are loaded one at a time and delegated through the
+harness's built-in general-purpose subagent mechanism. It is what DALO and Skills CLI install, what
+`./install-skill.sh local` copies and `./local-link.sh` links for Claude Code and Codex, and the
+only content of the release archive and the delivery branch. The build output carries no sidecars,
+tier variants or inventories, and `scripts/distribution-smoke.mjs` fails when a native directory, a
+sidecar or an inventory appears.
 
-| Consumer                     | Skill target                    | Worker resolution                                                                                                                                                                                  |
-| ---------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Native Claude artifact       | `dist/claude/effective-flow/`   | native base `.md` agents plus five generated `-fast` implementer sidecars under `dist/claude/agents/`, deployed by `./install-skill.sh local` and `./local-link.sh`                                |
-| Native Codex artifact        | `dist/codex/effective-flow/`    | native base `.toml` agents plus five generated `-fast` sidecars and seventeen generated tier variants under `dist/codex/agents/`; role-file model and reasoning settings win over spawn parameters |
-| DALO / Skills CLI (end user) | `dist/portable/effective-flow/` | bundled `workers/effective-flow-<name>.md` contracts, loaded one at a time and delegated through the harness's built-in general-purpose subagent mechanism                                         |
+Rendered-reference guards ensure every worker reference has an exact worker contract. Portable
+instructions never request those identifiers as custom roles: if built-in delegation is
+unavailable, they fail clearly instead of pretending that a worker ran, while a single spawn the
+host refuses at run time takes the delegation mandate's inline fallback. The caller starts a worker
+with zero inherited turns when supported, otherwise the smallest supported history, and supplies
+the compact, self-contained handoff defined by the delegation mandate. The worker remains a leaf,
+bound by the contract text alone: the built-in subagent mechanism offers no per-worker tool
+withholding.
 
-All outputs use the same `effective-flow-<name>` base-worker namespace and carry the same version
-stamp. Each native skill directory also carries a schema-3 `native-agent-inventory.json`; its
-`baseWorkers`, `fastWorkers`, `standardWorkers`, `deepFastWorkers`, and `tierWorkers` lists are
-canonical, the two inventories agree on the complete base-worker, standard-worker and
-deep-fast-worker sets, list five Fast sidecars
-each, and reconcile
-against the actual agent directories. They are build and installation consistency manifests, not
-proof that a running host discovered or accepted an agent. Rendered-reference guards ensure every
-native reference has an exact representation and every portable reference has an exact worker
-contract. Portable instructions never request those
-identifiers as custom roles: if built-in delegation is unavailable, they fail clearly instead
-of pretending that a worker ran, while a single spawn the host refuses at run time takes the
-delegation mandate's inline fallback. In every target, the caller starts a worker with zero inherited
-turns when supported, otherwise the smallest supported history, and supplies the compact,
-self-contained handoff defined by the delegation mandate. The worker remains a leaf.
-
-The release archive retains all three targets for verification and release maintenance; it is
-not a supported end-user installation interface. The default branch publishes only the portable
-skill at `effective-flow/`, which is the payload consumed by DALO and Skills CLI.
+The release archive is not a supported end-user installation interface; it exists for verification
+and release maintenance. The default branch publishes only the portable skill at
+`effective-flow/`, which is the payload consumed by DALO and Skills CLI.
 
 ## Caller and worker model profiles
 
 The model running the Effective Flow tool is the **caller**: it interprets the workflow,
-delegates work, and integrates the results. Native worker sidecars have independent,
+delegates work, and integrates the results. Workers have independent,
 role-specific profiles. Every profile is one of four provider-neutral **model tiers**:
 `mechanical`, `standard`, `deep-fast` and `deep`. The five Quality implementers declare
 `deep-fast` (Claude `opus` with `medium` effort, Codex `gpt-6.2-sol` with `medium` reasoning
@@ -1058,14 +1051,12 @@ project setting (see [Configuration ownership](./configuration.md#model-tiers)).
 
 Tiers also govern spawns that are not workers. Every spawn instruction in `src/tools` and
 `src/shared` carries a spawn-site marker that the build replaces with the site's resolved tier and
-its values for the target (Claude values in `dist/claude`, Codex values in `dist/codex`, both
-keyed by spawn mechanism in `dist/portable`), so every spawn in every target passes a model and
+its values keyed by spawn mechanism (Claude and Codex), so every spawn passes a model and
 effort and none inherits the parent's by omission. The lazily loaded `model-tiers` fragment owns
 the rules: a bounded one-step margin (a `deep` default never moves down; a `standard` default may
 move one step with a stated reason; a retry runs at least on the role or site default) and the
 host overrides. A Fast attempt passes only its Fast reference's own values, never the site's tier
-line (owned by `execution-profiles`). The native sidecar values remain the harness-enforced fallback when a spawn passes
-none. A per-spawn tier now wins over `CLAUDE_CODE_SUBAGENT_MODEL`; `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`
+line (owned by `execution-profiles`). A per-spawn tier now wins over `CLAUDE_CODE_SUBAGENT_MODEL`; `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`
 is the opt-out for the model: Claude Code then drops the Agent tool's `model` parameter, and the
 orchestrator passes only the tier's effort; `CLAUDE_CODE_EFFORT_LEVEL`
 overrides the effort and is not detected. See
@@ -1077,31 +1068,23 @@ This keeps Effective Flow from overriding a user's global or project harness set
 the caller be escalated for unusually ambiguous or architecture-heavy work without changing
 the worker fleet. Claude can apply a model or effort override from skill frontmatter for the
 current turn, but the next user prompt returns to the session selection; Effective Flow therefore
-does not place a caller override in its router. Native worker metadata is rendered only into the
-Claude and Codex sidecars.
-Portable worker contracts contain no native model metadata, but portable spawn sites pass the
-tier's values for whichever harness executes them. A portable host with neither spawn mechanism
+does not place a caller override in its router. Worker contracts contain no model metadata, but
+spawn sites pass the tier's values for whichever harness executes them. A portable host with neither spawn mechanism
 inherits the parent's model and says so once.
 
-The native execution-profile capability is deliberately asymmetric. For the five implementation
-roles selected by the validated project-routing table, Claude and Codex receive generated `-fast`
-sidecars whose worker body, tools, color, and leaf boundary match the base role. Codex also receives
-mechanical and deep tier variants for the six standard roles and a deep tier variant for each
-`deep-fast` implementer. Codex role-file model and reasoning
-settings take precedence over spawn parameters, so generated role names carry the effective native
-selection while direct base-role invocation remains safe. The mappings and eligible route
-classification are centralized in `build.mjs`.
-Portable builds do not receive inventories, Fast sidecars, aliases, or native profile metadata,
-but may still select Fast through the rendered Fast tier line on a harness the generation's
-qualification snapshot records as qualified.
+The execution-profile capability is a per-spawn tier line. For the five implementation roles
+selected by the validated project-routing table, the build renders a Fast tier line beside the
+Quality line of exactly that spawn site; no sidecars, aliases, variants or inventories exist. A run
+may select Fast only on a harness the generation's qualification snapshot records as qualified. The
+mappings and eligible route classification are centralized in `build.mjs`.
 
 `src/shared/build-delegated-run.md` (the `build` run body), `src/tools/refactor.md` and
 `src/tools/fix.md` are the only sources authorized to use a Fast profile reference, each only inside its initial implementation phase (the
 `profilePhaseAuthorizations` map in `build.mjs`). All three adopt it: `build` Phase 2, `refactor`
 Phase 3 after its Phase 2 baseline, and `fix` Phase 3 after its failing-test step, carry the five Fast references inline
 on the implementer selector lines and lazy-load the policy, whose "Initial implementation phase"
-section owns their shared packet contract, and the workflow-record fragment. A native artifact or
-valid inventory therefore does not make a run select Fast by itself: the adopting workflow executes the runtime
+section owns their shared packet contract, and the workflow-record fragment. A rendered Fast tier
+line therefore does not make a run select Fast by itself: the adopting workflow executes the runtime
 eligibility and capability gate for every initial packet immediately before selection, uses Fast
 only for the first attempted spawn of an eligible packet in an active generation, and continues a
 failed attempt exactly once with the routed Quality implementer from the retained state in the same
@@ -1115,7 +1098,7 @@ pass is Quality-only.
 ## Local pilot measurement boundary
 
 The shipped pilot runtime is a fourth dependency-free script subsystem. Its entry point, core,
-and protocol modules are copied byte-for-byte into every target, but all evidence belongs to the
+and protocol modules are copied byte-for-byte into the build, but all evidence belongs to the
 verified runtime root at `.effective-flow/model-tiering-pilot/` and, for the helper's
 gate-observation capability files, `.effective-flow/pilot-observation-handles/`; none belongs in
 `src/`, `dist/`,
@@ -1125,17 +1108,17 @@ gates, and enums. The build reconciles its policy projection with
 `src/shared/execution-profiles.md` and its documentation projection with the marked mirror in the
 [protocol guide](model-tiering-pilot-protocol.md).
 
-Configuration, lifecycle state, and native representation are intentionally independent. The
+Configuration, lifecycle state, and the rendered tier line are intentionally independent. The
 strict `executionProfiles.fast.enabled` row admits a project to the lifecycle, a generation owns
-baseline/active/suspended/review state, and native inventories prove only that artifacts agree with
-their installation. No one layer activates another. Setup block 10, from Guided or a Targeted
+baseline/active/suspended/review state, and the tier line proves only that the build rendered it.
+No one layer activates another. Setup block 10, from Guided or a Targeted
 request, writes the row and offers the confirmed `begin-baseline` and `resume` actions; `build`
 reads the row and the generation, never calls either action, and lets the helper activate a
 baseline generation, which it does only once the preregistered window and sample are met.
 
 `build` owns its workflow record through
 [`src/shared/pilot-measurement-workflow.md`](../../src/shared/pilot-measurement-workflow.md), loaded
-lazily in Phase 2. A measured run (enabled configuration, native harness, proven `baseline` or
+lazily in Phase 2. A measured run (enabled configuration, recognized harness, proven `baseline` or
 `active` generation) first calls `activate` when the generation is in `baseline`, classifies every
 initial packet under the state that results, reserves all of them with one `start`,
 calls `start-packet` immediately before each packet's first spawn and `finish-packet` when its
@@ -1331,11 +1314,9 @@ effective-flow/                        (Repo)
 │   ├── user-guide/           # End-user documentation (delivered to main)
 │   └── developer-guide/      # this document and its neighbors (develop only)
 ├── dist/                     # Generated, gitignored
-│   ├── claude/               # native skill + agents/effective-flow-*.md
-│   ├── codex/                # native skill + agents/effective-flow-*.toml
-│   └── portable/effective-flow/ # manager skill + workers/effective-flow-*.md
+│   └── portable/effective-flow/ # skill + workers/effective-flow-*.md
 ├── build.mjs                 # Build script (see build-system.md)
-├── install-skill.sh          # Default: drives DALO install/update; `local`: native checkout copy
+├── install-skill.sh          # Default: drives DALO install/update; `local`: portable checkout copy
 └── local-link.sh             # Developer build + symlink helper
 ```
 
@@ -1374,7 +1355,7 @@ as `host-timeout`. A check the environment refused to start for temporary lack o
 
 Completion preserves the approved plan as the source text and applies a bounded status/archive/completion-section transformation only after the existing independent-review and final-validation receipts are bound by `prepare-completion`. `seal-delivery` proves the staged tree against that basis. A changed product byte requires the independent marked `code-validator` formatting-only proof with exact before/after digests, or renewed affected review and final-validation receipts; a plan-only completion transformation keeps the original gates. The explicit completion-transform marker is therefore a separate code-validator site, alongside the caller and nesting-probe sites.
 
-The same completion basis and exact current plan accompany protected revalidation and user-gate continuation, preserving prepared product/index evidence without accepting stale validation results. The [snapshot contract](../../src/shared/build-run-contract.md#questions-and-same-agent-continuation) covers both unstaged file/directory replacements across helper, build-context and protected preparation readers; protected raw link observation precedes export classification and strict exported-file checks. A verified archival refusal can retain the plan at its original owning path, including an untracked original in a separately verified source checkout of the same repository. That source-only variant retains the actual bytes and origin in runtime state at handoff, without requiring plan publication or later access to the original source. The [build-run contract](../../src/shared/build-run-contract.md#preserve-acceptance-through-the-actual-completion-order) owns the refusal schema and its retained caller-observation route: retention binds the observation rather than authenticating a historical OS error, and DONE must disclose that the plan remains unarchived. Neither route grants new write or source-cleanup authority or replaces acceptance gates.
+The same completion basis and exact current plan accompany user-gate continuation, preserving prepared product/index evidence without accepting stale validation results. The [snapshot contract](../../src/shared/build-run-contract.md#questions-and-same-agent-continuation) covers both unstaged file/directory replacements across the helper and build-context readers. A verified archival refusal can retain the plan at its original owning path, including an untracked original in a separately verified source checkout of the same repository. That source-only variant retains the actual bytes and origin in runtime state at handoff, without requiring plan publication or later access to the original source. The [build-run contract](../../src/shared/build-run-contract.md#preserve-acceptance-through-the-actual-completion-order) owns the refusal schema and its retained caller-observation route: retention binds the observation rather than authenticating a historical OS error, and DONE must disclose that the plan remains unarchived. Neither route grants new write or source-cleanup authority or replaces acceptance gates.
 
 The optional bound `retainedFiles` record covers only archive obstructions, an unarchived original, or refused cleanup of the source original after canonical archival. An obstruction is the exact archive target or its independently verified blocking regular-file ancestor; typed target retention binds opaque symlink text or a complete bounded directory inventory without following links. It accompanies the completion pair through user gates and protected revalidation. Full snapshots and manifests remain authoritative; a separate deliverables projection excludes only exact proven non-product file/symlink leaves in the execution root from commit requirements. Root and path jointly identify every plan exception, so an external plan alone cannot exempt a same-named execution file. Normal canonical archival may separately prove removal of an identical execution copy already bound by the prepared regular-file manifest and matching stage-0 Git blob/mode; only its old metadata is excluded, after complete current absence is proved. This internal proof adds no caller schema or source ownership. Live retained items are checked before handoff, and those in a surviving execution checkout remain checked afterward. An owned checkout retained after cleanup also requires its actual canonical lifecycle record, unchanged creation identity, an accepted cleanup status and released locks, bound by the helper into the cleanup receipt and rechecked at DONE. DONE discloses every retained item and the surviving checkout even if an empty or ignored-only directory leaves Git clean. The contract owns these schemas and proofs, without a general ignore list or cleanup permission.
 

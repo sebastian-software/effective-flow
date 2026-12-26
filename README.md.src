@@ -62,8 +62,8 @@ the [upgrade guide](docs/user-guide/flow-upgrade.md).
   full instruction of a tool arrives only on invocation. This keeps sessions lean and
   prevents the token limit from being exhausted by tools loaded up front.
 - **One source, two harnesses.** Claude Code and Codex run with the same behavior,
-  built from a single `src/` tree into native direct-install targets and one portable manager
-  target – no separate worker contracts that drift apart.
+  built from a single `src/` tree into one portable skill – no separate builds or worker
+  contracts that drift apart.
 - **Skill discovery instead of rigid preloading.** Tools and agents detect at runtime which
   host skills are available and apply them situationally, instead of preloading a fixed
   list.

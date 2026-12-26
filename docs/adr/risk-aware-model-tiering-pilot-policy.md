@@ -4,6 +4,15 @@
 
 Active
 
+Status note, December 26, 2026: the native builds are removed ([One portable build](./one-portable-build.md)).
+The policy and the pilot protocol, including its digest and its wording about native roles and
+inventories, are unchanged, because a new protocol version would suspend open generations. New
+`build`, `refactor` and `fix` runs and new `merge-gate` observations are admitted only with
+installation kind `portable`; stored records with kind `native` stay readable and can be completed,
+reviewed and discarded. The statements below about generated native Fast sidecars, Codex tier
+variants and schema-2 native inventories describe the state until that date. Fast stays an opt-in
+per-spawn tier on a qualified portable harness.
+
 ## Context
 
 Effective Flow currently favors the strongest configured implementation capability for product

@@ -10,7 +10,7 @@ import {
   renderBody,
   resolveLazyIncludes,
 } from '../build-lib.mjs';
-import { AGENT_PROFILE_MAPPINGS, FAST_PROFILE_AGENTS } from './support/native-profile-config.mjs';
+import { AGENT_PROFILE_MAPPINGS, FAST_PROFILE_AGENTS } from './support/profile-config.mjs';
 
 const ROOT_DIR = fileURLToPath(new URL('..', import.meta.url));
 const SOURCE_DIR = join(ROOT_DIR, 'src');
@@ -123,54 +123,44 @@ test('automatic source coverage includes plan and finds no unguarded runtime wri
   assert.equal(eager.has('runtime-state-safety') || lazy.has('runtime-state-safety'), true);
 });
 
-test('the canonical guard and lazy-load pointer survive every harness render', () => {
+test('the canonical guard and lazy-load pointer survive the render', () => {
   const fixBody = extractBody(readSource('tools', 'fix.md'));
   const { body: resolvedFix } = resolveLazyIncludes(fixBody, { context: 'tools/fix.md' });
 
-  for (const harness of ['claude', 'codex', 'portable']) {
-    const renderedContract = renderBody(`${runtimeStateContract}\n`, harness, {
-      ...renderConfig,
-      context: `shared/runtime-state-safety.md (${harness})`,
-    });
-    const renderedFix = renderBody(resolvedFix, harness, {
-      ...renderConfig,
-      context: `tools/fix.md (${harness})`,
-    });
+  const renderedContract = renderBody(`${runtimeStateContract}\n`, {
+    ...renderConfig,
+    context: 'shared/runtime-state-safety.md',
+  });
+  const renderedFix = renderBody(resolvedFix, {
+    ...renderConfig,
+    context: 'tools/fix.md',
+  });
 
-    assert.match(
-      renderedContract,
-      /git check-ignore --no-index -- \.effective-flow\/config\.json/,
-      `sentinel predicate in ${harness}`,
-    );
-    assert.match(
-      renderedContract,
-      /git ls-files -- \.effective-flow\//,
-      `tracked-path predicate in ${harness}`,
-    );
-    assert.match(renderedContract, /from `RUNTIME_STATE_ROOT`/, `runtime root in ${harness}`);
-    assert.match(
-      renderedContract,
-      /exact absolute runtime-state handle/,
-      `absolute runtime handle in ${harness}`,
-    );
-    assert.match(
-      renderedContract,
-      /(?:preserv|retain|keep)[\s\S]{0,160}directory[\s\S]{0,160}(?:intent|trailing slash)/i,
-      `directory intent in ${harness}`,
-    );
-    assert.match(
-      renderedContract,
-      /directory (?:target|operand)[\s\S]{0,160}trailing slash/i,
-      `directory slash in ${harness}`,
-    );
-    assert.match(
-      renderedContract,
-      /file (?:target|operand)[\s\S]{0,160}(?:unchanged|as[- ]is)/i,
-      `file operand in ${harness}`,
-    );
-    assert.doesNotMatch(renderedContract, /\{\{(?:SKILL|AGENT):/);
-    assert.match(renderedFix, /shared\/runtime-state-safety\.md/, `lazy pointer in ${harness}`);
-  }
+  assert.match(
+    renderedContract,
+    /git check-ignore --no-index -- \.effective-flow\/config\.json/,
+    'sentinel predicate',
+  );
+  assert.match(renderedContract, /git ls-files -- \.effective-flow\//, 'tracked-path predicate');
+  assert.match(renderedContract, /from `RUNTIME_STATE_ROOT`/, 'runtime root');
+  assert.match(renderedContract, /exact absolute runtime-state handle/, 'absolute runtime handle');
+  assert.match(
+    renderedContract,
+    /(?:preserv|retain|keep)[\s\S]{0,160}directory[\s\S]{0,160}(?:intent|trailing slash)/i,
+    'directory intent',
+  );
+  assert.match(
+    renderedContract,
+    /directory (?:target|operand)[\s\S]{0,160}trailing slash/i,
+    'directory slash',
+  );
+  assert.match(
+    renderedContract,
+    /file (?:target|operand)[\s\S]{0,160}(?:unchanged|as[- ]is)/i,
+    'file operand',
+  );
+  assert.doesNotMatch(renderedContract, /\{\{(?:SKILL|AGENT):/);
+  assert.match(renderedFix, /shared\/runtime-state-safety\.md/, 'lazy pointer');
 });
 
 // Invariant: review writes only ignored, untracked runtime state; its memory lookup stays read-only.

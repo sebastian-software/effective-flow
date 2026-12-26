@@ -13,14 +13,13 @@ profile, writes a workflow record, or adds a setup invocation: Profile, Express,
 
 Explain first. `executionProfiles.fast.enabled` admits this project to the Quality/Fast field pilot
 of `{{SKILL:build}}`, `{{SKILL:refactor}}`, and `{{SKILL:fix}}`. Literal `true` permits the pilot lifecycle, but starts no baseline, activates
-no generation, proves no native capability, and never selects Fast by itself; while a baseline or
+no generation, proves no harness capability, and never selects Fast by itself; while a baseline or
 active generation exists, it also lets `{{SKILL:merge-gate}}` add anonymous period observations.
 Missing or `false` is disabled; a malformed, ambiguous, or unreadable value is invalid; both run
 every workflow as Quality. The key is a strict Boolean. Quality and Fast are provider-neutral
-intents whose native mapping ships with the build, so no model or provider name is ever configured.
-This installation is the `{{BUILD_TARGET}}` build. A native build selects Fast through its Fast
-sidecars; a `portable` build through its rendered Fast tier line, and only on a harness family its
-generation snapshot records as qualified.
+intents whose per-harness mapping ships with the build, so no model or provider name is ever configured.
+Fast is selected through the rendered Fast tier line, and only on a harness family the generation
+snapshot records as qualified.
 
 Show the recorded value as the configuration contract classifies it: `enabled`, `disabled`, or
 `invalid`. Preview an invalid value as `invalid – runs as Quality` and never repair it silently.
@@ -138,7 +137,7 @@ id and start time), and the reservation time, all removed when the record ends; 
 observation keeps its random capability in a helper-owned file below
 `<RUNTIME_STATE_ROOT>/.effective-flow/pilot-observation-handles/` until finalization reduces it to
 its hash;
-after activation, a Fast packet on a portable build has its own child transcript (Claude Code) or
+after activation, a Fast packet has its own child transcript (Claude Code) or
 rollout file (Codex) read locally for model, effort and host version only; on Claude Code the
 helper finds it through `CLAUDE_CODE_SESSION_ID` and `CLAUDE_CONFIG_DIR` and may list project folder
 names, never their contents, below the projects root;

@@ -2,7 +2,6 @@
   "name": "A portable requalification after start refuses each Fast spawn with PROFILE_UNAVAILABLE, and each packet starts as its admission-changed Quality fallback",
   "harness": "claude",
   "config": "true",
-  "installKind": "portable",
   "qualification": "qualified",
   "inventory": "active",
   "external": [

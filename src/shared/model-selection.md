@@ -32,9 +32,8 @@ when: the spawn site or preflight names the T3 delegation transport and no nativ
    For each input supply `harness: codex|claude`, the generated **Model selection site**, and `role`
    for a role-based site. For a correction without a site, supply the underlying base `role`.
    `role` is always the bare role name, such as `code-validator`; the helper rejects the rendered
-   `effective-flow-<role>` form, which `data.spawn.role` returns for a native selection.
-   `native: true` is only for an installed native named role; portable and built-in workers
-   use `false`. A missing model in the host's advertised catalog does not change the selection.
+   `effective-flow-<role>` form. An input accepts only the fields named here. A missing model in the
+   host's advertised catalog does not change the selection.
    For an unnamed handoff with no declared site, use explicit `fallback: true` and a `reason`;
    this resolves the existing standard fallback. Never use it to bypass an unknown site or role.
    A panel site (`Panel: yes` in `model-tiers`) requires `panelModel`: one model from the
@@ -52,21 +51,21 @@ when: the spawn site or preflight names the T3 delegation transport and no nativ
    `retry: true`, and `standard` → `deep-fast` always. It enforces the owning `model-tiers` move
    table, including floors and the site's downward-move flag.
 3. Use the returned `data.spawn.role` and `data.spawn.parameters` exactly, with the ordinary task
-   handoff and smallest supported inherited history. Native Codex roles are selected through
-   their returned sidecar, without model overrides. Built-in spawns receive the returned model
-   and effort parameters; their `role` identifies the loaded worker contract, never a custom
-   host role. Never copy the parent's settings or silently substitute a catalog entry.
+   handoff and smallest supported inherited history. The spawn is always a built-in one: it
+   receives the returned model and effort parameters, and `role` identifies the loaded worker
+   contract, never a custom host role. Never copy the parent's settings or silently substitute a
+   catalog entry.
    Retain the complete selection, exact parent/child identities and every resumed turn.
 4. A selection error stops dispatch. An actual host parameter rejection follows the bounded
    `model-tiers` fallback, preserving the original expected values; it cannot become a matching
    selection or a verified run by removing parameters. A host-forced model remains a disclosed
    override. Fast selection remains exclusively owned by `execution-profiles`; this helper
    cannot authorize Fast or replace its eligibility and measurement gates.
-5. **Fast values.** On a portable build, the first spawn of a packet `execution-profiles` selected
+5. **Fast values.** The first spawn of a packet `execution-profiles` selected
    as `fast` calls `fast` with exactly `harness` and the site's **Model selection site** instead of
    `select`, and uses `data.spawn.parameters` exactly. The lookup returns only the rendered Fast
-   tier values and authorizes nothing. `PROFILE_UNAVAILABLE` (a native build, which uses its
-   `-fast` sidecar) or any other error leaves that packet `profile-unavailable` before the spawn.
+   tier values and authorizes nothing. Any error leaves that packet `profile-unavailable` before
+   the spawn.
 
 Example for a built-in analysis spawn:
 
@@ -89,8 +88,8 @@ qualified harness record; any failed check is `mismatch`, no observation or an u
 passes the run's validation and review, and only leave the Fast metrics.
 
 Check as soon as the host exposes execution metadata, and **again before accepting the terminal
-result**, including after any resume. A spawn acknowledgment, requested parameters, sidecar
-contents and a worker's model claim are not evidence of its execution. No bootstrap/no-op turn
+result**, including after any resume. A spawn acknowledgment, requested parameters and a
+worker's model claim are not evidence of its execution. No bootstrap/no-op turn
 stands in for the later task turn.
 
 Call `verify` with the retained `selection`, exact `parentId` and `childId`, and a supported

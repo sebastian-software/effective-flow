@@ -9,14 +9,16 @@
 - Bound parent context during approved Feature delivery while retaining full implementation, review and validation.
 - Use one runner and continue that runner after questions, with the complete inline route as fallback.
 - Keep other workflows and model changes out of scope.
-- Require the paired recordings and native acceptance lanes before capability activation.
+- Require the paired recordings and portable lifecycle lanes before capability activation.
 
-**Implementation progress:** Source implementation merged with `47ce1457` (2026-11-01). Still open: the behavioural scenario recordings, the paired workloads and the native lanes recorded below; the plan stays open until those gates pass.
+**Implementation progress:** Source implementation merged with `47ce1457` (2026-11-01). Still open: the behavioural scenario recordings, the paired workloads and the portable lifecycle lanes recorded below; the plan stays open until those gates pass.
 
 **Current policy note (November 23, 2026):** The [pragmatic test and release policy](../adr/pragmatic-test-release-policy.md#recording-scope-and-capability-re-entry)
 supersedes earlier blanket release-freshness rules. This plan's build-context full populations,
-paired workloads, native lanes, and strict activation criteria still govern any claim of completion
+paired workloads, portable lifecycle lanes, and strict activation criteria still govern any claim of completion
 or capability activation.
+
+**Correction (December 26, 2026):** The native Claude Code and Codex builds and the protected macOS validation are removed ([One portable build](../adr/one-portable-build.md)). The two native Fast compatibility lanes of this plan become one portable lifecycle lane per harness, without a Fast attempt; Work package 4 and the acceptance criteria below say so. Dated progress entries, reviews and the addendum of 2026-10-23 record earlier states and keep their wording; where they say native lane, read portable lifecycle lane.
 
 ## Requirement
 
@@ -64,7 +66,7 @@ Out of scope: changing model mappings, enabling Fast, automatic compaction or cr
 | `src/tools/apply-plan.md`                                                                                                                        | Preserve source/status/clarification checks and pass a verified Feature-plan association into the single build dispatch seam.                        |
 | `src/shared/build-delegated-run.md` (new)                                                                                                        | Own existing build phases 2–7 and their authoritative includes without weakening their order or gates.                                               |
 | `src/shared/worktree-record-obligation.md`, `src/shared/worktree-lifecycle.md`, `src/shared/pr-review-integration.md`                            | Distinguish a build user pause from terminal workflow exit; preserve ownership, lock release and the originating interactive mode through the relay. |
-| `test/worktree-lifecycle.test.mjs`, `test/execution-profile-workflow-contract.test.mjs`                                                          | Protect paused dirty worktree continuation, native profile lifecycle and unchanged truly non-interactive behavior.                                   |
+| `test/worktree-lifecycle.test.mjs`, `test/execution-profile-workflow-contract.test.mjs`                                                          | Protect paused dirty worktree continuation, the execution-profile lifecycle and unchanged truly non-interactive behavior.                            |
 | `src/shared/build-run-contract.md` (new)                                                                                                         | Define the small caller/runner protocol, allowed question origins and exact validation/dispatch sequence.                                            |
 | `src/scripts/build-run.mjs`, `src/scripts/build-run-core.mjs` (new)                                                                              | Guarded control-artifact creation/read, digest binding, byte limits, reply matching and terminal validation.                                         |
 | `src/shared/model-tiers.md`, `build.mjs`                                                                                                         | Register runner/probe spawn sites, ship both helpers, preserve existing role/profile sites, measure caller budget.                                   |
@@ -139,7 +141,7 @@ Verify: simulated question/reply/continuation tests prove no repeated implementa
 
 Prerequisites: work packages 1–3.
 
-Use `evals/build-context/` on the existing scaffold. Keep fixtures local and forge mutations stubbed. The scaffold provisions portable output; declaring a Claude or Codex root profile does not turn that output into a native target or attest child execution. Include these six contract scenarios, with the scaffold's five independently recorded valid runs per scenario and truthful host/profile receipts:
+Use `evals/build-context/` on the existing scaffold. Keep fixtures local and forge mutations stubbed. The scaffold provisions portable output; declaring a Claude or Codex root profile does not attest child execution. Include these six contract scenarios, with the scaffold's five independently recorded valid runs per scenario and truthful host/profile receipts:
 
 1. Approved one-module Feature plan completes every required phase and returns evidence-backed success.
 2. Two-module Feature work receives an independent review correction and completes only after revalidation.
@@ -152,7 +154,7 @@ Separately record 20 paired bounded feature workloads on portable Quality output
 
 Add suite-specific bounded, redacted per-spawn observations of role, target, requested and actual model/effort, parent/child association and completion, derived from actual transcript evidence. The existing root profile receipt is not descendant evidence. Missing or mismatched required observations fail the affected coverage claim.
 
-Add a separate native compatibility lane for each native target. It must exercise an already-active Fast generation, one consumed Fast attempt, Quality continuation, a user pause/continuation and exactly-once finalization. Preserve transient-capability rules according to the decision recorded below; portable Quality recordings cannot stand in for this lane. Use suite-specific evidence adapters rather than widening every existing suite's root-receipt schema.
+Add a separate portable lifecycle lane for each harness, Claude Code and Codex, without a Fast attempt. It must exercise a question, its answer, a resume and exactly one completion, including a user pause/continuation. It adds to the paired Quality measurements and does not replace them. The transient-capability rules of the decision recorded below stay unchanged; paired Quality recordings cannot stand in for this lane. Use suite-specific evidence adapters rather than widening every existing suite's root-receipt schema.
 
 Proposed release gates use four predeclared harness/complexity cells, each containing five eligible paired slots. For every relative threshold, compute candidate/baseline for each pair and then the median of those five ratios; do not substitute a ratio of cohort medians. For absolute parent p95, use the nearest-rank estimator (rank ceil(0.95 × n)); with five observations this is the maximum and is reported as such. A cell needs all five eligible pairs and all required observations. Missing metrics leave it unproven; failures on a supported profile remain failed attempts, not replacement successes.
 
@@ -162,7 +164,7 @@ Proposed release gates use four predeclared harness/complexity cells, each conta
 - All independently specified fixture acceptance checks pass for baseline and candidate. Report rework/correction rounds and non-blocking observations; do not claim statistical proof of non-inferiority from twenty pairs.
 - Unsupported-depth runs remain compatibility evidence and do not enter performance-success cohorts; disclose their count/rate. A supported profile that repeatedly cannot complete is not silently removed from the denominator.
 
-Archive all twenty pair records and native compatibility evidence as sealed, suite-owned auxiliary evidence with immutable baseline build, candidate build and instrument identities. Extend pnpm eval build-context verify --mode strict to require the complete matrix, gate calculations and current candidate identity alongside the six behavioural scenarios. Raw transcripts and live capabilities stay private and outside published evidence.
+Archive all twenty pair records and the lifecycle lane evidence as sealed, suite-owned auxiliary evidence with immutable baseline build, candidate build and instrument identities. Extend pnpm eval build-context verify --mode strict to require the complete matrix, gate calculations and current candidate identity alongside the six behavioural scenarios. Raw transcripts and live capabilities stay private and outside published evidence.
 
 Measure the final proposed delegated-default source in the isolated unpublished checkout, then release that measured candidate without a later source-level activation toggle. Activation means delivery of this approved candidate, not a source edit after measurement. Existing build-identity normalization is authoritative; any source or instrument change outside its existing normalization invalidates the affected evidence and requires fresh recordings. If gates fail, retain the currently installed release and the explicit measurement failure; do not relax quality, change thresholds after observing results, or call a parent-only reduction a total-cost saving.
 
@@ -176,7 +178,7 @@ Measure the final proposed delegated-default source in the isolated unpublished 
 - [ ] Terminal evidence and the continuation artifact remain verifiable after normal baseline/wisdom cleanup and owned-worktree removal, using durable receipts and immutable Git identities.
 - [ ] The parent consumes compact results and referenced evidence rather than complete diffs/logs/reports, and a completed runner cannot absorb a new independent plan.
 - [ ] All six behavioural scenarios have five current valid recordings, complete actual-model/profile evidence and no failing quality/authority invariant.
-- [ ] All twenty portable Quality pairs, per-spawn observations and both native Fast compatibility lanes are archived and current; each five-pair cell passes its defined paired-ratio and nearest-rank gates before delivery of the delegated-default candidate.
+- [ ] All twenty portable Quality pairs, per-spawn observations and both portable lifecycle lanes are archived and current; each five-pair cell passes its defined paired-ratio and nearest-rank gates before delivery of the delegated-default candidate.
 - [ ] Required CI/distribution checks pass; affected existing eval evidence is refreshed before release; docs and skill-ownership relationships match the final contracts.
 
 Together these criteria mean: one approved-plan delivery completes with the same required quality/authority evidence while the supported parent path demonstrably stays substantially smaller, and the compatibility path remains truthful.
@@ -383,6 +385,9 @@ instrument requires repinning; this plan remains Not implemented and unarchived,
 in draft.
 
 ## 2026-10-23 — Bounded PR581 provisional release disposition (documentation addendum)
+
+Since December 26, 2026 the provisional release check, its protected host and the native lanes
+no longer exist; this addendum is history, and full strict acceptance is the only route.
 
 This addendum documents a separate release disposition for the bounded provisional
 implementation on feature PR581. It does not complete this plan, change the full acceptance

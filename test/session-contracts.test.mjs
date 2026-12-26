@@ -123,9 +123,9 @@ test('the router embeds the session-title checkpoints eagerly and no tool carrie
     'the resolved router must carry the session-title checkpoints verbatim',
   );
 
-  // The router's build is eager resolution plus per-harness rendering, so the fragment must come
-  // out of rendering unchanged on every target: a `{{…}}` token or an ask block added here would
-  // otherwise make the shipped routers differ from the source without any test noticing.
+  // The router's build is eager resolution plus rendering, so the fragment must come
+  // out of rendering unchanged: a `{{…}}` token or an ask block added here would
+  // otherwise make the shipped router differ from the source without any test noticing.
   const knownTools = new Set(
     readdirSync(new URL('src/tools/', repositoryRoot))
       .filter((entry) => entry.endsWith('.md'))
@@ -136,19 +136,17 @@ test('the router embeds the session-title checkpoints eagerly and no tool carrie
       .filter((entry) => entry.endsWith('.md'))
       .map((entry) => entry.replace(/\.md$/, '')),
   );
-  for (const harness of ['claude', 'codex', 'portable']) {
-    const context = `shared/session-title-checkpoints.md (${harness})`;
-    const rendered = renderBody(fragment, harness, {
-      exposedTools: [...knownTools],
-      agentPrefix: 'effective-flow-',
-      skillName: 'effective-flow',
-      knownTools,
-      knownAgents,
-      context,
-    });
-    assertNoUnresolvedEagerIncludes(rendered, { context });
-    assert.equal(rendered.trimEnd(), fragment.trimEnd(), harness);
-  }
+  const context = `shared/session-title-checkpoints.md`;
+  const rendered = renderBody(fragment, {
+    exposedTools: [...knownTools],
+    agentPrefix: 'effective-flow-',
+    skillName: 'effective-flow',
+    knownTools,
+    knownAgents,
+    context,
+  });
+  assertNoUnresolvedEagerIncludes(rendered, { context });
+  assert.equal(rendered.trimEnd(), fragment.trimEnd());
 
   for (const directory of ['src/tools', 'src/agents', 'src/shared']) {
     for (const file of readdirSync(new URL(`${directory}/`, repositoryRoot)).filter((entry) =>

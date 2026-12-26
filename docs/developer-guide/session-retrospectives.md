@@ -97,7 +97,7 @@ commands are not executed.
 
 For a Claude Code source, `retro` can attribute wall time between model and tool time. The bundled
 `scripts/session-timing.mjs` (core: `session-timing-core.mjs`, both in `RUNTIME_SCRIPT_FILES` and
-shipped to every target) reads one admitted Claude session file and that session's own subagent
+shipped with the skill) reads one admitted Claude session file and that session's own subagent
 files. The `retro-session-timing` fragment, lazy-loaded only for a Claude session ID or a supplied
 Claude JSONL export, owns the call shape, admission and output.
 

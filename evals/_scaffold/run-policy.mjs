@@ -15,7 +15,7 @@ export const ROUND_RUNS = 3;
 export const LEGACY_COMPLETE_RUNS = 5;
 
 // Suites whose hashed instrument hard-codes another pairing. build-context pairs five slots in
-// `provisional-release.mjs`, `archive.mjs` and `evidence.mjs`, all of them hashed, so it keeps five.
+// `archive.mjs` and `evidence.mjs`, both of them hashed, so it keeps five.
 export const SUITE_ROUND_RUNS = Object.freeze({ 'build-context': 5 });
 
 // Retries backed by a validated host-abort receipt count against this per-slot budget, never against

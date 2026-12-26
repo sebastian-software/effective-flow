@@ -167,7 +167,8 @@ export const QUALIFICATION_OUTCOMES = Object.freeze([
 ]);
 export const AUTHORITIES = Object.freeze(['same-sandbox-profile']);
 export const HARNESS_FAMILIES = Object.freeze(['claude', 'codex']);
-export const INSTALL_KINDS = Object.freeze(['native', 'portable']);
+// The portable build is the only installation kind, so the build and the lookup refuse a native row.
+export const INSTALL_KINDS = Object.freeze(['portable']);
 export const DELEGATION_STATES = Object.freeze([
   'top-level',
   'delegated-orchestrator',
