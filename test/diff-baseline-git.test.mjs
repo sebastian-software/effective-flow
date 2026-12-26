@@ -2626,6 +2626,22 @@ test('compare: hostile Git configuration neither runs a command nor shrinks the 
   );
 });
 
+test('compare: a submodule without a commit checked out leaves the snapshot as it was', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const inner = join(root, 'vendor/inner');
+  mkdirSync(inner, { recursive: true });
+  git(inner, 'init', '--initial-branch=main');
+  git(inner, 'commit', '--allow-empty', '-q', '-m', 'inner');
+  git(root, 'add', 'vendor/inner');
+  git(root, 'commit', '-q', '-m', 'gitlink');
+  git(inner, 'update-ref', '-d', 'refs/heads/main');
+  writeFileSync(join(root, 'tracked.txt'), 'changed\n');
+
+  const result = await ok(root, 'compare', compareInput(fixture, WORKING_TREE));
+  assert.deepEqual(result.entries, [{ status: 'M', path: 'tracked.txt' }]);
+});
+
 test('compare: a failure after the run directory was allocated leaves none behind', async (t) => {
   const fixture = repository(t);
   const { root } = fixture;

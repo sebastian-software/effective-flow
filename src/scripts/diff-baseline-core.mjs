@@ -727,6 +727,22 @@ async function snapshot(context, executionRoot, dir, { wholeScope = false } = {}
       }
       await rules.restore();
     }
+    // A submodule marked `ignore` must not keep its moved commit out of the snapshot. Git 2.56
+    // leaves it out of `git add -A` and, without `--force`, out of an add that names it as well.
+    // Naming the repository with `-f` records its checked-out commit whatever the mark says; for an
+    // entry already in the index it forces nothing else.
+    const staged = await stagedEntries(context, executionRoot, config, [], env);
+    const links = [];
+    for (const { name, gitlink } of staged.values()) {
+      if (
+        gitlink &&
+        !isBelowGitlink(name, staged) &&
+        (await holdsEntry(executionRoot, name, true))
+      ) {
+        links.push(name);
+      }
+    }
+    await withNames(links, (pathspec, addEnv) => add(['-f', '--sparse', ...pathspec], { addEnv }));
     const tree = (await git(context, executionRoot, [...config, 'write-tree'], { env })).stdout
       .toString('utf8')
       .trim();
