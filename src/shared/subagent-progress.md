@@ -32,7 +32,7 @@ instruction from the delegation mandate. A leaf checks its own actual tool and s
 parent; mismatch/denial uses fallback without retries. Send only to that parent: no sibling,
 broadcast, cross-session or ancestor messages, agent start/resume, permission forwarding or
 message-based approval. This is a behavior restriction, not technical recipient isolation; Claude
-SendMessage can address/resume other agents. Agent/Task remain absent from leaf permissions.
+SendMessage can address/resume other agents. Only this contract text forbids a leaf to start agents.
 
 ### Trusted strict context and compatibility
 

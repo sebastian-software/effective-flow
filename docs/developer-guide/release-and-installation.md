@@ -663,7 +663,9 @@ build included), the local copy marker with a matching path in a directory whose
 `effective-flow`, or the agent manifest of the former native installer together with a native
 skill directory. Everything else stays untouched, including a copy placed by another manager and
 a marker that is a link, names another path or cannot be read. Once DALO's result is verified,
-the installer also removes a leftover `.effective-flow.staging/` directory.
+the installer also removes a leftover `.effective-flow.staging/` directory of a linked target,
+unless it holds an earlier installation as `previous`: then nothing in it is deleted and the
+installer prints its path. The next local install clears it.
 
 **Nothing is removed before DALO can prove it will install the replacement.** The migration is
 gated on `dalo --json status` reporting the skill under `resolution.active_skills`. That gate is a

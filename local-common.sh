@@ -616,9 +616,10 @@ effective_flow_migrate_local_install() {
 }
 
 # Drop the work directory an interrupted local installation left in the linked
-# harnesses. Called only after DALO verified its result. The work directory may
-# hold the only copy of an earlier installation, so it stays while the slot is
-# empty; a link of that name is not this installer's and stays as well.
+# harnesses. Called only after DALO verified its result. DALO fills the slot, so a
+# filled slot says nothing about `previous`: that may be the only copy of an
+# installation nobody proved to be ours, and it is kept and named. A link of the
+# work directory's name is not this installer's and stays as well.
 effective_flow_discard_interrupted_install() {
   for discard_target in claude codex; do
     effective_flow_target_linked "$discard_target" "$1" || continue
@@ -627,10 +628,16 @@ effective_flow_discard_interrupted_install() {
       *) discard_dir="$CODEX_SKILLS" ;;
     esac
     discard_work="$discard_dir/$EFFECTIVE_FLOW_STAGING"
-    if [ ! -d "$discard_work" ] || [ -L "$discard_work" ] ||
-      ! effective_flow_exists "$discard_dir/effective-flow"; then
+    if [ ! -d "$discard_work" ] || [ -L "$discard_work" ]; then
       continue
     fi
+    if effective_flow_exists "$discard_work/previous"; then
+      printf 'Kept the earlier installation an interrupted local install left in %s\n' \
+        "$discard_work/previous"
+      continue
+    fi
+    # A dangling link in the slot is no installation.
+    [ -e "$discard_dir/effective-flow" ] || continue
     if rm -rf "$discard_work"; then
       printf 'Removed the interrupted local install %s\n' "$discard_work"
     else

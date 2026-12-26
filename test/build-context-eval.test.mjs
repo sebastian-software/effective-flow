@@ -1353,6 +1353,23 @@ test('verification requires exactly one lifecycle lane per harness and a portabl
   });
   assert.ok(lane(swapped, 'codex-cli').validityProblems.includes(receiptProblem));
 
+  // Invariant: a lifecycle record has no baseline run, so its receipt itself must name the approved
+  // clean source.
+  for (const source of [
+    { commit: digest('other-commit'), clean: true },
+    { commit: BASELINE_COMMIT, clean: false },
+  ]) {
+    const foreign = verify({
+      ...record('codex-cli'),
+      baselineBuildReceipt: envelope('build', { ...baselineReceipt.payload, source }),
+    });
+    assert.ok(
+      lane(foreign, 'codex-cli').validityProblems.includes(
+        'baseline build receipt names another source',
+      ),
+    );
+  }
+
   // Invariant: the lane declared before the launch decides the record kind, in both directions.
   const metrics = {
     parentPeakInput: 100,

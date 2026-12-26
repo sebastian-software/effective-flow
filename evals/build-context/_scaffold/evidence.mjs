@@ -1076,6 +1076,11 @@ export function verifyAdditionalEvidence(suite, { skillRoot, resultsDir }) {
         if (build.condition !== (index === 0 ? 'baseline' : 'candidate'))
           validityProblems.push('sealed build receipt condition changed');
         if (
+          index === 0 &&
+          (build.source?.commit !== BASELINE_COMMIT || build.source?.clean !== true)
+        )
+          validityProblems.push('baseline build receipt names another source');
+        if (
           build.membershipDigest !== digest(JSON.stringify(build.membership)) ||
           !build.membership['dist/portable/effective-flow/SKILL.md'] ||
           // The approved baseline commit still built other targets; the candidate builds only one.

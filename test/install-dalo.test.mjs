@@ -1134,7 +1134,7 @@ test('DALO driver: an interrupted local install is dropped only after a verified
     await mkdir(store, { recursive: true });
     const skills = [join(sandbox, 'claude/skills'), join(sandbox, 'home/.agents/skills')];
     for (const directory of skills) {
-      await mkdir(join(directory, STAGING_DIR, 'previous'), { recursive: true });
+      await mkdir(join(directory, STAGING_DIR, 'new'), { recursive: true });
       await symlink(store, join(directory, 'effective-flow'));
     }
     return { sandbox, staging: skills.map((directory) => join(directory, STAGING_DIR)), skills };
@@ -1154,6 +1154,36 @@ test('DALO driver: an interrupted local install is dropped only after a verified
     }
   });
 
+  // The filled slot is DALO's, so `previous` may be the only copy of an
+  // installation the user made, whatever its shape.
+  for (const [name, createPrevious] of [
+    [
+      'a directory',
+      async (path) => {
+        await mkdir(path);
+        await writeFile(join(path, 'local-change.md'), 'keep');
+      },
+    ],
+    ['a file', (path) => writeFile(path, 'keep')],
+    ['a link', (path) => symlink(ROOT_DIR, path)],
+    ['a dangling link', (path) => symlink(join(ROOT_DIR, 'does-not-exist'), path)],
+  ]) {
+    await t.test(`an earlier installation kept as ${name} survives and is named`, async (t) => {
+      const { sandbox, staging } = await prepare(t);
+      const previous = join(staging[0], 'previous');
+      await createPrevious(previous);
+      const result = await runDriver(sandbox, plan);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(await pathExists(previous), true);
+      assert.equal(await pathExists(join(staging[0], 'new')), true, 'nothing is deleted');
+      if (name === 'a directory') {
+        assert.equal(await readFile(join(previous, 'local-change.md'), 'utf8'), 'keep');
+      }
+      assert.equal(result.stdout.split('\n').filter((line) => line.includes(previous)).length, 1);
+      assert.equal(await pathExists(staging[1]), false, 'the other harness is still cleaned');
+    });
+  }
+
   await t.test('an unlinked target keeps it', async (t) => {
     const { sandbox, staging } = await prepare(t);
     const result = await runDriver(sandbox, [{ match: 'target link codex', exit: 1 }, ...plan]);
@@ -1168,17 +1198,26 @@ test('DALO driver: an interrupted local install is dropped only after a verified
     assert.deepEqual(await Promise.all(staging.map(pathExists)), [true, true]);
   });
 
-  await t.test('an empty slot or a foreign link keeps it', async (t) => {
+  await t.test('an empty slot keeps it', async (t) => {
     const { sandbox, staging, skills } = await prepare(t);
     await rm(join(skills[0], 'effective-flow'));
+    const result = await runDriver(sandbox, plan);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(await Promise.all(staging.map(pathExists)), [true, false]);
+  });
+
+  await t.test('a dangling slot link or a foreign staging link keeps it', async (t) => {
+    const { sandbox, staging, skills } = await prepare(t);
+    await rm(join(skills[0], 'effective-flow'));
+    await symlink(join(sandbox, 'gone'), join(skills[0], 'effective-flow'));
     const foreign = join(sandbox, 'foreign');
     await rename(staging[1], foreign);
     await symlink(foreign, staging[1]);
     const result = await runDriver(sandbox, plan);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(await pathExists(join(staging[0], 'previous')), true);
+    assert.equal(await pathExists(join(staging[0], 'new')), true);
     assert.equal(await readlink(staging[1]), foreign);
-    assert.equal(await pathExists(join(foreign, 'previous')), true);
+    assert.equal(await pathExists(join(foreign, 'new')), true);
   });
 });
 

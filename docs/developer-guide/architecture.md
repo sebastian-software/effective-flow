@@ -342,8 +342,8 @@ or overwrite newer state. Existing terminal checks, authority and leaf boundarie
 Counts require fixed comparable units; ETA requires a credible external source and scope. The
 contract owns those metric rules. It adds no timers, polling, transcript reads, status stores,
 progress-only agents or clock-only calls, and promises no periodic update during one blocking call.
-The Claude setup allowlist adds only the approved `SendMessage` capability; `Agent` and `Task` stay out of
-it. Whole workflow delegations, strict dispatches and nested relays now carry optional,
+A worker sends progress only when its host offers the messaging tool, and the contract text alone
+forbids it to start agents. Whole workflow delegations, strict dispatches and nested relays now carry optional,
 versioned metadata only after receiver selection verifies support; unverified receivers retain the
 legacy header-free format and phase fallback. Transport activation remains blocked for unobserved
 target/mode shapes. Broader coverage is not planned
