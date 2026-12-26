@@ -1199,8 +1199,12 @@ reviewer's routed bucket's slice of the path list; baseline and tree OIDs stay w
 orchestrator. The four reviewer workers eagerly include
 [`src/shared/reviewer-assigned-change.md`](../../src/shared/reviewer-assigned-change.md): given a
 diff path, they assess its hunks for their assigned paths and read other hunks and full files only
-for context, never relying on the implementer's report; without one, as in `review`, they review
-the assigned files as before. When
+for context, never relying on the implementer's report; without one, as for the entire codebase or
+a described area in `review`, they review the assigned files as before. `review` hands over a diff
+for every diff scope (uncommitted changes, commit, range, branch, pull request) from the fourth
+operation `compare`, defined in [`src/shared/review-scope.md`](../../src/shared/review-scope.md);
+there the diff is the change and, when the checkout is not the reviewed head, working-tree files
+are context only. When
 `iterate` or `apply-review` runs several items in one checkout and the delegation handoff supplies
 an owned or affected file set, the item renders only that literal path scope, so a sibling's edits
 never enter its change.

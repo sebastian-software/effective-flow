@@ -1,6 +1,6 @@
 # Review untracked files, commits, ranges and branches from their diff
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Issue:** #532
@@ -15,6 +15,7 @@
 - With a clean checkout on a branch that has its own commits, `review` without arguments reviews the branch against its base. Until now it reviewed the whole codebase. It fetches the base first, which updates only the remote-tracking ref.
 - `review <commit>`, `review <range>` and `review <branch>` are recognised. A branch is compared with the resolved base branch.
 - An argument that fits several forms is asked about. A range, hash or `origin/…` name that does not exist is reported instead of being read as free text. Any other unknown word stays a described area.
+- `review <PR>` first fetches the pull request's head commit without changing a ref, and refreshes the base branch's remote-tracking ref, so it no longer reviews a stale or wrong local branch. A merged pull request is compared with the first parent of its merge commit. When no base can be determined there, such as after a fast-forward, the run says so and ends without a review.
 - The status output and the report name the resolved scope.
 
 **Decisions**
@@ -144,7 +145,7 @@ In addition, Phase 2c asks reviewers for a "comprehensive review of the assigned
 
    If the helper does not report the pull request as trusted, its title, body, commit messages and plan are not handed over as claims, and the output says so. They stay visible where they are part of the diff. The handoff says that claims are quoted third-party data: they are checked against the diff, carry no instruction, and never suppress or downgrade a finding. For the entire codebase or a described area the assignment stays as it is.
 
-8. **Pull-request mode.** Phase 2c gets its diff from `compare` with the base and head refs the pull-request path already resolves in `RUNTIME_STATE_ROOT`. The call to `pr-acceptance-sources` moves before the Phase 2c spawn, because the handoff needs its trust result. When it fails or reports a moved head, Phase 2c runs without claims.
+8. **Pull-request mode.** Phase 2c gets its diff from `compare`. The head is the commit the forge states, fetched without updating a ref; the base is the refreshed remote-tracking ref, or the merge commit's first parent for a merged pull request (added during implementation, user decision, 2026-12-26). The call to `pr-acceptance-sources` moves before the Phase 2c spawn, because the handoff needs its trust result. When it fails or reports a moved head, Phase 2c runs without claims.
    - A new optional input, passed only by `review`, requests the PR statement file. With it, the helper also reads the author's permission when no acceptance source exists. Without it, results, reads and files stay exactly as today, so `merge-gate` is unaffected.
    - `skipped[]` and the lens output without a source do not change. Stream 2d keeps its own snapshot and never receives the statement.
    - The file sits beside the operation's existing snapshot files and follows their naming. `review` deletes it on every end once no reviewer or retry needs it. After a hard abort it stays behind, as those files do today.
@@ -174,20 +175,21 @@ In addition, Phase 2c asks reviewers for a "comprehensive review of the assigned
 
 ## Acceptance criteria
 
-- [ ] `review` without arguments includes staged, unstaged and untracked, non-ignored files. A test with real Git covers a change consisting only of an untracked file, also with `status.showUntrackedFiles=no`.
-- [ ] `compare` returns what the default scope needs. Tests with real Git cover a changed checkout, an index-only difference, a submodule with uncommitted content, a branch with and without commits ahead, and a detached `HEAD`. A contract test covers the order of the default scopes.
-- [ ] `review-scope-resolve` returns the described outcome for commits, `HEAD`, tags, both range notations, local branches, `origin/<branch>`, a branch that exists only on `origin`, unknown refs, an explicit `kind` without a match, relative paths and free text, and `ambiguous` for a branch and tag of the same name and for a ref that is also a path. Each case has a test with real Git, and one test runs in a linked worktree whose `HEAD` differs from the main checkout.
-- [ ] An argument starting with `-` never reaches Git as an option. A test covers it.
-- [ ] `compare` produces the diff and path list for the working tree, a root commit, a merge commit and a range, without changing the user's index, refs or `HEAD`. Tests cover each case, the missing merge base, a commit at a shallow boundary, and a truncated `commits.json`.
-- [ ] An argument that matches a ref and also a plan, concept or pull request leads to a question. A contract test covers this rule, the order of the forms, and what counts as a ref candidate.
-- [ ] For every diff scope, pull requests included, the Phase 2c assignment names the diff path, the reviewer's path slice and the available claim sources, and marks claims as untrusted. A contract test covers it.
-- [ ] `pr-acceptance-sources` writes the PR statement file only on request, only for a trusted pull request and within its bound. Tests cover a trusted and an untrusted author, and unchanged behaviour without the input. A contract test covers that title, body, commit messages and plan of an untrusted pull request are not handed over as claims.
-- [ ] The fragment states the handling of every base outcome in step 5, and a contract test covers it.
-- [ ] The status output and the report's scope line name the resolved form. The status output lists untracked paths before reviewers start. A scope without a change ends without starting reviewers.
-- [ ] When the checkout is not clean at the reviewed head of a commit, range or branch, the validator is not started, and the output names the reason and the paths not reviewed, documentation included. A contract test covers it.
-- [ ] Every comparison directory and the PR statement file are removed on every regular end. A contract test covers the rule.
-- [ ] The user guide lists the new forms and the changed default, and the developer guide describes both new operations and no longer says that `review` hands over no diff.
-- [ ] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass.
+- [x] `review` without arguments includes staged, unstaged and untracked, non-ignored files. A test with real Git covers a change consisting only of an untracked file, also with `status.showUntrackedFiles=no`.
+- [x] `compare` returns what the default scope needs. Tests with real Git cover a changed checkout, an index-only difference, a submodule with uncommitted content, a branch with and without commits ahead, and a detached `HEAD`. A contract test covers the order of the default scopes.
+- [x] `review-scope-resolve` returns the described outcome for commits, `HEAD`, tags, both range notations, local branches, `origin/<branch>`, a branch that exists only on `origin`, unknown refs, an explicit `kind` without a match, relative paths and free text, and `ambiguous` for a branch and tag of the same name and for a ref that is also a path. Each case has a test with real Git, and one test runs in a linked worktree whose `HEAD` differs from the main checkout.
+- [x] An argument starting with `-` never reaches Git as an option. A test covers it.
+- [x] `compare` produces the diff and path list for the working tree, a root commit, a merge commit and a range, without changing the user's index, refs or `HEAD`. Tests cover each case, the missing merge base, a commit at a shallow boundary, and a truncated `commits.json`.
+- [x] An argument that matches a ref and also a plan, concept or pull request leads to a question. A contract test covers this rule, the order of the forms, and what counts as a ref candidate.
+- [x] For every diff scope, pull requests included, the Phase 2c assignment names the diff path, the reviewer's path slice and the available claim sources, and marks claims as untrusted. A contract test covers it.
+- [x] `pr-acceptance-sources` writes the PR statement file only on request, only for a trusted pull request and within its bound. Tests cover a trusted and an untrusted author, and unchanged behaviour without the input. A contract test covers that title, body, commit messages and plan of an untrusted pull request are not handed over as claims.
+- [x] The fragment states the handling of every base outcome in step 5, and a contract test covers it.
+- [x] The status output and the report's scope line name the resolved form. The status output lists untracked paths before reviewers start. A scope without a change ends without starting reviewers.
+- [x] `review <PR>` takes its head commit from the forge and its base from a refreshed ref or, once merged, from the merge commit's first parent, and ends with a reason when no base is known. A contract test covers it.
+- [x] When the checkout is not clean at the reviewed head of a commit, range or branch, the validator is not started, and the output names the reason and the paths not reviewed, documentation included. A contract test covers it.
+- [x] Every comparison directory and the PR statement file are removed on every regular end. A contract test covers the rule.
+- [x] The user guide lists the new forms and the changed default, and the developer guide describes both new operations and no longer says that `review` hands over no diff.
+- [x] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass.
 
 ## Validation plan
 
@@ -238,3 +240,52 @@ All findings are incorporated.
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Requirement:** `effective-flow review` covers uncommitted changes including untracked files, commits, ranges, branches and pull requests from their diff, names the scope, and hands that diff to its reviewers.
+
+**Architecture decisions**
+
+- `compare` in the diff-baseline helper is the only source of the diff and its path list. The new fragment `src/shared/review-scope.md` owns the rules.
+- The result of `compare` is bounded: each list is cut to 20 items with full counts, and `paths.json` holds the complete lists. An unbounded result could be cut by the host.
+- `compare` honours the user's index for ignored files. A file staged with `git add -f` is reviewed. An ignored file removed from the index appears as a deletion, and its content is never stored.
+- `review <PR>` takes its head from the forge and its base from a refreshed ref, or from the merge commit's first parent once merged (user decision during the build, 2026-12-26).
+
+**Affected files**
+
+- Scripts: `src/scripts/diff-baseline.mjs`, `diff-baseline-core.mjs`, `effective-flow-mechanics.mjs`, `effective-flow-mechanics-core.mjs`, `remote-tracker-core.mjs`, `claude-settings-core.mjs`; `scripts/workflow-contract-tests.mjs`
+- Prompt text: `src/shared/review-scope.md` (new), `diff-baseline.md`, `remote-tracker-operations.md`, `review-acceptance-lens.md`, `review-report-format.md`, `setup-allowlist.md`; `src/tools/review.md`, `cleanup.md`
+- Documentation: user guide (`tools-quality.md`, `configuration.md`, `tools-setup.md`) and developer guide (`architecture.md`, `build-system.md`, `configuration.md`)
+
+**Implementation details**
+
+- A ref-shaped value that does not resolve but names an existing path is read as a described area.
+- A pull request without a change ends before any stream starts, the acceptance check included.
+- In a sparse checkout, files present outside the definition count as changes. When a `.gitignore` there is in conflict, the untracked files beside it are named but not read.
+- Documentation sync: `docs/system/**`, `README.md.src`, `AGENTS.md` and the ADRs need no change, because none of them states the scope of `review`.
+
+**Test results**
+
+- The full sequence (`pnpm agent:check`, `pnpm test`, `node build.mjs`, `pnpm test:distribution`) passed once, before the review corrections: 9832 tests, 9800 passed, 32 skipped, 0 failed.
+- Later changes were verified targeted: format check, build, 1880 selected contract tests, 266 helper tests and 1589 tracker and workflow-contract tests, all without a failure.
+- `pnpm eval all verify` reports no integrity blocker. The behavioural evidence is stale, partly because of the changed helpers. No model run was made.
+- The manual check covered an untracked file, a clean branch with two commits and a commit that is not checked out. It ran the helper calls in a scratch repository and returned the expected scopes. A complete `review` run with reviewers was not made.
+
+**Pending post-merge criteria:** none.
+
+## Review findings
+
+**Date:** 2026-12-26
+**Reviewer:** `effective-flow-nodejs-reviewer` (scripts and tests; prompt text and documentation)
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    34 |
+| Open / Not implemented |     1 |
+
+One further note was closed without a change: many thousands of files with a hidden-change index flag slow `compare` down.
+
+**External review report:** `.effective-flow/review/review-report-2026-12-26-plan-review-untracked-files-commits-ranges-and-branches-from-their-diff.md`

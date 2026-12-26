@@ -682,8 +682,8 @@ worktree is half gone. A file that no record ID names is blocked with `invalid-r
 name is not shown. A worktree that an invalid record names is not also listed as recordless.
 
 Cleanup also lists **stale diff baselines**: the `.effective-flow/runs/<RUN_ID>/diff-baseline/`
-directories that an aborted `build`, `fix`, or `refactor` run left behind (see
-[Implement a change](tools-implement.md)). They can contain working-tree content, including
+directories that an aborted `build`, `fix`, `refactor` or `review` run left behind (see
+[Implement a change](tools-implement.md) and [Ensure quality](tools-quality.md)). They can contain working-tree content, including
 secrets. Each appears in the dry run with its run ID (the run's start timestamp) and a warning that
 a run still in progress needs its directory; its age is never taken as proof that it is abandoned.
 Stale diff baselines get their own confirmation instead of sharing the legacy-remnant question:

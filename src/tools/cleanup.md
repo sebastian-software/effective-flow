@@ -152,8 +152,8 @@ The skill knows exactly these four classes of migration remnants, each with its 
 Linked worktrees are a separate cleanup class, not a fifth migration remnant. Existing
 worktrees are never treated as legacy merely because they predate lifecycle recording.
 
-Stale diff baselines are another separate class: an aborted `{{SKILL:build}}`, `{{SKILL:fix}}`, or
-`{{SKILL:refactor}}` run leaves its `.effective-flow/runs/<RUN_ID>/diff-baseline/` directory
+Stale diff baselines are another separate class: an aborted `{{SKILL:build}}`, `{{SKILL:fix}}`,
+`{{SKILL:refactor}}` or `{{SKILL:review}}` run leaves its `.effective-flow/runs/<RUN_ID>/diff-baseline/` directory
 behind, and its diff can hold working-tree secrets. Nothing proves such a directory abandoned:
 list each with its run ID (the run's start timestamp), warn that a run still in progress needs its
 directory, and never infer staleness from age.

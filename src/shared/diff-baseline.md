@@ -19,7 +19,8 @@ operation `capture`, `render`, or `discard`. Send exactly one JSON object on sta
 accept only its single JSON envelope on standard output; an envelope with `ok: false` or a
 non-zero exit stops the step and is reported with its error code. The helper owns run-directory
 allocation, the ignore and symlink guards, the private snapshot index and object store, and atomic
-file replacement. Never reproduce those writes by hand.
+file replacement. Never reproduce those writes by hand. Its fourth operation, `compare`, belongs to
+`{{SKILL:review}}` and is defined in `review-scope`.
 
 ### Capture
 

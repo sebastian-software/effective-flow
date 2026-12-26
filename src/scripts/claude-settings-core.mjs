@@ -232,12 +232,12 @@ export const ISSUE_STATE_SYNC_ALLOWLISTED_OPERATIONS = Object.freeze(['discover'
 // computations, `thread-ledger-lookup`, a local read of runtime state, `merge-proof-local`, a
 // local Git read whose merged objects land only in a temporary private object directory, and
 // `plan-closeout-check`, a local Git read of the merge-base diff and plan blobs. Never a
-// forge mutation. The `pr-acceptance-sources` operation writes a private runtime snapshot under
-// `.effective-flow/`, and `pr-wake-wait` its own no-clobber result file below
-// `.effective-flow/pr-wake/`, which only the local `pr-wake-result` removes again: the one file its
-// call names, through the runtime-state guard, after its record matched the caller's wait. A
-// remote-tracker read may also remove only the input file named by its own guarded `{inputFile}`
-// call below `.effective-flow/remote-tracker/inputs/`.
+// forge mutation. The `pr-acceptance-sources` operation writes a private runtime snapshot, on request
+// with the pull request's title and body, under `.effective-flow/`, and `pr-wake-wait` its own
+// no-clobber result file below `.effective-flow/pr-wake/`, which only the local `pr-wake-result`
+// removes again: the one file its call names, through the runtime-state guard, after its record
+// matched the caller's wait. A remote-tracker read may also remove only the input file named by its
+// own guarded `{inputFile}` call below `.effective-flow/remote-tracker/inputs/`.
 export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'repository-resolve',
   'probe',

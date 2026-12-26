@@ -7,10 +7,11 @@ never a source.
 
 ### Source collection
 
-At the start of Phase 2, together with 2a-2c, make exactly this one call from any directory:
+At the start of Phase 2, before the parallel spawns because the Phase-2c handoff needs its trust
+result, make exactly this one call from any directory:
 
 ```text
-node <skill-root>/scripts/remote-tracker.mjs pr-acceptance-sources <<< '{"cwd":"<RUNTIME_STATE_ROOT>","number":<PR number>,"headSha":"<head SHA>","planDir":"<plan.dir>","snapshotSessionId":"<SESSION_ID>"}'
+node <skill-root>/scripts/remote-tracker.mjs pr-acceptance-sources <<< '{"cwd":"<RUNTIME_STATE_ROOT>","number":<PR number>,"headSha":"<head SHA>","planDir":"<plan.dir>","snapshotSessionId":"<SESSION_ID>","prStatement":true}'
 ```
 
 Each call is exactly one such command, with `<skill-root>` and every JSON value spelled out
@@ -27,15 +28,16 @@ The inputs `issues`, `noCriteria` and `postMerge` belong to `{{SKILL:merge-gate}
 merged issues without stated criteria (`merge-gate-issue-judgment`); this lens never passes them,
 so its sources and verdicts stay as stated here.
 
-`headSha` is the full commit the review's rooted reads resolve as `<head>`
-(`git rev-parse --verify '<head>^{commit}'`, run from `RUNTIME_STATE_ROOT`). The helper is the only
+`headSha` is the head OID that "Pull-request commits" of `review-scope` determined, the same one its
+comparison uses, never one resolved from a branch name. The helper is the only
 reader of the pull-request body, the issues, the published plan and the ADR candidates; it applies
 the trust gate, the criteria extraction and every bound itself. A nonzero exit, an unparsable
 envelope or `ok: false` fails closed: 2d produces nothing and the summary reads "acceptance not
 assessed: `<code>`". `HEAD_MOVED` reads "the pull request moved during this review; acceptance not
 assessed". A failure with `error.retryable: true` (the base branch moved) is retried once with the
-identical call. Neither stops the other streams. Without any source, the helper's own `pr-read`,
-which detects `HEAD_MOVED`, is the one read beyond the pull-request resolution.
+identical call. Neither stops the other streams; Phase 2c then runs without claims. Without any source, the helper's own `pr-read`,
+which detects `HEAD_MOVED`, and for `prStatement` the author's permission are the only reads beyond the
+pull-request resolution.
 
 Read `data` only through its fields:
 
@@ -49,6 +51,9 @@ Read `data` only through its fields:
 - `pullRequest.mergeBase`, `skipped[]` (`source`, `reason`, optional `reference`, `mode`,
   `externalTool`, `code`) and `truncated[]` (`source`, `bound`, `limit`, optional `path`, `size`, `criteria`).
 - `snapshot`: `null`, or `diffPath`, `sourcesPath`, `diffBytes`, `diffTruncated`.
+- `prStatement`: `trusted`, `reason`, `path` (`null` unless trusted), `bytes`, `truncated`; returned
+  also without an acceptance source. It serves only the Phase-2c handoff: `review-scope` owns its use
+  and its deletion, and stream 2d never receives the file.
 
 Each criterion is `{key, key8, text, displayText, displayTruncated}`; `key` stays derived from the raw
 `text`, and the snapshot and every published line use only the neutralized `displayText`. A criterion

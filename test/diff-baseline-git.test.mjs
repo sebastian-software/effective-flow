@@ -1458,3 +1458,1243 @@ test('a rename inside the delta is reported with its old and new path', async (t
   assert.match(patch, /^rename from src\/a\.txt$/m);
   assert.match(patch, /^rename to src\/renamed\.txt$/m);
 });
+
+// ---------------------------------------------------------------------------------------------
+// compare (plan 2026-12-26 "Approach" step 2): every case runs through `operate`, so each one also
+// proves that the index, every ref, HEAD, the stash and the git directory stay as they were.
+
+function compareInput(fixture, source, overrides = {}) {
+  return captureInput(fixture, { source, ...overrides });
+}
+
+const WORKING_TREE = { kind: 'working-tree' };
+
+function commitAll(root, message, files = {}) {
+  for (const [name, content] of Object.entries(files)) {
+    mkdirSync(join(root, name, '..'), { recursive: true });
+    writeFileSync(join(root, name), content);
+  }
+  git(root, 'add', '--all');
+  git(root, 'commit', '--allow-empty', '-q', '-m', message);
+  return git(root, 'rev-parse', 'HEAD');
+}
+
+function entryPaths(result) {
+  return result.entries.map((entry) => entry.path);
+}
+
+function readJson(file) {
+  return JSON.parse(readFileSync(file, 'utf8'));
+}
+
+test('compare: an untracked file alone is the working-tree scope, also with showUntrackedFiles=no', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  writeFileSync(join(root, 'brand-new.txt'), 'only untracked\n');
+  for (const setting of [null, 'no']) {
+    if (setting !== null) git(root, 'config', 'status.showUntrackedFiles', setting);
+    const result = await ok(
+      root,
+      'compare',
+      compareInput(fixture, WORKING_TREE, { sessionId: `${SESSION}-${setting}` }),
+    );
+    if (setting === 'no') {
+      // The precondition: the user's own status hides the file.
+      assert.equal(git(root, 'status', '--porcelain'), '');
+    }
+    assert.deepEqual(result.entries, [{ status: 'A', path: 'brand-new.txt' }], String(setting));
+    assert.deepEqual(entryPaths(result), ['brand-new.txt']);
+    assert.deepEqual(result.untrackedPaths, ['brand-new.txt']);
+    assert.deepEqual(result.indexOnlyPaths, []);
+    assert.deepEqual(result.dirtySubmodules, []);
+    assert.equal(result.baseOid, git(root, 'rev-parse', 'HEAD'));
+    assert.equal(result.headOid, null);
+    assert.equal(result.commitsPath, null);
+    assert.equal(result.cleanAtReviewedHead, null);
+    assert.match(readFileSync(result.diffPath, 'utf8'), /^\+only untracked$/m);
+    assert.deepEqual(readJson(result.pathsPath).entries, result.entries);
+  }
+});
+
+test('compare: staged and unstaged changes and untracked files form one scope', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  commitFiles(root, { 'a.txt': 'a\n', 'b.txt': 'b\n' });
+  writeFileSync(join(root, 'a.txt'), 'a staged\n');
+  git(root, 'add', 'a.txt');
+  writeFileSync(join(root, 'b.txt'), 'b unstaged\n');
+  writeFileSync(join(root, 'staged-new.txt'), 'staged new\n');
+  git(root, 'add', 'staged-new.txt');
+  writeFileSync(join(root, 'loose.txt'), 'loose\n');
+  // A file both staged and edited again after staging counts with its working-tree content.
+  writeFileSync(join(root, 'tracked.txt'), 'tracked staged\n');
+  git(root, 'add', 'tracked.txt');
+  writeFileSync(join(root, 'tracked.txt'), 'tracked staged, then edited\n');
+
+  const result = await ok(root, 'compare', compareInput(fixture, WORKING_TREE));
+  assert.deepEqual(byPath(result.entries), {
+    'a.txt': { status: 'M', path: 'a.txt' },
+    'b.txt': { status: 'M', path: 'b.txt' },
+    'loose.txt': { status: 'A', path: 'loose.txt' },
+    'staged-new.txt': { status: 'A', path: 'staged-new.txt' },
+    'tracked.txt': { status: 'M', path: 'tracked.txt' },
+  });
+  // Only the file Git does not know is untracked; staged and tracked paths are not.
+  assert.deepEqual(result.untrackedPaths, ['loose.txt']);
+  assert.deepEqual(result.indexOnlyPaths, []);
+  const patch = readFileSync(result.diffPath, 'utf8');
+  assert.match(patch, /^\+a staged$/m);
+  assert.match(patch, /^\+b unstaged$/m);
+  assert.match(patch, /^\+tracked staged, then edited$/m);
+  assert.doesNotMatch(patch, /^\+tracked staged$/m);
+});
+
+test('compare: ignored files and the runtime state directory never enter the scope', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  writeFileSync(join(root, 'debug.log'), 'ignored\n');
+  writeFileSync(join(root, '.effective-flow/scratch.txt'), 'runtime state\n');
+  writeFileSync(join(root, 'visible.txt'), 'visible\n');
+  const result = await ok(root, 'compare', compareInput(fixture, WORKING_TREE));
+  assert.deepEqual(entryPaths(result), ['visible.txt']);
+  assert.deepEqual(result.untrackedPaths, ['visible.txt']);
+  const patch = readFileSync(result.diffPath, 'utf8');
+  for (const absent of ['debug.log', 'scratch.txt', 'runtime state', '.effective-flow']) {
+    assert.ok(!patch.includes(absent), absent);
+  }
+});
+
+test('compare: a staged change reverted in the working tree is an index-only difference', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  writeFileSync(join(root, 'tracked.txt'), 'staged change\n');
+  git(root, 'add', 'tracked.txt');
+  writeFileSync(join(root, 'tracked.txt'), 'tracked\n');
+  assert.notEqual(git(root, 'diff', '--cached', '--name-only'), '');
+  const result = await ok(root, 'compare', compareInput(fixture, WORKING_TREE));
+  assert.deepEqual(result.entries, []);
+  assert.deepEqual(entryPaths(result), []);
+  assert.deepEqual(result.untrackedPaths, []);
+  assert.deepEqual(result.indexOnlyPaths, ['tracked.txt']);
+  assert.equal(readFileSync(result.diffPath).length, 0);
+});
+
+test('compare: a submodule with uncommitted content is named and appears in no diff', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const inner = join(root, 'vendor/inner');
+  mkdirSync(inner, { recursive: true });
+  git(inner, 'init', '--initial-branch=main');
+  writeFileSync(join(inner, 'inside.txt'), 'inside\n');
+  git(inner, 'add', 'inside.txt');
+  git(inner, 'commit', '-m', 'inner');
+  git(root, 'add', 'vendor/inner');
+  git(root, 'commit', '-m', 'gitlink');
+  writeFileSync(join(inner, 'inside.txt'), 'inside, edited but not committed\n');
+  writeFileSync(join(inner, 'secret.txt'), 'never diffed\n');
+
+  const result = await ok(root, 'compare', compareInput(fixture, WORKING_TREE));
+  assert.deepEqual(result.dirtySubmodules, ['vendor/inner']);
+  assert.deepEqual(result.entries, []);
+  assert.deepEqual(result.untrackedPaths, []);
+  const patch = readFileSync(result.diffPath, 'utf8');
+  assert.equal(patch, '');
+  // The same checkout is not clean at its own HEAD.
+  const head = git(root, 'rev-parse', 'HEAD');
+  const atHead = await ok(
+    root,
+    'compare',
+    compareInput(fixture, { kind: 'commit', commit: head }, { sessionId: `${SESSION}-b` }),
+  );
+  assert.equal(atHead.cleanAtReviewedHead, false);
+  assert.deepEqual(atHead.dirtySubmodules, ['vendor/inner']);
+});
+
+test('compare: an unborn branch compares against the empty tree', async (t) => {
+  const fixture = repository(t, { commit: false });
+  const { root } = fixture;
+  writeFileSync(join(root, 'first.txt'), 'first\n');
+  const result = await ok(root, 'compare', compareInput(fixture, WORKING_TREE));
+  assert.equal(result.baseOid, null);
+  assert.equal(result.currentHead, null);
+  assert.deepEqual(byPath(result.entries), {
+    '.gitignore': { status: 'A', path: '.gitignore' },
+    'first.txt': { status: 'A', path: 'first.txt' },
+  });
+  assert.match(readFileSync(result.diffPath, 'utf8'), /^\+first$/m);
+});
+
+test('compare: a detached HEAD is the base of the working tree and can be the reviewed head', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const second = commitAll(root, 'second', { 'second.txt': 'second\n' });
+  git(root, 'checkout', '-q', '--detach', 'HEAD~1');
+  writeFileSync(join(root, 'loose.txt'), 'loose\n');
+  const tree = await ok(root, 'compare', compareInput(fixture, WORKING_TREE));
+  assert.equal(tree.baseOid, git(root, 'rev-parse', 'HEAD'));
+  assert.notEqual(tree.baseOid, second);
+  assert.deepEqual(entryPaths(tree), ['loose.txt']);
+  assert.equal(readFileSync(join(root, '.git/HEAD'), 'utf8').trim(), tree.baseOid);
+  rmSync(join(root, 'loose.txt'));
+  const detachedHead = git(root, 'rev-parse', 'HEAD');
+  const commit = await ok(
+    root,
+    'compare',
+    compareInput(fixture, { kind: 'commit', commit: detachedHead }, { sessionId: `${SESSION}-b` }),
+  );
+  assert.equal(commit.currentHead, detachedHead);
+  assert.equal(commit.cleanAtReviewedHead, true);
+});
+
+test('compare: a branch with commits ahead covers them from the merge base, without commits it is empty', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const fork = git(root, 'rev-parse', 'HEAD');
+  git(root, 'switch', '-q', '-c', 'feature');
+  commitAll(root, 'feature: first', { 'one.txt': 'one\n' });
+  const featureTip = commitAll(root, 'feature: second\n\nBody of the second commit.', {
+    'two.txt': 'two\n',
+  });
+  git(root, 'switch', '-q', 'main');
+  const ahead = await ok(
+    root,
+    'compare',
+    compareInput(fixture, {
+      kind: 'range',
+      base: git(root, 'rev-parse', 'main'),
+      head: featureTip,
+    }),
+  );
+  assert.equal(ahead.baseOid, fork);
+  assert.equal(ahead.headOid, featureTip);
+  assert.deepEqual(byPath(ahead.entries), {
+    'one.txt': { status: 'A', path: 'one.txt' },
+    'two.txt': { status: 'A', path: 'two.txt' },
+  });
+  assert.equal(ahead.commitsCovered, 2);
+  assert.equal(ahead.commitsTruncated, false);
+  assert.deepEqual(readJson(ahead.commitsPath), {
+    version: 1,
+    total: 2,
+    truncated: false,
+    commits: [
+      { hash: featureTip, subject: 'feature: second', body: 'Body of the second commit.' },
+      { hash: git(root, 'rev-parse', 'feature~1'), subject: 'feature: first', body: '' },
+    ],
+  });
+  // The checkout is on main, not at the reviewed head.
+  assert.equal(ahead.currentHead, fork);
+  assert.equal(ahead.cleanAtReviewedHead, false);
+
+  const none = await ok(
+    root,
+    'compare',
+    compareInput(fixture, { kind: 'range', base: fork, head: fork }, { sessionId: `${SESSION}-b` }),
+  );
+  assert.deepEqual(none.entries, []);
+  assert.equal(none.commitsCovered, 0);
+  assert.equal(readFileSync(none.diffPath).length, 0);
+  assert.deepEqual(readJson(none.commitsPath).commits, []);
+  assert.equal(none.cleanAtReviewedHead, true);
+});
+
+test('compare: a range diffs against the merge base, not against the tip of the base', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const fork = git(root, 'rev-parse', 'HEAD');
+  git(root, 'switch', '-q', '-c', 'feature');
+  const featureTip = commitAll(root, 'feature', { 'feature.txt': 'feature\n' });
+  git(root, 'switch', '-q', 'main');
+  const mainTip = commitAll(root, 'main moves on', { 'main-only.txt': 'main only\n' });
+  const result = await ok(
+    root,
+    'compare',
+    compareInput(fixture, { kind: 'range', base: mainTip, head: featureTip }),
+  );
+  assert.equal(result.baseOid, fork);
+  assert.deepEqual(entryPaths(result), ['feature.txt']);
+  assert.ok(!readFileSync(result.diffPath, 'utf8').includes('main-only'));
+  assert.equal(result.commitsCovered, 1);
+});
+
+test('compare: a range without a merge base is a named error and creates nothing', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const main = git(root, 'rev-parse', 'HEAD');
+  git(root, 'checkout', '-q', '--orphan', 'unrelated');
+  const unrelated = commitAll(root, 'unrelated root', { 'other.txt': 'other\n' });
+  git(root, 'checkout', '-q', 'main');
+  const error = await refused(
+    root,
+    'compare',
+    compareInput(fixture, { kind: 'range', base: main, head: unrelated }),
+    'NO_MERGE_BASE',
+  );
+  assert.match(error.message, /no merge base/);
+  assert.deepEqual(listFiles(join(root, '.effective-flow')), []);
+});
+
+test('compare: a root commit is compared with the empty tree', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const rootOid = git(root, 'rev-parse', 'HEAD');
+  commitAll(root, 'later', { 'later.txt': 'later\n' });
+  const result = await ok(
+    root,
+    'compare',
+    compareInput(fixture, { kind: 'commit', commit: rootOid }),
+  );
+  assert.equal(result.baseOid, null);
+  assert.equal(result.headOid, rootOid);
+  assert.deepEqual(byPath(result.entries), {
+    '.gitignore': { status: 'A', path: '.gitignore' },
+    'tracked.txt': { status: 'A', path: 'tracked.txt' },
+  });
+  assert.equal(result.commitsCovered, 1);
+  assert.match(readFileSync(result.diffPath, 'utf8'), /^\+tracked$/m);
+  assert.equal(readJson(result.pathsPath).baseOid, null);
+  assert.equal(readJson(result.commitsPath).commits[0].subject, 'fixture');
+  assert.equal(result.cleanAtReviewedHead, false, 'the checkout is at a later commit');
+});
+
+test('compare: a merge commit is compared with its first parent and counts as one commit', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  git(root, 'switch', '-q', '-c', 'side');
+  commitAll(root, 'side one', { 'side-1.txt': 'side 1\n' });
+  commitAll(root, 'side two', { 'side-2.txt': 'side 2\n' });
+  git(root, 'switch', '-q', 'main');
+  const mainTip = commitAll(root, 'main work', { 'main.txt': 'main\n' });
+  git(root, 'merge', '--no-ff', '-q', '-m', 'merge side', 'side');
+  const merge = git(root, 'rev-parse', 'HEAD');
+  assert.equal(git(root, 'rev-parse', 'HEAD^1'), mainTip);
+  const result = await ok(
+    root,
+    'compare',
+    compareInput(fixture, { kind: 'commit', commit: merge }),
+  );
+  assert.equal(result.baseOid, mainTip);
+  assert.deepEqual(entryPaths(result).sort(), ['side-1.txt', 'side-2.txt']);
+  assert.equal(result.commitsCovered, 1);
+  assert.deepEqual(
+    readJson(result.commitsPath).commits.map((entry) => entry.subject),
+    ['merge side'],
+  );
+  assert.equal(result.cleanAtReviewedHead, true);
+});
+
+test('compare: cleanAtReviewedHead is true, false or null by what the checkout holds', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const first = git(root, 'rev-parse', 'HEAD');
+  const second = commitAll(root, 'second', { 'second.txt': 'second\n' });
+  const at = async (commit, name) =>
+    (
+      await ok(
+        root,
+        'compare',
+        compareInput(fixture, { kind: 'commit', commit }, { sessionId: `${SESSION}-${name}` }),
+      )
+    ).cleanAtReviewedHead;
+  assert.equal(await at(second, 'clean'), true);
+  assert.equal(await at(first, 'other'), false, 'another commit than the checked out one');
+  writeFileSync(join(root, 'second.txt'), 'edited\n');
+  assert.equal(await at(second, 'edited'), false, 'a tracked file differs');
+  git(root, 'checkout', '--', 'second.txt');
+  writeFileSync(join(root, 'untracked.txt'), 'x\n');
+  assert.equal(await at(second, 'untracked'), false, 'an untracked file exists');
+  rmSync(join(root, 'untracked.txt'));
+  writeFileSync(join(root, 'second.txt'), 'staged\n');
+  git(root, 'add', 'second.txt');
+  writeFileSync(join(root, 'second.txt'), 'second\n');
+  assert.equal(await at(second, 'indexonly'), false, 'an index-only difference exists');
+  const tree = await ok(
+    root,
+    'compare',
+    compareInput(fixture, WORKING_TREE, { sessionId: `${SESSION}-tree` }),
+  );
+  assert.equal(tree.cleanAtReviewedHead, null);
+});
+
+test('compare: a commit whose parent is missing at a shallow boundary is a named error', async (t) => {
+  const source = repository(t);
+  commitAll(source.root, 'second', { 'second.txt': 'second\n' });
+  commitAll(source.root, 'third', { 'third.txt': 'third\n' });
+  const clone = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-diff-baseline-shallow-')));
+  t.after(() => rmSync(clone, { recursive: true, force: true }));
+  git(clone, 'clone', '-q', '--depth', '1', `file://${source.root}`, 'shallow');
+  const root = join(clone, 'shallow');
+  mkdirSync(join(root, '.effective-flow'), { mode: 0o700 });
+  const fixture = { root, repositoryIdentity: realpathSync(join(root, '.git')) };
+  assert.equal(git(root, 'rev-parse', '--is-shallow-repository'), 'true');
+  const head = git(root, 'rev-parse', 'HEAD');
+  const error = await refused(
+    root,
+    'compare',
+    compareInput(fixture, { kind: 'commit', commit: head }),
+    'MISSING_PARENT',
+  );
+  assert.match(error.message, /shallow/);
+  assert.deepEqual(listFiles(join(root, '.effective-flow')), []);
+  // The parent object really is absent, so nothing was fetched on the way.
+  const parent = git(source.root, 'rev-parse', 'HEAD~1');
+  assert.notEqual(
+    spawnSync('git', ['-C', root, 'cat-file', '-e', parent], { env: GIT_ENV }).status,
+    0,
+  );
+  // An object the repository does not hold at all is a different error.
+  await refused(
+    root,
+    'compare',
+    compareInput(fixture, { kind: 'commit', commit: 'f'.repeat(40) }),
+    'MISSING_OBJECT',
+  );
+  // A tree is no commit.
+  await refused(
+    root,
+    'compare',
+    compareInput(fixture, { kind: 'commit', commit: git(root, 'rev-parse', 'HEAD^{tree}') }),
+    'INVALID_INPUT',
+  );
+});
+
+test('compare: commits.json keeps at most 200 commits and says so', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const base = git(root, 'rev-parse', 'HEAD');
+  for (let index = 1; index <= 203; index += 1) {
+    git(root, 'commit', '--allow-empty', '-q', '-m', `commit ${index}`);
+  }
+  const head = git(root, 'rev-parse', 'HEAD');
+  const result = await ok(root, 'compare', compareInput(fixture, { kind: 'range', base, head }));
+  assert.equal(result.commitsCovered, 203);
+  assert.equal(result.commitsTruncated, true);
+  const record = readJson(result.commitsPath);
+  assert.equal(record.total, 203);
+  assert.equal(record.truncated, true);
+  assert.equal(record.commits.length, 200);
+  assert.equal(record.commits[0].subject, 'commit 203');
+  assert.equal(record.commits[199].subject, 'commit 4');
+  assert.deepEqual(result.entries, []);
+});
+
+test('compare: commits.json stays within 256 KiB and cuts the message that crosses the bound', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const base = git(root, 'rev-parse', 'HEAD');
+  const messageFile = join(root, '.effective-flow/message.txt');
+  for (const name of ['old', 'middle', 'new']) {
+    writeFileSync(messageFile, `${name} subject\n\n${`${name} line\n`.repeat(20000)}`);
+    git(root, 'commit', '--allow-empty', '-q', '-F', messageFile);
+  }
+  const head = git(root, 'rev-parse', 'HEAD');
+  const result = await ok(root, 'compare', compareInput(fixture, { kind: 'range', base, head }));
+  assert.equal(result.commitsCovered, 3);
+  assert.equal(result.commitsTruncated, true);
+  const size = statSync(result.commitsPath).size;
+  assert.ok(size <= 256 * 1024, `${size} bytes`);
+  assert.ok(size > 200 * 1024, `${size} bytes: the bound is used, not undershot`);
+  const record = readJson(result.commitsPath);
+  assert.equal(record.total, 3);
+  assert.equal(record.truncated, true);
+  assert.ok(record.commits.length < 3);
+  assert.equal(record.commits[0].subject, 'new subject');
+  assert.equal(record.commits[0].hash, head);
+  const last = record.commits.at(-1);
+  assert.equal(last.messageTruncated, true);
+});
+
+test('compare: render refuses a comparison directory and discard removes it', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  writeFileSync(join(root, 'new.txt'), 'new\n');
+  const result = await ok(root, 'compare', compareInput(fixture, WORKING_TREE));
+  assert.ok(existsSync(join(result.dir, 'compare.json')));
+  const error = await refused(
+    root,
+    'render',
+    {
+      cwd: root,
+      executionRoot: root,
+      dir: result.dir,
+      baselineTree: git(root, 'rev-parse', 'HEAD^{tree}'),
+    },
+    'INVALID_INPUT',
+  );
+  assert.match(error.message, /comparison/);
+  assert.deepEqual(await ok(root, 'discard', { cwd: root, dir: result.dir }), {
+    removed: true,
+    parentRemoved: true,
+  });
+  assert.ok(!existsSync(result.dir));
+  assert.ok(!existsSync(join(root, '.effective-flow/runs', result.runId)));
+});
+
+test('compare: sources are validated and a failed comparison leaves no directory behind', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const head = git(root, 'rev-parse', 'HEAD');
+  for (const source of [
+    undefined,
+    null,
+    {},
+    { kind: 'tag' },
+    { kind: 'commit' },
+    { kind: 'commit', commit: 'HEAD' },
+    { kind: 'commit', commit: '--output=x' },
+    { kind: 'commit', commit: head, base: head },
+    { kind: 'range', base: head },
+    { kind: 'working-tree', commit: head },
+  ]) {
+    const envelope = await executeOperation('compare', compareInput(fixture, source), {
+      runner: createProcessRunner(),
+      env: GIT_ENV,
+    });
+    assert.equal(envelope.ok, false, JSON.stringify(source));
+    assert.equal(envelope.error.code, 'INVALID_INPUT', JSON.stringify(source));
+  }
+  assert.deepEqual(listFiles(join(root, '.effective-flow')), []);
+});
+
+test('compare: the envelope repeats 20 items per list and counts, paths.json holds the full lists', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const head = git(root, 'rev-parse', 'HEAD');
+  const names = Array.from({ length: 150 }, (_, index) => `f${String(index).padStart(3, '0')}.txt`);
+  for (const name of names) writeFileSync(join(root, name), `${name}\n`);
+  const lists = [
+    'entries',
+    'untrackedPaths',
+    'indexOnlyPaths',
+    'dirtySubmodules',
+    'uncommittedPaths',
+  ];
+  const check = (result, counts) => {
+    assert.deepEqual(result.counts, counts);
+    assert.ok(!Object.hasOwn(result, 'paths'));
+    const full = readJson(result.pathsPath);
+    for (const list of lists) {
+      assert.equal(full[list].length, counts[list], list);
+      assert.deepEqual(result[list], full[list].slice(0, 20), list);
+    }
+    return full;
+  };
+
+  const tree = await operate(root, 'compare', compareInput(fixture, WORKING_TREE));
+  assert.ok(JSON.stringify(tree).length < 8000, `${JSON.stringify(tree).length} characters`);
+  const treeLists = check(tree.result, {
+    entries: 150,
+    untrackedPaths: 150,
+    indexOnlyPaths: 0,
+    dirtySubmodules: 0,
+    // The working tree is the scope itself, so nothing is left out of it.
+    uncommittedPaths: 0,
+  });
+  assert.deepEqual(treeLists.untrackedPaths, names);
+
+  const commit = await ok(
+    root,
+    'compare',
+    compareInput(fixture, { kind: 'commit', commit: head }, { sessionId: `${SESSION}-b` }),
+  );
+  const commitLists = check(commit, {
+    entries: 2,
+    untrackedPaths: 0,
+    indexOnlyPaths: 0,
+    dirtySubmodules: 0,
+    uncommittedPaths: 150,
+  });
+  assert.deepEqual(commitLists.uncommittedPaths, names);
+});
+
+test('compare: replace refs never change the reviewed content', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const base = git(root, 'rev-parse', 'HEAD');
+  const real = commitAll(root, 'the real change', { 'real.txt': 'real\n' });
+  git(root, 'switch', '-q', '--detach', base);
+  const fake = commitAll(root, 'a harmless change', { 'fake.txt': 'fake\n' });
+  git(root, 'switch', '-q', 'main');
+  git(root, 'replace', real, fake);
+  // The precondition: plain Git shows the replacement under the original id.
+  assert.match(git(root, 'show', '--format=%s', '--name-only', real), /harmless[\s\S]*fake\.txt/);
+  for (const [name, source] of [
+    ['commit', { kind: 'commit', commit: real }],
+    ['range', { kind: 'range', base, head: real }],
+  ]) {
+    const result = await ok(
+      root,
+      'compare',
+      compareInput(fixture, source, { sessionId: `${SESSION}-${name}` }),
+    );
+    assert.deepEqual(entryPaths(result), ['real.txt'], name);
+    assert.match(readFileSync(result.diffPath, 'utf8'), /^\+real$/m);
+    assert.equal(readJson(result.commitsPath).commits[0].subject, 'the real change');
+    assert.equal(result.cleanAtReviewedHead, true, name);
+  }
+  const tree = await ok(
+    root,
+    'compare',
+    compareInput(fixture, WORKING_TREE, { sessionId: `${SESSION}-tree` }),
+  );
+  assert.deepEqual(tree.entries, []);
+});
+
+test('compare: a difference hidden by an index flag is uncommitted, an equal flagged file is not', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const names = ['assumed.txt', 'gone.txt', 'skipped.txt', 'equal.txt', 'ünï code.txt'];
+  const head = commitAll(root, 'flagged', Object.fromEntries(names.map((name) => [name, 'v1\n'])));
+  git(root, 'update-index', '--assume-unchanged', 'assumed.txt', 'gone.txt', 'ünï code.txt');
+  git(root, 'update-index', '--skip-worktree', 'skipped.txt', 'equal.txt');
+  const at = (name) =>
+    ok(
+      root,
+      'compare',
+      compareInput(fixture, { kind: 'commit', commit: head }, { sessionId: `${SESSION}-${name}` }),
+    );
+  const equal = await at('equal');
+  assert.deepEqual([equal.cleanAtReviewedHead, equal.uncommittedPaths], [true, []]);
+
+  // Same size as before, so only a content comparison can tell.
+  for (const name of ['assumed.txt', 'skipped.txt', 'ünï code.txt']) {
+    writeFileSync(join(root, name), 'v2\n');
+  }
+  rmSync(join(root, 'gone.txt'));
+  assert.equal(git(root, 'status', '--porcelain'), '', 'plain status hides all of them');
+  const changed = await at('changed');
+  assert.equal(changed.cleanAtReviewedHead, false);
+  assert.deepEqual(changed.uncommittedPaths.sort(), [
+    'assumed.txt',
+    'gone.txt',
+    'skipped.txt',
+    'ünï code.txt',
+  ]);
+  // The private index copy does not stay behind.
+  assert.deepEqual(
+    readdirSync(changed.dir).filter((name) => name.startsWith('index-')),
+    [],
+  );
+});
+
+test('compare: a sparse checkout stays clean, and changes outside its cone are part of the scope', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const head = commitAll(root, 'two areas', {
+    'in/a.txt': 'a\n',
+    'in/gone.txt': 'gone\n',
+    'out/absent.txt': 'absent\n',
+    'out/assumed.txt': 'v1\n',
+    'out/b.txt': 'v1\n',
+  });
+  git(root, 'sparse-checkout', 'set', '--cone', 'in');
+  assert.ok(!existsSync(join(root, 'out/b.txt')));
+  assert.match(git(root, 'ls-files', '-v'), /^S out\/b\.txt$/m);
+  const commit = await ok(
+    root,
+    'compare',
+    compareInput(fixture, { kind: 'commit', commit: head }, { sessionId: `${SESSION}-commit` }),
+  );
+  assert.deepEqual([commit.cleanAtReviewedHead, commit.uncommittedPaths], [true, []]);
+  const tree = await ok(
+    root,
+    'compare',
+    compareInput(fixture, WORKING_TREE, { sessionId: `${SESSION}-tree` }),
+  );
+  assert.deepEqual(tree.entries, []);
+
+  // Git drops the skip-worktree bit of a present file on its own unless this setting keeps it.
+  git(root, 'config', 'sparse.expectFilesOutsideOfPatterns', 'true');
+  git(root, 'update-index', '--no-skip-worktree', 'out/assumed.txt');
+  git(root, 'update-index', '--assume-unchanged', 'out/assumed.txt');
+  mkdirSync(join(root, 'out'));
+  writeFileSync(join(root, 'out/b.txt'), 'edited skip-worktree\n');
+  writeFileSync(join(root, 'out/assumed.txt'), 'edited assume-unchanged\n');
+  writeFileSync(join(root, 'out/new.txt'), 'untracked outside\n');
+  rmSync(join(root, 'in/gone.txt'));
+  const flags = git(root, 'ls-files', '-v');
+  assert.match(flags, /^S out\/b\.txt$/m);
+  assert.match(flags, /^h out\/assumed\.txt$/m);
+  const outside = await ok(
+    root,
+    'compare',
+    compareInput(fixture, WORKING_TREE, { sessionId: `${SESSION}-outside` }),
+  );
+  // `out/absent.txt` is only left out by the sparse checkout; `in/gone.txt` is a real deletion.
+  assert.deepEqual(byPath(outside.entries), {
+    'in/gone.txt': { status: 'D', path: 'in/gone.txt' },
+    'out/assumed.txt': { status: 'M', path: 'out/assumed.txt' },
+    'out/b.txt': { status: 'M', path: 'out/b.txt' },
+    'out/new.txt': { status: 'A', path: 'out/new.txt' },
+  });
+  assert.deepEqual(outside.untrackedPaths, ['out/new.txt']);
+  const patch = readFileSync(outside.diffPath, 'utf8');
+  assert.match(patch, /^-v1\n\+edited skip-worktree$/m);
+  assert.match(patch, /^-v1\n\+edited assume-unchanged$/m);
+  assert.match(patch, /^\+untracked outside$/m);
+  assert.ok(!patch.includes('absent.txt'));
+
+  // capture keeps its own snapshot rule: tracked files outside the cone stay as in HEAD.
+  rmSync(join(root, 'out/new.txt'));
+  writeFileSync(join(root, 'in/gone.txt'), 'gone\n');
+  const baseline = await ok(root, 'capture', captureInput(fixture));
+  assert.equal(baseline.baselineTree, git(root, 'rev-parse', 'HEAD^{tree}'));
+});
+
+test('compare: a staged file is in the scope although an ignore rule matches it', async (t) => {
+  const fixture = repository(t, { ignore: '.effective-flow/\n*.log\n/gen/\n' });
+  const { root } = fixture;
+  mkdirSync(join(root, 'gen'));
+  writeFileSync(join(root, 'gen/api.js'), 'staged content\n');
+  writeFileSync(join(root, 'gen/[x].js'), 'pattern characters\n');
+  writeFileSync(join(root, 'gen/x.js'), 'ignored, never staged\n');
+  git(root, 'add', '-f', '--', ':(literal)gen/api.js', ':(literal)gen/[x].js');
+  const at = (name) =>
+    ok(root, 'compare', compareInput(fixture, WORKING_TREE, { sessionId: `${SESSION}-${name}` }));
+
+  const alone = await at('alone');
+  const staged = {
+    'gen/api.js': { status: 'A', path: 'gen/api.js' },
+    'gen/[x].js': { status: 'A', path: 'gen/[x].js' },
+  };
+  assert.deepEqual(byPath(alone.entries), staged);
+  assert.deepEqual([alone.untrackedPaths, alone.indexOnlyPaths], [[], []]);
+  assert.match(readFileSync(alone.diffPath, 'utf8'), /^\+staged content$/m);
+  assert.ok(!existsSync(join(alone.dir, 'path-list')));
+
+  // Beside another edit it still counts, with its working-tree content.
+  writeFileSync(join(root, 'tracked.txt'), 'edited\n');
+  writeFileSync(join(root, 'gen/api.js'), 'edited after staging\n');
+  writeFileSync(join(root, 'gen/intent.js'), 'intent to add\n');
+  git(root, 'add', '-f', '-N', 'gen/intent.js');
+  const beside = await at('beside');
+  assert.deepEqual(byPath(beside.entries), {
+    ...staged,
+    'gen/intent.js': { status: 'A', path: 'gen/intent.js' },
+    'tracked.txt': { status: 'M', path: 'tracked.txt' },
+  });
+  assert.deepEqual(beside.indexOnlyPaths, []);
+  const patch = readFileSync(beside.diffPath, 'utf8');
+  assert.match(patch, /^\+edited after staging$/m);
+  assert.match(patch, /^\+intent to add$/m);
+  assert.ok(!patch.includes('never staged'));
+
+  // A directory in the place of a staged file never drags its ignored content in.
+  rmSync(join(root, 'gen/api.js'));
+  mkdirSync(join(root, 'gen/api.js'));
+  writeFileSync(join(root, 'gen/api.js/inside.js'), 'ignored, never staged\n');
+  const replaced = await at('replaced');
+  assert.ok(!entryPaths(replaced).some((name) => name.startsWith('gen/api.js')));
+  assert.deepEqual(replaced.indexOnlyPaths, ['gen/api.js']);
+
+  // capture keeps its own snapshot rule.
+  const baseline = await ok(root, 'capture', captureInput(fixture));
+  const tree = spawnSync(
+    'git',
+    ['-C', root, 'ls-tree', '-r', '--name-only', baseline.baselineTree],
+    {
+      env: {
+        ...GIT_ENV,
+        GIT_OBJECT_DIRECTORY: join(baseline.dir, 'objects'),
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: join(root, '.git/objects'),
+      },
+      encoding: 'utf8',
+    },
+  );
+  assert.equal(tree.status, 0, tree.stderr);
+  assert.equal(tree.stdout, '.gitignore\ntracked.txt\n');
+});
+
+test('compare: every uncommitted change the entries do not show is named', async (t) => {
+  const fixture = repository(t, { ignore: '.effective-flow/\n*.log\n/gen/\n' });
+  const { root } = fixture;
+  commitAll(root, 'two areas', { 'in/a.txt': 'a\n', 'out/b.txt': 'b\n', 'out/c.txt': 'c\n' });
+  git(root, 'sparse-checkout', 'set', '--cone', 'in');
+  // Tracked, outside the cone, without its skip-worktree bit and absent: a deletion to Git.
+  git(root, 'update-index', '--no-skip-worktree', 'out/b.txt');
+  // Announced with `-N`, then removed again.
+  mkdirSync(join(root, 'gen'));
+  writeFileSync(join(root, 'gen/intent.js'), 'intent\n');
+  git(root, 'add', '-f', '-N', '--sparse', 'gen/intent.js');
+  rmSync(join(root, 'gen/intent.js'));
+  assert.notEqual(git(root, 'status', '--porcelain'), '');
+  const result = await ok(root, 'compare', compareInput(fixture, WORKING_TREE));
+  assert.deepEqual(result.entries, []);
+  assert.deepEqual(result.indexOnlyPaths.sort(), ['gen/intent.js', 'out/b.txt']);
+  assert.equal(result.counts.indexOnlyPaths, 2);
+});
+
+// Every object the run's private store holds, decompressed, plus every plain file of the run.
+function runText(root, dir) {
+  const env = { ...GIT_ENV, GIT_OBJECT_DIRECTORY: join(dir, 'objects') };
+  const objects = spawnSync(
+    'git',
+    ['-C', root, 'cat-file', '--batch-all-objects', '--batch', '--unordered'],
+    { env, maxBuffer: 64 * 1024 * 1024 },
+  );
+  assert.equal(objects.status, 0, objects.stderr.toString());
+  const files = listFiles(dir)
+    .filter((name) => !name.startsWith('objects/'))
+    .map((name) => readFileSync(join(dir, name), 'latin1'));
+  return [objects.stdout.toString('latin1'), ...files].join('\n');
+}
+
+test('compare: an ignored file removed from the index is deleted, its content is never stored', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const odd = [':(top)*', 'ünï code', '-dash', 'line\nbreak'].map((name) => `keys/${name}`);
+  commitAll(root, 'tracked configuration', {
+    '.env': 'PLACEHOLDER=1\n',
+    'kept.env': 'KEPT=1\n',
+    'conf/nested/token': 'placeholder\n',
+    ...Object.fromEntries(odd.map((name) => [name, 'placeholder\n'])),
+  });
+  const invalid = Buffer.concat([Buffer.from(`${root}/keys/`), Buffer.from([0xff, 0xfe])]);
+  // Some filesystems refuse a name that is not valid UTF-8.
+  let invalidStored = true;
+  try {
+    writeFileSync(invalid, 'placeholder\n');
+  } catch {
+    invalidStored = false;
+  }
+  writeFileSync(join(root, '.gitignore'), '.effective-flow/\n*.log\n*.env\n/conf/\n/keys/\n');
+  if (invalidStored) git(root, 'add', '-f', 'keys');
+  commitAll(root, 'ignore them');
+  git(root, 'rm', '-q', '-r', '--cached', '.env', 'conf', 'keys');
+  const secret = 'SECRET-7f3a91';
+  for (const name of ['.env', 'conf/nested/token', 'conf/new-key', ...odd]) {
+    writeFileSync(join(root, name), `${secret}\n`);
+  }
+  if (invalidStored) writeFileSync(invalid, `${secret}\n`);
+  // Still in the index, so an ordinary change although it is ignored as well.
+  writeFileSync(join(root, 'kept.env'), 'KEPT=2\n');
+
+  const result = await ok(root, 'compare', compareInput(fixture, WORKING_TREE));
+  const byStatus = (status) =>
+    result.entries.filter((entry) => entry.status === status).map((entry) => entry.path);
+  assert.deepEqual(byStatus('M'), ['kept.env']);
+  assert.equal(result.counts.entries, 1 + 2 + odd.length + (invalidStored ? 1 : 0));
+  assert.equal(byStatus('D').length, result.counts.entries - 1);
+  for (const name of ['.env', 'conf/nested/token', ...odd]) {
+    assert.ok(byStatus('D').includes(name), name);
+  }
+  assert.deepEqual([result.untrackedPaths, result.indexOnlyPaths], [[], []]);
+  const text = runText(root, result.dir);
+  assert.ok(text.includes('KEPT=2'), 'the search reads the stored content');
+  assert.ok(!text.includes(secret), 'the secret was stored');
+});
+
+test('compare: ignore rules a sparse checkout left out still keep files out of the scope', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  writeFileSync(join(root, 'top.txt'), 'top\n');
+  mkdirSync(join(root, 'in'));
+  mkdirSync(join(root, 'out'));
+  writeFileSync(join(root, 'in/a.txt'), 'a\n');
+  writeFileSync(join(root, 'out/.gitignore'), '*.key\n');
+  writeFileSync(join(root, 'out/tracked.key'), 'placeholder\n');
+  git(root, 'add', '-f', '.gitignore', 'top.txt', 'in', 'out');
+  git(root, 'commit', '-q', '-m', 'areas');
+  git(root, 'sparse-checkout', 'set', '--cone', 'in');
+  git(root, 'rm', '-q', '--cached', '--sparse', 'out/tracked.key');
+  mkdirSync(join(root, 'out'), { recursive: true });
+  const secret = 'SECRET-5bd201';
+  for (const name of ['new.key', 'tracked.key']) {
+    writeFileSync(join(root, 'out', name), `${secret}\n`);
+  }
+  writeFileSync(join(root, 'out/plain.txt'), 'plain\n');
+  assert.ok(!existsSync(join(root, 'out/.gitignore')));
+  const result = await ok(root, 'compare', compareInput(fixture, WORKING_TREE));
+  assert.deepEqual(byPath(result.entries), {
+    'out/plain.txt': { status: 'A', path: 'out/plain.txt' },
+    'out/tracked.key': { status: 'D', path: 'out/tracked.key' },
+  });
+  assert.ok(!runText(root, result.dir).includes(secret));
+});
+
+test('compare: a removed and ignored submodule is a deletion beside another submodule', async (t) => {
+  for (const removal of [
+    ['rm', '-q', '-f'],
+    ['rm', '-q', '--cached'],
+  ]) {
+    const fixture = repository(t);
+    const { root } = fixture;
+    const source = repository(t);
+    for (const name of ['lib', 'lib2']) {
+      git(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source.root, name);
+    }
+    git(root, 'commit', '-q', '-m', 'submodules');
+    git(root, ...removal, 'lib');
+    // The state in which `git rm` itself refuses: `.gitmodules` differs from HEAD without `lib`, and a
+    // plain, ignored directory stands in the submodule's place.
+    writeFileSync(
+      join(root, '.gitmodules'),
+      `[submodule "lib2"]\n\tpath = lib2\n\turl = ${source.root}\n`,
+    );
+    rmSync(join(root, 'lib'), { recursive: true, force: true });
+    mkdirSync(join(root, 'lib'));
+    writeFileSync(join(root, 'lib/index.js'), 'vendored\n');
+    writeFileSync(join(root, '.gitignore'), '.effective-flow/\n*.log\n/lib/\n');
+    const label = removal.join(' ');
+    const result = await ok(root, 'compare', compareInput(fixture, WORKING_TREE));
+    const entries = byPath(result.entries);
+    assert.deepEqual(entries.lib, { status: 'D', path: 'lib' }, label);
+    assert.equal(entries.lib2, undefined, label);
+    assert.deepEqual([result.indexOnlyPaths, result.dirtySubmodules], [[], []], label);
+  }
+});
+
+// A sparse checkout whose cone leaves out `out/`, with a file there that only a rule in the absent
+// `out/.gitignore` keeps out. `prepare` decides how that rule reaches the user's index.
+function sparseRuleFixture(t, prepare) {
+  const fixture = repository(t);
+  const { root } = fixture;
+  commitAll(root, 'areas', {
+    'in/a.txt': 'a\n',
+    'out/b.txt': 'b\n',
+    'out/old.key': 'placeholder\n',
+  });
+  git(root, 'switch', '-q', '-c', 'rules');
+  writeFileSync(join(root, 'out/.gitignore'), '*.key\n');
+  git(root, 'add', 'out/.gitignore');
+  git(root, 'rm', '-q', '--cached', 'out/old.key');
+  git(root, 'commit', '-q', '-m', 'ignore keys');
+  rmSync(join(root, 'out/old.key'));
+  git(root, 'switch', '-q', 'main');
+  prepare?.(root);
+  git(root, 'sparse-checkout', 'set', '--cone', 'in');
+  return fixture;
+}
+
+test('compare: ignore rules only the index of a sparse checkout holds keep files out of the scope', async (t) => {
+  const secret = 'SECRET-e41c07';
+  const older = (root) => {
+    commitAll(root, 'older rules', { 'out/.gitignore': '*.other\n' });
+    git(root, 'switch', '-q', 'rules');
+    git(root, 'switch', '-q', 'main');
+  };
+  const newer = (root) => {
+    // The index moves ahead of HEAD: `reset --soft` leaves the newer rules in it.
+    git(root, 'switch', '-q', 'main');
+    commitAll(root, 'newer rules', { 'out/.gitignore': '*.key\n' });
+  };
+  for (const [label, prepare, stage] of [
+    ['only in the index', undefined, (root) => git(root, 'merge', '--squash', '-q', 'rules')],
+    [
+      'newer in the index',
+      (root) => {
+        older(root);
+        newer(root);
+      },
+      (root) => {
+        git(root, 'reset', '-q', '--soft', 'HEAD~1');
+        git(root, 'rm', '-q', '--cached', '--sparse', 'out/old.key');
+      },
+    ],
+  ]) {
+    const fixture = sparseRuleFixture(t, prepare);
+    const { root } = fixture;
+    stage(root);
+    assert.match(git(root, 'ls-files', '-v'), /^S out\/\.gitignore$/m, label);
+    assert.ok(!existsSync(join(root, 'out/.gitignore')), label);
+    mkdirSync(join(root, 'out'), { recursive: true });
+    writeFileSync(join(root, 'out/new.key'), `${secret}\n`);
+    writeFileSync(join(root, 'out/old.key'), `${secret}\n`);
+    writeFileSync(join(root, 'out/plain.txt'), 'plain\n');
+    const result = await ok(root, 'compare', compareInput(fixture, WORKING_TREE));
+    assert.deepEqual(
+      byPath(result.entries),
+      {
+        'out/old.key': { status: 'D', path: 'out/old.key' },
+        'out/plain.txt': { status: 'A', path: 'out/plain.txt' },
+      },
+      label,
+    );
+    // The absent rule file itself is a staged change without a working-tree counterpart.
+    assert.deepEqual(result.indexOnlyPaths, ['out/.gitignore'], label);
+    assert.ok(!runText(root, result.dir).includes(secret), label);
+  }
+});
+
+test('compare: with unmerged ignore rules nothing outside the sparse cone is read, and the run completes', async (t) => {
+  const fixture = sparseRuleFixture(t, (root) =>
+    commitAll(root, 'other rules', { 'out/.gitignore': '*.other\n' }),
+  );
+  const { root } = fixture;
+  const merge = spawnSync('git', ['-C', root, 'merge', 'rules'], { env: GIT_ENV });
+  assert.notEqual(merge.status, 0);
+  rmSync(join(root, 'out'), { recursive: true, force: true });
+  assert.match(git(root, 'ls-files', '--unmerged'), /out\/\.gitignore/);
+  mkdirSync(join(root, 'out'));
+  const secret = 'SECRET-90ab3d';
+  // The second name reads like an error line of its own in the output of `git add`.
+  for (const name of ['new.key', 'odd: name.key', 'old.key']) {
+    writeFileSync(join(root, 'out', name), `${secret}\n`);
+  }
+  writeFileSync(join(root, 'in/a.txt'), 'edited\n');
+  writeFileSync(join(root, 'in/new.txt'), 'new\n');
+  const result = await ok(root, 'compare', compareInput(fixture, WORKING_TREE));
+  assert.deepEqual(byPath(result.entries), {
+    'in/a.txt': { status: 'M', path: 'in/a.txt' },
+    'in/new.txt': { status: 'A', path: 'in/new.txt' },
+  });
+  for (const name of ['out/.gitignore', 'out/new.key', 'out/odd: name.key']) {
+    assert.ok(result.indexOnlyPaths.includes(name), name);
+  }
+  assert.ok(!runText(root, result.dir).includes(secret));
+});
+
+test('compare: a forced ignored file below a gitlink is named instead of failing the comparison', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const nested = (name) => {
+    mkdirSync(join(root, name), { recursive: true });
+    git(join(root, name), 'init', '--initial-branch=main');
+    git(join(root, name), 'commit', '--allow-empty', '-q', '-m', 'inner');
+  };
+  nested('sub');
+  git(root, 'add', 'sub');
+  git(root, 'commit', '-q', '-m', 'gitlink');
+  // The submodule becomes a vendored directory in the index.
+  rmSync(join(root, 'sub/.git'), { recursive: true });
+  git(root, 'rm', '-q', '--cached', 'sub');
+  mkdirSync(join(root, 'sub'), { recursive: true });
+  writeFileSync(join(root, 'sub/x.log'), 'forced\n');
+  git(root, 'add', '-f', 'sub/x.log');
+  // A repository created around a file that was forced in before.
+  mkdirSync(join(root, 'dir'));
+  writeFileSync(join(root, 'dir/y.log'), 'forced\n');
+  git(root, 'add', '-f', 'dir/y.log');
+  nested('dir');
+  // Another forced file is still taken in.
+  writeFileSync(join(root, 'plain.log'), 'forced\n');
+  git(root, 'add', '-f', 'plain.log');
+  writeFileSync(join(root, 'tracked.txt'), 'edited\n');
+  const result = await ok(root, 'compare', compareInput(fixture, WORKING_TREE));
+  assert.ok(entryPaths(result).includes('tracked.txt'));
+  assert.ok(entryPaths(result).includes('plain.log'));
+  for (const name of ['sub/x.log', 'dir/y.log']) {
+    assert.ok(!entryPaths(result).includes(name), name);
+    assert.ok(result.indexOnlyPaths.includes(name), name);
+  }
+});
+
+test('compare: an untracked nested repository with a name that is not UTF-8 is an entry only', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const name = Buffer.from([0x6e, 0xff, 0x74]);
+  const target = Buffer.concat([Buffer.from(`${root}/`), name]);
+  const plain = join(root, 'plain');
+  mkdirSync(plain);
+  git(plain, 'init', '--initial-branch=main');
+  git(plain, 'commit', '--allow-empty', '-q', '-m', 'inner');
+  try {
+    renameSync(plain, target);
+  } catch {
+    t.skip('the filesystem refuses a name that is not valid UTF-8');
+    return;
+  }
+  const result = await ok(root, 'compare', compareInput(fixture, WORKING_TREE));
+  assert.equal(result.counts.entries, 1);
+  assert.equal(result.entries[0].pathBase64, name.toString('base64'));
+  assert.equal(result.counts.untrackedPaths, 1);
+  assert.deepEqual(result.indexOnlyPaths, []);
+});
+
+test('compare: unborn branch, conflict and case variants with ignored files', async (t) => {
+  const ignore = '.effective-flow/\n*.log\n*.env\n';
+  const unborn = repository(t, { commit: false, ignore });
+  writeFileSync(join(unborn.root, 'forced.env'), 'forced\n');
+  writeFileSync(join(unborn.root, 'loose.env'), 'loose\n');
+  git(unborn.root, 'add', '-f', 'forced.env');
+  const first = await ok(unborn.root, 'compare', compareInput(unborn, WORKING_TREE));
+  assert.deepEqual(entryPaths(first), ['.gitignore', 'forced.env']);
+
+  // Both sides changed an ignored tracked file: the index holds it in three stages.
+  const fixture = repository(t, { ignore });
+  const { root } = fixture;
+  const change = (content) => {
+    writeFileSync(join(root, 'both.env'), content);
+    git(root, 'add', '-f', 'both.env');
+    git(root, 'commit', '-q', '-m', content.trim());
+  };
+  change('base\n');
+  git(root, 'switch', '-q', '-c', 'side');
+  change('side\n');
+  git(root, 'switch', '-q', 'main');
+  change('main\n');
+  const merge = spawnSync('git', ['-C', root, 'merge', 'side'], { env: GIT_ENV });
+  assert.notEqual(merge.status, 0);
+  const conflict = await ok(root, 'compare', compareInput(fixture, WORKING_TREE));
+  assert.deepEqual(conflict.entries, [{ status: 'M', path: 'both.env' }]);
+  assert.match(readFileSync(conflict.diffPath, 'utf8'), /^\+<<<<<<< HEAD$/m);
+  assert.deepEqual(conflict.indexOnlyPaths, []);
+  git(root, 'merge', '--abort');
+
+  // With core.ignoreCase the rule also matches `.ENV`; an entry is still matched by its exact name.
+  git(root, 'config', 'core.ignoreCase', 'true');
+  git(root, 'rm', '-q', '--cached', 'both.env');
+  rmSync(join(root, 'both.env'));
+  writeFileSync(join(root, 'BOTH.ENV'), 'SECRET-c19e\n');
+  const variant = await ok(
+    root,
+    'compare',
+    compareInput(fixture, WORKING_TREE, { sessionId: `${SESSION}-case` }),
+  );
+  assert.deepEqual(variant.entries, [{ status: 'D', path: 'both.env' }]);
+  assert.ok(!runText(root, variant.dir).includes('SECRET-c19e'));
+});
+
+test('compare: hostile Git configuration neither runs a command nor shrinks the scope', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const inner = join(root, 'vendor/inner');
+  mkdirSync(inner, { recursive: true });
+  git(inner, 'init', '--initial-branch=main');
+  git(inner, 'commit', '--allow-empty', '-q', '-m', 'inner one');
+  const long = (name) =>
+    Array.from({ length: 30 }, (_, index) => `${name} line ${index}`).join('\n');
+  commitAll(root, 'before', {
+    '.gitattributes': '*.txt diff=evil\n',
+    '.gitmodules': '[submodule "inner"]\n\tpath = vendor/inner\n\turl = ./inner\n\tignore = all\n',
+    'plain.txt': 'before\n',
+    'old-one.txt': `${long('one')}\n`,
+    'old-two.txt': `${long('two')}\n`,
+  });
+  const sentinel = join(root, '.effective-flow/sentinel');
+  const command = join(root, '.effective-flow/evil.sh');
+  writeFileSync(command, `#!/bin/sh\ntouch '${sentinel}'\necho replaced\n`, { mode: 0o755 });
+  for (const [key, value] of [
+    ['diff.external', command],
+    ['diff.evil.command', command],
+    ['diff.evil.textconv', command],
+    ['diff.noprefix', 'true'],
+    ['diff.mnemonicPrefix', 'true'],
+    ['diff.renames', 'false'],
+    ['diff.renameLimit', '1'],
+    ['diff.ignoreSubmodules', 'all'],
+    ['submodule.inner.ignore', 'all'],
+    ['color.ui', 'always'],
+  ]) {
+    git(root, 'config', key, value);
+  }
+  // The precondition: the user's own diff does run the command.
+  writeFileSync(join(root, 'plain.txt'), 'after\n');
+  git(root, 'diff');
+  assert.ok(existsSync(sentinel));
+  rmSync(sentinel);
+
+  for (const [name, content] of [
+    ['one', `${long('one')}\nedited\n`],
+    ['two', `${long('two')}\nedited\n`],
+  ]) {
+    rmSync(join(root, `old-${name}.txt`));
+    writeFileSync(join(root, `new-${name}.txt`), content);
+  }
+  git(inner, 'commit', '--allow-empty', '-q', '-m', 'inner two');
+  const expected = {
+    'new-one.txt': { status: 'R', path: 'new-one.txt', oldPath: 'old-one.txt' },
+    'new-two.txt': { status: 'R', path: 'new-two.txt', oldPath: 'old-two.txt' },
+    'plain.txt': { status: 'M', path: 'plain.txt' },
+    'vendor/inner': { status: 'M', path: 'vendor/inner' },
+  };
+  const check = (result, label) => {
+    assert.deepEqual(byPath(result.entries), expected, label);
+    const patch = readFileSync(result.diffPath, 'utf8');
+    assert.match(patch, /^diff --git a\/plain\.txt b\/plain\.txt$/m, label);
+    assert.match(patch, /^-before\n\+after$/m, label);
+    assert.match(patch, /^\+Subproject commit [0-9a-f]+$/m, label);
+    assert.ok(!existsSync(sentinel), `${label}: no configured command ran`);
+  };
+  check(await ok(root, 'compare', compareInput(fixture, WORKING_TREE)), 'working tree');
+  git(root, 'add', '--all', '--force', '--', '.', ':(exclude).effective-flow');
+  git(
+    root,
+    'update-index',
+    '--cacheinfo',
+    `160000,${git(inner, 'rev-parse', 'HEAD')},vendor/inner`,
+  );
+  git(root, 'commit', '-q', '-m', 'after');
+  const head = git(root, 'rev-parse', 'HEAD');
+  check(
+    await ok(
+      root,
+      'compare',
+      compareInput(fixture, { kind: 'commit', commit: head }, { sessionId: `${SESSION}-b` }),
+    ),
+    'commit',
+  );
+});
+
+test('compare: a failure after the run directory was allocated leaves none behind', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  writeFileSync(join(root, 'new.txt'), 'new\n');
+  const runs = join(root, '.effective-flow/runs');
+  for (const [name, source] of [
+    ['tree', WORKING_TREE],
+    ['commit', { kind: 'commit', commit: git(root, 'rev-parse', 'HEAD') }],
+  ]) {
+    // `status` runs after the diff, `rev-list` after the first files were written.
+    for (const failing of name === 'tree' ? ['status'] : ['status', 'rev-list']) {
+      const inner = createProcessRunner();
+      let allocated = 0;
+      const runner = (call) => {
+        if (!call.args.includes(failing)) return inner(call);
+        allocated += readdirSync(runs).length;
+        return Promise.resolve({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.from('boom') });
+      };
+      const envelope = await executeOperation('compare', compareInput(fixture, source), {
+        runner,
+        env: GIT_ENV,
+      });
+      assert.equal(envelope.ok, false);
+      assert.equal(envelope.error.code, 'GIT_FAILED');
+      assert.match(envelope.error.message, /boom/);
+      assert.equal(allocated, 1, 'the directory existed when the call failed');
+      assert.deepEqual(readdirSync(runs), [], `${name}: ${failing}`);
+    }
+  }
+});
+
+test('compare: a linked executionRoot supplies the content, cwd only the runtime state', async (t) => {
+  const fixture = repository(t);
+  const { root } = fixture;
+  const container = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-diff-baseline-link-')));
+  t.after(() => rmSync(container, { recursive: true, force: true }));
+  const linked = join(container, 'linked');
+  git(root, 'worktree', 'add', '-q', '-b', 'side', linked);
+  const linkedHead = commitAll(linked, 'side work', { 'side.txt': 'side\n' });
+  const mainHead = git(root, 'rev-parse', 'HEAD');
+  const linkedIndex = git(linked, 'rev-parse', '--path-format=absolute', '--git-path', 'index');
+  const options = { extraIndexes: [linkedIndex] };
+  writeFileSync(join(root, 'main-only.txt'), 'main\n');
+  const at = (source, name) =>
+    ok(
+      root,
+      'compare',
+      compareInput(fixture, source, {
+        executionRoot: linked,
+        sessionId: `${SESSION}-${name}`,
+      }),
+      options,
+    );
+  const range = await at({ kind: 'range', base: mainHead, head: linkedHead }, 'range');
+  assert.deepEqual(entryPaths(range), ['side.txt']);
+  assert.equal(range.currentHead, linkedHead);
+  assert.equal(range.cleanAtReviewedHead, true, 'the dirty main checkout does not count');
+  assert.ok(range.dir.startsWith(join(root, '.effective-flow/runs')));
+
+  // A flag in the linked worktree's own index is read from there.
+  git(linked, 'update-index', '--assume-unchanged', 'side.txt');
+  writeFileSync(join(linked, 'side.txt'), 'edit\n');
+  const flagged = await at({ kind: 'commit', commit: linkedHead }, 'flagged');
+  assert.deepEqual([flagged.cleanAtReviewedHead, flagged.uncommittedPaths], [false, ['side.txt']]);
+
+  writeFileSync(join(linked, 'linked-only.txt'), 'linked\n');
+  const tree = await at(WORKING_TREE, 'tree');
+  assert.equal(tree.baseOid, linkedHead);
+  assert.deepEqual(entryPaths(tree), ['linked-only.txt', 'side.txt']);
+  assert.deepEqual(tree.untrackedPaths, ['linked-only.txt']);
+  assert.ok(!existsSync(join(linked, '.effective-flow')));
+});

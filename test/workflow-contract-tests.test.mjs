@@ -428,6 +428,7 @@ const expectedPaths = {
     'scored-decisions-contract',
   ],
   'src/shared/pr-review-integration.md': [...sharedScans, 'scored-decisions-contract'],
+  'src/shared/review-scope.md': [...sharedScans],
   'src/shared/scored-decisions.md': [
     ...sharedScans,
     'new-required-dependency-contract',

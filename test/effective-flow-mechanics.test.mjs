@@ -602,7 +602,7 @@ test('skill and workflow enums match the tools that produce branches and reports
 // Imports (plan: "Acceptance criteria" — the core imports exactly three leaf cores, plus the dated
 // name allocation extracted so the runtime-state helper's `review open-report` shares it)
 
-test('the core imports only node built-ins, the three owning leaf cores and the allocation leaf', () => {
+test('the core imports only node built-ins, the three owning leaf cores, the allocation leaf and the guard', () => {
   const source = readFileSync(CORE_PATH, 'utf8');
   // Both `import … from '<spec>'` and a side-effect `import '<spec>'` widen the load graph.
   const specifiers = [
@@ -615,6 +615,7 @@ test('the core imports only node built-ins, the three owning leaf cores and the 
     './delivery-selection-core.mjs',
     './plan-lint-core.mjs',
     './remote-tracker-shared-core.mjs',
+    './runtime-state-guard.mjs',
   ]);
   for (const specifier of specifiers.filter((value) => !value.startsWith('.'))) {
     assert.match(specifier, /^node:/);
@@ -624,13 +625,12 @@ test('the core imports only node built-ins, the three owning leaf cores and the 
   }
   assert.ok(!specifiers.includes('node:child_process'), 'the core spawns nothing');
   assert.doesNotMatch(source, /\bimport\s*\(/, 'no dynamic import widens the load graph');
-  // The extracted allocation leaf imports `node:` built-ins only.
-  const leaf = readFileSync(
-    new URL('../src/scripts/dated-name-allocation.mjs', import.meta.url),
-    'utf8',
-  );
-  for (const match of leaf.matchAll(/^\s*import[^'"]*?from\s+['"]([^'"]+)['"]/gm)) {
-    assert.match(match[1], /^node:/);
+  // The extracted allocation leaf and the guard module import `node:` built-ins only.
+  for (const name of ['dated-name-allocation', 'runtime-state-guard']) {
+    const leaf = readFileSync(new URL(`../src/scripts/${name}.mjs`, import.meta.url), 'utf8');
+    for (const match of leaf.matchAll(/^\s*import[^'"]*?from\s+['"]([^'"]+)['"]/gm)) {
+      assert.match(match[1], /^node:/);
+    }
   }
 });
 
@@ -1782,7 +1782,7 @@ const UNREADABLE = {
   },
 };
 
-test('the CLI lists exactly the seven operations', () => {
+test('the CLI lists exactly the eight operations', () => {
   assert.deepEqual(
     [...MECHANICS_OPERATIONS],
     [
@@ -1793,6 +1793,7 @@ test('the CLI lists exactly the seven operations', () => {
       'adr-observe',
       'adr-allocate',
       'plan-reference-resolve',
+      'review-scope-resolve',
     ],
   );
 });

@@ -151,7 +151,9 @@ each non-destructive or bounded helper operation: the runtime-state helper opera
 `command-run attach`, `command-run complete`, `command-run release`, `command-run show`, `command-run list`, `pr-wake list`, `pr-watch qualification`), `config-resolve.mjs resolve`, `config-resolve.mjs no-ci-policy`,
 `config-resolve.mjs conflict-validation`, `config-resolve.mjs review-fix-validation`, the read-only `conflict-validation.mjs` operations, the router's read-only `tool-name-suggest.mjs suggest`, the read-only `structure-gate.mjs preflight`, the read-only `issue-plan.mjs lookup` and `gate`, the read-only `issue-state-sync.mjs discover` and `plan` (never `apply` or `advance`),
 and the read-only `remote-tracker.mjs` operations (never a mutation or `thread-ledger-record`;
-`pr-acceptance-sources` also writes its private no-clobber review snapshot below `.effective-flow/`,
+`pr-acceptance-sources` also writes its private no-clobber review snapshot below `.effective-flow/`
+(with `prStatement`, additionally the trusted pull request's title and body to
+`.effective-flow/.acceptance-lens-<id>.statement.md`, at most 64 KiB),
 `pr-wake-wait` one digest-only wake result below `.effective-flow/pr-wake/`, which `pr-wake-result` removes after it matched its wait; an
 allow-listed read also removes the input file it names below `.effective-flow/remote-tracker/inputs/`), into
 `<RUNTIME_STATE_ROOT>/.claude/settings.local.json`, bound to the absolute `<skill-root>` path as

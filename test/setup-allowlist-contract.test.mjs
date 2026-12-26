@@ -100,6 +100,12 @@ test('the allowlist step names the rule families, the rule count and no rule for
     text,
     /Given a `snapshotSessionId`, `pr-acceptance-sources` writes only `\.effective-flow\/\.acceptance-lens-<id>\.diff` and `\.effective-flow\/\.acceptance-lens-<id>\.md` through the runtime-state guard, no-clobber, the diff at most 1 MiB, creating `\.effective-flow\/` if absent and writing through \(and pruning stale\) `\.acceptance-lens-\*\.tmp` siblings, and never writes the forge/,
   );
+  // The statement file is a third unprompted write of that operation, so its bound is disclosed too:
+  // only on request, only the trusted title and body, under the same guards, within 64 KiB.
+  assert.match(
+    text,
+    /With `prStatement` it also writes a trusted pull request's title and body to `\.effective-flow\/\.acceptance-lens-<id>\.statement\.md` under the same guards, at most 64 KiB/,
+  );
   assert.match(
     text,
     /`commit create` writes Git history and runs the repository's hooks without a prompt; it commits only the listed paths, refuses paths below `\.effective-flow\/`, paths outside a scoped `iterate` run's bound scope and an untrusted hook configuration, and never pushes, amends, resets or rebases/,
