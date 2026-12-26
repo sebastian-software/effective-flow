@@ -48,7 +48,9 @@ marker, adopting and removing a root `.sf-memory.json` through its own guard cla
 `snapshotSessionId`, `pr-acceptance-sources` writes only `.effective-flow/.acceptance-lens-<id>.diff`
 and `.effective-flow/.acceptance-lens-<id>.md` through the runtime-state guard, no-clobber, the diff
 at most 1 MiB, creating `.effective-flow/` if absent and writing through (and pruning stale)
-`.acceptance-lens-*.tmp` siblings, and never writes the forge. Given a `payload.resultPath`,
+`.acceptance-lens-*.tmp` siblings, and never writes the forge. With `prStatement` it also writes a
+trusted pull request's title and body to `.effective-flow/.acceptance-lens-<id>.statement.md` under
+the same guards, at most 64 KiB. Given a `payload.resultPath`,
 `pr-wake-wait` writes only that one result file below `.effective-flow/pr-wake/` through the
 runtime-state guard, no-clobber and size-capped, holding digests and ids but no comment, review or
 check-output text, and never writes the forge; the local `pr-wake-result` removes only the one

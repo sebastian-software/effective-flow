@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates a comprehensive code review, or a deep interactive plan review when a plan-file argument is given: scope determination, design-decision detection, technical validation, domain review, and report generation."
 catalogHint: "Checks code for quality and findings – or, more deeply, an existing plan."
-contextBudget: 921
+contextBudget: 924
 ---
 
 # Effective Flow Review
@@ -141,8 +141,13 @@ If the project contains an `AGENTS.md`, read it before the review and treat its 
 
 ## Scope determination
 
-- Without arguments: check for uncommitted changes; if present, review only those, otherwise the entire codebase
-- With arguments: only the described area
+- Without arguments: the uncommitted changes, untracked files included; without any, the branch's own commits against its base; otherwise the entire codebase
+- With arguments: a pull request, commit, range, branch or the named uncommitted changes from its diff; only finding-scope wording counts as no argument; anything else is the described area
+
+```lazy-include
+review-scope
+when: the run has no argument or only finding-scope wording, the argument names the uncommitted changes or may name a commit, range or branch (also when it matches a plan file, concept file or pull request), or a pull request was resolved as the scope
+```
 
 ## Finding scope
 
@@ -302,7 +307,9 @@ The wisdom file carries the outputs of the parallel Phase-2 streams between the 
 - reviewer findings from Phase 2c (one block per sub-reviewer)
 - acceptance findings and verdicts from Phase 2d, when it runs
 
-Delete the file at the end of the workflow, before `DONE`.
+Delete the file at the end of the workflow, before `DONE`. On every regular end, pull-request mode
+included, also run "Cleanup" of `review-scope` for a run that made a comparison; its rule for the
+statement file binds an `ABORT` too.
 
 ## Workflow
 
@@ -326,7 +333,8 @@ closed). Report a true `data.archiveIgnored`: the archive was not searched.
 
 If it returns `resolved`, first resolve the same argument against `<concept.dir>/` per the
 concept-file special case below. That cross-check belongs here, before the plan branch acts,
-because acting first would make the ambiguity unreachable:
+because acting first would make the ambiguity unreachable. Here and in the two special cases below,
+the ref check of `review-scope` "Reading the argument" also runs before a match acts:
 
 - **Plan match only:** continue with the plan steps below.
 - **Plan match and concept match:** the argument is ambiguous. Name both interpretations, ask which
@@ -423,7 +431,7 @@ through the PR resolution of the loaded "PR review comment integration".
 
 On a resolved pull request:
 
-1. The review scope is that pull request's changed files; Phase 1 determines no other scope.
+1. The review scope is that pull request's change, compared per `review-scope`; Phase 1 determines no other scope.
 2. Do **not** resolve the tracker target in Phase 1 and do not apply its fail-closed classes. This
    path is inherently forge-bound: it publishes onto the pull request and performs no tracker
    write, so a missing `tracker.externalTool` or an unreachable external connection never aborts
@@ -463,16 +471,14 @@ when: an explicit `review <PR>` reaches Phase 2, or Phases 3 and 4 handle a 2d f
    artifacts, then set `<review-output-language>` from the resolved target. Record the concrete
    `de`/`en` value in the wisdom context and pass it to every Phase-2 agent. Do not let delegated
    agents re-read or reinterpret the project setup ADR.
-4. Without arguments:
-   - check `git diff --name-only`
-   - check `git diff --cached --name-only`
-   - if there are changes: review only those files
-   - otherwise the entire codebase
-5. Examine the project structure and classify the scoped files into routing buckets. Use a valid `scopeIndex` cache only if Git HEAD, dirty state, and relevant file changes match the current situation.
-6. Determine the final review scope (concrete file list or directory description).
+4. Determine the scope per `review-scope`: "Reading the argument" or "Without arguments", then the
+   comparison of a diff scope. Name it in the status output before Phase 2; a scope without a change
+   ends the run here.
+5. Examine the project structure and classify the scoped files into routing buckets. For the entire codebase only, use a valid `scopeIndex` cache if Git HEAD, dirty state, and relevant file changes match the current situation.
+6. Determine the final review scope (the comparison's path list, or a directory description).
 7. Determine the active finding scope: the default is only critical+important, unless the user has explicitly requested a comprehensive review.
 8. Obtain user confirmation only if the scope or review goal is unclear.
-9. Skip the scope confirmation if the user has explicitly specified the scope, or if `review.autoConfirmScope: true` is set and the scope determination is unambiguous. Still ask if there are uncommitted changes and the desired scope is not unambiguous.
+9. Skip the scope confirmation if the user has explicitly specified the scope, if `review-scope` starts the scope without a question, or if `review.autoConfirmScope: true` is set and the scope determination is unambiguous. Still ask if there are uncommitted changes and the desired scope is not unambiguous.
 
 ```ask
 when: a scope confirmation is required per the rules above
@@ -541,7 +547,7 @@ full-suite-limits
 when: this phase starts or defers a full suite, or reads a check `not executed (time)`
 ```
 
-1. Observe `review.validation`:
+1. Observe `review.validation`, unless `review-scope` "Checkout not clean at the reviewed head" rules the validator out:
    <!-- spawn-site:review/technical-validation -->
    - `full`: Start `{{AGENT:code-validator}}` in check mode `full` (all safely discovered repository-native checks, no fixes).
    - `quick`: Start `{{AGENT:code-validator}}` in check mode `quick` (prefer a fast combined repository-native check; otherwise run the safely discoverable fast checks and skip the rest with reasons).
@@ -566,9 +572,9 @@ when: this phase starts or defers a full suite, or reads a check `not executed (
    - **≤ 30 files:** one reviewer sub-agent for the whole bucket.
    - **> 30 files:** Split the scope by top-level directory (e.g. `src/components/`, `src/pages/`, `src/lib/` for frontend; `src/routes/`, `src/services/`, `src/middleware/` for backend; `src/`, `crates/<name>/src/` for Rust). One dedicated reviewer sub-agent per top-level directory. If a top-level directory still has > 30 files: split recursively one level deeper — at most **3 recursion levels** from the first split.
    - **Fallback for flat repos:** If no sub-directories exist, all files lie directly in the root scope, or the maximum recursion level is reached and a bucket still contains > 30 files: split the file list into alphabetical blocks of ≤ 30 files each and assign each block its own reviewer sub-agent.
-   - A valid `scopeIndex` cache may provide the file list, routing buckets, and split calculation. If the invalidation does not clearly match, recompute the split.
+   - For the entire codebase only, a valid `scopeIndex` cache may provide the file list, routing buckets, and split calculation. If the invalidation does not clearly match, recompute the split.
 3. **Assignment to each reviewer sub-agent:**
-   - comprehensive review of the assigned files
+   - comprehensive review of the assigned files; for a diff scope, the diff path, path slice and claims per `review-scope` "Reviewer handoff"
    - observe the active finding scope
    - write finding titles, problems, solutions, and other human-readable result prose in the
      concrete Phase-1 `<review-output-language>`; do not resolve configuration independently
@@ -673,7 +679,8 @@ its artifact exists. Per path:
 
    - Run exactly this one command from any directory: no `cd`, no other command around it. The
      JSON stays on one line: a multi-line value writes its line breaks as `\n`, a `'` as `'\''`.
-     `language` is step 1's value; `scope` and `projectType` are the header's values.
+     `language` is step 1's value; `scope` and `projectType` are the header's values, a diff scope
+     as "Naming the scope" of `review-scope` states it.
    - `findings` lists the admitted findings in order, mapped onto `result.firstId` to
      `result.lastId`. Each is one object with `title`, `severity` (`Critical`, `Important`, `Note`),
      `complexity` (`Low`, `Medium`, `High`), `area`, `file` (`path:line`), `problem`,
@@ -723,7 +730,7 @@ format below. Never inspect or create a report below a linked execution worktree
 3. If the active finding scope only covers critical and important findings (default), leave notes
    out of `findings` and send `"notesFiltered":true`, which renders the filtered-notes line.
 4. If `review.validation: off` was active, send `"validationSkipped":true`. The helper renders the disclosure banner for a `local-only` finding. The publication gate is a no-op here, because local mode publishes nothing. If no admitted finding and no eligible standalone-audit appendix entry remains, write no report and reserve no IDs.
-5. Update valid cache areas (`designDecisions`, `scopeIndex`, `validatorScripts`) only after a successful recomputation. Do not write review findings to the cache.
+5. Update valid cache areas (`designDecisions`, `validatorScripts`, and for the entire codebase only `scopeIndex`) only after a successful recomputation. Do not write review findings to the cache.
 6. Present `result.summary` as returned; the overflow path presents as its fragment states.
 7. Delete the wisdom file.
 8. If the report contains at least one admitted finding, emit the next-step block per `next-steps` as the last element of the report presented in chat; without an admitted finding, only the retrospective slot of `next-steps` applies.

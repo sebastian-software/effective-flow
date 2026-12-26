@@ -375,7 +375,7 @@ Controls the depth and behavior of [`/effective-flow review`](./tools-quality.md
 | Key                     | Values                          | Default    | Meaning                                                                                                  |
 | ----------------------- | ------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------- |
 | `profile`               | `full` / `focused` / `fast`     | `focused`  | Scope and depth of the review                                                                            |
-| `autoConfirmScope`      | `true` / `false`                | `false`    | Adopt the detected scope without a follow-up question                                                    |
+| `autoConfirmScope`      | `true` / `false`                | `false`    | Adopt the detected scope without a follow-up question; the branch's own commits start without one anyway |
 | `designDecisionSources` | `full` / `standard` / `minimal` | `standard` | How thoroughly documented design decisions are searched before a finding counts as a deliberate decision |
 | `validation`            | `full` / `quick` / `off`        | `full`     | Scope of the final technical validation                                                                  |
 
