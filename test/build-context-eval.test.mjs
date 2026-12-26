@@ -54,6 +54,7 @@ import {
   observedHelperEvent,
 } from '../evals/build-context/_scaffold/helper-observation.mjs';
 import { BASELINE_COMMIT, envelope } from '../evals/build-context/_scaffold/host-receipt.mjs';
+import { baselineBuildIdentity } from '../evals/build-context/_scaffold/baseline-identity.mjs';
 import { claudeUserInput } from '../evals/build-context/_scaffold/claude-process.mjs';
 import { runtimePin } from '../evals/build-context/_scaffold/claude-runtime.mjs';
 import {
@@ -1255,31 +1256,44 @@ test('verification requires exactly one lifecycle lane per harness and a portabl
   const skillRoot = buildPortableSkill(root);
   const directory = path.join(root, 'results', '_auxiliary');
   mkdirSync(directory, { recursive: true });
-  const identity = pristineScenarioBuildIdentity(suite, 'approved-single-module', skillRoot);
+  const baselineIdentity = baselineBuildIdentity(suite, skillRoot),
+    candidateIdentity = pristineScenarioBuildIdentity(suite, 'approved-single-module', skillRoot);
+  assert.deepEqual(baselineIdentity.scenario_inputs, candidateIdentity.scenario_inputs);
   const portable = { 'dist/portable/effective-flow/SKILL.md': ['file', 0, digest('skill')] };
   const receipt = (condition, membership) =>
     envelope('build', {
       condition,
-      identity,
+      source: {
+        commit: condition === 'baseline' ? BASELINE_COMMIT : digest('candidate-commit'),
+        clean: true,
+      },
+      identity: condition === 'baseline' ? baselineIdentity : candidateIdentity,
       membership,
       membershipDigest: digest(JSON.stringify(membership)),
     });
-  const record = (harness, candidateMembership = portable) => ({
-    schema: SCHEMA,
-    kind: 'lifecycle',
-    harness,
-    baselineRevision: BASELINE_COMMIT,
-    baselineIdentity: identity,
-    candidateIdentity: identity,
-    instrumentDigest: identity.instrument.digest,
-    // The approved baseline commit still built further targets.
-    baselineBuildReceipt: receipt('baseline', {
-      ...portable,
-      'dist/codex/effective-flow/SKILL.md': ['file', 0, digest('older target')],
-    }),
-    candidateBuildReceipt: receipt('candidate', candidateMembership),
-    run: lifecycleRun(harness),
+  // The approved baseline commit still built further targets.
+  const baselineReceipt = receipt('baseline', {
+    ...portable,
+    'dist/codex/effective-flow/SKILL.md': ['file', 0, digest('older target')],
   });
+  let files = 0;
+  const file = (value) => {
+    const target = path.join(root, 'input-' + files++ + '.json');
+    writeFileSync(target, JSON.stringify(value));
+    return target;
+  };
+  const seal = (manifest) => {
+    const output = path.join(root, 'sealed-' + files++ + '.json');
+    sealAuxiliaryRecord({ schema: SCHEMA, ...manifest }, output, suite);
+    return readSealedRecord(output);
+  };
+  const prepared = (run, build, change = {}) => reseal(run, { ...change, build });
+  const record = (harness, candidateMembership = portable) =>
+    seal({
+      kind: 'lifecycle',
+      completion: file(prepared(lifecycleRun(harness), receipt('candidate', candidateMembership))),
+      baselineBuildReceipt: file(baselineReceipt),
+    });
   const verify = (...records) => {
     rmSync(directory, { recursive: true });
     mkdirSync(directory);
@@ -1304,7 +1318,13 @@ test('verification requires exactly one lifecycle lane per harness and a portabl
   const both = verify(record('codex-cli'), record('claude-code'));
   for (const harness of ['codex-cli', 'claude-code'])
     assert.equal(lane(both, harness).state, 'current', harness);
-  assert.ok(!lane(both, 'codex-cli').validityProblems.includes(membershipProblem));
+  // Invariant: the receipts a coordinator writes, the baseline's included, verify; what is left
+  // here only says that the synthetic run names no pinned model.
+  const receiptProblem = 'record build receipt differs from the build its run was prepared with';
+  assert.deepEqual([...new Set(lane(both, 'codex-cli').validityProblems)].sort(), [
+    'required worker tier differs from pinned profile',
+    'run differs from predeclared parent profile',
+  ]);
 
   const single = verify(record('codex-cli'));
   assert.equal(lane(single, 'codex-cli').state, 'current');
@@ -1322,6 +1342,100 @@ test('verification requires exactly one lifecycle lane per harness and a portabl
     }),
   );
   assert.ok(lane(foreignTarget, 'codex-cli').validityProblems.includes(membershipProblem));
+
+  // Invariant: a record cannot carry another build's receipt than the one its run was prepared with.
+  const swapped = verify({
+    ...record('codex-cli'),
+    candidateBuildReceipt: receipt('candidate', {
+      ...portable,
+      'dist/portable/effective-flow/other.md': ['file', 0, digest('other')],
+    }),
+  });
+  assert.ok(lane(swapped, 'codex-cli').validityProblems.includes(receiptProblem));
+
+  // Invariant: the lane declared before the launch decides the record kind, in both directions.
+  const metrics = {
+    parentPeakInput: 100,
+    firstRequestInput: 100,
+    cumulativeInput: 100,
+    elapsedMs: 100,
+  };
+  const candidateReceipt = receipt('candidate', portable),
+    baselineRun = prepared(
+      validRun({ ...metrics, identityKey: 'pair-baseline' }, true),
+      baselineReceipt,
+    ),
+    candidateRun = prepared(
+      validRun({ ...metrics, identityKey: 'pair-candidate' }, false, 600),
+      candidateReceipt,
+    ),
+    laneRun = prepared(lifecycleRun(), candidateReceipt);
+  const pair = (run) =>
+    seal({ kind: 'pair', baselineCompletion: file(baselineRun), candidateCompletion: file(run) });
+  assert.throws(() => pair(laneRun), /record kind differs from the lane declared before launch/);
+  assert.throws(
+    () =>
+      seal({
+        kind: 'lifecycle',
+        completion: file(candidateRun),
+        baselineBuildReceipt: file(baselineReceipt),
+      }),
+    /record kind differs from the lane declared before launch/,
+  );
+  const honest = pair(candidateRun);
+  const cell = (rows) => rows.find((row) => row.scenario === 'paired:codex-cli:simple');
+  const relabeled = 'actual predeclared lane/slot differs from claimed pair';
+  const honestCell = cell(verify(honest));
+  assert.ok(!honestCell.findings.includes(relabeled));
+  assert.ok(!honestCell.validityProblems.includes(receiptProblem));
+  assert.ok(
+    cell(
+      verify({ ...honest, baselineBuildReceipt: receipt('baseline', portable) }),
+    ).validityProblems.includes(receiptProblem),
+  );
+  for (const change of [
+    { candidateRun: laneRun },
+    { baselineRun: reseal(baselineRun, { lane: 'lifecycle' }) },
+  ])
+    assert.ok(cell(verify({ ...honest, ...change })).findings.includes(relabeled));
+
+  // Invariant: a failed lifecycle launch occupies no paired slot and stays listed beside a pass.
+  const launch = laneRun.provenance.payload.launch.payload;
+  const failure = { code: 'provider-limit', sourceDigest: digest('stderr') };
+  const attempt = (source) =>
+    seal({
+      kind: 'attempt',
+      completion: file(
+        envelope('failed-launch', {
+          prepared: source.provenance.payload.launch.payload.prepared,
+          processes: [{ ...launch.processes[0], exitCode: 1 }],
+          outcome: 'failed',
+          failure,
+        }),
+      ),
+    });
+  const failed = attempt(laneRun),
+    failedPair = attempt(candidateRun);
+  assert.deepEqual([failed.lane, failed.slot, failed.complexity], ['lifecycle', null, null]);
+  assert.deepEqual([failedPair.lane, failedPair.slot], [null, 1]);
+  const retried = verify(failed, failedPair, record('codex-cli'));
+  assert.equal(lane(retried, 'codex-cli').state, 'current');
+  assert.deepEqual(JSON.parse(lane(retried, 'codex-cli').details).attempts, [
+    {
+      harness: 'codex-cli',
+      outcome: 'failed',
+      reason: 'provider-limit',
+      lane: 'lifecycle',
+      slot: null,
+      complexity: null,
+    },
+  ]);
+  assert.deepEqual(JSON.parse(lane(retried, 'claude-code').details).attempts, []);
+  const attemptProblem = 'attempt differs from sealed failed launch';
+  assert.ok(!lane(retried, 'codex-cli').validityProblems.includes(attemptProblem));
+  assert.ok(
+    lane(verify({ ...failed, lane: null }), 'codex-cli').validityProblems.includes(attemptProblem),
+  );
 });
 
 test('inline baseline rejects observed runner dispatch and build-run calls at capture and reverify', () => {

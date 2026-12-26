@@ -10,7 +10,8 @@
 // - code-documenter could edit in both, but had a shell only in Codex (workspace-write). It writes
 //   documentation and keeps the wider right, so it carries the Git history ban like every writer.
 // - code-validator had a shell but no edit tool in Claude, while its Codex sandbox also allowed
-//   edits. It edits no files itself, but the checks it runs may produce files.
+//   edits. It edits no files itself, but the checks it runs and the fixtures it
+//   stages and restores under validation-case-order may produce files.
 // - The implementers, e2e-tester and merge-conflict-resolver had the same Claude tools as the other
 //   writers, but full access in Codex. That covered network and caches, not another right here.
 const WRITER = Object.freeze({ editsFiles: true, runsWritingCommands: true });
@@ -42,7 +43,7 @@ export const WORKER_CAPABILITIES = Object.freeze({
 export function requiredLimitStatement({ editsFiles, runsWritingCommands }) {
   if (editsFiles) return null;
   return runsWritingCommands
-    ? /Edit no files yourself; only the checks you run may produce files\./
+    ? /Edit no files yourself; only the checks you run and the fixtures you stage and restore under `validation-case-order` may produce files\./
     : /stay read only: change no files and run no command that writes/i;
 }
 

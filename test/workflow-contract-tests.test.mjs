@@ -170,6 +170,7 @@ const expectedPaths = {
     'merge-gate-eval',
     'top-level-gate-run-contract',
     'validation-environment-fallback-contract',
+    'worker-capabilities',
   ],
   'src/agents/test-writer.md': [
     'build-lib',
@@ -179,6 +180,7 @@ const expectedPaths = {
     'full-suite-limits-contract',
     'top-level-gate-run-contract',
     'validation-environment-fallback-contract',
+    'worker-capabilities',
   ],
   'src/scripts/claude-settings-core.mjs': [
     ...scriptScans,

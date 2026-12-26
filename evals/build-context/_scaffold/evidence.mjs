@@ -380,6 +380,7 @@ export function summarizeMatrix(records, pins) {
       harness: a.harness,
       outcome: a.outcome,
       reason: a.failure?.code,
+      lane: a.lane ?? null,
       slot: a.slot ?? null,
       complexity: a.complexity ?? null,
     })),
@@ -723,6 +724,7 @@ export function sealAuxiliaryRecord(manifest, output, suite) {
       schema: SCHEMA,
       kind: 'attempt',
       harness: prepared.harness,
+      lane: prepared.lane ?? null,
       complexity: matrixAttempt ? prepared.complexity : null,
       slot: matrixAttempt ? prepared.slot : null,
       outcome: p.outcome,
@@ -1017,6 +1019,8 @@ export function verifyAdditionalEvidence(suite, { skillRoot, resultsDir }) {
           record.outcome !== failed.outcome ||
           !isDeepStrictEqual(record.failure, failed.failure) ||
           !isDeepStrictEqual(record.sourceBuild, prepared.build) ||
+          record.harness !== prepared.harness ||
+          record.lane !== (prepared.lane ?? null) ||
           record.metrics !== null
         )
           validityProblems.push('attempt differs from sealed failed launch');
@@ -1090,6 +1094,21 @@ export function verifyAdditionalEvidence(suite, { skillRoot, resultsDir }) {
         validityProblems.push(error.message);
       }
     }
+    // A lifecycle record has no baseline run; its baseline receipt only names the approved source.
+    for (const [run, receipt] of [
+      [record.baselineRun, record.baselineBuildReceipt],
+      [record.candidateRun, record.candidateBuildReceipt],
+      [record.run, record.candidateBuildReceipt],
+    ].filter(([run]) => run)) {
+      try {
+        if (!isDeepStrictEqual(preparedOf(run).build, receipt))
+          validityProblems.push(
+            'record build receipt differs from the build its run was prepared with',
+          );
+      } catch (error) {
+        validityProblems.push(error.message);
+      }
+    }
     if (record.baselineRevision !== BASELINE_COMMIT)
       validityProblems.push('baseline full commit changed');
     baselineIds.add(record.baselineIdentity?.skill?.digest);
@@ -1131,7 +1150,12 @@ export function verifyAdditionalEvidence(suite, { skillRoot, resultsDir }) {
       validityProblems,
       findings: lanes.length ? problems : [],
       runs: [],
-      details: JSON.stringify({ problems, identityProblems }),
+      // Failed attempts stay listed beside a later pass.
+      details: JSON.stringify({
+        problems,
+        identityProblems,
+        attempts: matrix.attempts.filter((a) => a.lane === 'lifecycle' && a.harness === harness),
+      }),
     });
   }
   return [integrity, ...results];

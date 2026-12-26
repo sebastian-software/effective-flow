@@ -4230,18 +4230,18 @@ export function splitInlineCodeSpans(body) {
 // AGENT_PROFILE Fast-tier note follows the span instead of entering it. Fenced
 // code blocks keep the backticked rendering.
 //
-// The command name (`skillName`) and the agent prefix are passed in from the single source of truth in build.mjs, so a
-// rebrand only touches those constants.
+// The command name (`skillName`) and the agent prefix are passed in from the single
+// source of truth in build.mjs, so a rebrand only touches those constants.
 const PORTABLE_ROUTE_POINTER = 'shared/t3-delegation-transport.md';
 const PORTABLE_ROUTE_TEXT = {
   'autopilot-preflight': [
     'tools/autopilot.md',
-    `For the portable build, replace the native-only requirement above with the delegation mandate's route check and ${PORTABLE_ROUTE_POINTER}; if neither route is available, stop naming both checks. With t3-delegate, admit an issue source only after the flat-planning preflight in shared/issue-buddy-flat-planning.md succeeds before run-init. Pass the selected delegationRoute to run-init, hold it for all worker leaves including architecture fit, and report the route from run-close in Phase 6.`,
+    `Apply the delegation mandate's route check with ${PORTABLE_ROUTE_POINTER}; if neither route is available, stop naming both checks. With t3-delegate, admit an issue source only after the flat-planning preflight in shared/issue-buddy-flat-planning.md succeeds before run-init. Pass the selected delegationRoute to run-init, hold it for all worker leaves including architecture fit, and report the route from run-close in Phase 6.`,
     ['issue-buddy-flat-planning'],
   ],
   'issue-buddy-preflight': [
     'tools/issue-buddy.md',
-    `For the portable build, resolve this capability before step 7 as an exception to the exact order: use the verified Autopilot caller's route or apply the delegation mandate's route check with ${PORTABLE_ROUTE_POINTER}. With neither, stop naming both checks. Before a publishing pass on t3-delegate, require the flat-planning preflight in shared/issue-buddy-flat-planning.md; include the fixed delegationRoute in pass-open.`,
+    `Resolve the route before step 7 as an exception to the exact order: use the verified Autopilot caller's route or apply the delegation mandate's route check with ${PORTABLE_ROUTE_POINTER}. A stop for no route names both checks. Before a publishing pass on t3-delegate, require the flat-planning preflight in shared/issue-buddy-flat-planning.md; include the fixed delegationRoute in pass-open.`,
     ['issue-buddy-flat-planning'],
   ],
   'issue-buddy-plan-run': [

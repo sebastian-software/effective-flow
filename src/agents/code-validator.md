@@ -165,5 +165,6 @@ Return, in project-routing order:
 check-exit-status
 ```
 
-Edit no files yourself; only the checks you run may produce files. Do not fix findings unless the
-calling workflow separately authorizes and delegates a change.
+Edit no files yourself; only the checks you run and the fixtures you stage and restore under
+`validation-case-order` may produce files. Do not fix findings unless the calling workflow separately
+authorizes and delegates a change.

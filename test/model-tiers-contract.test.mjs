@@ -131,7 +131,7 @@ const SPAWN_MENTION_ALLOWLIST = [
   ],
   [
     'tools/autopilot.md',
-    '**Sub-agents.** Require a built-in sub-agent mechanism, as Issue Buddy',
+    '**Sub-agents.** Require a native or T3 sub-agent route, as Issue Buddy',
     'capability check, not a spawn site',
   ],
   [
@@ -141,7 +141,7 @@ const SPAWN_MENTION_ALLOWLIST = [
   ],
   [
     'tools/issue-buddy.md',
-    '10. **Subagent capability.** Require a built-in subagent mechanism.',
+    '10. **Subagent capability.** Require a native or T3 subagent route.',
     'capability check, not a spawn site',
   ],
   // Handoff, return format or result handling of a spawn marked elsewhere in the same source.
@@ -1070,7 +1070,7 @@ const FAST_CARVE_OUT =
   'routed worker contract with exactly the `model-selection` `fast` values of the rendered Fast tier ' +
   "line. The Quality spawn and every correction pass the site's tier.";
 const QUALITY_BINDING =
-  'The `Tier` line below binds each Quality selector; a Fast reference takes only its own values (portable: the `Fast tier` line):';
+  'The `Tier` line below binds each Quality selector; a Fast reference takes only the values of its `Fast tier` line:';
 const flatten = (text) => text.replace(/\s+/g, ' ');
 
 test('a Fast spawn passes only its own reference values, stated once in execution-profiles', () => {
@@ -1370,7 +1370,8 @@ test('built worker bodies carry the leaf await-commands rule exactly once', () =
   }
 });
 
-// The initial-implementation tier line renders between its Quality-only binding and the selector list, so no Fast reference shares a sentence with the tier values.
+// The initial-implementation tier line renders between its Quality-only binding and the selector
+// list, so no Fast reference shares a sentence with the tier values.
 test('the initial-implementation tier line renders right after its Quality-only binding', async () => {
   const qualityRoles = [
     'ui-implementer',
@@ -1453,7 +1454,8 @@ test('the initial-implementation tier line renders right after its Quality-only 
   }
 });
 
-// The PR body draft renders its mechanical tier line right after the delegation sentence, with the values the tier mapping assigns to each provider.
+// The PR body draft renders its mechanical tier line right after the delegation sentence, with the
+// values the tier mapping assigns to each provider.
 test('the PR body draft renders the mechanical tier line below its delegation sentence', () => {
   const { claude, codex } = MODEL_TIER_MAPPINGS.mechanical;
   const expected = `Tier \`mechanical\`: Claude Code Agent tool \`model: ${claude.model}\`, \`effort: ${claude.effort}\`; Codex spawn \`model: ${codex.model}\`, \`reasoning_effort: ${codex.reasoning_effort}\``;

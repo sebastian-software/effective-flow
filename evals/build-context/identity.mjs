@@ -1,19 +1,11 @@
 #!/usr/bin/env node
 // Read-only identity preparation. The baseline has its own built file set and never loads the
 // candidate helper; the candidate uses the shared scaffold's authoritative normalization.
-import { readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import {
-  builtSkillIdentity,
-  instrumentIdentity,
-  pristineScenarioBuildIdentity,
-} from '../_scaffold/build-identity.mjs';
+import { pristineScenarioBuildIdentity } from '../_scaffold/build-identity.mjs';
 import suite from './suite.config.mjs';
-import { digest } from './_scaffold/transcript.mjs';
-const walk = (root, prefix = '') =>
-  readdirSync(root, { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory() ? walk(resolve(root, e.name), prefix + e.name + '/') : [prefix + e.name],
-  );
+import { baselineBuildIdentity } from './_scaffold/baseline-identity.mjs';
+
 try {
   const [baselineRoot, candidateRoot, ...rest] = process.argv.slice(2);
   if (!baselineRoot || !candidateRoot || rest.length)
@@ -25,25 +17,13 @@ try {
     'approved-single-module',
     resolve(candidateRoot),
   );
-  const instrument = instrumentIdentity(suite);
-  const seed = walk(resolve(baselineRoot))
-    .filter((p) => p.endsWith('.md') || p.startsWith('scripts/'))
-    .filter((p) => !p.startsWith('scripts/remote-tracker'));
-  const skill = builtSkillIdentity(resolve(baselineRoot), seed);
-  const scenario_inputs = candidate.scenario_inputs;
-  const baseline = {
-    scenario: 'approved-single-module',
-    digest: digest([skill.digest, instrument.digest, scenario_inputs.digest].join('\n')),
-    skill,
-    instrument,
-    scenario_inputs,
-  };
+  const baseline = baselineBuildIdentity(suite, resolve(baselineRoot));
   process.stdout.write(
     JSON.stringify(
       {
         baselineIdentity: baseline,
         candidateIdentity: candidate,
-        instrumentDigest: instrument.digest,
+        instrumentDigest: candidate.instrument.digest,
       },
       null,
       2,

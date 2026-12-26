@@ -524,11 +524,25 @@ one resume by the parent, one continuation of that same runner and one `terminal
 run by that runner. Fast stays off and is not part of the lane. Strict verification fails while a lane
 is missing; report mode shows it as debt. A surplus lane is an integrity failure.
 
-The Claude Code lane has one open instrument prerequisite: the transcript adapter recognizes a runner
-continuation only through the Codex follow-up tools and resolves a runner handle only against the
-projected stream identity. Claude Code's `SendMessage` continuation and its returned agent handle are
-not correlated yet, so a Claude Code lifecycle run cannot currently pass. Close this before recording;
-do not relax the requirement.
+A launch that fails is sealed as an attempt with its lane. The lifecycle row lists the attempts of its
+harness, so failures stay visible beside a later pass. The record's build receipts must equal the
+receipts its runs were prepared with.
+
+No lifecycle record can be recorded for either harness yet. Close these gaps first; do not relax the
+requirement:
+
+- **No prompt (both harnesses).** No lifecycle workload prompt is defined. A candidate is the setup of
+  `question-trust-and-publication`, whose `delivery.prReview: ask` makes the runner ask a question.
+- **Codex assignments.** Current Codex launches encrypt the assignments of spawned agents. The adapter
+  refuses such a transcript with `UNSUPPORTED_ORIGINAL_ASSIGNMENT`, which blocks all Codex recording;
+  the retained launch below has the details.
+- **Claude Code continuation.** The adapter recognizes a continuation only through the Codex follow-up
+  tools and does not correlate Claude Code's `SendMessage` or its returned agent handle. `prepare`
+  therefore refuses the Claude Code lane with `CLAUDE_LIFECYCLE_UNOBSERVABLE`. The `consent` and
+  `refusal` variants of `question-trust-and-publication` require the same continuation, so they cannot
+  pass on Claude Code either; `prepare` does not refuse those.
+- **Claude Code join.** The nesting probe counts as joined only if the `Agent` result is exactly `DONE`.
+  No recorded run has verified that Claude Code returns the text without additions.
 
 Codex 0.163.0 capability probes observed deep `gpt-6.1-sol/high`, standard
 `gpt-5.6-luna/medium`, retained root/child/grandchild handles and a capacity refusal followed by a
@@ -560,7 +574,7 @@ before another cohort recording; the old failed launch remains ineligible.
 The transcript adapter recognizes Codex private rollout `session_meta`, actual tool call/results,
 `turn_context` model/effort, task completion and token-count events, and Claude actual assistant
 model/usage/effort and tool-use associations. Conservative helper capture requires literal
-`node /absolute/scripts/build-run.mjs OP <<'JSON'` (or pilot-measurement/remote-tracker) shell commands
+`node /absolute/scripts/build-run.mjs OP <<'JSON'` (or remote-tracker) shell commands
 with a JSON input body. The observed current-CLI form `text(await tools.exec_command({...}));` is
 recognized only with a literal JSON-compatible request and the actual associated output block.
 The immutable observed form `const r = await tools.exec_command({literal}); text(r);` is also

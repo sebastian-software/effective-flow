@@ -477,8 +477,7 @@ allow rules through `harness allow-rules`, `effective-flow-state-commit-core.mjs
 parser and rule-shape matcher it shares with `setup-status`, and `runtime-file-primitives.mjs`, the
 bounded-read and JSON-object primitives of the memory and settings cores, `path-trust-core.mjs`, the
 path trust checks of the harness and worktree cores, and `worktree-reuse-facts-core.mjs`, the
-harness reuse facts of the worktree and build-run cores); the build-run helpers
-the shared `scripts/process-runner.mjs` that the CLI
+harness reuse facts of the worktree and build-run cores); the shared `scripts/process-runner.mjs` that the CLI
 entries import and inject into their cores, and `scripts/runtime-state-guard.mjs`, the runtime-state guard; and the pilot
 measurement family `scripts/pilot-measurement.mjs` with its `-core.mjs` and `-protocol.mjs`
 modules, next to the router, tools, and shared resources. The build also generates the read-only
@@ -645,7 +644,7 @@ The copy is staged in a work directory `.effective-flow.staging/` beside the ski
 the new copy and, during the swap, the previous installation. A copy carries the marker file
 `.effective-flow-local-copy` (`format=1` and the physical `path=` of its own directory), written
 next to the staged copy and never part of the build output. A leftover work directory from an
-interrupted run is settled before the next one starts. The marker proves ownership: a copy taken
+interrupted run is settled before the next one starts, and when the swap of the second harness fails the first is rolled back. The marker proves ownership: a copy taken
 elsewhere or placed by another manager carries none that names its own path and proves nothing.
 
 ### Install and update through DALO
@@ -663,7 +662,8 @@ one of three proofs: a link into this checkout's `dist/` (a dangling link into a
 build included), the local copy marker with a matching path in a directory whose `SKILL.md` names
 `effective-flow`, or the agent manifest of the former native installer together with a native
 skill directory. Everything else stays untouched, including a copy placed by another manager and
-a marker that is a link, names another path or cannot be read.
+a marker that is a link, names another path or cannot be read. Once DALO's result is verified,
+the installer also removes a leftover `.effective-flow.staging/` directory.
 
 **Nothing is removed before DALO can prove it will install the replacement.** The migration is
 gated on `dalo --json status` reporting the skill under `resolution.active_skills`. That gate is a

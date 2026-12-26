@@ -537,9 +537,8 @@ test('the record obligation survives the render of every host tool', () => {
     });
     const { body: resolved } = resolveLazyIncludes(eagerResolved, { context });
 
-    const sentences = new Set();
-    const rendered = flatten(renderBody(resolved, { ...renderConfig, context: `${context}` }));
-    const where = `${name}`;
+    const rendered = flatten(renderBody(resolved, { ...renderConfig, context }));
+    const where = name;
     assert.ok(rendered.includes('.effective-flow/worktree-runs/'), `record path in ${where}`);
     assert.ok(rendered.includes(OBLIGATION_SENTENCE), `fixed sentence in ${where}`);
     if (name === 'merge-gate') {
@@ -551,8 +550,6 @@ test('the record obligation survives the render of every host tool', () => {
     } else {
       assert.ok(rendered.includes(OBLIGATION_TRIGGER), `self-check trigger in ${where}`);
     }
-    sentences.add(rendered.match(/Every worktree this run created must end with [^;]+;[^.]+\./)[0]);
-    assert.equal(sentences.size, 1, `${name} renders a different fixed sentence per harness`);
   }
 });
 

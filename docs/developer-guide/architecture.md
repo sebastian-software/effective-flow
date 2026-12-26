@@ -195,8 +195,10 @@ invoked the tool with the line `Long-gate acceptance run` and confirmed one ques
 `row-candidate` verdict; `command-run eligibility` then returns `eligible` with reason
 `acceptance-run`, and a delegated orchestrator receives the opt-in only through the grant
 `Deferred gate: eligible; acceptance-run`. A recorded acceptance run normally qualifies the row
-([acceptance procedure](t3-acceptance-runs.md#long-gate-acceptance-per-host-row)); four existing
-rows were instead promoted by [maintainer decision](../adr/top-level-gate-runs.md#promotion-by-maintainer-decision),
+([acceptance procedure](t3-acceptance-runs.md#long-gate-acceptance-per-host-row)); two of the three
+rows were instead qualified by maintainer decision
+([Codex driver](../adr/top-level-gate-runs.md#promotion-by-maintainer-decision),
+[Claude Code](../adr/top-level-gate-runs.md#portable-claude-code-row-2026-12-26)),
 with post-merge proof required. This supersedes
 the #841 decision that no workflow runs a handed-back command; the ADR
 [`top-level-gate-runs.md`](../adr/top-level-gate-runs.md) records the decision and the answer to its
@@ -279,12 +281,10 @@ the spawn tool at its depth limit and refuse only the call: the Codex CLI answer
 delegation under the delegation mandate, never a tier-parameter rejection
 ([`model-tiers`](../../src/shared/model-tiers.md), "Host overrides").
 
-Every Claude worker omits `Agent` and `Task` from `claude.tools`, regardless of its own read/write
-authority. Withholding the capability is the enforceable Claude boundary: if a worker receives a
-sub-agent tool, prose cannot prevent it from starting a child with that child's own capabilities,
-and the parenthesised `Agent(<type>)` form is an unrestricted grant rather than a type filter.
-Codex and portable workers carry the same leaf contract in their instructions; their worker
-metadata does not expose an equivalent per-role tool-list boundary. Inline execution stays
+Every worker carries the leaf contract in its instructions, regardless of its own read/write
+authority. The portable build runs workers in the harness's built-in subagents, which offer no
+per-role tool list, so nothing technical withholds a sub-agent tool and the contract text is the
+whole boundary. Inline execution stays
 legitimate only as a disclosed orchestrator fallback — never silent. Workflow-to-workflow
 delegation (`apply-plan`, `merge-gate` → `iterate`) keeps the receiving tool's mechanics and gates
 and is out of scope for this mandate — which is why `merge-gate` carries the include for its
@@ -342,7 +342,7 @@ or overwrite newer state. Existing terminal checks, authority and leaf boundarie
 Counts require fixed comparable units; ETA requires a credible external source and scope. The
 contract owns those metric rules. It adds no timers, polling, transcript reads, status stores,
 progress-only agents or clock-only calls, and promises no periodic update during one blocking call.
-Claude allowlists add only the approved `SendMessage` capability; `Agent` and `Task` stay out of
+The Claude setup allowlist adds only the approved `SendMessage` capability; `Agent` and `Task` stay out of
 it. Whole workflow delegations, strict dispatches and nested relays now carry optional,
 versioned metadata only after receiver selection verifies support; unverified receivers retain the
 legacy header-free format and phase fallback. Transport activation remains blocked for unobserved
@@ -431,7 +431,7 @@ not a model or tier classification.
 The complete source-derived role, spawn-site, analysis, returning-adapter, transfer, and recovery
 inventory is in [Subagent progress coverage](subagent-progress-coverage.md). Its rows distinguish
 static contract coverage from live evidence and preserve the actual mode of each site; the source
-register and generated inventories remain the omission detectors for future additions. Matched
+register and the spawn-site markers remain the omission detectors for future additions. Matched
 complete shipped old/new cost evidence for contract loading, eligibility, direct and nested
 reporting, busy delivery, long fallback, and short controls is currently unavailable. Historical
 paired measurements remain archived evidence and do not establish a readiness cap or reliability

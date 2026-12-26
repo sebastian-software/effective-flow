@@ -20,11 +20,8 @@ import { captureHostEvidence, PRIVATE_CAPTURE, digest, readRegular } from './tra
 import { observeDrift } from './drift.mjs';
 import { observedHelperEvent } from './helper-observation.mjs';
 import { captureRun } from './evidence.mjs';
-import {
-  pristineScenarioBuildIdentity,
-  builtSkillIdentity,
-  instrumentIdentity,
-} from '../../_scaffold/build-identity.mjs';
+import { pristineScenarioBuildIdentity } from '../../_scaffold/build-identity.mjs';
+import { baselineBuildIdentity } from './baseline-identity.mjs';
 import { requireThat, CELL_NAMES } from './protocol.mjs';
 import {
   nativePolicy,
@@ -288,21 +285,10 @@ export class HostCoordinator {
     const membership = fileMembership(output);
     requireThat(this.suite, 'suite instrument required for actual build receipt');
     const portable = resolve(output, 'dist/portable/effective-flow'),
-      files = Object.keys(fileMembership(portable)).filter(
-        (p) => !p.startsWith('scripts/remote-tracker'),
-      );
-    let identity;
-    if (condition === 'candidate')
-      identity = pristineScenarioBuildIdentity(this.suite, 'approved-single-module', portable);
-    else {
-      const skill = builtSkillIdentity(portable, files),
-        instrument = instrumentIdentity(this.suite);
-      identity = {
-        skill,
-        instrument,
-        digest: digest([skill.digest, instrument.digest].join('\n')),
-      };
-    }
+      identity =
+        condition === 'candidate'
+          ? pristineScenarioBuildIdentity(this.suite, 'approved-single-module', portable)
+          : baselineBuildIdentity(this.suite, portable);
     const receipt = envelope('build', {
       condition,
       source: { commit, clean, treeDigest: digest(JSON.stringify(before)), files: before },
@@ -333,6 +319,10 @@ export class HostCoordinator {
     requireThat(
       lane === null || (lane === 'lifecycle' && condition === 'candidate' && !scenario),
       'the only declared auxiliary lane is a candidate lifecycle launch without a scenario',
+    );
+    requireThat(
+      lane !== 'lifecycle' || harness !== 'claude-code',
+      'CLAUDE_LIFECYCLE_UNOBSERVABLE: the transcript adapter cannot correlate a Claude Code SendMessage continuation, so this lane could never pass',
     );
     requireThat(
       CELL_NAMES.includes(harness + ':' + complexity) && [1, 2, 3, 4, 5].includes(slot),

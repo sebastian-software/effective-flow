@@ -2938,8 +2938,9 @@ test('INVOCATION_GUIDANCE defaults to the dollar prefix in doubt', () => {
   assert.doesNotMatch(prose, /native syntax/, 'the native-syntax fallback is gone');
 });
 
-// Protects the invariant that the router, which has no baked-in prefix, tells the model to pick the chat prefix from the client surface, not the
-// model or provider: T3 Code runs Claude models but takes the Codex-style `$` prefix.
+// Protects the invariant that the router, which has no baked-in prefix, tells the model to pick the
+// chat prefix from the client surface, not the model or provider: T3 Code runs Claude models but
+// takes the Codex-style `$` prefix.
 // Each marker is the smallest stable phrase of one property, so rewording stays free.
 test('INVOCATION_GUIDANCE carries the surface rule', () => {
   const text = INVOCATION_GUIDANCE;

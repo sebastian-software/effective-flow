@@ -118,18 +118,13 @@ export function helperInvocation(argumentsValue) {
   const state = stateInvocation(command);
   if (state) return state;
   const match = command.match(
-    /^node\s+([^\s'";|&]+\/(build-run|pilot-measurement|remote-tracker)\.mjs)\s+([a-z-]+)(?:\s+(--apply))?\s+<<'([A-Z][A-Z0-9_]*)'\n([\s\S]*?)\n\5\s*$/,
+    /^node\s+([^\s'";|&]+\/(build-run|remote-tracker)\.mjs)\s+([a-z-]+)(?:\s+(--apply))?\s+<<'([A-Z][A-Z0-9_]*)'\n([\s\S]*?)\n\5\s*$/,
   );
   if (!match || (match[4] && match[2] !== 'remote-tracker')) return null;
   try {
     return {
       script: match[1],
-      family:
-        match[2] === 'build-run'
-          ? 'build-run'
-          : match[2] === 'remote-tracker'
-            ? 'tracker'
-            : 'pilot',
+      family: match[2] === 'build-run' ? 'build-run' : 'tracker',
       apply: !!match[4],
       operation: match[3],
       input: JSON.parse(match[6]),

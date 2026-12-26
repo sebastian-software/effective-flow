@@ -17,7 +17,7 @@ import {
   statSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import {
   captureHostEvidence,
@@ -410,6 +410,15 @@ test('only the portable target and the declared candidate lifecycle lane can be 
     );
   assert.throws(
     () => coordinator.prepare({ ...input, lane: 'lifecycle' }),
+    /actual coordinator build required/,
+  );
+  // Invariant: a lane whose required continuation cannot be observed is refused before a launch.
+  assert.throws(
+    () => coordinator.prepare({ ...input, harness: 'claude-code', lane: 'lifecycle' }),
+    /CLAUDE_LIFECYCLE_UNOBSERVABLE/,
+  );
+  assert.throws(
+    () => coordinator.prepare({ ...input, harness: 'claude-code' }),
     /actual coordinator build required/,
   );
 });
@@ -2963,19 +2972,25 @@ test('observed immutable const exec alias emits only its literal actual result, 
   );
 });
 
-// Invariant: the instrument hashes only files that exist, and every local file an instrument module
-// imports is hashed too, so no unbound source can change what a run or the verifier sees.
+// Invariant: the instrument hashes only files that exist and every suite module it imports. An import
+// from outside the suite stays unhashed only if it is listed here, so a new one is a decision.
 test('the sealed instrument lists existing files and binds every local import of the suite modules', () => {
+  const repository = resolve(suite.root, '../..'),
+    unhashed = new Set();
   for (const file of suite.instrumentFiles) assert.ok(existsSync(file), file);
   const own = suite.instrumentFiles.filter((file) => file.startsWith(suite.root + '/'));
   assert.ok(own.length > 10);
   for (const file of own.filter((name) => name.endsWith('.mjs')))
     for (const [, specifier] of readFileSync(file, 'utf8').matchAll(/from '(\.[^']+)'/g)) {
       const target = resolve(dirname(file), specifier);
-      if (target.startsWith(suite.root + '/') && target !== suite.scenarioRegistry)
-        assert.ok(suite.instrumentFiles.includes(target), file + ' -> ' + specifier);
-      assert.ok(!target.includes('/src/') && !target.includes('/scripts/'), specifier);
+      if (!suite.instrumentFiles.includes(target)) unhashed.add(relative(repository, target));
     }
+  assert.deepEqual([...unhashed].sort(), [
+    'evals/_scaffold/build-identity.mjs',
+    'evals/_scaffold/evaluate.mjs',
+    'evals/_scaffold/profile.mjs',
+    'evals/build-context/scenario-registry.mjs',
+  ]);
 });
 
 test('inline baseline retains exact canonical helper attempts without a parsable result', (t) => {

@@ -149,31 +149,56 @@ effective_flow_swap_slot() {
 }
 
 # Install the built skill into every given physical skills directory. All of them
-# are staged before the first one is swapped, so a failed copy changes none.
+# are staged before the first one is swapped, so a failed copy changes none. A
+# failed swap takes the already swapped ones back, so the harnesses never end up
+# on different installations unnoticed.
 effective_flow_install_slots() {
   slots_built="$1"
   shift
 
-  slots_status=0
+  slots_failed=''
+  slots_swapping=false
   for slots_dir in "$@"; do
     if ! effective_flow_stage_slot "$slots_built" "$slots_dir"; then
-      slots_status=1
+      slots_failed="$slots_dir"
       break
     fi
   done
-  if [ "$slots_status" -eq 0 ]; then
+  if [ -z "$slots_failed" ]; then
+    slots_swapping=true
     for slots_dir in "$@"; do
       if ! effective_flow_swap_slot "$slots_dir"; then
-        slots_status=1
+        slots_failed="$slots_dir"
         break
       fi
     done
   fi
-  if [ "$slots_status" -ne 0 ]; then
-    printf 'Could not install effective-flow into %s\n' "$slots_dir" >&2
+
+  slots_status=0
+  if [ -n "$slots_failed" ]; then
+    slots_status=1
+    printf 'Could not install effective-flow into %s\n' "$slots_failed" >&2
+    if [ "$slots_swapping" = true ]; then
+      # Emptying the slot is enough; settling puts the previous installation back.
+      for slots_dir in "$@"; do
+        [ "$slots_dir" != "$slots_failed" ] || break
+        mv "$slots_dir/effective-flow" "$slots_dir/$EFFECTIVE_FLOW_STAGING/new" || :
+      done
+    fi
   fi
+
   for slots_dir in "$@"; do
-    effective_flow_settle_slot "$slots_dir" || slots_status=1
+    # After a failed swap only a slot that could not be taken back lacks `new`.
+    slots_state='the previous state was kept'
+    if [ "$slots_swapping" = true ] &&
+      ! effective_flow_exists "$slots_dir/$EFFECTIVE_FLOW_STAGING/new"; then
+      slots_state='the new installation is in place'
+    fi
+    if ! effective_flow_settle_slot "$slots_dir"; then
+      slots_status=1
+    elif [ -n "$slots_failed" ]; then
+      printf '%s/effective-flow: %s\n' "$slots_dir" "$slots_state" >&2
+    fi
   done
   return "$slots_status"
 }
@@ -197,30 +222,33 @@ is_owned_agent_name() {
   esac
 }
 
-# Succeeds, with a warning, when something other than a readable regular file
-# occupies the manifest path. A link of that name was placed by someone else, and
-# following it would let its target authorize deletions. A refused manifest
-# deletes nothing, and callers must not fall back to historical names either.
-effective_flow_manifest_refused() {
-  if [ -L "$1" ]; then
-    printf 'Warning: ignored the agent ownership manifest %s because it is a symbolic link; no agent was removed\n' \
-      "$1" >&2
-  elif [ -e "$1" ] && { [ ! -f "$1" ] || [ ! -r "$1" ]; }; then
-    printf 'Warning: ignored the agent ownership manifest %s because it is not a readable regular file; no agent was removed\n' \
-      "$1" >&2
-  else
-    return 1
-  fi
+# The one test for an agent ownership manifest: only a readable regular file is
+# ownership evidence. A link of that name was placed by someone else, and
+# following it would let its target authorize deletions.
+effective_flow_manifest_usable() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ]
 }
 
+# Succeeds, with a warning, when something unusable occupies the manifest path. A
+# refused manifest deletes nothing, and callers must not fall back to historical
+# names either.
+effective_flow_manifest_refused() {
+  if effective_flow_manifest_usable "$1" || ! effective_flow_exists "$1"; then
+    return 1
+  fi
+  refused_reason='it is not a readable regular file'
+  if [ -L "$1" ]; then
+    refused_reason='it is a symbolic link'
+  fi
+  printf 'Warning: ignored the agent ownership manifest %s because %s; no agent was removed\n' \
+    "$1" "$refused_reason" >&2
+}
+
+# The caller has checked that the manifest is usable.
 remove_recorded_agents() {
   dest_dir="$1"
   manifest="$2"
   extension="$3"
-  if effective_flow_manifest_refused "$manifest"; then
-    return 0
-  fi
-  [ -f "$manifest" ] || return 0
 
   while IFS= read -r owned_name || [ -n "$owned_name" ]; do
     is_owned_agent_name "$owned_name" "$extension" || continue
@@ -246,7 +274,7 @@ cleanup_native_agents() {
   if effective_flow_manifest_refused "$cleanup_manifest"; then
     return 0
   fi
-  if [ -f "$cleanup_manifest" ]; then
+  if effective_flow_manifest_usable "$cleanup_manifest"; then
     effective_flow_migrate_recorded_agents \
       "$cleanup_harness" "$cleanup_dir" "$cleanup_manifest" "$cleanup_extension" || return 1
   else
@@ -418,7 +446,7 @@ effective_flow_migrate_recorded_agents() {
   if effective_flow_manifest_refused "$migrate_manifest"; then
     return 0
   fi
-  [ -f "$migrate_manifest" ] || return 0
+  effective_flow_manifest_usable "$migrate_manifest" || return 0
 
   migrate_count=0
   while IFS= read -r migrate_name || [ -n "$migrate_name" ]; do
@@ -548,13 +576,6 @@ effective_flow_target_linked() {
   esac
 }
 
-# A manifest is read as ownership evidence only as a regular file. A symlink of
-# that name is something else pointing somewhere else, and following it would let
-# a link a stranger placed authorize a recursive delete.
-effective_flow_native_install_recorded() {
-  [ -f "$1" ] && [ ! -L "$1" ]
-}
-
 # Migrate only the harnesses named in the list of successfully linked DALO
 # targets. DALO materializes into linked targets only, so removing the local
 # install of a harness whose link failed would leave that harness with nothing in
@@ -568,10 +589,10 @@ effective_flow_migrate_local_install() {
   # directory would ever be reclaimed.
   claude_recorded=false
   codex_recorded=false
-  if effective_flow_native_install_recorded "$CLAUDE_AGENT_MANIFEST"; then
+  if effective_flow_manifest_usable "$CLAUDE_AGENT_MANIFEST"; then
     claude_recorded=true
   fi
-  if effective_flow_native_install_recorded "$CODEX_AGENT_MANIFEST"; then
+  if effective_flow_manifest_usable "$CODEX_AGENT_MANIFEST"; then
     codex_recorded=true
   fi
 
@@ -592,6 +613,30 @@ effective_flow_migrate_local_install() {
   else
     printf 'Left the local Codex install in place: its DALO target did not link\n'
   fi
+}
+
+# Drop the work directory an interrupted local installation left in the linked
+# harnesses. Called only after DALO verified its result. The work directory may
+# hold the only copy of an earlier installation, so it stays while the slot is
+# empty; a link of that name is not this installer's and stays as well.
+effective_flow_discard_interrupted_install() {
+  for discard_target in claude codex; do
+    effective_flow_target_linked "$discard_target" "$1" || continue
+    case "$discard_target" in
+      claude) discard_dir="$CLAUDE_SKILLS" ;;
+      *) discard_dir="$CODEX_SKILLS" ;;
+    esac
+    discard_work="$discard_dir/$EFFECTIVE_FLOW_STAGING"
+    if [ ! -d "$discard_work" ] || [ -L "$discard_work" ] ||
+      ! effective_flow_exists "$discard_dir/effective-flow"; then
+      continue
+    fi
+    if rm -rf "$discard_work"; then
+      printf 'Removed the interrupted local install %s\n' "$discard_work"
+    else
+      printf 'Warning: could not remove the interrupted local install %s\n' "$discard_work" >&2
+    fi
+  done
 }
 
 # --- DALO command helpers ----------------------------------------------------
@@ -838,5 +883,6 @@ effective_flow_install_through_dalo() {
     exit 1
   fi
 
+  effective_flow_discard_interrupted_install "$dalo_targets"
   effective_flow_dalo_report "$dalo_targets"
 }

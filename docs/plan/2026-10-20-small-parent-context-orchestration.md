@@ -393,12 +393,12 @@ This addendum documents a separate release disposition for the bounded provision
 implementation on feature PR581. It does not complete this plan, change the full acceptance
 criteria, archive the plan, or alter the ordinary strict verifier. Full strict acceptance remains
 `FAILED`/`UNPROVEN` while the six behavioural scenario families, the twenty portable Quality pairs,
-and one portable lifecycle lane per harness are absent. The plan remains **Not implemented** and
+and one complete native lane per harness are absent. The plan remains **Not implemented** and
 unarchived.
 
 The provisional branch may authorize only the exact complete absence represented by the
 implementation's 22 `ABSENT_POPULATIONS` entries: 16 behavioural variants, four paired cells
-(Codex and Claude, simple and review-correction), and one lifecycle lane each for Codex and Claude.
+(Codex and Claude, simple and review-correction), and one native lane each for Codex and Claude.
 Partial, invalid, stale, synthetic, failed, or archived records remain rejected. Missing
 diagnostics stay outside `results/`; no model, role, authority, or quality invariant may fail.
 The ordinary `merge-gate`, `iterate`, and `next-steps` suites remain strict, and the new default

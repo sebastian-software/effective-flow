@@ -78,6 +78,9 @@ evidence and completion recovery keep their expectations.
   - `build-context-eval`: the native compatibility case (replaced by lifecycle cases), the native
     sidecar and inventory drift assertions (replaced by lifecycle drift and native refusal), and the
     Fast tier and pilot escalation assertions (the native Fast lane).
+  - `plan-lint-core.mjs` mapping: the `build-context-evidence-contract` expectation for
+    `src/scripts/plan-lint-core.mjs`, which that test no longer reads.
+  - `worktree-lifecycle-contract`: the harness-comparison assertion, which could not fail.
   - `build-context-evidence-contract`: the Claude native registration, Codex registration observer
     and schema-3 role inventory cases (sidecars and inventory); the inventory dependency case
     (replaced by the instrument-list check); the E5 correlation with the pilot record (the native

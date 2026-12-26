@@ -285,22 +285,26 @@ test('copy and link refuse a linked manifest without falling back to historical 
   }
 });
 
-test('remove_recorded_agents refuses a linked manifest itself', async (t) => {
-  const sandbox = await sandboxFor(t, 'local-linked-removal');
-  const agent = join(sandbox, 'effective-flow-alpha.md');
-  await writeFiles([
-    [agent, 'keep'],
-    [join(sandbox, 'elsewhere'), 'effective-flow-alpha.md\n'],
-  ]);
-  await symlink(join(sandbox, 'elsewhere'), join(sandbox, MANIFEST));
+test('copy and link refuse a manifest that is not a readable regular file', async (t) => {
+  const sandbox = await sandboxFor(t, 'local-irregular-manifest');
+  const distRoot = join(sandbox, 'dist');
+  const built = await createPortableDistribution(distRoot, ROOT_DIR);
 
-  const result = runShell(
-    '. "$ROOT_DIR/local-common.sh"; remove_recorded_agents "$AGENTS" "$AGENTS/$MANIFEST" md',
-    { ...isolatedEnvironment(sandbox, 'copy', sandbox), AGENTS: sandbox, MANIFEST },
-  );
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /because it is a symbolic link/);
-  assert.equal(await readFile(agent, 'utf8'), 'keep');
+  for (const mode of MODES) {
+    await t.test(mode, async () => {
+      const env = isolatedEnvironment(join(sandbox, mode), mode, distRoot);
+      const { claudeSkills, claudeAgents } = layout(env);
+      const agent = join(claudeAgents, 'effective-flow-code-validator.md');
+      await writeFiles([[agent, 'keep']]);
+      await mkdir(join(claudeAgents, MANIFEST));
+
+      const result = deploy(env);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stderr, /Warning: .*because it is not a readable regular file/);
+      await assertInstalled(claudeSkills, mode, built);
+      assert.equal(await readFile(agent, 'utf8'), 'keep');
+    });
+  }
 });
 
 test('copy and link replace every earlier shape of the skill slot', async (t) => {
@@ -447,6 +451,9 @@ test('a failed copy, link or swap keeps the previous installation, and a rerun c
     ['link: moving the previous one aside fails', 'link', 'mv', '*/previous'],
     ['copy: moving the new one into place fails', 'copy', 'mv', '*/new\\ *'],
     ['link: moving the new one into place fails', 'link', 'mv', '*/new\\ *'],
+    // Claude Code is swapped first, so these prove that its slot is taken back.
+    ['copy: only the Codex swap fails', 'copy', 'mv', '*/.agents/skills/*/new\\ *'],
+    ['link: only the Codex swap fails', 'link', 'mv', '*/.agents/skills/*/new\\ *'],
   ]) {
     await t.test(name, async () => {
       const root = join(sandbox, name.replaceAll(/[^a-z]+/gi, '-'));
@@ -466,6 +473,62 @@ test('a failed copy, link or swap keeps the previous installation, and a rerun c
       assert.equal(rerun.status, 0, rerun.stderr);
       await assertInstalled(claudeSkills, mode, built);
       await assertInstalled(codexSkills, mode, built);
+    });
+  }
+});
+
+test('a failed Codex swap on a fresh system leaves neither harness installed', async (t) => {
+  const sandbox = await sandboxFor(t, 'failed-fresh');
+  const distRoot = join(sandbox, 'dist');
+  await createPortableDistribution(distRoot, ROOT_DIR);
+
+  for (const mode of MODES) {
+    await t.test(mode, async () => {
+      const root = join(sandbox, mode);
+      const env = isolatedEnvironment(root, mode, distRoot);
+      const { claudeSkills, codexSkills } = layout(env);
+      const failed = deploy({
+        ...env,
+        PATH: await createFailingCommandShim(root, 'mv', '*/.agents/skills/*/new\\ *'),
+      });
+      assert.notEqual(failed.status, 0, failed.stdout);
+      assert.deepEqual(await readdir(claudeSkills), []);
+      assert.deepEqual(await readdir(codexSkills), []);
+    });
+  }
+});
+
+test('a rollback that fails names the state of each skills directory', async (t) => {
+  const sandbox = await sandboxFor(t, 'failed-rollback');
+  const distRoot = join(sandbox, 'dist');
+  const built = await createPortableDistribution(distRoot, ROOT_DIR);
+
+  for (const mode of MODES) {
+    await t.test(mode, async () => {
+      const root = join(sandbox, mode);
+      const env = isolatedEnvironment(root, mode, distRoot);
+      const { claudeSkills, codexSkills } = layout(env);
+      await seedPrevious(env);
+      const failed = deploy({
+        ...env,
+        PATH: await createFailingCommandShim(
+          root,
+          'mv',
+          '*/.agents/skills/*/new\\ * | */claude/skills/effective-flow\\ */new',
+        ),
+      });
+      assert.notEqual(failed.status, 0, failed.stdout);
+      assert.ok(
+        failed.stderr.includes(`${claudeSkills}/effective-flow: the new installation is in place`),
+        failed.stderr,
+      );
+      assert.ok(
+        failed.stderr.includes(`${codexSkills}/effective-flow: the previous state was kept`),
+        failed.stderr,
+      );
+      await assertInstalled(claudeSkills, mode, built);
+      assert.deepEqual(await readdir(join(codexSkills, 'effective-flow')), ['sentinel']);
+      assert.deepEqual(await readdir(codexSkills), ['effective-flow']);
     });
   }
 });
