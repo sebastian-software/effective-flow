@@ -34,6 +34,9 @@ keep the order of `files`. Every file entry carries all of these keys:
 - `duplicates`: the `cwd`-relative paths of the same basename in the other location
   (`<plan.dir>/` versus `<plan.dir>/archive/`).
 - `title` (first H1), `workflow`, `docCategory`, `targetPath`: header values as strings, or `null`.
+- `conceptPackage`: the Concept package header value as `{concept, number}`, or `null`;
+  `conceptPackageError` is `invalid` (not `<concept name>#<N>`) or `ambiguous` (repeated), else
+  `null`. A non-null error is a lint finding.
 - `baseBranch`: the Base branch header value, or `null`; `baseBranchError` is `invalid` (not
   `origin/<branch>`) or `ambiguous` (repeated), else `null`. A non-null error is a lint finding.
 - `issue` (a number) or `externalIssue` (a string): the value of the plan's one issue header, else

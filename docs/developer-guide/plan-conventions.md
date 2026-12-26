@@ -87,6 +87,14 @@ The remaining canonical fields and sections use the complete mapping in
 sections, and the Plan-Review/Plan review result. Workflow routing values and references such as
 `effective-flow-fix` remain stable even when their visible labels are localized.
 
+A plan started from a concept's work-package handoff may carry the optional header
+`**Concept package:** <concept name>#<N>`, where `<concept name>` is the concept file name without
+`.md` and `<N>` the package number. The label is identical in German and English and counts as no
+language evidence. It stands after the doc fields and before Base branch and Issue. `plan` writes
+it only as `concept-facts.mjs resolve` returns it; plan-lint reports `conceptPackageError`
+(`invalid` or `ambiguous`) as a finding. Plans without the header stay valid. The field contract is
+canonical in [`plan-contract.md`](../../src/shared/plan-contract.md).
+
 A plan associated with one issue may carry the optional header `**Issue:** #<N>`, where `<N>` is
 a positive integer. Both the label and the issue-reference form stay identical in German and
 English; they do not count as evidence for either artifact language. Put this field last in the

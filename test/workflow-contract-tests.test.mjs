@@ -193,6 +193,8 @@ const expectedPaths = {
     'setup-status-core',
     'structure-gate',
   ],
+  'src/scripts/concept-facts.mjs': [...scriptScans, 'concept-facts-core'],
+  'src/scripts/concept-facts-core.mjs': [...scriptScans, 'concept-facts-core'],
   'src/scripts/config-resolve-core.mjs': [
     ...scriptScans,
     'backlog-audit-core',
@@ -286,6 +288,7 @@ const expectedPaths = {
   'src/scripts/plan-lint-core.mjs': [
     ...scriptScans,
     'build-lib',
+    'concept-facts-core',
     'new-required-dependency-contract',
     'plan-lint',
     'planning-batch-contract',
@@ -410,6 +413,7 @@ const expectedPaths = {
     'triage-contract',
   ],
   'src/shared/next-steps.md': [...sharedScans, 'build-lib', 'capture-contract', 'triage-contract'],
+  'src/shared/plan-concept-package.md': [...sharedScans],
   'src/shared/pr-review-comments.md': [
     ...sharedScans,
     'merge-gate-eval',

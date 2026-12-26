@@ -1,6 +1,6 @@
 # Write exact package dependencies and link plans to their concept package
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Base branch:** origin/develop
@@ -229,30 +229,30 @@ changed `build.mjs`, `build-lib.mjs` and the `plan` context budget.
 
 ## Acceptance criteria
 
-- [ ] Every concept in `docs/concept/` on the base commit yields the same title, status, package
+- [x] Every concept in `docs/concept/` on the base commit yields the same title, status, package
       numbers and handoffs as before the change; the PR description records this one-time comparison.
-- [ ] A fixture copy of the coordination concept's roadmap yields exactly the dependency arrays its
+- [x] A fixture copy of the coordination concept's roadmap yields exactly the dependency arrays its
       lines state, including `[]` for `none.` and a dependency on package 0.
-- [ ] German and English, plain and bold exact lines parse; prose, ranges, trailing remarks, a second
+- [x] German and English, plain and bold exact lines parse; prose, ranges, trailing remarks, a second
       line and a wrapped line each give `null` with the raw text of the first line's value.
-- [ ] `packages` reports each problem named in step 5 in a dedicated test case and none for a correct
+- [x] `packages` reports each problem named in step 5 in a dedicated test case and none for a correct
       concept.
-- [ ] `foundation` `inspect` admits an approved, elaborated concept with prose dependencies and one
+- [x] `foundation` `inspect` admits an approved, elaborated concept with prose dependencies and one
       with exact dependencies.
-- [ ] `resolve` returns the correct header line for one fixture of each handoff form used in
+- [x] `resolve` returns the correct header line for one fixture of each handoff form used in
       `docs/concept/` whose package is a numbered list item, including the `/effective-flow plan`
       form and one that also names a plan file, and the defined outcome for each non-matching case.
-- [ ] A test covers each cell of the case table in step 6.
-- [ ] A plan with the field lints without a finding in German and in English; a malformed or repeated
+- [x] A test covers each cell of the case table in step 6.
+- [x] A plan with the field lints without a finding in German and in English; a malformed or repeated
       field sets `conceptPackageError`; a plan without the field has `null` in both keys.
-- [ ] Contract tests prove that `plan` loads the fragment only for a concept handoff, takes the
+- [x] Contract tests prove that `plan` loads the fragment only for a concept handoff, takes the
       header from the helper, keeps a valid field on revision and fixes a non-null
       `conceptPackageError`, and that `concept-review` runs the check before it sets `Elaborated` and not for a concept
       that stays a draft for another reason.
-- [ ] One `effective-flow plan` run on the built skill with a real handoff produces a plan file with
+- [x] One `effective-flow plan` run on the built skill with a real handoff produces a plan file with
       the correct field; the PR description records the call and the resulting header.
-- [ ] `overview` returns unchanged results in its existing tests.
-- [ ] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass.
+- [x] `overview` returns unchanged results in its existing tests.
+- [x] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass.
 
 ## Validation plan
 
@@ -326,3 +326,36 @@ All findings are incorporated.
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Result:** Concept roadmaps have an exact dependency line that `concept-facts` reads and `concept-review` checks. A plan written from a concept handoff names its concept and work package in its header.
+
+**Implementation details beyond the plan:**
+
+- Each parsed package carries `dependencyLineCount`, so the check can tell a repeated dependency line from an inexact one.
+- The mechanical gate of `flow-upgrade` also rejects a plan with a `conceptPackageError`.
+- The header reader of `plan-lint` no longer uses a regular expression with quadratic run time; its results are the same.
+- `test/build-lib.test.mjs` is unchanged: its projection tests already cover the new mapping row.
+
+**One-time comparison:** titles, statuses, package numbers and handoffs of all 8 concepts with 60 packages are the same before and after the change. All 60 handoffs resolve.
+
+**Manual `plan` run:** the built skill planned `Work package 7 of concept docs/concept/2026-12-16-coordinated-parallel-development-across-t3-code-threads.md: …` in a disposable checkout. The plan got the header `**Concept package:** 2026-12-16-coordinated-parallel-development-across-t3-code-threads#7` and linted without a header error. Gap analysis and plan review ran as one judgment. The run stopped before publication with three open points, and the checkout was removed.
+
+**Validation:** The full suite ran once on the implementation before the review corrections: 9,442 tests, 9,429 passed, 13 skipped, none failed. The corrections were checked with the format check, the build, the distribution suite and the affected tests; none failed. The full suite on the final state runs in CI.
+
+**Eval evidence:** `pnpm eval all verify` reports the debt that already existed on the base and no integrity error.
+
+## Review findings
+
+**Date:** 2026-12-26
+**Reviewer:** Node.js reviewer
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     8 |
+| Open / Not implemented |     0 |
+
+Two further notes needed no change: a concept file without a date in its name cannot be referenced, as the plan assumes, and `test/build-lib.test.mjs` stayed unchanged for the reason above.

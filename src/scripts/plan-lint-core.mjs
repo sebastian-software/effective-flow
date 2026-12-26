@@ -56,6 +56,7 @@ export const PLAN_CONTRACT_MAPPING = deepFreeze([
   { meaning: 'Workflow', de: ['**Empfohlener Workflow:**'], en: ['**Recommended workflow:**'] },
   { meaning: 'Doc category', de: ['**Doku-Kategorie:**'], en: ['**Doc category:**'] },
   { meaning: 'Target path', de: ['**Ziel-Pfad:**'], en: ['**Target path:**'] },
+  { meaning: 'Concept package', de: ['**Concept package:**'], en: ['**Concept package:**'] },
   { meaning: 'Base branch', de: ['**Basisbranch:**'], en: ['**Base branch:**'] },
   { meaning: 'Issue', de: ['**Issue:**'], en: ['**Issue:**'] },
   { meaning: 'External issue', de: ['**External issue:**'], en: ['**External issue:**'] },
@@ -637,9 +638,15 @@ export function classifyPlanText(text) {
     workflow: headerField(outside, HEADER_FIELD_LABELS.workflow),
     docCategory: headerField(outside, HEADER_FIELD_LABELS.docCategory),
     targetPath: headerField(outside, HEADER_FIELD_LABELS.targetPath),
+    ...conceptPackageFields(text),
     ...baseBranchFields(text),
     ...issueFields(text),
   };
+}
+
+function conceptPackageFields(text) {
+  const { conceptPackage, error } = readConceptPackageHeader(text);
+  return { conceptPackage, conceptPackageError: error };
 }
 
 function issueFields(text) {
@@ -723,6 +730,45 @@ export function readIssueHeader(text) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Concept package header
+
+const CONCEPT_PACKAGE_LABEL = fieldParts(mappingRow('Concept package').en[0]).label;
+const CONCEPT_NAME = /^\d{4}-\d{2}-\d{2}-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+const PACKAGE_NUMBER = /^(?:0|[1-9]\d*)$/;
+
+// Whether a value is a concept file name without `.md`, in the form of the concept file convention
+// (`shared/concept-contract.md`), and short enough to name a file.
+export function conceptNameValid(value) {
+  return typeof value === 'string' && value.length <= 252 && CONCEPT_NAME.test(value);
+}
+
+// The `{ concept, number }` a `<concept name>#<N>` value names, or null for any other value.
+export function parseConceptPackageValue(value) {
+  const [concept, digits, ...rest] = typeof value === 'string' ? value.split('#') : [];
+  if (rest.length > 0 || !conceptNameValid(concept) || !PACKAGE_NUMBER.test(digits)) return null;
+  const number = Number(digits);
+  return Number.isSafeInteger(number) ? { concept, number } : null;
+}
+
+// The complete header line of a plan for one concept package; throws on a value the reader below
+// would reject.
+export function formatConceptPackageHeader({ concept, number }) {
+  const value = `${concept}#${number}`;
+  if (parseConceptPackageValue(value) === null) {
+    fail('INVALID_PAYLOAD', 'concept package must be a dated concept name and a package number');
+  }
+  return `${CONCEPT_PACKAGE_LABEL} ${value}`;
+}
+
+// The optional `**Concept package:**` line of a plan's header block, classified like
+// `readBaseBranchHeader`: `{ conceptPackage: { concept, number }, error: null }`, null without the
+// line, or null with `invalid` or `ambiguous`.
+export function readConceptPackageHeader(text) {
+  const { value, error } = readHeaderValue(text, [CONCEPT_PACKAGE_LABEL], parseConceptPackageValue);
+  return { conceptPackage: value, error };
+}
+
+// ---------------------------------------------------------------------------------------------
 // Base branch header
 
 const BASE_BRANCH_LABELS = Object.freeze(
@@ -752,6 +798,15 @@ export function baseBranchValueValid(value) {
 // (not exactly one space and a valid `origin/<branch>`) or `ambiguous` (more than one line).
 // A fenced line neither supplies the field nor ends the header block.
 export function readBaseBranchHeader(text) {
+  const { value, error } = readHeaderValue(text, BASE_BRANCH_LABELS, (candidate) =>
+    baseBranchValueValid(candidate) ? candidate : null,
+  );
+  return { baseBranch: value, error };
+}
+
+// The one value of an optional header field under any of `labels`, as `parse` returns it (null for
+// an invalid value).
+function readHeaderValue(text, labels, parse) {
   const lines = inventoryLines(normalizePlanText(text))
     .filter((entry) => !entry.inFence)
     .map((entry) => entry.text);
@@ -759,17 +814,16 @@ export function readBaseBranchHeader(text) {
   const header = end === -1 ? lines : lines.slice(0, end);
   const values = [];
   for (const line of header) {
-    const label = BASE_BRANCH_LABELS.find((candidate) => line.startsWith(candidate));
+    const label = labels.find((candidate) => line.startsWith(candidate));
     if (!label) continue;
-    const rest = line.slice(label.length).replace(/[ \t]+$/, '');
-    const value = rest.startsWith(' ') ? rest.slice(1) : null;
-    if (value === null || !baseBranchValueValid(value)) {
-      return { baseBranch: null, error: 'invalid' };
-    }
+    // The lookbehind keeps a long inner blank run linear: a match starts only at the run's start.
+    const rest = line.slice(label.length).replace(/(?<![ \t])[ \t]+$/, '');
+    const value = rest.startsWith(' ') ? parse(rest.slice(1)) : null;
+    if (value === null) return { value: null, error: 'invalid' };
     values.push(value);
   }
-  if (values.length > 1) return { baseBranch: null, error: 'ambiguous' };
-  return { baseBranch: values[0] ?? null, error: null };
+  if (values.length > 1) return { value: null, error: 'ambiguous' };
+  return { value: values[0] ?? null, error: null };
 }
 
 function validateExpectedLanguage(expectedLanguage) {
@@ -794,6 +848,7 @@ export function publicationMetadataFromText(text, { expectedLanguage } = {}) {
       classification.targetPath === null) ||
     classification.reviewResult === null ||
     classification.openPoints === null ||
+    classification.conceptPackageError !== null ||
     classification.baseBranchError !== null ||
     classification.issueHeaderError !== null
   ) {
@@ -1208,6 +1263,8 @@ function lintPlanFiles(input, fs) {
       workflow: classification.workflow,
       docCategory: classification.docCategory,
       targetPath: classification.targetPath,
+      conceptPackage: classification.conceptPackage,
+      conceptPackageError: classification.conceptPackageError,
       baseBranch: classification.baseBranch,
       baseBranchError: classification.baseBranchError,
       issue: classification.issue,

@@ -462,6 +462,44 @@ test('inspect: an approved elaborated concept is admitted; draft, unclear, stale
   assert.equal(outside.admission.reason, 'outside-concept-dir');
 });
 
+// Invariant: foundation reads only the status of a concept, so a roadmap with prose dependencies
+// and one with exact dependencies are both admitted once approved; the dependency line changes no
+// admission.
+test('inspect: an approved elaborated concept is admitted with prose and with exact dependencies', async (t) => {
+  const roadmap = (dependencies) =>
+    [
+      '## Roadmap and work packages',
+      '',
+      '0. **Spike.**',
+      `   - Dependencies: ${dependencies[0]}`,
+      '   - Handoff: `effective-flow plan "Work package 0 of concept docs/concept/2026-12-08-shop.md: spike"`',
+      '1. **Build.**',
+      `   - Dependencies: ${dependencies[1]}`,
+      '   - Handoff: `effective-flow plan "Work package 1 of concept docs/concept/2026-12-08-shop.md: build"`',
+      '',
+    ].join('\n');
+  const variants = {
+    prose: ['none, gates every package below', '0 for the header field'],
+    exact: ['none.', '0.'],
+    absent: null,
+  };
+  for (const [kind, dependencies] of Object.entries(variants)) {
+    const text =
+      dependencies === null
+        ? conceptText()
+        : conceptText().replace(
+            '## Problem and motivation',
+            `${roadmap(dependencies)}## Problem and motivation`,
+          );
+    const { root } = repository(t, { files: { ...GREENFIELD, [CONCEPT]: text } });
+    await approveConcept(root);
+    const data = await ok('inspect', { cwd: root, concept: CONCEPT });
+    assert.equal(data.admission.admitted, true, `${kind}: ${JSON.stringify(data.admission)}`);
+    assert.equal(data.admission.status, 'elaborated', kind);
+    assert.equal(data.admission.approval.state, 'approved', kind);
+  }
+});
+
 // Invariant: foundation admits only a project setup recorded as new (`structure.initialization |
 // greenfield`, standard or hidden configuration); an established product belongs to flow-upgrade.
 test('inspect: without the greenfield setup row the project is not a new project', async (t) => {

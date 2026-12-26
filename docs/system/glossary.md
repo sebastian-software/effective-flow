@@ -6,6 +6,7 @@
 - **Leaf executor**: A worker that delegates no work and reports `DONE` or `ABORT`. Avoid: sub-orchestrator.
 - **Spawn site**: A marked dispatch point in workflow source. Avoid: none.
 - **Approval view**: The bounded part of a plan or concept that presents the intent for a human decision. Avoid: review result.
+- **Concept package**: A numbered work package in a concept's roadmap; a plan refers to it as `<concept name>#<N>`. Avoid: planning package.
 - **Requirement delta**: A proposed change to one stable requirement in a capability spec. Avoid: implementation step.
 
 ## Delivery terms

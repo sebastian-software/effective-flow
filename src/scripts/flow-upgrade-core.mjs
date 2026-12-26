@@ -703,6 +703,7 @@ async function validateOverlay(overlay, context, inventory) {
           plan.status !== 'unclear' &&
           !plan.issueHeaderError &&
           !plan.baseBranchError &&
+          !plan.conceptPackageError &&
           plan.placeholders.length === 0 &&
           !plan.duplicates.length &&
           (plan.requirementDeltas === undefined || plan.requirementDeltas.failures.length === 0),

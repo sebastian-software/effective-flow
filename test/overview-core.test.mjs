@@ -502,6 +502,60 @@ test('collect derives the unplanned work package of a concept', async () => {
   });
 });
 
+// Invariant: the dependency line a concept states (prose, exact or absent) changes none of the
+// package facts `overview` reads; it still matches plans by prose and reads title, status, package
+// numbers and handoffs as before.
+test('collect reads the same package facts from concepts with prose and with exact dependencies', async () => {
+  const withDependencies = (lines) =>
+    conceptText({ packages: 3 })
+      .split('\n')
+      .flatMap((line) => {
+        const number = /^(\d+)\. Package/.exec(line)?.[1];
+        return number === undefined ? [line] : [line, `   - ${lines[Number(number) - 1]}`];
+      })
+      .join('\n');
+  const variants = {
+    'docs/concept/prose-idea.md': withDependencies([
+      'Dependencies: none.',
+      'Dependencies: 1 for the header field',
+      'Dependencies: work packages 1-2, after review',
+    ]),
+    'docs/concept/exact-idea.md': withDependencies([
+      'Dependencies: none.',
+      'Dependencies: 1.',
+      'Dependencies: 1, 2.',
+    ]),
+    'docs/concept/absent-idea.md': conceptText({ packages: 3 }),
+  };
+  const root = repository({
+    files: {
+      ...variants,
+      'docs/plan/2026-12-01-first.md': `${planText({ title: 'First package' })}\nImplements Work package 1 of docs/concept/exact-idea.md and of docs/concept/prose-idea.md.\n`,
+    },
+  });
+  const facts = {};
+  for (const name of ['prose-idea', 'exact-idea', 'absent-idea']) {
+    const data = await collectOk(root, { kind: 'concept', reference: name });
+    const { path, ...concept } = data.subject.concept;
+    assert.equal(path, `docs/concept/${name}.md`);
+    facts[name] = { concept, seed: data.nextStepSeed.items[0].concept.unplannedPackage };
+  }
+  assert.deepEqual(facts['exact-idea'].concept, facts['prose-idea'].concept);
+  assert.equal(facts['exact-idea'].concept.workPackages, 3);
+  assert.equal(facts['exact-idea'].concept.plannedPackages, 1);
+  assert.equal(facts['exact-idea'].concept.unplannedPackage, 2);
+  assert.equal(facts['exact-idea'].seed, 2);
+  assert.equal(facts['prose-idea'].seed, 2);
+  // The project overview lists the same title, status and package count for every variant.
+  const project = await collectOk(root, { kind: 'none' });
+  const listed = project.concepts.items.map(({ title, status, workPackages }) => [
+    title,
+    status,
+    workPackages,
+  ]);
+  assert.deepEqual(listed, Array(3).fill(['Big idea', 'draft', 3]));
+});
+
 // Invariant: a concept path that leaves `<concept.dir>` (a `..` segment, a symlinked file, or a
 // symlinked directory) is never read: the reference is `not-found`, and nothing from the outside
 // file reaches the data. Protects the confinement of every concept read.
