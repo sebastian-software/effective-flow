@@ -1,6 +1,6 @@
 # Switch to one portable build
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
@@ -234,3 +234,35 @@ All findings come from an independent check against `origin/develop` and are inc
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Result:** The build renders only `dist/portable/`. The native builds, their sidecars and inventories, and the protected macOS validation are removed. Local installs copy or link the portable skill for Claude Code and Codex.
+
+**Implementation details beyond the plan:**
+
+- The refusal code for old planned-build records is `REMOTE_VALIDATION_UNSUPPORTED`.
+- The marker file is `.effective-flow-local-copy`; copies are staged in `.effective-flow.staging/`. If the swap for the second harness fails, the first one is rolled back. A verified DALO run removes a leftover staging directory, but keeps it when it holds an earlier installation.
+- A manifest that is unreadable or no regular file is refused like a linked one.
+- With one build left, the transport reason `no-t3-pins` and the `PROFILE_UNAVAILABLE` code of the model selection helper cannot occur any more and are removed.
+- The eval coordinator takes the lane before the launch (`lane: "lifecycle"`). It refuses the Claude Code lane by name, because the transcript adapter cannot recognize that continuation yet. The Codex lane is blocked by encrypted assignments. The suite README lists all blockers; the delegation stays disabled.
+- Baseline receipts of the suite could never be verified before; they now use the identity form the verifier needs.
+
+**Validation:** The full suite ran once in CI order on the implementation before the review corrections: format check, 9,369 tests (9,356 passed, 13 skipped, none failed), build and distribution suite. The later corrections were checked with the format check, the build, the distribution suite and 1,644 affected tests (4 skipped, none failed). Shellcheck and the full suite on the final state run in CI.
+
+**Pending, maintainer:**
+
+- Before the merge: install the candidate locally as a copy and as a link, one session each in Claude Code and Codex, then return to the DALO release. `install-skill.sh` uses the fixed DALO source id `effective-flow`. Where another DALO source already provides the skill, return through that source instead.
+- Post-merge: on the released build, one real run in Claude Code outside T3 Code hands a long check to the top-level session and finishes it; otherwise the entry is fixed or set to unproven.
+
+## Review findings
+
+**Date:** 2026-12-26
+**Reviewer:** Node.js reviewer (four areas), acceptance reviewer
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    38 |
+| Open / Not implemented |     0 |
