@@ -40,8 +40,11 @@ recognizable language.
 **Deep concept review:** Once you are satisfied with the concept, the deep review elaborates it:
 it clarifies decision-requiring points one by one, deepens the sections, marks durable decisions as
 ADR candidates, and records the first planning steps as ordered work packages – each with a
-ready-to-paste `/effective-flow plan` call. Only then does the status become
-`**Concept status:** Elaborated`. `concept` offers this review right at the end of its run; you can
+ready-to-paste `/effective-flow plan` call. Each package carries one exact dependency line (`none`
+or the numbers of the packages it depends on), and the review checks the whole roadmap before it sets the status to
+`**Concept status:** Elaborated`; a problem it cannot fix stays an open point. A plan started from
+such a handoff carries a `**Concept package:** <concept name>#<N>` header line that links it back
+to its package. Older concepts in another form stay valid. `concept` offers this review right at the end of its run; you can
 also catch it up later with `/effective-flow review <concept file>`. Each solution option the review
 offers for a decision carries a [fit score](glossary.md#fit-score) for your context, shown as
 `n/10 – <reason>`, while "Decide later" stays unscored; the scores appear only in the dialog and

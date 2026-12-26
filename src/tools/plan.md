@@ -173,6 +173,11 @@ If the gateway returned `issue` or `external-issue`, run `plan-issue-local-sourc
 steps below. Keep its parsed issue reference and base OID; continue only if it returns usable
 planning input.
 
+```lazy-include
+plan-concept-package
+when: the argument of an interactive run names a work package number (`Work package <N>` / `Arbeitspaket <N>`) and a concept file
+```
+
 1. Analyze the requirement thoroughly.
 2. Review existing plan files in `<plan.dir>/` to adopt structure and existing architecture decisions.
 3. Except for an `issue` or `external-issue` source, check whether any plans in the old format (`NNNN-slug.md`) still exist in `<plan.dir>/`. If so, perform the bulk migration according to `Plan file convention`, section "Migration of old plans (NNNN → date)". The actual plan file for this run is only created in Phase 3/7, under the name `Plan file convention` allocates — there is no stub, no reservation, and no number.
@@ -508,6 +513,9 @@ when: the plan adds, changes, renames or removes a requirement of a capability s
   another issue. For an `external-issue` source write `**External issue:** <id>` there instead,
   with the retained identifier. Other interactive runs add neither field and preserve an existing
   one on revision. Omit the Issue template comment in all output.
+- Write a Concept package line only as `plan-concept-package` returned it, placed per
+  `plan-contract`. A revision keeps a valid existing line unchanged; it resolves an invalid or
+  repeated one again from this run's handoff, or without one removes it and reports that.
 
 ### Phase 4: Gap analysis
 
@@ -568,7 +576,7 @@ plan-lint
 when: the plan file is written and its mechanical check runs in Phase 5 or reruns in Phase 7
 ```
 
-**Mechanical check:** run plan-lint on the written plan with `files: [<the plan path>]`. Fix every finding in the plan itself and do not report it to the user as a problem: a `status` other than `open`; a `language` other than the resolved plan language; any `placeholders` except the review-result value and the plan-review finding token that Phase 6 fills; an `acceptanceCriteria` other than `present`; an `openPoints` of `null` (add the section); non-empty `duplicates` on a new plan (rename it to a fresh Phase 3 `name-allocate` result); a missing `workflow`, or for a Documentation plan a missing `targetPath`; a non-null `baseBranchError` or `issueHeaderError`. An `openPoints` greater than 0 is never resolved by assumption: here it may hold points pending the batch. At completion an entry still carrying the marker is converted like an unanswered point: a concrete open point (blocking in an unattended run) with a re-entry note, its marker removed, without a new round. Lint the resulting file for the final count. A failed lint stops the run before publication and the completion report.
+**Mechanical check:** run plan-lint on the written plan with `files: [<the plan path>]`. Fix every finding in the plan itself and do not report it to the user as a problem: a `status` other than `open`; a `language` other than the resolved plan language; any `placeholders` except the review-result value and the plan-review finding token that Phase 6 fills; an `acceptanceCriteria` other than `present`; an `openPoints` of `null` (add the section); non-empty `duplicates` on a new plan (rename it to a fresh Phase 3 `name-allocate` result); a missing `workflow`, or for a Documentation plan a missing `targetPath`; a non-null `conceptPackageError`, `baseBranchError` or `issueHeaderError`. An `openPoints` greater than 0 is never resolved by assumption: here it may hold points pending the batch. At completion an entry still carrying the marker is converted like an unanswered point: a concrete open point (blocking in an unattended run) with a re-entry note, its marker removed, without a new round. Lint the resulting file for the final count. A failed lint stops the run before publication and the completion report.
 
 ### Phase 6: Plan review
 

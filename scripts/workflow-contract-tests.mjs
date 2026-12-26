@@ -128,6 +128,8 @@ const MAPPING = {
     'setup-status-core',
     'structure-gate',
   ],
+  'src/scripts/concept-facts.mjs': [...SCRIPT_SCANS, 'concept-facts-core'],
+  'src/scripts/concept-facts-core.mjs': [...SCRIPT_SCANS, 'concept-facts-core'],
   'src/scripts/config-resolve-core.mjs': [
     ...SCRIPT_SCANS,
     'backlog-audit-core',
@@ -221,6 +223,7 @@ const MAPPING = {
   'src/scripts/plan-lint-core.mjs': [
     ...SCRIPT_SCANS,
     'build-lib',
+    'concept-facts-core',
     'new-required-dependency-contract',
     'plan-lint',
     'planning-batch-contract',
@@ -363,6 +366,7 @@ const MAPPING = {
     'triage-contract',
   ],
   'src/shared/next-steps.md': [...SHARED_SCANS, 'build-lib', 'capture-contract', 'triage-contract'],
+  'src/shared/plan-concept-package.md': [...SHARED_SCANS],
   'src/shared/pr-review-comments.md': [
     ...SHARED_SCANS,
     'merge-gate-eval',

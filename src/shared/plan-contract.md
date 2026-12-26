@@ -13,6 +13,7 @@ use it consistently throughout the artifact:
 | Workflow             | `**Empfohlener Workflow:**`                         | `**Recommended workflow:**`                  |
 | Doc category         | `**Doku-Kategorie:**`                               | `**Doc category:**`                          |
 | Target path          | `**Ziel-Pfad:**`                                    | `**Target path:**`                           |
+| Concept package      | `**Concept package:**`                              | `**Concept package:**`                       |
 | Base branch          | `**Basisbranch:**`                                  | `**Base branch:**`                           |
 | Issue                | `**Issue:**`                                        | `**Issue:**`                                 |
 | External issue       | `**External issue:**`                               | `**External issue:**`                        |
@@ -89,6 +90,11 @@ number. A plan has at most one issue header, both kinds counted. The optional Ba
 integration target as `origin/<branch>`; base-branch resolution prefers it over
 `delivery.baseBranch`. The Source value `effective-flow foundation` marks a project's first plan,
 written by `{{SKILL:foundation}}` and linking its concept; a concept has at most one.
+The optional Concept package field stands after the doc fields and before Base branch and Issue.
+Its value `<concept file name without .md>#<N>` names the one work package the plan was started
+from, never a path; further packages the plan covers stay in its prose. Its label is the same in
+both languages and contributes no language evidence. Only `{{SKILL:plan}}` writes the field, as its
+helper returned it; any other rewrite of a plan preserves an existing line.
 
 - A writer must not combine fields or sections from both columns. A mixed plan is unclear and is
   not automatically rewritten. A requested translation converts the complete plan contract.

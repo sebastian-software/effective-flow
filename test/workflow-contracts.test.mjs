@@ -37295,6 +37295,158 @@ test('the merge-gate caller relays the complete terminal report before any optio
   );
 });
 
+// Invariant: `plan` calls the concept-facts helper only for a concept handoff, so the fragment is a
+// lazy include behind a `when:` clause naming the handoff form, never an eager one, and exactly
+// one pointer carries it.
+test('plan loads plan-concept-package lazily and only for a concept handoff', () => {
+  const plan = source('src/tools/plan.md');
+  const { eager, lazy } = collectIncludeNames(plan);
+  assert.equal(eager.has('plan-concept-package'), false);
+  assert.ok(lazy.has('plan-concept-package'));
+  const pointers = [
+    ...plan.matchAll(/```lazy-include\nplan-concept-package\nwhen: ([^\n]*)\n```/g),
+  ];
+  assert.equal(pointers.length, 1, 'exactly one pointer');
+  const when = pointers[0][1];
+  assert.match(when, /Work package <N>/);
+  assert.match(when, /Arbeitspaket <N>/);
+  assert.match(when, /concept file/);
+  assert.match(when, /interactive run/);
+  // The pointer stands in Phase 1, before the analysis that needs the header in Phase 3.
+  assert.ok(
+    plan.indexOf('plan-concept-package') < plan.indexOf('### Phase 2'),
+    'the pointer belongs to Phase 1',
+  );
+  // No other tool or fragment loads it by default.
+  for (const path of [
+    'src/tools/plan-issue.md',
+    'src/tools/concept-review.md',
+    'src/tools/build.md',
+  ]) {
+    assert.equal(source(path).includes('plan-concept-package'), false, path);
+  }
+});
+
+// Invariant: the Concept package line is written only as the helper returned it; `plan` never
+// composes it, and any other outcome writes no line and reports one.
+test('plan takes the Concept package header from the helper verbatim', () => {
+  const fragment = prose(source('src/shared/plan-concept-package.md'));
+  assert.match(fragment, /never compose or correct it by hand/);
+  assert.match(fragment, /concept-facts\.mjs resolve/);
+  assert.match(fragment, /`text` is the requirement exactly as the user gave it/);
+  assert.match(fragment, /`data\.outcome` is `resolved`: write `data\.header` verbatim/);
+  assert.match(
+    fragment,
+    /Any other outcome, a nonzero exit, an envelope that does not parse or `ok: false`: write no such line, continue planning and report one line/,
+  );
+  assert.match(fragment, /For `not-a-handoff` it names the expected form/);
+  // The literal call shape of helper-call-shape.md: quotes JSON-escaped, `'` written as `'\''`.
+  assert.match(fragment, /every `'` inside the JSON written as `'\\''`/);
+  assert.match(fragment, /JSON-escaped/);
+  // The Phase 3 sentence defers to the fragment instead of composing the line.
+  const plan = prose(source('src/tools/plan.md'));
+  assert.match(plan, /Write a Concept package line only as `plan-concept-package` returned it/);
+});
+
+test('plan keeps a valid Concept package line on revision and resolves an invalid one again', () => {
+  const plan = prose(source('src/tools/plan.md'));
+  assert.match(
+    plan,
+    /A revision keeps a valid existing line unchanged; it resolves an invalid or repeated one again from this run's handoff, or without one removes it and reports that\./,
+  );
+});
+
+test('plan treats a non-null conceptPackageError as a finding of the mechanical check', () => {
+  const plan = prose(source('src/tools/plan.md'));
+  const check = plan.slice(plan.indexOf('Mechanical check:'));
+  assert.match(
+    check.slice(0, check.indexOf('A failed lint stops the run')),
+    /a non-null `conceptPackageError`, `baseBranchError` or `issueHeaderError`/,
+  );
+  const lint = prose(source('src/shared/plan-lint.md'));
+  assert.match(
+    lint,
+    /`conceptPackageError` is `invalid` .* or `ambiguous` .*A non-null error is a lint finding/,
+  );
+});
+
+// Invariant: the concept review checks the written roadmap exactly when it would otherwise set
+// `Elaborated`, so a concept that stays a draft for another reason is never checked, and a
+// problem that remains keeps it a draft.
+test('concept-review runs packages before it sets Elaborated and only when nothing else blocks', () => {
+  const body = source('src/tools/concept-review.md');
+  const review = prose(body);
+  const check = review.indexOf('concept-facts.mjs packages');
+  const status = review.indexOf('Set `Concept status: Elaborated`');
+  assert.ok(check > 0 && status > 0, 'both steps exist');
+  assert.ok(check < status, 'the check precedes the status');
+  const step = review.slice(review.lastIndexOf('1. Only when', check), status);
+  assert.match(
+    step,
+    /Only when no critical finding and no blocking open point remains, check the written roadmap with exactly this one command/,
+  );
+  assert.match(step, /every `'` inside the JSON written as `'\\''`/);
+  assert.match(
+    step,
+    /Fix every entry of `data\.problems` per the roadmap section contract and run it again/,
+  );
+  assert.match(
+    step,
+    /A remaining problem or a failed call \(nonzero exit, unparsable envelope\) becomes a blocking open point named in the result/,
+  );
+  // The status step: elaborated exactly when nothing blocks (the open point from the check counts),
+  // and an elaborated concept returns to draft otherwise.
+  assert.match(
+    review.slice(status, status + 700),
+    /exactly when no critical finding and no blocking open point remains.*Otherwise the status stays `Draft`\/`Entwurf`, an elaborated concept returns to it/,
+  );
+  // Phase 4 points to the contract instead of repeating the dependency and handoff grammar.
+  assert.match(
+    review,
+    /ordered work packages in the exact form of the roadmap section contract, its dependency line and handoff included/,
+  );
+  assert.equal(body.includes('- Dependencies: none.'), false);
+});
+
+// Invariant: the roadmap contract states the forms that `packages` and `resolve` check, in both
+// languages, with the legacy and draft rules.
+test('the concept contract states the exact dependency line, package and handoff forms', () => {
+  const contract = prose(source('src/shared/concept-contract.md'));
+  assert.match(contract, /each a top-level numbered item with its own number/);
+  assert.match(
+    contract,
+    /`- Dependencies: none\.` or the package numbers, as in `- Dependencies: 0, 1\.`/,
+  );
+  assert.match(contract, /`- Abhängigkeiten: keine\.`, `- Abhängigkeiten: 0, 1\.`/);
+  assert.match(contract, /A condition or remark belongs in the scope or a separate `Note:`/);
+  assert.match(
+    contract,
+    /starts with `Work package <N>` \(German `Arbeitspaket <N>`\) and names the concept file by its path and no second concept file/,
+  );
+  assert.match(
+    contract,
+    /An older concept in another form stays valid; a dependency line that is not exact reads as unknown, never as a guess/,
+  );
+  assert.match(
+    contract,
+    /Until the deep review has written the roadmap, the section carries exactly one bullet/,
+  );
+  assert.match(contract, /A concept that stays or returns to draft afterwards keeps its packages/);
+});
+
+// Invariant: the plan contract fixes the position and meaning of the field and gives it no
+// language evidence.
+test('the plan contract places the Concept package field and names one package per plan', () => {
+  const contract = prose(source('src/shared/plan-contract.md'));
+  assert.match(contract, /\| Concept package \| `Concept package:` \| `Concept package:` \|/);
+  assert.match(contract, /stands after the doc fields and before Base branch and Issue/);
+  assert.match(contract, /never a path; further packages the plan covers stay in its prose/);
+  assert.match(
+    contract,
+    /Its label is the same in both languages and contributes no language evidence/,
+  );
+});
+
 const REVIEW_SCOPE_PATH = 'src/shared/review-scope.md';
 
 function reviewScopeSection(heading) {

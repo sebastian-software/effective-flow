@@ -32,6 +32,7 @@ as given, never paraphrased.
 | `**Empfohlener Workflow:**`                                            | `**Recommended workflow:**`                                     |
 | `**Doku-Kategorie:**`                                                  | `**Doc category:**`                                             |
 | `**Ziel-Pfad:**`                                                       | `**Target path:**`                                              |
+| `**Concept package:** <concept name>#<N>`                              | `**Concept package:** <concept name>#<N>`                       |
 | `**Issue:** #<N>`                                                      | `**Issue:** #<N>`                                               |
 | `## Anforderung`                                                       | `## Requirement`                                                |
 | `## Architekturentscheidungen`                                         | `## Architecture decisions`                                     |
@@ -47,8 +48,10 @@ as given, never paraphrased.
 Note: the German artifact fields stay valid (a plan may be authored in German). The mapping
 defines the equivalent English form. A writer selects one column for an entire artifact; it never
 mixes columns. Readers accept both columns and normalize them to the same internal meanings.
-The optional `**Issue:** #<N>` header is language-neutral: its label and positive-integer issue
-reference are identical in both languages and do not establish the artifact language.
+The optional `**Concept package:** <concept name>#<N>` and `**Issue:** #<N>` headers are
+language-neutral: their labels and values (the concept file name without `.md` and a package
+number, or a positive-integer issue reference) are identical in both languages and do not
+establish the artifact language.
 
 ## Language configuration terms
 

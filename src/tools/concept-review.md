@@ -192,13 +192,9 @@ After the user's answer:
 
 1. Deepen the existing sections with everything the decisions produced. The concept becomes more
    concrete, but stays a concept: still no code, no interface specification, and no schedule.
-2. Fill `## Roadmap and work packages` with ordered work packages. Each package names:
-   - its goal
-   - its rough scope
-   - what would make it done
-   - its dependencies on other packages
-   - one ready-to-paste handoff per the roadmap section contract: a complete `{{SKILL:plan}}` call
-     whose requirement string names the work package and this concept file
+2. Fill `## Roadmap and work packages` with ordered work packages in the exact form of the roadmap
+   section contract, its dependency line and handoff included. Convert an older roadmap to it; a
+   dependency whose meaning is unclear is decision-requiring (Phase 3).
 3. Create no plan file, maintain no list of derived plans, and change nothing about the routing of
    `{{SKILL:plan}}`.
 4. Mark durable decisions in the concept as ADR candidates with a one-line rationale. Write no ADR
@@ -224,13 +220,19 @@ document a deliberate omission), **Note** (optional).
 The loop ends when no critical finding and no blocking open point remains, when the user ends it,
 or when the next decision needs information that is not currently available.
 
-1. Set `**Concept status:** Elaborated` (German: `**Konzeptstatus:** Ausgearbeitet`) exactly when
+1. Only when no critical finding and no blocking open point remains, check the written roadmap with
+   exactly this one command, every value literal and every `'` inside the JSON written as `'\''`:
+   `node <skill-root>/scripts/concept-facts.mjs packages <<< '{"cwd":"<root>","conceptDir":"<concept.dir>","concept":"<file name>"}'`.
+   `cwd` is the canonical checkout root, `RUNTIME_STATE_ROOT` in hidden mode. Fix every entry of
+   `data.problems` per the roadmap section contract and run it again. A remaining problem or a
+   failed call (nonzero exit, unparsable envelope) becomes a blocking open point named in the result.
+   An open point left by this check does not block a rerun of it and is removed once it passes.
+2. Set `**Concept status:** Elaborated` (German: `**Konzeptstatus:** Ausgearbeitet`) exactly when
    no critical finding and no blocking open point remains, and set the review result to
-   `Approved`/`Freigegeben`. Otherwise the status stays `Draft`/`Entwurf` and the result is
-   `Revision required`/`Überarbeitung nötig`.
-2. Return the concept path, the number of blocking open points, and the first work package of the
-   roadmap to the caller, which closes the run with its own next-step block. Name no re-entry
-   invocation here.
+   `Approved`/`Freigegeben`. Otherwise the status stays `Draft`/`Entwurf`, an elaborated concept
+   returns to it, and the result is `Revision required`/`Überarbeitung nötig`.
+3. Return the concept path, the number of blocking open points, and the first work package to the
+   caller, which closes the run with its own next-step block. Name no re-entry invocation here.
 
 ## Rules
 

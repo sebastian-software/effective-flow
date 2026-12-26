@@ -19,14 +19,18 @@ import {
   PLAN_CONTRACT_MAPPING,
   PLAN_PLACEHOLDERS,
   classifyPlanText,
+  conceptNameValid,
   executeOperation,
   exitCodeFor,
   externalIssueValueValid,
+  formatConceptPackageHeader,
   lintPlans,
+  parseConceptPackageValue,
   planForgeFields,
   planSectionsByMeaning,
   publicationMetadataFromText,
   readBaseBranchHeader,
+  readConceptPackageHeader,
   readIssueHeaders,
   readIssueHeader,
 } from '../src/scripts/plan-lint-core.mjs';
@@ -584,6 +588,216 @@ test('the Base branch header is optional, bilingual and linted as origin/<branch
   );
 });
 
+// Invariant (plan-contract.md "Concept package"): the optional header is absent-safe, carries the
+// same label in German and English, and is accepted only as one `<concept name>#<N>`; anything else
+// is a lint finding that also blocks publication metadata.
+test('the Concept package header is optional, label-identical in both languages and linted', () => {
+  const withHeader = (plan, line) =>
+    plan.replace(/(\*\*(?:Recommended workflow|Empfohlener Workflow):\*\*[^\n]*\n)/, `$1${line}\n`);
+  const name = '2026-12-16-coordinated-parallel-development-across-t3-code-threads';
+  for (const [plan, language] of [
+    [ENGLISH_PLAN, 'en'],
+    [GERMAN_PLAN, 'de'],
+  ]) {
+    const absent = classifyPlanText(plan);
+    assert.deepEqual([absent.conceptPackage, absent.conceptPackageError], [null, null]);
+    for (const number of [0, 1, 12, 9007199254740991]) {
+      const result = classifyPlanText(withHeader(plan, `**Concept package:** ${name}#${number}`));
+      assert.deepEqual(
+        [result.conceptPackage, result.conceptPackageError, result.language],
+        [{ concept: name, number }, null, language],
+        `${language} ${number}`,
+      );
+      if (plan === ENGLISH_PLAN) {
+        // Only an open plan is publishable, so the publication gate is read on the English one.
+        assert.equal(
+          publicationMetadataFromText(withHeader(plan, `**Concept package:** ${name}#${number}`))
+            .reviewResult,
+          'approved',
+        );
+      }
+    }
+    for (const value of [
+      `docs/concept/${name}#1`,
+      `${name}.md#1`,
+      `${name}#01`,
+      `${name}#00`,
+      `${name}#-1`,
+      `${name}#1.5`,
+      `${name}#1#2`,
+      `${name}#`,
+      `${name}1`,
+      name,
+      `#1`,
+      `2026-12-16#1`,
+      `2026-12-16-Upper#1`,
+      `${name}-#1`,
+      `${name}#9007199254740992`,
+      `${name} #1`,
+      `${name}#1 `.trimEnd() + ' extra',
+      '',
+    ]) {
+      const result = classifyPlanText(withHeader(plan, `**Concept package:** ${value}`));
+      assert.deepEqual(
+        [result.conceptPackage, result.conceptPackageError],
+        [null, 'invalid'],
+        `${language} ${JSON.stringify(value)}`,
+      );
+      if (plan === ENGLISH_PLAN) {
+        assert.throws(
+          () => publicationMetadataFromText(withHeader(plan, `**Concept package:** ${value}`)),
+          { code: 'PUBLICATION_METADATA_INVALID' },
+        );
+      }
+    }
+    // Exactly one space after the label.
+    for (const line of [`**Concept package:**  ${name}#1`, `**Concept package:**${name}#1`]) {
+      assert.equal(classifyPlanText(withHeader(plan, line)).conceptPackageError, 'invalid', line);
+    }
+    // A repeated field is ambiguous, whether or not the values agree.
+    for (const second of [`${name}#1`, `${name}#2`]) {
+      const repeated = classifyPlanText(
+        withHeader(plan, `**Concept package:** ${name}#1\n**Concept package:** ${second}`),
+      );
+      assert.deepEqual(
+        [repeated.conceptPackage, repeated.conceptPackageError],
+        [null, 'ambiguous'],
+      );
+    }
+    if (plan === ENGLISH_PLAN) {
+      assert.throws(
+        () =>
+          publicationMetadataFromText(
+            withHeader(plan, `**Concept package:** ${name}#1\n**Concept package:** ${name}#2`),
+          ),
+        { code: 'PUBLICATION_METADATA_INVALID' },
+      );
+    }
+    // A fenced line neither supplies the field nor makes it ambiguous or invalid.
+    const fenced = withHeader(plan, `\`\`\`\n**Concept package:** nope\n\`\`\``);
+    assert.deepEqual(
+      [classifyPlanText(fenced).conceptPackage, classifyPlanText(fenced).conceptPackageError],
+      [null, null],
+    );
+    const fencedBesideField = withHeader(
+      plan,
+      `**Concept package:** ${name}#3\n\`\`\`\n**Concept package:** ${name}#4\n\`\`\``,
+    );
+    assert.deepEqual(classifyPlanText(fencedBesideField).conceptPackage, {
+      concept: name,
+      number: 3,
+    });
+    // A line below the header block is prose, not the field.
+    const body = classifyPlanText(`${plan}\n**Concept package:** nope\n`);
+    assert.deepEqual([body.conceptPackage, body.conceptPackageError], [null, null]);
+    const valid = withHeader(plan, `**Concept package:** ${name}#1`);
+    const bodyBesideField = classifyPlanText(`${valid}\n**Concept package:** ${name}#2\n`);
+    assert.deepEqual(bodyBesideField.conceptPackage, { concept: name, number: 1 });
+    assert.equal(bodyBesideField.conceptPackageError, null);
+  }
+  // The field does not disturb the other header fields or the language classification.
+  const english = classifyPlanText(withHeader(ENGLISH_PLAN, `**Concept package:** ${name}#2`));
+  assert.equal(english.status, 'open');
+  assert.equal(english.workflow, 'Feature (`effective-flow build`)');
+  assert.equal(
+    classifyPlanText(withHeader(GERMAN_PLAN, `**Concept package:** ${name}#2`)).targetPath,
+    'docs/user-guide/widget.md',
+  );
+  // It is not a placeholder, so the plan still lints without a finding.
+  assert.deepEqual(english.placeholders, classifyPlanText(ENGLISH_PLAN).placeholders);
+  assert.equal(readConceptPackageHeader(`${ENGLISH_PLAN}`).conceptPackage, null);
+});
+
+// Invariant: trailing blanks and tabs after a header value are not part of it, while blanks inside
+// a value make it invalid; the same holds for both optional single-value headers.
+test('trailing blanks and tabs after a Base branch or Concept package value are ignored', () => {
+  const withHeader = (line) =>
+    ENGLISH_PLAN.replace(/(\*\*Recommended workflow:\*\*[^\n]*\n)/, `$1${line}\n`);
+  const name = '2026-12-16-coordinated';
+  for (const tail of [' ', '   ', '\t', ' \t \t']) {
+    const base = classifyPlanText(withHeader(`**Base branch:** origin/develop${tail}`));
+    assert.deepEqual([base.baseBranch, base.baseBranchError], ['origin/develop', null]);
+    const concept = classifyPlanText(withHeader(`**Concept package:** ${name}#4${tail}`));
+    assert.deepEqual(
+      [concept.conceptPackage, concept.conceptPackageError],
+      [{ concept: name, number: 4 }, null],
+    );
+  }
+  for (const value of ['origin/de velop', 'origin/dev\telop']) {
+    const base = classifyPlanText(withHeader(`**Base branch:** ${value}`));
+    assert.deepEqual([base.baseBranch, base.baseBranchError], [null, 'invalid'], value);
+  }
+  for (const value of [`${name}# 4`, `${name} #4`, `${name}#4 5`, `${name}#\t4`]) {
+    const concept = classifyPlanText(withHeader(`**Concept package:** ${value}`));
+    assert.deepEqual(
+      [concept.conceptPackage, concept.conceptPackageError],
+      [null, 'invalid'],
+      JSON.stringify(value),
+    );
+  }
+});
+
+test('lintPlans reports conceptPackage and conceptPackageError per plan file', () => {
+  withTempDir((root) => {
+    const name = '2026-12-16-coordinated';
+    const field = (line) =>
+      ENGLISH_PLAN.replace(/(\*\*Recommended workflow:\*\*[^\n]*\n)/, `$1${line}\n`);
+    write(root, 'docs/plan/2026-12-20-a.md', field(`**Concept package:** ${name}#3`));
+    write(root, 'docs/plan/2026-12-21-b.md', field(`**Concept package:** ${name}#03`));
+    write(root, 'docs/plan/2026-12-22-c.md', ENGLISH_PLAN);
+    const { files } = lintPlans({ cwd: root, planDir: 'docs/plan' });
+    const byName = Object.fromEntries(
+      files.map((entry) => [
+        entry.path.split('/').pop(),
+        [entry.conceptPackage, entry.conceptPackageError],
+      ]),
+    );
+    assert.deepEqual(byName, {
+      '2026-12-20-a.md': [{ concept: name, number: 3 }, null],
+      '2026-12-21-b.md': [null, 'invalid'],
+      '2026-12-22-c.md': [null, null],
+    });
+  });
+});
+
+// Invariant: the helper that writes the line and the reader that checks it agree, and the writer
+// never emits a line the reader rejects.
+test('formatConceptPackageHeader and parseConceptPackageValue agree and refuse a bad value', () => {
+  const name = '2026-12-16-coordinated';
+  assert.equal(
+    formatConceptPackageHeader({ concept: name, number: 0 }),
+    `**Concept package:** ${name}#0`,
+  );
+  assert.deepEqual(parseConceptPackageValue(`${name}#7`), { concept: name, number: 7 });
+  assert.equal(conceptNameValid(name), true);
+  for (const value of ['', 'x', '2026-12-16', '2026-12-16-', `${name}.md`, `a/${name}`, 5, null]) {
+    assert.equal(conceptNameValid(value), false, String(value));
+  }
+  assert.equal(conceptNameValid(`2026-12-16-${'a'.repeat(241)}`), true);
+  assert.equal(conceptNameValid(`2026-12-16-${'a'.repeat(242)}`), false);
+  for (const bad of [
+    { concept: `${name}.md`, number: 1 },
+    { concept: name, number: -1 },
+    { concept: name, number: 1.5 },
+    { concept: name, number: 2 ** 53 },
+    { concept: 'docs/concept/x', number: 1 },
+    { concept: name, number: '01' },
+  ]) {
+    assert.throws(() => formatConceptPackageHeader(bad), { code: 'INVALID_PAYLOAD' });
+  }
+  assert.equal(parseConceptPackageValue(undefined), null);
+});
+
+// Invariant: the field carries the same label in both languages, so the mapping row is one label.
+test('the Concept package mapping row sits after Target path and before Base branch', () => {
+  const meanings = PLAN_CONTRACT_MAPPING.map((row) => row.meaning);
+  const index = meanings.indexOf('Concept package');
+  assert.equal(index, meanings.indexOf('Target path') + 1);
+  assert.equal(meanings[index + 1], 'Base branch');
+  const row = PLAN_CONTRACT_MAPPING[index];
+  assert.deepEqual(row.de, row.en);
+});
+
 // Invariant: a plan names at most one issue, forge and external headers counted together; a second,
 // malformed or cross-form header is a lint finding that also blocks publication metadata.
 test('a plan carries at most one issue header, forge or external', () => {
@@ -772,6 +986,8 @@ test('lintPlans lints top-level plans in name order and reports archive duplicat
       'workflow',
       'docCategory',
       'targetPath',
+      'conceptPackage',
+      'conceptPackageError',
       'baseBranch',
       'baseBranchError',
       'issue',
@@ -826,6 +1042,8 @@ test('directory mode lints a legacy-numbered plan and a non-plan README like any
       workflow: null,
       docCategory: null,
       targetPath: null,
+      conceptPackage: null,
+      conceptPackageError: null,
       baseBranch: null,
       baseBranchError: null,
       issue: null,
@@ -1652,6 +1870,8 @@ test('checkpoint-bearing plans use the unchanged closed lint CLI input and outpu
       'workflow',
       'docCategory',
       'targetPath',
+      'conceptPackage',
+      'conceptPackageError',
       'baseBranch',
       'baseBranchError',
       'issue',

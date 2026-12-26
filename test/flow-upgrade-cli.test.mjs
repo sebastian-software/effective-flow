@@ -195,6 +195,22 @@ test('CLI validates its staged files without installing them', async (t) => {
   assert.equal(git('status', '--porcelain'), '');
 });
 
+test('the plan-lint gate rejects a malformed Concept package header', async (t) => {
+  const { cwd, write } = await fixture(t);
+  const stageWith = async (conceptPackage) => {
+    await write(
+      'docs/plan/2026-01-02-demo.md',
+      `# Demo\n\n**Plan status:** Not implemented\n**Concept package:** ${conceptPackage}\n\n## Goal\n\nGoal.\n`,
+    );
+    const scan = data(await cli('inventory', { cwd, tracker: 'none' }));
+    return cli('stage', candidate(cwd, scan.inventory));
+  };
+  const rejected = await stageWith('2026-01-01-demo');
+  assert.equal(rejected.error?.code, 'CANDIDATE_CHECK_FAILED');
+  assert.match(rejected.error.message, /plan-lint/u);
+  data(await stageWith('2026-01-01-demo#1'));
+});
+
 test('a configured hidden checkout cannot reconcile to the forge', async (t) => {
   const { cwd, write } = await fixture(t);
   await write('.gitignore', '.effective-flow/\n');

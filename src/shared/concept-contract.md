@@ -179,15 +179,28 @@ outline. Direction, not design.]
 The `## Roadmap and work packages` section is written by the deep concept review, not by the
 initial concept.
 
-- While the status is `Draft`, the section carries exactly one bullet: the empty state from the
-  template above, which names the re-entry `{{SKILL:review}} <concept-file>`. The German form reads
-  "Noch nicht ausgearbeitet" and names the same re-entry with `<Konzeptdatei>`.
-- An elaborated concept lists ordered work packages. Each package names its goal, its rough scope,
-  what would make it done, its dependencies on other packages, and one ready-to-paste handoff.
+- Until the deep review has written the roadmap, the section carries exactly one bullet: the empty
+  state from the template above, which names the re-entry `{{SKILL:review}} <concept-file>`. The
+  German form reads "Noch nicht ausgearbeitet" and names the same re-entry with `<Konzeptdatei>`. A
+  concept that stays or returns to draft afterwards keeps its packages.
+- An elaborated concept lists ordered work packages, each a top-level numbered item with its own
+  number. The list below that item, indented to the item's text column (three spaces, four from
+  package 10 on), names its goal, its rough scope, what would make it done, its dependencies on
+  other packages, and one ready-to-paste handoff.
+- The dependency line is exactly `- Dependencies: none.` or the package numbers, as in
+  `- Dependencies: 0, 1.` (German `- Abhängigkeiten: keine.`, `- Abhängigkeiten: 0, 1.`), one
+  unwrapped line per package. A bold label keeps the colon inside: `**Dependencies:**`,
+  `**Abhängigkeiten:**`. A condition or remark belongs in the scope or a separate `Note:`
+  (German `Hinweis:`) item.
 - The handoff is **self-contained text**: a complete `{{SKILL:plan}}` call whose requirement string
   names the work package and the concept file, so the planning workflow receives the context
   without any coupling between the two tools. Neither concept workflow creates, reads, or updates a
   plan file, and the concept keeps no list of the plans derived from it.
+- The handoff is one inline code span on the package's `Handoff:` (German `Übergabe:`) line. Its
+  requirement string starts with `Work package <N>` (German `Arbeitspaket <N>`) and names the
+  concept file by its path and no second concept file.
+- An older concept in another form stays valid; a dependency line that is not exact reads as
+  unknown, never as a guess.
 
 ### ADR candidates
 
