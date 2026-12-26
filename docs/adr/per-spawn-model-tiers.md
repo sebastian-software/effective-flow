@@ -22,6 +22,18 @@ Both manual host checks ran on 2026-10-16:
 - **Codex `deep` mapping change, Codex CLI 0.159.3:** `deep` moved from `gpt-5.6-sol`/`high` to `gpt-6.1-sol`/`high` (see "Review triggers"). A read-only `codex exec` spawned the built-in default agent with `model: gpt-6.1-sol`, `reasoning_effort: high`. The override was accepted: the spawn call carried both values, and the child thread's `turn_context` records `gpt-6.1-sol`/`high`.
   - The earlier check verified the `gpt-5.6-sol`/`high` override for a child and saw `gpt-6.1-sol` only as the parent's configured default. In this check the parent's configured default is also `gpt-6.1-sol`/`high`, so the child's recorded settings alone do not tell the override from inheritance; the accepted spawn call does.
 
+Status note, December 26, 2026: the native Claude Code and Codex builds are removed
+([One portable build](./one-portable-build.md)), so every statement below about native sidecars,
+native frontmatter as the harness-enforced fallback, generated Codex `-tier-mechanical` and
+`-tier-deep` role files, the Fast role of a native target and the native baseline-comparison deltas
+describes the state until then. The portable rendering is unchanged: one artifact with harness-keyed
+tier values at each spawn, the `deep`-tier Quality mapping, the role default from the top-level
+`tier:` and the Fast tier line on a qualified harness. No role file supplies a fallback any more, so a spawn
+that loses its tier parameters to a host rejection inherits the host default, and the per-spawn
+parameters decide on Codex too. The activation bar for planned-build delegation, which named both
+native Fast compatibility lanes, now names one portable lifecycle lane per harness without Fast. The
+provider-name guard still lets only the build-generated tier text name a provider.
+
 ## Context
 
 Effective Flow orchestrators start many subagents, but only the native worker sidecars carried a

@@ -1,7 +1,7 @@
 # Build system
 
-`build.mjs` transforms the Markdown sources under `src/` into native Claude and Codex targets
-plus one portable manager target under `dist/`. This document describes invocation,
+`build.mjs` transforms the Markdown sources under `src/` into one portable skill under
+`dist/portable/`, the only build target. This document describes invocation,
 placeholder syntax, and build guards, and it is canonical for the **mechanics** of three things
 [`AGENTS.md`](../../AGENTS.md) only summarizes: the full placeholder and directive syntax, the
 step-by-step procedure for adding a tool or agent, and how each point of the prompt-writing rule
@@ -13,7 +13,7 @@ the prompt-writing rule.
 ## Invocation
 
 ```sh
-node build.mjs          # builds native + portable targets into dist/ (alias: pnpm build)
+node build.mjs          # builds the portable skill into dist/ (alias: pnpm build)
 pnpm test:preflight     # verifies required capabilities in the test environment
 pnpm test:contracts     # checks setup allow rules and subagent progress coverage
 pnpm test               # runs the unit test suite (node:test)
@@ -29,8 +29,8 @@ runtime helper. Correctness rests on three
 complementary layers: the `node:test` suite (`pnpm test`) covers pure transforms and isolated
 installer behavior, including `install-skill.sh`'s dispatch and the DALO driver in
 `local-common.sh`; the build guards (see "Guards") enforce source and rendered-output
-completeness during `node build.mjs`; and `pnpm test:distribution` smoke-tests the built native
-and portable layouts, archive, and staged delivery tree. `pnpm test:managers` separately
+completeness during `node build.mjs`; and `pnpm test:distribution` smoke-tests the built portable
+layout, archive, and staged delivery tree. `pnpm test:managers` separately
 exercises the documented DALO and Skills CLI consumer paths against externally published
 releases of those managers. After every source or installer change, use the same order as CI:
 `pnpm agent:check`, `pnpm test`, `node build.mjs`, then `pnpm test:distribution`.
@@ -98,7 +98,7 @@ suite. One exception: a provider layer that only its facade core imports
 (`remote-tracker-{github,forgejo}-core.mjs` under `remote-tracker-core.mjs`) also selects the facade
 tests that drive that provider; layers with importers outside the facade, such as
 `remote-tracker-shared-core.mjs`, keep the importer rule. A shared-fragment key eagerly included in a
-native worker body adds `compare-native-agent-baseline` and `execution-profile-rendering`. Documentation keys add only tests that read that document as repository content.
+worker body adds `execution-profile-rendering`. Documentation keys add only tests that read that document as repository content.
 
 | Selected for all mapped tool paths | Direct assertion rationale                                                                                                                     |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -127,19 +127,19 @@ native worker body adds `compare-native-agent-baseline` and `execution-profile-r
 | `workflow-contracts`               | Broad tool contracts and all-tool scans, including apply completion and apply-plan routing.                                                    |
 | `worktree-lifecycle-contract`      | Scans all tool sources for lifecycle/record rules; additionally checks iterate worktree behavior.                                              |
 
-| Workflow path under `src/tools/` | Additional selected files and direct assertion rationale                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apply.md`                       | `capacity-refusal-retry-contract`: completion/capacity refusal forwarding; `execution-location-contract`: execution-root routing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `apply-issues.md`                | `backlog-audit-contract`: issue-workflow boundary; `capacity-refusal-retry-contract`: pause and resume forwarding.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `apply-review.md`                | `capacity-refusal-retry-contract`: terminal finding refusal and routing; `execution-location-contract`: component execution-root receipts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `build.md`                       | `build-validation-budget-contract`: validation budget and Phase 7 handoff; `capacity-refusal-retry-contract`: pause and resume forwarding; `execution-profile-rendering`: frontmatter profile-token mutation guard; `scored-decisions-contract`: scored-question closure; `structure-gate`: structure-gate wiring over every tool.                                                                                                                                                                                                                                                                                                                                                                   |
-| `fix.md`                         | `build-validation-budget-contract`, `fix-validation-budget-contract`: validation budgets; `codex-native-profiles`, `execution-profile-rendering`, `execution-profile-workflow-contract`: profile selection and rendering; `diff-baseline`: baseline pointers; `execution-location-contract`: execution root; `iterate-quick-validation-contract`: verification forwarding; `model-selection`: worker selection; `same-worker-correction-contract`: correction routing; `scored-decisions-contract`: scored decisions.                                                                                                                                                                                |
-| `iterate.md`                     | `build-validation-budget-contract`: no copied build budget; `capacity-refusal-retry-contract`: parsing and validation order; `delegation-envelope`: input delimiters and approved outcomes; `helper-step-contract`: item commit helper ownership; `iterate-quick-validation-contract`: quick-validation admission, dispatch and outcome; `repair-attempt-contract`: repair scope and commit integrity; `validation-environment-fallback-contract`: unsupported-environment handling.                                                                                                                                                                                                                 |
-| `merge-gate.md`                  | `build-validation-budget-contract`: validation budget; `capacity-refusal-retry-contract`: capacity handling; `execution-location-contract`: execution root; `merge-gate-eval`: gate load-set assertions; `merge-gate-helper-calls-contract`: helper calls; `merge-gate-report`: report and record cleanup. The common set also covers worktree lifecycle.                                                                                                                                                                                                                                                                                                                                            |
-| `plan.md`                        | `build-validation-budget-contract`: no copied build budget; `merge-gate-eval`: scored fence outside the gate load set; `new-required-dependency-contract`, `standard-workflow-fit-contract`: pointer sites; `plan-formatting-contract`: plan formatting step; `scored-decisions-contract`: plan-review handoff and scored-question closure.                                                                                                                                                                                                                                                                                                                                                          |
-| `refactor.md`                    | `build-validation-budget-contract`: no copied build budget; `capacity-refusal-retry-contract`: baseline/post-validation pause and resume; `codex-native-profiles`: generated implementation selectors; `diff-baseline`: generated baseline pointers; `execution-location-contract`: delivery root; `execution-profile-rendering`: adopted phase rendering and mutation guards; `execution-profile-workflow-contract`: baseline, validation counts and pilot finalization; `iterate-quick-validation-contract`: caller-owned validation forwarding; `refactor-review-lifecycle-contract`: provisional/final review ordering; `scored-decisions-contract`: scored ask and implementing-tool contracts. |
-| `review.md`                      | `build-validation-budget-contract`: no copied build budget; `execution-location-contract`: review execution root; `execution-profile-rendering`: progress reachability in the built load set; `full-suite-limits-contract`: full-suite start site; `helper-step-contract`: review report helper steps.                                                                                                                                                                                                                                                                                                                                                                                               |
-| `setup.md`                       | `capacity-refusal-retry-contract`: setup capacity forwarding; `setup-allowlist-contract`: allowlist block; `structure-gate`: always-admitted tool and wiring over every tool.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Workflow path under `src/tools/` | Additional selected files and direct assertion rationale                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apply.md`                       | `capacity-refusal-retry-contract`: completion/capacity refusal forwarding; `execution-location-contract`: execution-root routing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `apply-issues.md`                | `backlog-audit-contract`: issue-workflow boundary; `capacity-refusal-retry-contract`: pause and resume forwarding.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `apply-review.md`                | `capacity-refusal-retry-contract`: terminal finding refusal and routing; `execution-location-contract`: component execution-root receipts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `build.md`                       | `build-validation-budget-contract`: validation budget and Phase 7 handoff; `capacity-refusal-retry-contract`: pause and resume forwarding; `execution-profile-rendering`: frontmatter profile-token mutation guard; `scored-decisions-contract`: scored-question closure; `structure-gate`: structure-gate wiring over every tool.                                                                                                                                                                                                                                                                                                      |
+| `fix.md`                         | `build-validation-budget-contract`, `fix-validation-budget-contract`: validation budgets; `execution-profile-rendering`, `execution-profile-workflow-contract`: profile selection and rendering; `diff-baseline`: baseline pointers; `execution-location-contract`: execution root; `iterate-quick-validation-contract`: verification forwarding; `model-selection`: worker selection; `same-worker-correction-contract`: correction routing; `scored-decisions-contract`: scored decisions.                                                                                                                                            |
+| `iterate.md`                     | `build-validation-budget-contract`: no copied build budget; `capacity-refusal-retry-contract`: parsing and validation order; `delegation-envelope`: input delimiters and approved outcomes; `helper-step-contract`: item commit helper ownership; `iterate-quick-validation-contract`: quick-validation admission, dispatch and outcome; `repair-attempt-contract`: repair scope and commit integrity; `validation-environment-fallback-contract`: unsupported-environment handling.                                                                                                                                                    |
+| `merge-gate.md`                  | `build-validation-budget-contract`: validation budget; `capacity-refusal-retry-contract`: capacity handling; `execution-location-contract`: execution root; `merge-gate-eval`: gate load-set assertions; `merge-gate-helper-calls-contract`: helper calls; `merge-gate-report`: report and record cleanup. The common set also covers worktree lifecycle.                                                                                                                                                                                                                                                                               |
+| `plan.md`                        | `build-validation-budget-contract`: no copied build budget; `merge-gate-eval`: scored fence outside the gate load set; `new-required-dependency-contract`, `standard-workflow-fit-contract`: pointer sites; `plan-formatting-contract`: plan formatting step; `scored-decisions-contract`: plan-review handoff and scored-question closure.                                                                                                                                                                                                                                                                                             |
+| `refactor.md`                    | `build-validation-budget-contract`: no copied build budget; `capacity-refusal-retry-contract`: baseline/post-validation pause and resume; `diff-baseline`: generated baseline pointers; `execution-location-contract`: delivery root; `execution-profile-rendering`: adopted phase rendering and mutation guards; `execution-profile-workflow-contract`: baseline, validation counts and pilot finalization; `iterate-quick-validation-contract`: caller-owned validation forwarding; `refactor-review-lifecycle-contract`: provisional/final review ordering; `scored-decisions-contract`: scored ask and implementing-tool contracts. |
+| `review.md`                      | `build-validation-budget-contract`: no copied build budget; `execution-location-contract`: review execution root; `execution-profile-rendering`: progress reachability in the built load set; `full-suite-limits-contract`: full-suite start site; `helper-step-contract`: review report helper steps.                                                                                                                                                                                                                                                                                                                                  |
+| `setup.md`                       | `capacity-refusal-retry-contract`: setup capacity forwarding; `setup-allowlist-contract`: allowlist block; `structure-gate`: always-admitted tool and wiring over every tool.                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 Other mapped paths select only their listed files; they do not receive the common tool set.
 The shared-scan set holds the files that scan every `src/shared` fragment and assert on each one:
@@ -157,9 +157,8 @@ The script-scan set holds `effective-flow-mechanics` (visibility scan over every
 | `docs/adr/top-level-gate-runs.md`                    | `build-lib`: stale-brand scan of `docs/adr/`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `docs/developer-guide/build-system.md`               | `build-lib`, `focus-contracts`, `session-contracts`, `workflow-contracts`: stale-brand scan and guide assertions on lazy-block registration, title surfaces, durable follow-up and refusal names.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `docs/developer-guide/skill-ownership.json`          | `build-lib`, `retro-contracts`, `setup-status-core`, `workflow-contracts`: ownership manifest parsing and consumer relationships.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `scripts/compare-native-agent-baseline.mjs`          | `compare-native-agent-baseline`, `execution-profile-rendering`: comparison registry and native sidecar rendering.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `src/agents/code-validator.md`                       | `build-lib`, `build-validation-budget-contract`, `capacity-refusal-retry-contract`, `compare-native-agent-baseline`, `delegation-mandate-contract`, `execution-profile-rendering`, `iterate-quick-validation-contract`, `merge-gate-conflict-validation-contract`, `merge-gate-eval`, `top-level-gate-run-contract`, `validation-environment-fallback-contract`: rendered worker, native baseline, leaf-worker delegation, validation and gate contracts.                                                                                                                                                                                                                     |
-| `src/agents/test-writer.md`                          | `build-lib`, `build-validation-budget-contract`, `compare-native-agent-baseline`, `delegation-mandate-contract`, `execution-profile-rendering`, `top-level-gate-run-contract`, `validation-environment-fallback-contract`: rendered worker, native baseline, leaf-worker delegation and validation contracts.                                                                                                                                                                                                                                                                                                                                                                 |
+| `src/agents/code-validator.md`                       | `build-lib`, `build-validation-budget-contract`, `capacity-refusal-retry-contract`, `delegation-mandate-contract`, `execution-profile-rendering`, `iterate-quick-validation-contract`, `merge-gate-conflict-validation-contract`, `merge-gate-eval`, `top-level-gate-run-contract`, `validation-environment-fallback-contract`: rendered worker, leaf-worker delegation, validation and gate contracts.                                                                                                                                                                                                                                                                       |
+| `src/agents/test-writer.md`                          | `build-lib`, `build-validation-budget-contract`, `delegation-mandate-contract`, `execution-profile-rendering`, `top-level-gate-run-contract`, `validation-environment-fallback-contract`: rendered worker, leaf-worker delegation and validation contracts.                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `src/scripts/claude-settings-core.mjs`               | Script-scan set plus `effective-flow-state-git`, `effective-flow-state-harness`, `merge-gate-run-record`, `overview-contracts`, `remote-tracker`, `setup-allowlist-contract`, `setup-status-core`, `structure-gate`: importers of the allowlist rule tables.                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `src/scripts/config-resolve-core.mjs`                | Script-scan set plus `backlog-audit-core`, `capacity-wait`, `config-resolve`, `conflict-validation`, `effective-flow-mechanics-git`, `effective-flow-state-harness`, `runtime-state-safety-contract`, `setup-status-core`, `structure-gate`, `tool-name-suggest`, `workflow-contracts`: importers and the resolver source assertion.                                                                                                                                                                                                                                                                                                                                          |
 | `src/scripts/delivery-selection-core.mjs`            | Script-scan set plus `delivery-selection`, `delivery-selection-git`, `effective-flow-state-ledger`, `effective-flow-state-resume`, `plan-publication-git`, `workflow-contracts`: importers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -168,25 +167,25 @@ The script-scan set holds `effective-flow-mechanics` (visibility scan over every
 | `src/scripts/effective-flow-state-worktree-core.mjs` | Script-scan set plus `build-run-handback-ownership`, `delivery-selection`, `effective-flow-state-git`, `effective-flow-state-resume`, `effective-flow-state-worktree`, `worktree-lifecycle-contract`: importers.                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `src/scripts/issue-buddy-core.mjs`                   | Script-scan set plus `backlog-audit-contract`, `issue-buddy`, `issue-buddy-contract`, `issue-buddy-git`, `issue-buddy-pass`: importers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `src/scripts/pilot-measurement-core.mjs`             | Script-scan set plus `cleanup-pilot-reservations`, `execution-profile-workflow-contract`, `pilot-measurement`, `pilot-measurement-adoption`, `pilot-measurement-contract`, `pilot-measurement-git`, `pilot-measurement-orphans`, `pilot-measurement-timing`: importers.                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `src/scripts/plan-lint-core.mjs`                     | Script-scan set plus `build-context-evidence-contract`, `build-lib`, `new-required-dependency-contract`, `plan-lint`, `planning-batch-contract`, `standard-workflow-fit-contract`: importers and the batch-wording source scan.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `src/scripts/plan-lint-core.mjs`                     | Script-scan set plus `build-lib`, `new-required-dependency-contract`, `plan-lint`, `planning-batch-contract`, `standard-workflow-fit-contract`: importers and the batch-wording source scan.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `src/scripts/plan-publication-core.mjs`              | Script-scan set plus `issue-buddy-pass`, `plan-publication-git`: importers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `src/scripts/remote-tracker-core.mjs`                | Script-scan set plus `backlog-audit-core`, `capture-core`, `effective-flow-state-harness`, `eval-fixture-fidelity`, `iterate-eval`, `merge-gate-eval`, `merge-gate-helper-calls-contract`, `outcome-continuation-exercise`, `overview-contracts`, `plan-publication-git`, `remote-tracker`, `remote-tracker-argv`, `remote-tracker-draft-classify`, `remote-tracker-foreign-reads`, `remote-tracker-operations-reference`, `remote-tracker-polling-cli`, `remote-tracker-snapshots`, `triage-core`, `workflow-contracts`: importers and core source assertions.                                                                                                               |
 | `src/scripts/remote-tracker-forgejo-core.mjs`        | Script-scan set plus `remote-tracker`, `remote-tracker-draft-classify`, `remote-tracker-foreign-reads`, `remote-tracker-operations-reference`, `remote-tracker-polling-cli`, `remote-tracker-snapshots`: facade tests that drive this provider through `remote-tracker-core.mjs`; its only direct importer, `plan-publication`, is already in the set.                                                                                                                                                                                                                                                                                                                        |
 | `src/scripts/remote-tracker-github-core.mjs`         | Script-scan set plus `plan-publication-git`: importer; `remote-tracker`, `remote-tracker-draft-classify`, `remote-tracker-foreign-reads`, `remote-tracker-operations-reference`, `remote-tracker-polling-cli`, `remote-tracker-snapshots`: facade tests that drive this provider through `remote-tracker-core.mjs`.                                                                                                                                                                                                                                                                                                                                                           |
 | `src/scripts/remote-tracker-shared-core.mjs`         | Script-scan set plus `autopilot-appendix-core`, `next-steps-eval`, `plan-publication-git`, `remote-tracker`: importers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `src/scripts/setup-status-core.mjs`                  | Script-scan set plus `build-lib`, `setup-status-core`: importers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `src/shared/build-delegated-run.md`                  | Shared-scan set plus `build-lib`, `build-report-path-contract`, `build-validation-budget-contract`, `capacity-refusal-retry-contract`, `check-exit-status-contract`, `codex-native-profiles`, `diff-baseline`, `effective-flow-mechanics`, `execution-location-contract`, `execution-profile-rendering`, `execution-profile-workflow-contract`, `iterate-quick-validation-contract`, `model-selection`, `scored-decisions-contract`, `session-contracts`, `validation-environment-fallback-contract`: build's delegated run as the `build` workflow body: budgets, capacity, exit codes, profiles, baselines, execution root, report path and environment handling.           |
+| `src/shared/build-delegated-run.md`                  | Shared-scan set plus `build-lib`, `build-report-path-contract`, `build-validation-budget-contract`, `capacity-refusal-retry-contract`, `check-exit-status-contract`, `diff-baseline`, `effective-flow-mechanics`, `execution-location-contract`, `execution-profile-rendering`, `execution-profile-workflow-contract`, `iterate-quick-validation-contract`, `model-selection`, `scored-decisions-contract`, `session-contracts`, `validation-environment-fallback-contract`: build's delegated run as the `build` workflow body: budgets, capacity, exit codes, profiles, baselines, execution root, report path and environment handling.                                    |
 | `src/shared/caller-owned-commit.md`                  | Shared-scan set plus `iterate-quick-validation-contract`: caller-owned validation forwarding.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `src/shared/config-migration.md`                     | Shared-scan set plus `execution-location-contract`: configuration root resolution.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `src/shared/deferred-gate-continuation.md`           | Shared-scan set plus `merge-gate-eval`: gate load set and continuation contracts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `src/shared/delegation-mandate.md`                   | Shared-scan set plus `compare-native-agent-baseline`, `execution-profile-rendering`, `focus-digest-guard`, `merge-gate-eval`: worker rendering and delegation, including the rendered portable Focus digest, Merge Gate load set and deferred command return.                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `src/shared/environment-signature-classes.md`        | Shared-scan set plus `build-validation-budget-contract`, `capacity-refusal-retry-contract`, `merge-gate-conflict-validation-contract`: signature classes read by the validation budgets, capacity refusal and conflict validation; `compare-native-agent-baseline`, `execution-profile-rendering`: eager in the code-validator and merge-conflict-resolver bodies.                                                                                                                                                                                                                                                                                                            |
-| `src/shared/full-suite-limits.md`                    | Shared-scan set plus `build-validation-budget-contract`: the rerun rule and its closed list; `compare-native-agent-baseline`, `execution-profile-rendering`: eager in the code-validator and test-writer bodies.                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `src/shared/delegation-mandate.md`                   | Shared-scan set plus `execution-profile-rendering`, `focus-digest-guard`, `merge-gate-eval`: worker rendering and delegation, including the rendered portable Focus digest, Merge Gate load set and deferred command return.                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `src/shared/environment-signature-classes.md`        | Shared-scan set plus `build-validation-budget-contract`, `capacity-refusal-retry-contract`, `merge-gate-conflict-validation-contract`: signature classes read by the validation budgets, capacity refusal and conflict validation; `execution-profile-rendering`: eager in the code-validator and merge-conflict-resolver bodies.                                                                                                                                                                                                                                                                                                                                             |
+| `src/shared/full-suite-limits.md`                    | Shared-scan set plus `build-validation-budget-contract`: the rerun rule and its closed list; `execution-profile-rendering`: eager in the code-validator and test-writer bodies.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `src/shared/host-pr-watch.md`                        | Shared-scan set plus `capture-contract`: host watch wording.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `src/shared/issue-tracker.md`                        | Shared-scan set: no other test reads the fragment.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `src/shared/merge-gate-configured-reviewer.md`       | Shared-scan set plus `repair-attempt-contract`: configured reviewer and repair scope.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `src/shared/merge-gate-delegated-run.md`             | Shared-scan set plus `build-validation-budget-contract`, `capacity-refusal-retry-contract`, `iterate-quick-validation-contract`, `merge-gate-conflict-validation-contract`, `merge-gate-eval`, `merge-gate-helper-calls-contract`, `merge-gate-report`, `repair-attempt-contract`, `session-contracts`: delegated gate, validation, report and record cleanup, spawn and title handoff assertions.                                                                                                                                                                                                                                                                            |
-| `src/shared/model-tiers.md`                          | Shared-scan set plus `backlog-audit-contract`, `build-validation-budget-contract`, `capture-contract`, `codex-native-profiles`, `execution-profile-rendering`, `scored-decisions-contract`, `setup-status-core`, `triage-contract`: spawn-site register and rendered tier table.                                                                                                                                                                                                                                                                                                                                                                                              |
+| `src/shared/model-tiers.md`                          | Shared-scan set plus `backlog-audit-contract`, `build-validation-budget-contract`, `capture-contract`, `execution-profile-rendering`, `scored-decisions-contract`, `setup-status-core`, `triage-contract`: spawn-site register and rendered tier table.                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `src/shared/next-steps.md`                           | Shared-scan set plus `build-lib`, `capture-contract`, `triage-contract`: live next-steps table parsing and rows.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `src/shared/pr-review-comments.md`                   | Shared-scan set plus `merge-gate-eval`, `scored-decisions-contract`: Merge Gate load set and scored decision anchor.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `src/shared/pr-review-integration.md`                | Shared-scan set plus `scored-decisions-contract`: scored decision handback.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -306,15 +305,10 @@ with Git visible and `--test-concurrency=4` peaked at a sampled 340.1 MiB.
 A failing run names the directory and the free space, and the fix is a `TMPDIR` with more room.
 `pnpm test` runs this
 guard first, but a passing guard is prerequisite evidence only, not proof that the full suite is
-correct. Before pilot readiness, attempt allocation or product writes, qualify the selected executor
-lane under [the protected-validation contract](../../src/shared/protected-validation.md#executor-lanes-and-launch-qualification).
-The local lane runs this preflight in the exact native worker sandbox and environment; failure blocks
-that lane. The equally strong protected lane instead proves the real local bridge boundary and frozen
-host/observer capabilities plus the unchanged full preflight, all checks and five native cases in its
-actual remote executor for a fresh immutable full-source qualification snapshot. Preserve failed local
-capability probes as failures. Do not skip, xfail, relax or substitute a check, or treat an unprotected
-host as native-worker proof. On macOS, the nested policy remains a legitimate full-suite requirement
-because the suite must exercise a different native sandbox policy.
+correct. Before pilot readiness, attempt allocation or product writes, run it in the exact worker
+sandbox and environment; failure blocks the launch. Preserve failed capability probes as failures.
+Do not skip, xfail, relax or substitute a check. On macOS, the nested policy remains a legitimate
+full-suite requirement because the suite must exercise a different sandbox policy.
 
 ## Test environment prerequisites
 
@@ -382,32 +376,28 @@ written by hand.
 **Inline references** sit in the middle of the text (including in the frontmatter `description:`
 string) and use the Mustache syntax `{{…}}`:
 
-| Placeholder                     | Meaning                          | Replacement                                                                                                                                                                                                                                                       |
-| ------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{{FLOW}}`                      | Bare skill invocation            | `/effective-flow` (Claude), `$effective-flow` (Codex), `effective-flow` (portable)                                                                                                                                                                                |
-| `{{SKILL:X}}`                   | Tool reference                   | `/effective-flow X` (exposed) or `` `tools/X.md` `` (internal)                                                                                                                                                                                                    |
-| `{{AGENT:X}}`                   | Base worker reference            | `` `effective-flow-X` `` in all targets; native role or portable contract identifier                                                                                                                                                                              |
-| `{{AGENT_PROFILE:X:fast}}`      | Fast implementation reference    | Claude and Codex `` `effective-flow-X-fast` ``; portable `` `effective-flow-X` at the Fast tier ``                                                                                                                                                                |
-| `{{BUILD_TARGET}}`              | Rendered consumer target         | `claude`, `codex`, or `portable`; lets a shared fragment tell a portable installation from a native one                                                                                                                                                           |
-| `{{PORTABLE_ROUTE:key}}`        | Portable dispatch wording        | Appends one keyed inline sentence in portable orchestrator instructions; empty in native targets and worker contracts. The build checks the key, its unique source owner and its inline length.                                                                   |
-| `{{VERSION}}`                   | Version including git short hash | Manifest version + `git rev-parse --short HEAD`                                                                                                                                                                                                                   |
-| `{{STRUCTURE_GATE}}`            | Structure-gate decision line     | One line of its own before the first section of every tool entry: the tool's `structure-gate.mjs preflight` call with its own name, or the exempt form for a tool admitted under every outcome; see the structure-gate wiring guard                               |
-| `{{TOOL_LIST}}`                 | Router tool list                 | The `EXPOSED_TOOLS` names joined with `, ` in catalog order                                                                                                                                                                                                       |
-| `{{MODEL_TIER_ROLE_DEFAULTS}}`  | Role default tiers               | A Role / Tier table built from every `src/agents/*.md` `tier:`; allowed once, in `src/shared/model-tiers.md` only                                                                                                                                                 |
-| `{{MODEL_TIER_TABLE}}`          | Harness values per tier          | The marked table between `<!-- model-tier-table:start -->` and `<!-- model-tier-table:end -->`: Claude column in `dist/claude`, Codex column in `dist/codex`, both keyed by spawn mechanism in `dist/portable`; allowed once, in `src/shared/model-tiers.md` only |
-| `{{MODEL_TIER_ROLE_SELECTION}}` | Native role selection            | Codex's generated base, mechanical/deep tier, retry, and built-in/default selection contract; Claude's direct Harness-values instruction; allowed once, in `src/shared/model-tiers.md` only                                                                       |
+| Placeholder                    | Meaning                          | Replacement                                                                                                                                                                                                                         |
+| ------------------------------ | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{{FLOW}}`                     | Bare skill invocation            | `effective-flow`                                                                                                                                                                                                                    |
+| `{{SKILL:X}}`                  | Tool reference                   | `/effective-flow X` (exposed) or `` `tools/X.md` `` (internal)                                                                                                                                                                      |
+| `{{AGENT:X}}`                  | Base worker reference            | `` `effective-flow-X` ``, the portable contract identifier                                                                                                                                                                          |
+| `{{AGENT_PROFILE:X:fast}}`     | Fast implementation reference    | `` `effective-flow-X` at the Fast tier ``                                                                                                                                                                                           |
+| `{{BUILD_TARGET}}`             | Rendered consumer target         | Always `portable`; used only in `src/shared/focus-session-contract.md`, whose bytes are digest-guarded, and the build rejects any other use                                                                                         |
+| `{{PORTABLE_ROUTE:key}}`       | Portable dispatch wording        | Appends one keyed inline sentence in orchestrator instructions; empty in worker contracts. The build checks the key, its unique source owner and its inline length.                                                                 |
+| `{{VERSION}}`                  | Version including git short hash | Manifest version + `git rev-parse --short HEAD`                                                                                                                                                                                     |
+| `{{STRUCTURE_GATE}}`           | Structure-gate decision line     | One line of its own before the first section of every tool entry: the tool's `structure-gate.mjs preflight` call with its own name, or the exempt form for a tool admitted under every outcome; see the structure-gate wiring guard |
+| `{{TOOL_LIST}}`                | Router tool list                 | The `EXPOSED_TOOLS` names joined with `, ` in catalog order                                                                                                                                                                         |
+| `{{MODEL_TIER_ROLE_DEFAULTS}}` | Role default tiers               | A Role / Tier table built from every `src/agents/*.md` `tier:`; allowed once, in `src/shared/model-tiers.md` only                                                                                                                   |
+| `{{MODEL_TIER_TABLE}}`         | Harness values per tier          | The marked table between `<!-- model-tier-table:start -->` and `<!-- model-tier-table:end -->`: Claude and Codex columns keyed by spawn mechanism; allowed once, in `src/shared/model-tiers.md` only                                |
 
 **Inside an inline code span** the internal-tool (`{{SKILL:X}}` of an internal tool), `{{AGENT:X}}` and
 `{{AGENT_PROFILE:X:fast}}` references render as the bare name, so a span written as
 `` `{{AGENT:X}}` `` keeps exactly its own backtick pair instead of a doubled one, and a longer span
 stays one valid span. A code span follows CommonMark: a backtick run closed by the next run of the
 same length, never crossing a blank line or a fence; `splitInlineCodeSpans` in `build-lib.mjs` does
-the split. The portable `{{AGENT_PROFILE:X:fast}}` note (" at the Fast tier") is placed after the span. Exposed tools
+the split. The `{{AGENT_PROFILE:X:fast}}` note (" at the Fast tier") is placed after the span. Exposed tools
 render the same everywhere, and fenced code blocks keep the backticked rendering. The reference
 guard accepts a whitespace-delimited worker identifier inside a longer span as a reference.
-`scripts/compare-native-agent-baseline.mjs` allows this change as the pattern delta
-`code-span-placeholder-pairs` (a global RegExp edit that must match at least once, beside the
-literal `from`/`to` edits that must occur exactly once).
 
 A third form is the **spawn-site marker**, a line of its own inside the paragraph or list item of a
 spawn instruction in `src/tools` or `src/shared`:
@@ -418,19 +408,16 @@ spawn instruction in `src/tools` or `src/shared`:
 
 `<tool>` is the owning source's name (for a shared fragment, the fragment name) and `<id>` is
 kebab-case. The build replaces the whole line, keeping its indentation, with the site's resolved
-tier line in the target's own form, for example ``Tier `standard`: pass `model: sonnet` and
-`effort: medium` on the Agent tool (rules: `model-tiers`).`` Codex renders `model` and
-`reasoning_effort` on the spawn; portable renders both harnesses' values. Never hand-write that
+tier line, which renders both harnesses' values keyed by spawn mechanism. Never hand-write that
 line. See [Model tiers](#model-tiers) for the site table and its guards.
 
 For a resolved source body, `renderGeneratedBody` first expands the model-tier directives (spawn-site
 markers and the two `{{MODEL_TIER_*}}` placeholders, so a multi-role line's `{{AGENT:X}}` references
-still receive their target syntax), then `renderBody` applies the harness-specific transforms in this order:
+still receive their final syntax), then `renderBody` applies the transforms in this order:
 `ask` blocks, portable worker-delegation preparation when required, then `{{FLOW}}`,
 `{{BUILD_TARGET}}`, `{{PORTABLE_ROUTE:key}}`, `{{SKILL:X}}`, `{{AGENT:X}}`, and `{{AGENT_PROFILE:X:fast}}` references. Eager includes,
 lazy-include pointers, and `{{VERSION}}` are resolved before that body enters `renderBody`. This ordering ensures the
-interaction syntax is target-specific before worker and tool references receive their final
-target syntax.
+interaction syntax is settled before worker and tool references receive their final syntax.
 The generic portable route sentence also renders empty in `tools/focus.md`, preserving the
 qualified observer's own delegation boundary and output bytes.
 
@@ -456,8 +443,7 @@ An `include` fence embeds the shared file `src/shared/<name>.md`:
 task-tracking
 ```
 
-An `ask` fence produces a conditional user question (Claude Code: `AskUserQuestion` block,
-Codex: free-text question):
+An `ask` fence produces a conditional user question (a free-text question):
 
 ```ask
 header: Approval
@@ -483,10 +469,8 @@ give equal fit equal scores, to keep the options in order, to change labels only
 chat-language translation, and to add neither a "(Recommended)" marker nor a translated equivalent. Scores
 are absolute fit for the current context rather than a ranking, are computed at ask time,
 appear only in the dialog, and are never persisted. The prose decision phases of `plan-review` and
-`concept-review`, which ask outside an `ask` fence, apply the same bands. The Claude renderer
-emits the line first, before the `AskUserQuestion` intro, so a `when:` condition still wraps the
-whole block; the Codex renderer, which the portable target reuses, emits it directly after the
-`Ask the user: **…**` line and before the option bullets. `options` and `approval` fences render byte-identically to their
+`concept-review`, which ask outside an `ask` fence, apply the same bands. The renderer
+emits it directly after the `Ask the user: **…**` line and before the option bullets. `options` and `approval` fences render byte-identically to their
 rendering before `scored` existed.
 
 The optional `unscored:` key, valid only with `type: scored`, exempts escape options such as
@@ -561,7 +545,7 @@ worktree is removed against; and `base-branch-resolution`, the single rule that 
 includes `base-branch-resolution`, which is why that rule is a fragment rather than prose in one
 host: `pr` does not include `worktree-integration`, so a bare cross-reference would point at text
 absent from its built output. Rendering each of those direct eager includes places the same
-contract in all native and portable targets. Because `worktree-integration` itself is lazy, every
+contract in the build. Because `worktree-integration` itself is lazy, every
 tool that can create a worktree through it also eagerly carries `worktree-record-obligation`, which
 keeps the load, the lifecycle-record write and the exit self-check in the always-loaded core
 without pulling in either of the larger fragments.
@@ -666,15 +650,14 @@ The build aborts with an error message if any of these guards is violated:
 
 - **Source-repository guard:** The root `package.json` `repository` must be a plain
   `https://<host>/<owner>/<repo>` URL without a `.git` suffix, credentials, port or extra path. The
-  build writes it as `metadata.source-repository` into the router `SKILL.md` frontmatter of all
-  three targets, where `capture` reads it to map a skill to the repository that owns its remedy.
+  build writes it as `metadata.source-repository` into the router `SKILL.md` frontmatter, where `capture` reads it to map a skill to the repository that owns its remedy.
 - **Frontmatter/quoting guard:** `description` (and, for exposed tools, additionally
   `catalogHint`) must be strictly double-quoted. `contextBudget` is the deliberate exception: an
   unquoted integer (see the context-budget guard below).
 - **Claude effort guard:** The Claude `effort` of every tier in `MODEL_TIER_MAPPINGS` must be
   exactly `low`, `medium`, `high`, `xhigh`, or `max`; a missing, differently cased, or unknown
-  value aborts the build. The native Claude sidecar renders it deterministically next to `model`,
-  both derived from the agent's `tier:` (see "Model tiers").
+  value aborts the build. The spawn-site values render it deterministically next to `model`,
+  both derived from the tier (see "Model tiers").
 - **Structure-gate wiring guard:** The entries are the exposed tools, the deprecated aliases and
   every tool reachable from them through an alias or a `WORKFLOW_EDGES` edge
   (`structureGateEntries` in `build-lib.mjs`). Each entry's source must carry exactly one
@@ -715,8 +698,7 @@ The build aborts with an error message if any of these guards is violated:
   Fast-mapping identity). `validateFastHarnessQualification` checks its closed schema and that each
   record's `fastMappingIdentity`, the SHA-256 of the sorted-key JSON of that harness's
   `AGENT_PROFILE_MAPPINGS.fast` values, equals the current mapping; a divergence aborts the build
-  until a new probe is recorded. The file is copied byte for byte to the `scripts/` directory of
-  every target.
+  until a new probe is recorded. The file is copied byte for byte to the `scripts/` directory.
 - **Long-check qualification-table guard:** `src/scripts/long-check-host-qualification.json` holds
   one row per host, harness family and install kind, each with an `outcome` (`qualified`,
   `unqualified`, `candidate` or `unproven`), an `authority` value and an `acceptance` entry (`doc`,
@@ -725,8 +707,7 @@ The build aborts with an error message if any of these guards is violated:
   and refuses a `candidate` row without an `authority` or with a non-null `acceptance`, and a
   `qualified` row without an `authority` or an `acceptance` entry, whose document
   below `docs/` or heading anchor does not resolve in the checkout, or whose `releasedVersion` is
-  newer than the build's version. Both files are in `RUNTIME_SCRIPT_FILES` and ship byte for byte to
-  every target. The table is read only through `command-run eligibility`; a test replaces it with an
+  newer than the build's version. Both files are in `RUNTIME_SCRIPT_FILES` and ship byte for byte. The table is read only through `command-run eligibility`; a test replaces it with an
   overlay passed as a core-function parameter, and the build fails when any shipped `scripts/`
   directory contains a file whose name mentions an overlay, so the shipped CLI has no overlay
   source (no environment variable, argument or path). Rows ship `unproven` or `candidate`; an
@@ -740,12 +721,11 @@ The build aborts with an error message if any of these guards is violated:
   `effective-flow-state-pr-watch-qualification-core.mjs` and called by `build.mjs`, checks the
   closed schema and that each row's document below `docs/` and heading anchor resolve in the
   checkout; the record carries no released version, because its acceptance observed T3 Code without
-  an Effective Flow tool running. Both files are in `RUNTIME_SCRIPT_FILES` and ship byte for byte to
-  every target. The table is read only through `pr-watch qualification`, whose answer names a
+  an Effective Flow tool running. Both files are in `RUNTIME_SCRIPT_FILES` and ship byte for byte. The table is read only through `pr-watch qualification`, whose answer names a
   refusal reason; an invalid shipped record answers `record-invalid`, and only a core-function
   parameter replaces it in tests. Rationale in
   [`t3-background-pr-wake.md`](../adr/t3-background-pr-wake.md).
-- **Native profile-mapping guard:** Every registered base worker resolves a native model and
+- **Profile-mapping guard:** Every registered base worker resolves a model and
   effort from its `tier:` (the guards below). The centralized Fast mapping is complete for Claude
   and Codex, Claude effort uses the supported vocabulary, and each Codex model/reasoning
   combination is validated. The
@@ -757,23 +737,15 @@ The build aborts with an error message if any of these guards is violated:
   `sonnet` or `opus`, a Claude effort must pass the effort guard, and each Codex model and
   reasoning-effort pair must be a supported combination. Each agent source needs exactly one
   top-level `tier:` with a known value, and any of the removed per-agent fields `claude.model`,
-  `claude.effort`, `codex.model` and `codex.model_reasoning_effort` aborts the build. The
-  spawn-site checks (marker syntax, table, reconciliation, surviving marker), the native
-  cross-provider guard, the portable provider-name guard (which exempts the Fast tier line by its
+  `claude.effort`, `codex.model` and `codex.model_reasoning_effort`, and any leftover `claude:` or
+  `codex:` block, aborts the build. The
+  spawn-site checks (marker syntax, table, reconciliation, surviving marker), the portable
+  provider-name guard (which exempts the Fast tier line by its
   name, not by any equality of its values with the `standard` tier) and the pilot Quality-identity
   guard are described under "Model tiers".
-- **Native-agent inventory guard:** The build emits canonical schema-version-3
-  `native-agent-inventory.json` files inside the Claude and Codex skill targets. Both inventories
-  must use the exact key order `schemaVersion`, `harness`, `baseWorkers`, `fastWorkers`,
-  `tierWorkers`, `standardWorkers`, `deepFastWorkers`, sorted unique worker stems, and identical
-  base, standard and deep-fast membership. `standardWorkers` lists the six `standard` roles and
-  `deepFastWorkers` the five `deep-fast` implementers on both targets. Claude has five Fast stems
-  and an empty tier list, while Codex has five Fast stems and seventeen tier variants: a
-  `-tier-mechanical` and a `-tier-deep` variant per standard role and a `-tier-deep` variant per
-  deep-fast role. The shared parser
-  and reconciler require each inventory to match its agent directory
-  exactly, while portable output must contain no inventory. The inventory proves build/install
-  consistency, not signed provenance or runtime discovery.
+- **Portable-only output:** `dist/` holds only `portable/`. The build writes no native skill
+  directory, sidecar or inventory, and `pnpm test:distribution` fails when one appears in the build
+  output, the release archive or the delivery tree.
 - **Central-skill ownership guard (#168):** The dependency-free guard reconciles
   `docs/developer-guide/skill-ownership.json` with the dedicated table in
   `skill-ownership.md`, every token in source `## Recommended skills` fallback chains, and the
@@ -816,36 +788,33 @@ The build aborts with an error message if any of these guards is violated:
   can never produce a chain. The `recommendationCapableConsumers` argument that carries that
   filter is required, so dropping it fails the build instead of silently disabling the check.
 - **Rendered worker-resolution guard (#159):** Every rendered router, tool, shared fragment and
-  worker contract is scanned after transformation. Native references must resolve to exact
-  namespaced sidecars under `dist/{claude,codex}/agents/`; portable references must resolve to
-  exact contracts under `dist/portable/effective-flow/workers/`. All worker artifacts carry
-  matching metadata, and no source placeholder may remain.
+  worker contract is scanned after transformation. Worker references must resolve to
+  exact contracts under `dist/portable/effective-flow/workers/`, and no source placeholder may
+  remain.
 - **Foreign harness tool-parameter guard (#163):** Every rendered Markdown and TOML file is
-  scanned before the atomic `dist/` swap. A native target may contain only parameters owned by
-  that harness, while the portable target may contain no native-only parameters. Violations
-  report the target, relative file, line, and parameter. The extensible ownership registry and
+  scanned before the atomic `dist/` swap. The portable build may contain no harness-owned
+  parameter. Violations report the relative file, line, and parameter. The extensible ownership registry and
   pure checker live as `HARNESS_TOOL_PARAMETER_OWNERSHIP` and
   `findForeignHarnessToolParameters` in `build-lib.mjs` and are covered in
   `test/build-lib.test.mjs`.
 
-  | Parameter             | Owning target |
-  | --------------------- | ------------- |
-  | `run_in_background`   | Claude        |
-  | `yield_time_ms`       | Codex         |
-  | `sandbox_permissions` | Codex         |
+  | Parameter             | Owning harness |
+  | --------------------- | -------------- |
+  | `run_in_background`   | Claude         |
+  | `yield_time_ms`       | Codex          |
+  | `sandbox_permissions` | Codex          |
 
 - **Repository-only reference guard (#497):** `docs/developer-guide/` and the other maintainer
   sources never ship, so shipped text must be self-sufficient. Before the atomic `dist/` swap,
-  every rendered Markdown and TOML file of all three targets is scanned outside fenced code blocks.
-  A relative link, image, or reference definition must resolve inside the same target's payload
-  (URL schemes and `#fragment`-only links are ignored); a root-absolute `/…` link, and any relative
-  link in a native `agents/` sidecar, which installs apart from the skill, always fails. An inline
+  every rendered Markdown file is scanned outside fenced code blocks.
+  A relative link, image, or reference definition must resolve inside the payload
+  (URL schemes and `#fragment`-only links are ignored); a root-absolute `/…` link always fails. An inline
   code span (trimmed, one leading `./` and a trailing `:line[:col]` removed) fails when it names a
   repository-only file that does not also resolve inside the payload. That set is a read-only
   filesystem walk, never Git, of `REPOSITORY_ONLY_ROOTS` (`docs/developer-guide/`, `test/`,
   `evals/`, `src/`, `scripts/`, `site/`) and `REPOSITORY_ONLY_ROOT_FILES` (`build.mjs`,
   `build-lib.mjs`, `README.md.src`), skipping `node_modules`, `dist`, `dist.tmp`, and `.git` at any
-  depth. Each diagnostic names target, rendered file, line, kind, the verbatim reference, and every
+  depth. Each diagnostic names the rendered file, line, kind, the verbatim reference, and every
   `src/` file:line carrying it verbatim, or `no verbatim source match` for placeholder output. The
   commented `REPOSITORY_ONLY_REFERENCE_ALLOWLIST` in `build.mjs` exempts deliberate names (today
   `docs/developer-guide/README.md`, a target-project path); an entry naming no repository-only file
@@ -853,7 +822,7 @@ The build aborts with an error message if any of these guards is violated:
 
 - **Dependency-free runtime guard (#169):** every script named in the `RUNTIME_SCRIPT_FILES`
   allowlist must exist, import only Node.js built-ins or local siblings, and be copied
-  byte-for-byte to native Claude, native Codex, and portable `scripts/` directories. The scan
+  byte-for-byte to the portable `scripts/` directory. The scan
   recognizes a static `import`/`export … from`, a side-effect `import`, and a dynamic
   `import()`, each anchored to the start of a statement so prose in a comment cannot be
   misread as one. `RUNTIME_SCRIPT_FILES` is the only list of shipped scripts, and this guide keeps
@@ -861,8 +830,8 @@ The build aborts with an error message if any of these guards is violated:
   `<name>-core.mjs`, sometimes with further sibling modules: the runtime-state helper's entry
   `effective-flow-state.mjs` sits over one core per operation group and the shared primitives they
   import, the remote tracker's entry `remote-tracker.mjs` over its core and sibling cores layered so
-  none imports its core back, and the pilot measurement and protected-validation helpers add a
-  protocol module beside their core. The shared `process-runner.mjs`, the remote tracker's
+  none imports its core back, and the pilot measurement helper adds a
+  protocol module beside its core. The shared `process-runner.mjs`, the remote tracker's
   `createProcessRunner`, and `runtime-state-guard.mjs`, the runtime-state guard and write
   primitives, belong to no subsystem and carry the same guard. So do two leaf modules the remote
   tracker and `autopilot-core.mjs` share: `pr-delivery-git-core.mjs`, the local Git evidence
@@ -877,8 +846,8 @@ The build aborts with an error message if any of these guards is violated:
 
 - **Setup-status ownership projection (#485):** the build derives
   `scripts/setup-status-owners.json` from `docs/developer-guide/skill-ownership.json` and the tool,
-  agent and shared sources, writes it beside the runtime scripts in all three targets, and checks
-  each shipped copy. `assertWorkflowEdgeContract` checks the declared `WORKFLOW_EDGES` and
+  agent and shared sources, writes it beside the runtime scripts, and checks
+  the shipped copy. `assertWorkflowEdgeContract` checks the declared `WORKFLOW_EDGES` and
   `WORKFLOW_POINTER_REFERENCES` in `build.mjs` forward (each matches a `{{SKILL:X}}`, lazy-include or
   `tools/X.md` reference in its `from` source or transitive eager/lazy shared include closure) and
   in reverse (every internal-tool reference in that closure is declared), and accepts an edge's optional `mode` only when it is a resolver
@@ -947,7 +916,7 @@ The build aborts with an error message if any of these guards is violated:
 - **Lazy-include guards (#99):** (a) No fragment may be embedded in the same file both eagerly
   (` ```include `) **and** lazily (` ```lazy-include `) (otherwise the block would be loaded
   twice). (b) Every lazily referenced fragment must be delivered as `shared/<name>.md` for
-  **all three** targets so that the load pointer resolves in both native and portable installs. The
+  the built skill so that the load pointer resolves in an installed skill. The
   fragment set is the transitive closure, so a fragment named only from inside another deferred
   fragment is delivered and checked just the same. (c) No generated artifact may still contain a
   raw ` ```include ` or ` ```lazy-include ` fence. Nothing in a delivered skill explains either
@@ -977,9 +946,8 @@ The build aborts with an error message if any of these guards is violated:
   value, or illegal combination aborts the build before any rendered output reaches the atomic
   `dist/` swap. Focused positive and mutation/error coverage lives in
   `test/execution-profile-contract.test.mjs` and `test/build-lib.test.mjs`. The policy remains
-  separate from the rendered native capability: the build emits the sanctioned Claude sidecars
-  and native inventories, `build` Phase 2, `refactor` Phase 3 and `fix` Phase 3 are the only phases that lazy-load
-  the policy fragment and request Fast, and portable output contains no native profile artifact. Every Fast reference of such a phase must
+  separate from the rendered tier line: `build` Phase 2, `refactor` Phase 3 and `fix` Phase 3 are the only phases that lazy-load
+  the policy fragment and request Fast, and the build output contains no sidecar, variant or inventory. Every Fast reference of such a phase must
   bind to one spawn-site marker, which must resolve to `deep-fast` alone and is the only site that
   renders the portable Fast tier line (the Fast tier line guard rejects it anywhere else).
 - **Pilot-measurement projection guards:** The execution-profile contract is projected into
@@ -1043,7 +1011,7 @@ The build aborts with an error message if any of these guards is violated:
   The list itself is generated from `EXPOSED_TOOLS`, and this guard is what keeps it generated:
   without it the placeholder can be deleted and the names written out by hand again, which is how
   the description had already drifted to advertise 19 of the 20 exposed tools.
-- **Router tool-name data and its drift guard:** every target also gets the generated
+- **Router tool-name data and its drift guard:** the build also writes the generated
   `scripts/router-tool-names.json` (`{schemaVersion, tools, aliases}`), built from `EXPOSED_TOOLS`
   and `DEPRECATED_TOOL_ALIASES`; `tool-name-suggest.mjs` reads it for the router's case-insensitive
   match and typo suggestion. The distribution smoke check (`scripts/distribution-smoke.mjs`) is its
@@ -1058,10 +1026,8 @@ The build aborts with an error message if any of these guards is violated:
   `argument-hint`), its replacement must itself be an exposed tool, and its alias name must have a
   matching `src/tools/<alias>.md` source, since the rendered `{{DEPRECATED_ALIASES}}` router clause
   routes the retired name to that file.
-- **Codex sandbox guard:** A value given in `codex.sandbox_mode` must be among the modes
-  supported by Codex.
-- **Version-drift guard:** The version string stamped into all three router outputs
-  (`<manifest version> (<git short hash>)`) must be identical.
+- **Version-drift guard:** The version string stamped into the built router
+  (`<manifest version> (<git short hash>)`) must equal the build's version.
 - **Stale-brand guard:** The retired product brand must not return. `findStaleBrandReferences` in
   `build-lib.mjs` reports every occurrence that is neither all-lowercase — the `firmo-` label
   prefix and slugs stay legal — nor inside the frozen `**Firmo project setup:**` marker, which is
@@ -1103,9 +1069,9 @@ forwarding alias a rename ships, and the `contextBudget` line every tool needs.
 
 1. Create a new source file under `src/tools/<name>.md` or `src/agents/<name>.md`. For an agent,
    declare one top-level `tier:` in its frontmatter: implementers, reviewers and the
-   merge-conflict resolver use `deep`, support roles `standard`. Its native model and effort
+   merge-conflict resolver use `deep`, support roles `standard`. Its model and effort
    derive from `MODEL_TIER_MAPPINGS`, so do not add a `claude.model`, `claude.effort`,
-   `codex.model` or `codex.model_reasoning_effort` field. The agent source is the canonical
+   `codex.model` or `codex.model_reasoning_effort` field, and no `claude:` or `codex:` block. State the worker's limits (read only, no delegation) in its contract text and add it to `test/support/worker-capabilities.mjs`. The agent source is the canonical
    assignment — do not duplicate an exhaustive per-agent matrix in documentation.
 2. To expose a tool via `/effective-flow`, add the name to exactly one intent group of
    `TOOL_GROUPS` in `build.mjs`; `EXPOSED_TOOLS` is derived from it, and the array/group order
@@ -1137,20 +1103,21 @@ forwarding alias a rename ships, and the `contextBudget` line every tool needs.
    `Next steps: suppressed`, so the caller emits the block once at the end instead of twice.
 6. If the new tool delegates to a worker or performs its own analysis or exploration, embed the
    eager `delegation-mandate` include; every new agent embeds it as well. Only workflow/tool
-   orchestrators start workers or analysis fan-out. Every agent is a leaf, and its Claude tool
-   list must omit `Agent` and `Task` regardless of read/write authority. The parenthesised form
-   cannot narrow that grant. Worker launches use zero inherited turns when supported, otherwise
+   orchestrators start workers or analysis fan-out. Every agent is a leaf by contract text: the
+   delegation mandate is the whole boundary, since built-in subagents offer no tool withholding.
+   Worker launches use zero inherited turns when supported, otherwise
    the smallest supported history, plus the compact, self-contained handoff defined in
    [`src/shared/delegation-mandate.md`](../../src/shared/delegation-mandate.md). Every spawn
    instruction the tool writes carries a spawn-site marker and a row in the spawn-site table of
    `src/shared/model-tiers.md` (see "Model tiers"); a new worker role needs no row of its own,
-   because a `role:` entry resolves to its `tier:`. A new agent whose `claude.tools` contains
-   `Bash`, or whose `codex.sandbox_mode` is not `read-only`, also embeds the eager
-   `worker-git-history` include after `delegation-mandate`;
-   `test/worker-git-history-contract.test.mjs` enforces it. A new agent whose `claude.tools`
-   contains `Edit` or `Write` embeds the eager `worker-edit-path` include after
-   `worker-git-history` (after `delegation-mandate` where it has none), and no other agent does;
-   `test/worker-edit-path-contract.test.mjs` enforces it.
+   because a `role:` entry resolves to its `tier:`. Add the agent to the roster
+   `test/support/worker-capabilities.mjs` with its rights. A new agent that runs commands that write
+   also embeds the eager `worker-git-history` include after `delegation-mandate`;
+   `test/worker-git-history-contract.test.mjs` enforces it. A new agent that edits files embeds the
+   eager `worker-edit-path` include after `worker-git-history` (after `delegation-mandate` where it
+   has none), and no other agent does; `test/worker-edit-path-contract.test.mjs` enforces it. An
+   agent that does not edit states its limit in a sentence of its own body, which
+   `test/worker-capabilities.test.mjs` requires.
 7. If the tool writes into the repository or onto the forge, decide how it behaves in hidden mode
    (`visibility: hidden`, see [`configuration.md`](configuration.md#hidden-mode)). Its artifacts
    must stay under the forced local directories and out of every staged path. Its commit messages,
@@ -1159,47 +1126,11 @@ forwarding alias a rename ships, and the `contextBudget` line every tool needs.
    marker is stamped. A step that can only work against a forge or external tracker stops before its
    first tracker access and names hidden mode instead of writing labels or markers.
 8. Run `node build.mjs`. The guards described above cover missing sources, missing include
-   targets, an agent without a valid `tier:`, a spawn site without its table row, unsupported Codex sandbox modes, a missing or
+   targets, an agent without a valid `tier:`, a spawn site without its table row, a leftover `claude:` or `codex:` block, a missing or
    unquoted `catalogHint`, missing or duplicate `TOOL_GROUPS` entries, and a tool with a missing or
    malformed `contextBudget` line.
 
 ## Runtime scripts
-
-### Protected native macOS validation
-
-The protected validation bridge is an internal transport for native Codex on a supported macOS host.
-Its [owning contract](../../src/shared/protected-validation.md) defines the equally strong executor
-alternatives, pre-write qualification and later feature acceptance. The immutable `remoteValidation`
-descriptor `{protocol,requiredGates,policyDigest}` must be in the original `create` control before child
-spawn. Commands, native requirements and closure policy are bound indirectly through `policyDigest`.
-The closed operations are one read-only `validation-await-admission` poll returning
-`{state,bootstrapRef,diagnostic}`, append-only `validation-request`, and read-only `validation-result`.
-The admitted native handle is already host-observed, not returned by the admission poll; `bootstrapRef`
-references policy/guard evidence. The same validator waits for the exact result and submits the
-ordinary receipt. A result does not itself grant the gate.
-
-Before pilot readiness, allocation or product writes, the protected lane proves actual local
-worker/descendant write, `chmod`, replace, unlink, create and private-read denials for the physical
-mailbox, private host areas and actual sessions/transcript root, with frozen host/observer capabilities.
-It also proves the unchanged full preflight, every check and all five native cases in the actual remote
-executor for a fresh immutable full-source qualification snapshot. A failed local capability probe
-remains failed; it does not block this alternative when both its local boundary and remote executor
-proofs succeed. The normal local lane still requires its exact worker’s successful full preflight.
-
-After implementation, each required gate needs fresh full-candidate GitHub attempt/jobs/raw-log proof
-for all unchanged checks and five native cases. Before sealing completion or accepting the run, host
-postcheck consumes successful canonical helper calls request → verified poll → ordinary receipt in the
-same admitted native validator session, with identical run/gate/request/result identities. This later
-helper chain is not a pre-write prerequisite. Initial model-free qualification does not establish future
-model-role adherence or full pilot acceptance; transport never authorizes activation.
-
-Only the validation workflow is active in the pushed transport tree. Every other original workflow is
-an inert payload there. The already-started job restores all original workflows at their original
-paths, exact bytes and modes in one separate Git execution repository used locally by that job and
-never pushed. The closure and source snapshot are immutable; stale or incomplete proof fails closed.
-The owning contract also requires bounded complete history reachable from the exact source HEAD,
-snapshot and execution commits parented directly to that source HEAD, and immutable checkout/runner
-identity through completion; changed history or closure requires a fresh attempt.
 
 Dependency-free script subsystems ship as consumer runtime code in the skill payload. The
 `RUNTIME_SCRIPT_FILES` allowlist in `build.mjs` names every file: two-file subsystems, the
@@ -1207,8 +1138,7 @@ runtime-state helper's family (including `effective-flow-state-command-run-core.
 `command-run` operations, with the `long-check-host-qualification.json` table it reads, and
 `effective-flow-state-pr-watch-qualification-core.mjs`, the `pr-watch qualification` operation, with
 the `t3-pr-watch-qualification.json` record it reads), the remote
-tracker's family, the pilot measurement family, the
-protected-validation helper modules, and the shared `process-runner.mjs`,
+tracker's family, the pilot measurement family, and the shared `process-runner.mjs`,
 `runtime-state-guard.mjs` and `dated-name-allocation.mjs`, with the `system-state` and
 `capability-specs` helpers' pairs among the pairs and the former's two CLI-less modules, `system-state-forms-core.mjs` and
 `system-state-links-core.mjs`, among the shared ones; `canonical-json-core.mjs`, the neutral canonical-JSON
@@ -1490,16 +1420,14 @@ permitted`, when Git exits successfully; a true unreadable file or directory sti
   separately. Present `160000` gitlinks and unsafe ancestors remain refused; conflict-stage regular
   files remain recordable, but ambiguous entries grant no directory-as-missing exception. The
   build-context basis readers keep their own tuple formats, while the drift observer matches actual
-  helper checkpoint modes. Protected preparation observes the same raw basis with safe ancestors,
-  `lstat` and opaque leaf `readlink` before export classification, including retained archive links.
-  Strict artifact/runtime checks and exported-file checks remain unchanged, as do full raw snapshot,
+  helper checkpoint modes. Strict artifact/runtime checks and exported-file checks remain unchanged, as do full raw snapshot,
   exact manifest and execution-closure comparisons. The [build-run contract](../../src/shared/build-run-contract.md#questions-and-same-agent-continuation)
   owns these reader boundaries.
   The build caller remains the authority for user-channel provenance, approval and gate judgments;
   `build-run-core.mjs` proves identity and evidence but never grants consent or replaces the
   phases-2–7 workflow. `build-run-contract.md` is the caller/runner lifecycle contract and
   `build-delegated-run.md` owns the delegated phases and complete inline fallback. The helper is
-  shipped to all three targets through `RUNTIME_SCRIPT_FILES`; it is not a scheduler or a
+  shipped through `RUNTIME_SCRIPT_FILES`; it is not a scheduler or a
   persistent capability store.
 
   `retain-evidence` is the bounded runtime-only evidence handoff. Its payload carries the common
@@ -1517,7 +1445,7 @@ permitted`, when Git exits successfully; a true unreadable file or directory sti
   ```
 
   Caller-supplied text is retained as text only: the returned digest identifies the retained bytes,
-  not native execution, a gate judgment, or delivery success. Retention is allowed after verified
+  not execution, a gate judgment, or delivery success. Retention is allowed after verified
   handoff only as runtime-only retention and is refused after terminal completion. Before
   `terminal`, a non-Git final plan must be retained from its source and the returned reference
   must be used; a caller attestation cannot replace the plan bytes. The normal nonzero/`ok:false`
@@ -1549,7 +1477,7 @@ permitted`, when Git exits successfully; a true unreadable file or directory sti
   finalization and is never persisted as a transferable capability.
 
   Completion preparation also retains the exact index. The paired `completionBasis`/`currentPlan`
-  references carry the verified plan transformation through protected validation and
+  references carry the verified plan transformation through
   checkpoint/question/reply/resume, without carrying old gates across product or non-plan index
   changes. `seal-delivery` can preserve an unarchived plan only with the bound refusal evidence
   specified by the [build-run contract](../../src/shared/build-run-contract.md#preserve-acceptance-through-the-actual-completion-order).
@@ -1566,8 +1494,8 @@ permitted`, when Git exits successfully; a true unreadable file or directory sti
   opaque link text or a complete bounded directory inventory. Full raw snapshots/manifests remain
   unchanged; the separate `deliverablesManifest` excludes only exact proven non-product execution
   file/symlink leaves from commit requirements, never an entire path prefix. All plan exceptions bind
-  root and path together. The completion pair carries this evidence through user gates and protected
-  validation without relaxing native content bindings; live checks reject membership, type, full mode,
+  root and path together. The completion pair carries this evidence through user gates
+  without relaxing content bindings; live checks reject membership, type, full mode,
   byte/link-text drift and tracking/staging. Retained owned-checkout cleanup additionally binds the
   actual canonical lifecycle record and immutable creation identity through helper-generated
   `retainedOwnership`, rechecked at DONE with accepted cleanup status and released locks. Visible
@@ -1581,7 +1509,7 @@ permitted`, when Git exits successfully; a true unreadable file or directory sti
   gate carry and seal deletion classification. An external relative name alone gives no exemption.
   The [owning contract](../../src/shared/build-run-contract.md#preserve-acceptance-through-the-actual-completion-order)
   defines this derived identity proof; it adds no caller flag/schema, current-path ignore set or
-  source-file ownership, and does not project raw native snapshots or relax actual gates.
+  source-file ownership, and does not project raw snapshots or relax actual gates.
 
 - **Plan-lint.** Invoke it as `node <skill-root>/scripts/plan-lint.mjs lint` with one
   closed-schema JSON object on standard input: `cwd` (the verified absolute root, which is
@@ -2236,16 +2164,16 @@ kind, and a create that may have landed – any stated number or URL, a response
 labels, a 5xx – fails as non-retryable with `mutationMayHaveSucceeded: true`. Every
 `gt api --include` outcome is decided by the HTTP status on stderr, with the exit code used only
 when no status line was printed. CLI-level tests spawn the real entry points; the build and distribution
-checks prove that all three installed payloads contain every allowlisted script, identical and usable,
+checks prove that the installed payload contains every allowlisted script, identical and usable,
 that the pilot helper reports its protocol from an isolated distribution, that
-`plan-lint lint` and `plan-publication scan` run against a fixture plan in every target, that
-`effective-flow-mechanics` allocates a suffixed report name and resolves a plan by slug in every
-target (`assertMechanicsSmoke`), that `effective-flow-state` runs a `lock acquire` and
-`lock release` cycle and a `memory migrate-directory` and `memory reserve` in every target
+`plan-lint lint` and `plan-publication scan` run against a fixture plan, that
+`effective-flow-mechanics` allocates a suffixed report name and resolves a plan by slug
+(`assertMechanicsSmoke`), that `effective-flow-state` runs a `lock acquire` and
+`lock release` cycle and a `memory migrate-directory` and `memory reserve`
 (`assertStateLockSmoke`, `assertStateMemorySmoke`), and that
-`config-resolve resolve` resolves a fixture project-setup ADR in every target
+`config-resolve resolve` resolves a fixture project-setup ADR
 (`assertConfigResolveSmoke` in `scripts/distribution-smoke.mjs`), and that `setup-status status`
-reads its generated projection in every target with the release lookup stubbed offline
+reads its generated projection with the release lookup stubbed offline
 (`assertSetupStatusSmoke`); the delivery layout check requires both scripts and the projection
 under `effective-flow/scripts/`.
 
@@ -2338,7 +2266,7 @@ and directive syntax").
   `full-suite-limits` (in workflow sources; eager in its executing workers, see above),
   `build-failure-attribution`, `validation-case-order` (pointed to by `code-validator`, `test-writer` and the
   `rust`, `nodejs`, `ui`, `generic` and `generic-product` implementers, only when about to stage a fixture
-  file in the checkout or its build output), `t3-delegation-transport` (dormant on every target until a spawn site or
+  file in the checkout or its build output), `t3-delegation-transport` (dormant until a spawn site or
   preflight names it, pointed to from `model-selection`).
   The load trigger (`when:`) sits
   at the decision point where the mode/branch is determined.
@@ -2351,7 +2279,7 @@ and directive syntax").
   [architecture guide](architecture.md#sparse-subagent-progress) records the actual ordinary-wait
   behavior, measured overhead and accepted tradeoff. The complete source-derived
   role and spawn-site inventory, including unregistered returning and recovery paths, is recorded
-  in [Subagent progress coverage](subagent-progress-coverage.md); the source register and native
+  in [Subagent progress coverage](subagent-progress-coverage.md); the source register and generated
   inventories remain authoritative omission detectors.
   `setup-profiles` is a single-consumer fragment whose decision point is setup's already-loaded
   argument classification: only an absent argument or the explicit `profile` token loads it.
@@ -2525,7 +2453,7 @@ the build.
   one line added there raises several measurements at once. `AGENTS.md` is paid in every session
   but has no guard, so the rule is all that holds it.
   For `merge-gate`, include the built `shared/merge-gate-delegated-run.md` in the gate thread's
-  context cost. Measure its bytes and lines after a build for each target. Moving a section
+  context cost. Measure its bytes and lines after a build. Moving a section
   behind a branch-specific load saves a read only on paths that skip that branch. A smaller
   initial read also leaves more room for later rounds and reduces the cost of rereads after compaction.
 - **State a contract once, in its owning fragment.** Every other source reaches it through an
@@ -2609,87 +2537,56 @@ for helper calls; they count as `other-shell`. Compare before and after a landin
 segment (request count and time), the `sleep/wait` class, and the `pnpm test`, `build` and
 `format/lint` classes. Record aggregates only, with no repository names, paths or session IDs.
 
-## Native and portable worker rendering
+## Worker rendering
 
-Each `src/agents/<name>.md` body remains the only worker contract. The native renderers combine
-it with harness-specific frontmatter to produce registered `effective-flow-<name>` sidecars.
-The portable renderer writes the same body to `workers/effective-flow-<name>.md`; instructions
-that reference a worker receive a short delegation protocol telling the harness to load only
-the selected contract and use built-in general-purpose subagent dispatch when permitted and
-available, otherwise the eligible leaf transport in `shared/t3-delegation-transport.md`.
-The handoff starts with zero inherited turns when supported, otherwise the smallest history. The protocol adds a compact,
-self-contained handoff and reserves worker starts and analysis fan-out for the workflow/tool
-orchestrator; the selected worker is always a leaf. This is orchestration metadata, not a
-duplicate domain playbook: centrally discovered skills remain authoritative for their declared
-domains.
+Each `src/agents/<name>.md` body is the only worker contract. The renderer writes it to
+`workers/effective-flow-<name>.md`; instructions that reference a worker receive a short delegation
+protocol telling the harness to load only the selected contract and use built-in general-purpose
+subagent dispatch when permitted and available, otherwise the eligible leaf transport in
+`shared/t3-delegation-transport.md`. The handoff starts with zero inherited turns when supported,
+otherwise the smallest history. The protocol adds a compact, self-contained handoff and reserves
+worker starts and analysis fan-out for the workflow/tool orchestrator; the selected worker is
+always a leaf. This is orchestration metadata, not a duplicate domain playbook: centrally
+discovered skills remain authoritative for their declared domains.
 
-Every native Claude worker tool list omits `Agent` and `Task`. That withholding is the
-enforceable Claude boundary because a granted sub-agent tool can start a child whose capabilities
-prose and `Agent(<type>)` cannot restrict. Native Codex and portable worker metadata do not expose
-an equivalent per-role tool list, so their rendered instructions carry the same leaf-worker
-contract explicitly.
+Worker limits live in the contract text. The built-in subagent mechanism offers no per-role tool
+list, so the leaf rule comes from the delegation mandate that every worker embeds, and a worker
+that must not write states that in a limit sentence of its own body. Agent frontmatter carries
+`tier:` only; the build rejects a `claude:` or `codex:` block. Tests read each worker's rights
+from the roster `test/support/worker-capabilities.mjs` (checked by
+`test/worker-capabilities.test.mjs`) and assert that the contract text states them.
 
-The native frontmatter also owns role-based model selection, derived from each agent's `tier:`:
-the five Quality implementers (`deep-fast`) use Claude `opus`/`medium` and Codex
-`gpt-6.2-sol`/`medium`; reviewers and the merge-conflict resolver (`deep`) use Claude
-`opus`/`high` and Codex `gpt-6.2-sol`/`high`; support roles (`standard`) use Claude
-`sonnet`/`medium` and Codex `gpt-6.1-terra`/`medium`. The source agent files are the canonical per-role assignments. Portable
-workers carry no native frontmatter, so a portable manager cannot enforce a worker profile
-natively; instead each portable spawn site passes the tier's values for the harness that runs it,
-and the authorized first implementation spawns add a Fast tier line (see "Model tiers").
+Model and effort derive from each agent's `tier:`: the five Quality implementers (`deep-fast`) use
+Claude `opus`/`medium` and Codex `gpt-6.2-sol`/`medium`; reviewers and the merge-conflict resolver
+(`deep`) use Claude `opus`/`high` and Codex `gpt-6.2-sol`/`high`; support roles (`standard`) use
+Claude `sonnet`/`medium` and Codex `gpt-6.1-terra`/`medium`. The source agent files are the
+canonical per-role assignments. Worker contracts carry no model metadata, so a manager cannot
+enforce a worker profile natively; instead each spawn site passes the tier's values for the harness
+that runs it, and the authorized first implementation spawns add a Fast tier line (see "Model
+tiers"). The provider mappings live only in `build.mjs` and are validated before rendering; these
+aliases are replaceable build metadata, not part of project configuration.
 
 Fast-capable routes are classified centrally after the project-routing table is parsed. The five
 current routes—tooling, frontend JavaScript/TypeScript, Node.js, Rust, and generic product
-implementation—resolve to five unique base workers. For each one, both native renderers generate an
-`effective-flow-<name>-fast` sidecar from the base contract, changing only its name, description,
-model, and effort. The current generated stems are
-`effective-flow-generic-implementer-fast`, `effective-flow-ui-implementer-fast`,
-`effective-flow-nodejs-implementer-fast`, `effective-flow-rust-implementer-fast`, and
-`effective-flow-generic-product-implementer-fast`. No `src/agents/*-fast.md` source exists. Codex
-also generates `-tier-mechanical` and `-tier-deep` TOML variants for the six standard roles and a
-`-tier-deep` variant for each of the five `deep-fast` implementers. A
-Codex role file's model and reasoning settings take precedence over matching spawn parameters,
-which keeps direct base-role invocation safe. The provider mappings live only in `build.mjs` and
-are validated before rendering. The current operational mapping is Claude `sonnet`/`medium` and Codex
-`gpt-6.1-terra`/`medium`; these aliases are replaceable build metadata, not part of project
-configuration or the durable representation decision.
+implementation—resolve to five unique base workers. No `src/agents/*-fast.md` source exists, and
+the build writes no Fast worker file: the token `{{AGENT_PROFILE:X:fast}}` renders the routed worker
+contract "at the Fast tier", and the one spawn site its phase binds to renders a **Fast tier line**
+from `AGENT_PROFILE_MAPPINGS.fast` beside its Quality (`deep-fast`) line. The orchestrator uses
+exactly one of them per the packet's selected profile; the harness family and the qualification
+decide, at run time, whether Fast is allowed (see the protocol guide). The portable build is
+measured. Build guards reject Fast worker identifiers, inventories and unresolved profile tokens,
+and provider model names outside build-generated tier text and the Fast tier line (see "Model
+tiers"). The token is authorized only in the initial implementation phase of `build`, `refactor`
+and `fix`. `build` Phase 2, `refactor` Phase 3 and `fix` Phase 3 each use it for their five
+Fast-capable implementers.
 
-On the portable target the same token renders the routed worker contract "at the Fast tier", and
-the one spawn site its phase binds to renders a **Fast tier line** from
-`AGENT_PROFILE_MAPPINGS.fast` beside its Quality (`deep-fast`) line. The orchestrator uses exactly one of
-them per the packet's selected profile; the harness family and the qualification decide, at run
-time, whether Fast is allowed (see the protocol guide). A portable build is measured: the pilot
-fragments read `{{BUILD_TARGET}}` only for `installKind`. Build guards reject native metadata,
-Fast sidecar identifiers, inventories, and unresolved profile tokens in portable output, and
-provider model names there outside build-generated tier text and the Fast tier line (see "Model
-tiers"). The token is authorized only in the initial implementation phase of `build`,
-`refactor` and `fix`. `build` Phase 2, `refactor` Phase 3 and `fix` Phase 3 each use it for their
-five Fast-capable implementers.
-
-Native builds also write `native-agent-inventory.json` beside each skill. Its `baseWorkers` list is
-identical across harnesses. Claude's `fastWorkers` and Codex's `fastWorkers` each list the five
-generated sidecars; Claude's `tierWorkers` is empty and Codex's lists the seventeen generated
-variants. `standardWorkers` lists the six `standard` roles and `deepFastWorkers` the five
-`deep-fast` implementers on both targets.
-`scripts/native-agent-inventory.mjs validate <claude-inventory> <claude-agents-dir>
-<codex-inventory> <codex-agents-dir>` exposes the shared strict validation for the local installer.
-Success is silent; usage, read, schema, canonical-byte, or reconciliation failures produce one
-stable diagnostic on standard error and exit with status 1.
-
-New builds emit schema 3. The historical baseline utility may opt into schema-1 and schema-2 read
-compatibility explicitly; current installation and inventory validation remain schema-3 strict.
-Legacy reads do not authorize schema-1 or schema-2 generation or omit `standardWorkers`,
-`tierWorkers` or `deepFastWorkers` from a current inventory.
-
-Portable tool references use the harness-neutral notation `effective-flow <tool>`. Its router
-also states the executable forms `/effective-flow` (Claude Code) and `$effective-flow` (Codex,
-and T3 Code with any provider), so both managers install the same bytes instead of selecting by
-traversal order. The portable and the native Claude router tell the model to pick the prefix for
-chat text by the client surface the user types into, identified only from context signals (never a
-shell or environment check): `/effective-flow` only for Claude Code itself with no wrapping host,
-`$effective-flow` for T3 Code, any other wrapping host and whenever the signal is unclear. Only the
-Codex router bakes its prefix in. `invocationGuidanceForHarness` in `build-lib.mjs` owns the rule
-and its wording.
+Tool references use the harness-neutral notation `effective-flow <tool>`. The router also states
+the executable forms `/effective-flow` (Claude Code) and `$effective-flow` (Codex, and T3 Code with
+any provider), so both managers install the same bytes instead of selecting by traversal order. It
+tells the model to pick the prefix for chat text by the client surface the user types into,
+identified only from context signals (never a shell or environment check): `/effective-flow` only
+for Claude Code itself with no wrapping host, `$effective-flow` for T3 Code, any other wrapping
+host and whenever the signal is unclear.
 
 **Context budget.** The always-loaded core of every tool is measured and enforced during the
 build (see "Guards"), each against its own per-tool budget: the `contextBudget: <n>` line that ends
@@ -2737,7 +2634,7 @@ focus digest guard hashes the file without it. Any other edit to `src/tools/focu
 Every spawn runs on a provider-neutral model tier: `mechanical`, `standard`, `deep-fast` or `deep`. Rationale
 and decisions: [Per-spawn model tiers](../adr/per-spawn-model-tiers.md). The mechanics are:
 
-The build also emits `scripts/model-selection-contract.json` in each target, derived from the
+The build also emits `scripts/model-selection-contract.json`, derived from the
 same validated mapping, role defaults and spawn sites. The shipped `model-selection.mjs` CLI
 resolves dispatch settings from it, enforcing allowed moves and retry floors. Every rendered
 spawn marker adds its exact selection-site ID and a pointer to `shared/model-selection.md`.
@@ -2750,13 +2647,12 @@ provider-name guard treats allowlisted names like mapped ones. `select` requires
 panel site, rejects it elsewhere, and takes the effort from the `deep` mapping. See the
 [scoped exception](../adr/per-spawn-model-tiers.md).
 
-The portable contract alone also carries `t3Pins`, the T3 Code catalog ID of each Claude alias, for
+The contract also carries `t3Pins`, the T3 Code catalog ID of each Claude alias, for
 the [T3 delegation transport](../adr/t3-delegate-task-transport.md). `T3_MODEL_PINS` in `build.mjs`
 is the one source. `validateT3ModelPins` derives the alias set from `MODEL_TIER_MAPPINGS[*].claude.model`
 and `PANEL_MODEL_ALLOWLIST.claude`, and rejects a missing pin, a pin no alias uses and a value that is
-not one bounded catalog-ID token. `validateContract` requires `t3Pins` exactly on a `portable`
-contract, so the native Claude and Codex contracts stay byte-identical to their previous form, and
-the pinned IDs join the provider-name guard lists, so shipped prose never names one. `select` takes
+not one bounded catalog-ID token. `validateContract` requires `t3Pins` on the `portable`
+contract, and the pinned IDs join the provider-name guard lists, so shipped prose never names one. `select` takes
 `transport: "t3-delegate"` as a separate path, not a harness classification: it resolves the spawn
 target from a bounded projection of `orchestrator_capabilities`, returns `TRANSPORT_UNAVAILABLE`
 (exit code 3, with a `data.reason`) where the host offers no match, and `verify` on such a
@@ -2766,7 +2662,7 @@ selection always returns `UNVERIFIED`.
 recomputes that selection and reads a supported independent execution source. The Codex adapter
 reads only an explicitly supplied exact Codex rollout file: no session discovery or directory
 enumeration. It binds `session_meta.id` and the parent spawn identity, checks every `turn_context`
-model/effort, and returns sanitized settings and coverage. Requested values, sidecar text and
+model/effort, and returns sanitized settings and coverage. Requested values and
 inline worker assertions are rejected as execution proof. Missing/unsupported evidence is
 `UNVERIFIED`; contradictory settings are `MODEL_MISMATCH`. Only matching evidence is `verified`.
 Recheck at terminal result acceptance after resumes; a previous snapshot proves no future turn.
@@ -2796,14 +2692,9 @@ record; an `INVALID_*` error records `unverified`. A Fast
   rendering (see "Guards"). The current values are `mechanical` Claude `haiku`/`low` and Codex
   `gpt-6-luna`/`low`, `standard` `sonnet`/`medium` and `gpt-6.1-terra`/`medium`, `deep-fast`
   `opus`/`medium` and `gpt-6.2-sol`/`medium`, `deep` `opus`/`high` and `gpt-6.2-sol`/`high`.
-- **Role default.** An agent's `tier:` is the single source of its native Claude and Codex model
+- **Role default.** An agent's `tier:` is the single source of its Claude and Codex model
   and effort. `{{MODEL_TIER_ROLE_DEFAULTS}}` renders the role table into `model-tiers` from the same
-  field. `{{MODEL_TIER_ROLE_SELECTION}}` then renders the target-specific selection rule: Codex
-  chooses a generated mechanical/deep variant only for an allowed move of a standard role and the
-  `-tier-deep` variant only for an eligible escalation of a `deep-fast` role, returns to the base
-  role for standard, and uses the base role for retries and corrections otherwise. A mechanical
-  variant is never a new retry default; deep roles have no tier variants. Named Codex
-  roles must not be overridden with spawn model or effort parameters because the role file wins.
+  field.
 - **Spawn sites.** `src/shared/model-tiers.md` holds the `## Spawn sites` table with the columns
   `Site | Spawn | Tier | Down | Panel`. `Site` is `` `<tool>/<id>` ``, `Spawn` a short description without
   placeholders, `Tier` one of `` `mechanical` ``, `` `standard` ``, `` `deep` `` or
@@ -2820,20 +2711,19 @@ record; an `INVALID_*` error records `unverified`. A Fast
   containing source, unique across all sources and present in the table, and every table row needs
   its marker. Markers in the router or an agent source fail, as does a marker line with any other
   shape or inside any fenced block. Workers spawn nothing: a marked fragment among an agent's eager
-  includes, direct or nested, and a tier line in any target's rendered worker body fail. No
+  includes, direct or nested, and a tier line in a rendered worker body fail. No
   `<!-- spawn-site:` marker may survive in a built file, and `model-tiers.md` is the only
   source that may contain the two generated placeholders (once each) or the table markers.
-- **Provider names.** A native target may name only its own provider's models, so a Codex model
-  name in `dist/claude` or a Claude one in `dist/codex` fails. Portable output may name provider
+- **Provider names.** The build output may name provider
   models only inside build-generated tier text: an exact rendered line of the marked table and an
   exact two-harness values phrase rendered from `MODEL_TIER_MAPPINGS` inside a spawn-site line, and
   the exact Fast values phrase rendered from `AGENT_PROFILE_MAPPINGS.fast` inside a line named
   `Fast tier:`. The Fast exemption follows that name, never the coincidental equality of the Fast
-  values with the `standard` tier, so the mapping can diverge without a guard change. Line-start `model:`/`effort:` keys, Fast stems and native inventories
+  values with the `standard` tier, so the mapping can diverge without a guard change. Line-start `model:`/`effort:` keys, Fast stems and inventories
   stay forbidden there.
 - **Fast tier line.** At an authorized portable Fast site the renderer writes the Fast tier line
   directly before the site's `Model selection site:` line; a rendered Fast tier line anywhere else,
-  in a native target or in a worker body fails the build. Native targets keep their Fast sidecars.
+  or in a worker body, fails the build.
 - **Pilot identity.** The pilot protocol module is copied byte for byte and cannot import
   `build.mjs`, so it carries the SHA-256 digest of the canonical `MODEL_TIER_MAPPINGS` `deep-fast`
   and `deep` entries (`PILOT_MEASUREMENT_QUALITY_MAPPING_IDENTITY`). The build fails when it
@@ -2841,37 +2731,6 @@ record; an `INVALID_*` error records `unverified`. A Fast
   version and migration ([protocol guide](model-tiering-pilot-protocol.md#quality-mapping-identity)).
   Every Fast-capable implementer must declare `tier: deep-fast`, the Quality tier that identity
   binds, and every Fast site must resolve to it.
-- **Baseline proof.** `scripts/compare-native-agent-baseline.mjs --base <commit>` no longer skips
-  a changed worker: `EXPECTED_NATIVE_DELTAS` allows only, in the five reviewer and resolver
-  workers, the Claude `effort` change `xhigh` to `high` (`claude-deep-tier-effort`) and the Codex
-  `model` change `gpt-5.6-sol` to `gpt-6.2-sol` (`codex-deep-tier-model`); in the five Quality
-  implementers, the Claude `effort` change `xhigh` to `medium` (`claude-deep-fast-tier-effort`), the
-  Codex `model` change `gpt-5.6-sol` to `gpt-6.2-sol` (`codex-deep-fast-tier-model`) and the Codex
-  reasoning change `high` to `medium` (`codex-deep-fast-tier-reasoning`); in the six standard
-  workers, the Codex `model` change `gpt-5.6-luna` to `gpt-6.1-terra` (`codex-standard-tier-model`);
-  plus the delegation-mandate delta (the
-  tier sentence closing the worker-start bullet, plus the `model-tiers` pointer), the
-  lean-orchestrator sentence, the conditional `subagent-progress` pointer and its exact replacement
-  by the parent-only compact-checkpoint instruction, then that instruction's exact approved
-  conditional-checkpoint replacement (`delegation-mandate-conditional-checkpoint`) within the
-  worker-start bullet, and the executable model-selection sentence on the mandate's workflow
-  boundary, and the handoff-anchor field and clause of the leaf-executor bullet
-  (`delegation-mandate-handoff-anchors`). The `worker-git-history` delta inserts that fragment's
-  paragraph between the `model-tiers` pointer and `## Recommended skills` in every write-capable
-  worker except the merge-conflict resolver. The `worker-edit-path` delta inserts the eager
-  edit-path paragraphs directly after that `worker-git-history` paragraph in every worker whose
-  `claude.tools` contains `Edit` or `Write`; the resolver, which has no `worker-git-history`
-  include, takes its own `merge-conflict-resolver-worker-edit-path` delta between the `model-tiers`
-  pointer and `## Skill discovery`. Each selected edit must match exactly once, and its resulting body must
-  equal the working body byte for byte; unrelated drift fails. A base worker added since the pinned base
-  passes only when `EXPECTED_ADDED_WORKERS` names it, it is absent at base and present in both
-  working native inventories; it has no bytes to compare, and any other membership change fails.
-  These
-  optional declared deltas prove containment of allowed changes, not that every worker completed
-  a total migration. Once this change ships in a release, move the test's pinned `--base` to that
-  release commit and empty
-  `EXPECTED_NATIVE_DELTAS` and `EXPECTED_ADDED_WORKERS`; until then, any further edit to a worker-included fragment needs its
-  own exact allowlist entry.
 - **Context budget.** The mandate's tier sentence and lazy pointer add lines to every tool that
   includes it; the spawn-site lines render in place of the marker and count in the built core.
 - **`mechanical` eligibility.** A site is `mechanical` only when all five conditions hold. The
@@ -2890,32 +2749,6 @@ record; an `INVALID_*` error records `unverified`. A Fast
 
   `pr/body-draft` (the PR body draft in `pr` step 9) is the first real `mechanical` site; the
   no-op `merge-gate-delegated-run/nested-spawn-probe` is the only other one.
-
-### Manual native compatibility acceptance
-
-Build and inventory checks are static acceptance: they prove that the generated files and
-references agree. They do not prove that a host applies the intended model and reasoning settings.
-Before accepting native Codex
-profile changes for issue #581, record a real host probe that invokes each generated Fast and tier
-role and verifies the effective model and reasoning values. The probe must also verify the
-precedence contract from [Codex agent configuration](https://learn.chatgpt.com/docs/agent-configuration/subagents):
-the role file wins over conflicting spawn parameters. Treat the probe as compatibility evidence,
-not as a reason to activate the pilot.
-
-Before launching that probe or writing product files, satisfy the selected lane’s
-[launch qualification](../../src/shared/protected-validation.md#executor-lanes-and-launch-qualification).
-The local lane requires a separate successful `pnpm test:preflight` in the exact worker sandbox; the
-protected lane requires actual local bridge-boundary qualification and the unchanged full remote
-executor proof. An honest local capability failure is not relabeled. This process qualification proves
-observable capabilities only; the later feature helper chain and model-role observations remain owed.
-
-The acceptance checklist remains open until all of these are available: accessible original
-assignment and role evidence and complete actual helper observations; actual Claude model,
-reasoning and workload evidence after capacity becomes available; six behavioral scenarios with
-five independently recorded valid runs each, twenty portable paired workloads, and two native
-compatibility lanes. Metadata and inventory tests cannot substitute for those runtime
-observations. Do not fabricate evidence, relax the gates, or activate the pilot automatically
-while any item is open.
 
 ## Optional upstream ownership audit
 
@@ -2940,26 +2773,20 @@ actually occurs.
 - [`plan-conventions.md`](plan-conventions.md) – plan-file schema.
 - [`release-and-installation.md`](release-and-installation.md) – version stamp and release.
 - [`AGENTS.md`](../../AGENTS.md) – the always-loaded behavior **rules** (the tool-rename alias,
-  the per-tool `contextBudget` line, writing prompt text, the Claude leaf boundary of agent tool
-  lists, no AI attribution); the build **mechanics** those rules refer to are canonical here.
+  the per-tool `contextBudget` line, writing prompt text, the leaf boundary of workers, no AI attribution); the build **mechanics** those rules refer to are canonical here.
   Language, delegation, commit, and plan contracts are the shipped fragments under
   [`src/shared/`](../../src/shared/).
 
-### Portable flat-planning target graph
+### Flat-planning route closure
 
-`projectTargetGraph` in `build-lib.mjs` projects one target from the ordinary include/workflow
-edges and explicit shared-fragment dependencies beside the owning `PORTABLE_ROUTE` entries.
-Issue Buddy preflight and plan-run, Autopilot issue-source preflight, and `flat-planning-cleanup`
-reach `shared/issue-buddy-flat-planning.md` only in portable output. The owner binds its helper pair
-`issue-buddy-flat-planning.mjs` and `issue-buddy-flat-planning-core.mjs`; these ship only in portable.
-Common runtime helpers remain byte-identical across targets.
+`PORTABLE_ROUTE` entries in `build-lib.mjs` name explicit shared-fragment dependencies beside their
+text. `collectRoutedIncludeNames` adds them to the ordinary include edges, so the closure checks and
+the setup-status reachability follow Issue Buddy preflight and plan-run, Autopilot issue-source
+preflight and `flat-planning-cleanup` to `shared/issue-buddy-flat-planning.md`. That fragment uses the
+helper pair `issue-buddy-flat-planning.mjs` and `issue-buddy-flat-planning-core.mjs`.
 
-The same applicability projection controls closure checks and shipment, the ownership manifest and
-setup-status reachability, Autopilot site classification, the rendered site table and the executable
-model-selection site inventory. Global source marker/row reconciliation still checks every site.
-Native projections retain their original site order, helper set, manifest and bytes; the flat owner,
-its helpers and its site rows never ship there. Portable native delegation keeps the existing nested
-plan-run path; only the already-fixed `t3-delegate` route selects the flat entry.
+Delegation through the harness's own subagents keeps the existing nested plan-run path; only the
+already-fixed `t3-delegate` route selects the flat entry.
 
 ## Structure 2 migration integration
 

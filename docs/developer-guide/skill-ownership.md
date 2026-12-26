@@ -332,8 +332,8 @@ local upstream checkout.
 
 `setup status` reports which declared owner the project's `skills` configuration disables, per
 exposed tool. The shipped script cannot read sources, so `node build.mjs` writes the projection
-`scripts/setup-status-owners.json` beside the runtime scripts in every target (native Claude,
-native Codex, portable, and therefore the delivery branch). It carries the installed SemVer from
+`scripts/setup-status-owners.json` beside the runtime scripts of the portable build, and therefore the
+delivery branch. It carries the installed SemVer from
 `.release-please-manifest.json` (no Git hash), the exposed tools, the declared workflow edges (each
 `{ from, to, mode }`, `mode` null unless `from` runs `to` only in that resolver mode), and
 one row per **`delegate`** relationship of the manifest: `skill`, `consumer`, `consumerKind`
@@ -412,11 +412,10 @@ Effective Flow keeps the admission, the file forms of `system-state` and `plan-c
 approved-view scope check, the all-or-nothing write and the retry rule; without the skills the
 minimal craft rules of `system-state` and `adr-convention` apply.
 
-The portable-only `issue-buddy-flat-planning` consumer delegates planning judgment to
+The `issue-buddy-flat-planning` consumer delegates planning judgment to
 `effective-delivery` through the existing planning/review contracts. It owns only flat scheduling,
 leaf permissions, artifact identity and cleanup. Explicit `PORTABLE_ROUTE` dependency edges make it
-reachable for portable Issue Buddy, Autopilot issue-source preflight and cleanup; native ownership
-projections omit both this consumer and its manifest entry. No planning playbook is copied.
+reachable for portable Issue Buddy, Autopilot issue-source preflight and cleanup. No planning playbook is copied.
 
 The lazy `standard-workflow-fit` fragment delegates the standard-workflow fit judgment of `plan`,
 `plan-review` and Issue Buddy flat planning to `effective-delivery`. That reusable

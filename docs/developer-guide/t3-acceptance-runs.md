@@ -307,11 +307,12 @@ busy-turn passes
 ## Long-gate acceptance per host row
 
 The normal qualification path records a run before a host row of
-`src/scripts/long-check-host-qualification.json` becomes `qualified`. Four existing rows were
-qualified without recorded runs by [maintainer decision](../adr/top-level-gate-runs.md#promotion-by-maintainer-decision),
-with post-merge proof still required. The five rows are T3 Code with a Claude driver (`native` and `portable`), native
-Claude Code, and T3 Code with a Codex driver (`native` and `portable`); a run covers only the
-install kind it used. On the normal acceptance path, a row begins as `unproven` or `candidate`, with its `authority` value and
+`src/scripts/long-check-host-qualification.json` becomes `qualified`. Two of the three rows were
+qualified without recorded runs by maintainer decision
+([Codex driver](../adr/top-level-gate-runs.md#promotion-by-maintainer-decision),
+[Claude Code](../adr/top-level-gate-runs.md#portable-claude-code-row-2026-12-26)), with post-merge
+proof still required. The three portable rows are T3 Code with a Claude driver, Claude Code outside
+T3 Code, and T3 Code with a Codex driver. On the normal acceptance path, a row begins as `unproven` or `candidate`, with its `authority` value and
 `acceptance: null`. Only a `candidate` row admits an acceptance run; an `unproven` row first
 becomes `candidate` through a commit.
 

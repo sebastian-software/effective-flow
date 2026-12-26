@@ -9,6 +9,16 @@ the same day. `child-03` (#836) activates the transport for portable Autopilot p
 eligible worker leaves. Issue-source Autopilot remains blocked on this route until `child-04`
 (#837) supplies a flat Issue Buddy planning path.
 
+Status note, December 26, 2026: the native builds are removed ([One portable build](./one-portable-build.md)),
+so the portable contract is the only one. Decision 1 stays as the pin location, but the native
+Claude and Codex contracts it kept byte-identical no longer exist, and the "Native-target support"
+alternative below concerns a build that is gone. The accepted risk that leaf boundaries are prose-only
+now holds for every worker: the `claude:` frontmatter that withheld `Agent` and `Task` is removed, so
+the leaf contract and the parent-side checks are the only boundary on every route, not just on T3
+children. The `model-selection` helper accepts only a `portable` contract, so the `no-t3-pins` refusal and
+the `native` input no longer exist, and the portable-only scope section below is true by construction.
+"Native" in the eligibility rule still means the harness's own spawn tool.
+
 ## Context
 
 On T3 Code with the native multi-agent tools disabled or forbidden, every delegating tool falls back

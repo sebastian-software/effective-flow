@@ -901,7 +901,7 @@ successful merge.
 While a local pilot generation exists in `baseline` or `active`, a non-observer `merge-gate` run
 may create one anonymous period observation. It counts actual CI-repair delegations, configured-
 reviewer implementation delegations, and conflict-resolution attempts, then records the closed
-`merge|report` mode, terminal outcome, harness family, install kind (native or portable), and
+`merge|report` mode, terminal outcome, harness family, install kind (portable; earlier records may say native), and
 required-check summary. This includes a gate run under T3 Code, whose observation is kept across the
 wait suspensions, and a gate run handed up to the top-level thread, and recorded once when the gate run ends. Pending
 waits, ordinary rounds, keyword-less resumes, and Phase-4 returns without implementation are not

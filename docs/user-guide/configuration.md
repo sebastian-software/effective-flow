@@ -297,8 +297,7 @@ is met (10 eligible packets in at least 5 completed baseline records, with no ca
 
 Once a generation is active, `build`, `refactor` and `fix` may use the **Fast** implementer for
 the first implementation attempt of an eligible packet. During the baseline every packet runs
-Quality and is only measured. A native installation uses its Fast sidecar role; a portable
-installation (for example from DALO) uses a per-spawn Fast model setting, only on a harness the
+Quality and is only measured. Fast is a per-spawn model setting, requested only on a harness the
 release has qualified (Claude Code today; Codex is unproven and stays Quality). The key remains the only setting: harness, install kind and
 thresholds are not configurable. Changing or removing the row does not rewrite a pilot generation, clear a suspension,
 or delete evidence.

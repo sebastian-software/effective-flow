@@ -249,8 +249,8 @@ Because `suite.config.mjs` is hashed, editing the pin stales every archived stam
 round after a pin change therefore has to cover the full corpus: a subset round would carry forward
 scenarios recorded under the old profile, and publication refuses them twice over: through the instrument
 digest, and — first in evaluation order — through the profile check. The pin governs only this recording; the models the
-shipped native Codex workers declare (`codex.model` in `src/agents/*.md`) are configured separately
-and may differ from it.
+shipped workers receive (`MODEL_TIER_MAPPINGS` in `build.mjs`) are configured separately and may
+differ from it.
 
 Preparation may run concurrently in different checkouts or for different rounds. Every round has
 its own collision-resistant directory under the physical `/tmp/effective-flow-merge-gate-eval/rounds/`

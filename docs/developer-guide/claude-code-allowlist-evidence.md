@@ -235,8 +235,8 @@ harm.
 
 ## Limits
 
-- Only the measured DALO portable install is covered. Local-link, copy installs, and native
-  `effective-flow-*` sidecars are unmeasured.
+- Only the measured DALO portable install is covered. Local-link and copy installs, and the
+  retired native `effective-flow-*` sidecars, are unmeasured.
 - Auto mode was measured with `CLAUDE_CODE_AUTO_MODE_SERVER=0`. With the server on (the default), no
   attribution was possible, and the destructive call ran silently.
 - In auto mode the classifier, not the rule, approved every destructive, compound, substitution, and

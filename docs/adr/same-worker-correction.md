@@ -9,6 +9,13 @@ opens with a current-route line. It activates same-worker correction on T3 Code 
 driver, the one host with a recorded acceptance (see "Host acceptance record"). On every other host
 every correction goes to a fresh Quality spawn, and no worker is continued.
 
+Status note, December 26, 2026: the native builds are removed ([One portable build](./one-portable-build.md)).
+The tool-based edit path is now included by every worker whose rights in the worker roster
+(`test/support/worker-capabilities.mjs`) include editing files, because the `claude.tools` frontmatter
+that decided it is gone; the native baseline proof named below no longer exists. The correction
+rule is unchanged, including its condition that the worker was dispatched through the harness's own
+subagent mechanism.
+
 ## Context
 
 An analysis of the subagent transcripts of one real `fix` run showed three implementer workers

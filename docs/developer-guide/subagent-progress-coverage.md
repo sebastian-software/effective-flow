@@ -1,6 +1,6 @@
 # Subagent progress coverage
 
-This page is the source-derived coverage inventory for issue [#587](https://github.com/sebastian-software/effective-flow/issues/587). The issue was closed as not planned on 2026-12-26, so no wider live coverage is planned. The page records static contract reachability separately from live transport evidence. The register in `src/shared/model-tiers.md`, the `spawn-site` markers, and generated native inventories remain authoritative; the stable identifiers below are an omission check, not a frozen count.
+This page is the source-derived coverage inventory for issue [#587](https://github.com/sebastian-software/effective-flow/issues/587). The issue was closed as not planned on 2026-12-26, so no wider live coverage is planned. The page records static contract reachability separately from live transport evidence. The register in `src/shared/model-tiers.md` and the `spawn-site` markers remain authoritative; the stable identifiers below are an omission check, not a frozen count.
 
 ## Evidence boundary and channels
 

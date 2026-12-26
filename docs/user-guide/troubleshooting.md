@@ -499,9 +499,9 @@ First identify the installation path:
 - **DALO:** confirm that the source and skill are selected as shown in
   [Getting started](getting-started.md#preferred-dalo), then run `dalo sync` again.
 - **Skills CLI:** repeat the command for your harness from
-  [Getting started](getting-started.md#alternative-skills-cli-1519).
+  [Getting started](getting-started.md#alternative-skills-cli).
 
-For either manager, no native agent sidecars are expected. The installed skill must contain
+For either manager, no agent sidecars are expected. The installed skill must contain
 `workers/effective-flow-*.md`. Effective Flow loads only the selected contract and delegates it
 through the harness's built-in general-purpose subagent mechanism. A host without that mechanism
 is unsupported for worker-dependent portable workflows; the tool should state this clearly

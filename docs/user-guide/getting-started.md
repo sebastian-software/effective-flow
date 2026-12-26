@@ -62,8 +62,11 @@ npx skills@^1 add sebastian-software/effective-flow --agent codex --skill effect
 than a target symlink. DALO and Skills CLI install the same `effective-flow/` bytes from the
 default branch. The portable skill bundles each worker under
 `workers/effective-flow-<worker>.md`, loads only the selected contract, and delegates through the
-harness's built-in general-purpose subagent mechanism. Neither manager needs native custom-agent
-sidecars or a release archive.
+harness's built-in general-purpose subagent mechanism. Neither manager needs custom agent files or
+a release archive.
+
+Contributors who install their own checkout get the same portable skill. The
+[developer guide](../developer-guide/release-and-installation.md) describes those commands.
 
 ## Recommended calling model
 
@@ -88,8 +91,8 @@ For Claude Code, use the corresponding settings:
 ```
 
 These are caller recommendations, not settings written or enforced by Effective Flow. The caller
-still owns interpretation, orchestration, risk classification, and escalation. Native Effective
-Flow workers use separate role-specific assignments: implementers and reviewers favor the
+still owns interpretation, orchestration, risk classification, and escalation. Effective Flow
+workers use separate role-specific assignments: implementers and reviewers favor the
 strongest configured capability, while documentation, testing, validation, and other support
 roles use a more economical assignment.
 
@@ -100,9 +103,8 @@ fan-outs, runs on one of them in every installation type, so none silently inher
 model. `deep` is the strongest assignment (reviewers, merge-conflict resolution), `deep-fast` the
 implementers' assignment (the same strong model at lower effort) and `standard` the economical one;
 a `standard` spawn may move one tier up or down for a stated reason, an implementer moves to `deep`
-only after the second failure of the same work packet, and a `deep` spawn never moves down. Native Claude Code and Codex installations take the values
-from the generated worker definitions and the spawn instruction; the portable installation names
-both harnesses' values at each spawn and uses the pair that belongs to the host. A host with
+only after the second failure of the same work packet, and a `deep` spawn never moves down. The installation names both harnesses' values at each spawn and
+uses the pair that belongs to the host. A host with
 neither mechanism inherits the caller model and says so once. When `effective-flow pr` has to draft
 the PR body, it does so on the `mechanical` tier.
 
@@ -132,23 +134,14 @@ means a distinct lower-cost, lower-latency implementation capability for a bound
 that passes a fail-closed gate. Neither intent names a provider model, changes the caller setting,
 or weakens later validation and review.
 
-Native builds now contain the enforcement representation for that policy. Claude Code and Codex
-receive five generated Fast implementer sidecars; Codex also receives generated mechanical and
-deep tier variants for its standard roles and a deep tier variant for each implementer. Codex role-file model and reasoning settings take
-precedence over spawn parameters, so direct invocation of a base role remains safe. Native
-inventories let the local installer reject missing, extra, malformed, or cross-target-inconsistent
-generated roles before it changes an installation. Those artifacts establish build and installation
-consistency, not runtime discovery or activation.
-
-`build`, `refactor` and `fix` are the three workflows that request that representation, and only inside
+`build`, `refactor` and `fix` are the three workflows that request Fast, and only inside
 their opt-in field pilot: the project sets `executionProfiles.fast.enabled` in setup (Guided or a Targeted request) and
 starts a Quality-only baseline through a confirmed setup action; a later `build`, `refactor` or `fix` run
 activates the generation automatically once the preregistered baseline conditions are met. In an active
 generation, Fast may be requested only for the first implementation attempt of an eligible
 packet. Any retry, correction, validation repair, review incorporation, conflict resolution, or
 scope-growth continuation uses Quality; coupled packets also share Quality. A project without the opt-in
-stays Quality-only. Portable installations, such as one installed through DALO, contain no native
-sidecar inventory, Fast sidecar, or native profile artifact. Their first implementation spawn of
+stays Quality-only. The first implementation spawn of
 `build`, `refactor` and `fix` carries a second, Fast tier line beside the Quality line, and Fast is
 requested only on a harness the release has qualified by a probe (Claude Code today; Codex is
 unproven and stays Quality). One host's probe covers every install of that release, and a provider
@@ -159,7 +152,7 @@ See the
 Claude skills can request a different caller model or effort for their current turn, but that
 selection does not persist across the next user prompt. Effective Flow deliberately leaves this
 turn-local override out of its router so it neither creates a temporary guarantee nor downgrades
-an intentionally stronger session. The role-specific native subagent profiles remain separate.
+an intentionally stronger session. The role-specific worker tiers remain separate.
 
 Escalate the caller when the orchestration itself is difficult—for example, an ambiguous plan,
 a broad architectural decision, or a synthesis that repeatedly misses cross-cutting
@@ -178,7 +171,7 @@ worker model. The mapping and rules are in
 [Per-spawn model tiers](../adr/per-spawn-model-tiers.md).
 
 The runtime execution-profile gate treats the presence of
-`CLAUDE_CODE_SUBAGENT_MODEL_FORCE` as loss of the native Quality/Fast distinction. When a
+`CLAUDE_CODE_SUBAGENT_MODEL_FORCE` as loss of the Quality/Fast distinction. When a
 profile-aware workflow reaches selection, Effective Flow checks presence only—it never reads,
 displays, relays, or stores the variable's value—records `profile-unavailable`, and selects Quality
 without attempting Fast. This is distinct from a Fast spawn that the host actually rejects: that
