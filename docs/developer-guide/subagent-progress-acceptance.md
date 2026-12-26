@@ -3,7 +3,13 @@
 This guide records point-in-time runtime evidence for developers assessing sparse subagent progress
 in issue [#587](https://github.com/sebastian-software/effective-flow/issues/587), its
 [canonical plan](https://github.com/sebastian-software/effective-flow/issues/587#issuecomment-6374950705),
-and continuing [PR #591](https://github.com/sebastian-software/effective-flow/pull/591).
+and [PR #591](https://github.com/sebastian-software/effective-flow/pull/591), which was closed without
+merging.
+
+**Status since 2026-12-26:** #587 is closed as not planned, and the full-coverage requirement is
+dropped. No further acceptance runs are planned. The observations below stay as the historical
+record, and unobserved shapes stay disabled.
+
 The [coverage inventory](subagent-progress-coverage.md) owns the source-derived reachability matrix.
 This page owns the acceptance observations below, not the progress policy. Actual useful
 preterminal delivery, active direct-child/dispatch provenance, checkpoint compliance, and required
@@ -14,10 +20,9 @@ The [approved local #587 amendment](../plan/archive/2026-10-25-issue-587-conditi
 records the current conditional checkpoint rule owned by `src/shared/subagent-progress.md`.
 The historical productive trials below used the then-approved voluntary rule. Their no-send,
 missing-report and rejected outcomes retain their original classifications; the new obligation
-supplies no retrospective transport or compliance evidence. Full coverage remains required before
-release, with no tested-slice waiver.
+supplies no retrospective transport or compliance evidence.
 
-**Acceptance remains incomplete.** The observations on October 24, 2026, establish several
+**Acceptance was never completed.** The observations on October 24, 2026, establish several
 bounded behaviors, with different evidence strength. Earlier Claude checkpoints were integrated only
 after native child completion; a later authorized background attempt completed without a send and
 added no preterminal transport acceptance. An earlier native Codex deep-validator trace omitted
@@ -870,7 +875,7 @@ Raw event streams, transcripts, and authentication or account details stay priva
 publishes only selected derived facts, fixture names, source provenance, and artifact hashes. It
 contains no thinking content, socket details, credentials, or raw transcripts.
 
-## Remaining acceptance work
+## Acceptance work left undone
 
 The observed/partial/missing matrix above is the acceptance boundary. Useful preterminal delivery
 and terminal joins exist for bounded current App shapes. Claude preterminal parent integration
@@ -891,12 +896,12 @@ remains absent, with its trigger held for a qualified healthy reviewer service. 
 checks nor maintenance supplies that review. None of these observations refreshes evals. Preserve original strict terminal-format,
 sandbox validation, and cost timer-policy failures with their separate recovery status.
 
-**Full issue #587 acceptance remains incomplete.** The user answered the scope question:
-full coverage is required before release, with no tested-slice waiver. The canonical issue #587
-plan comment retains status “Revision required.” Its lifecycle amendment, earlier completed
+**Full issue #587 acceptance was never completed.** The user had first required full coverage
+before release, with no tested-slice waiver, and dropped that requirement on 2026-12-26. The
+canonical issue #587 plan comment retains status “Revision required.” Its lifecycle amendment, earlier completed
 no-send update, and pre-attempt productive-task clarification have separate historical bindings.
 The same comment also records both completed additional outcomes and the evidence interpretation above.
 Both additional one-use CLI approvals were consumed; neither completed attempt authorizes another
-model run. The unresolved Claude path returns to planning. Issue #587 remains open and PR #591 remains Draft. This decision does not establish readiness, merge, or release acceptance.
+model run. The Claude path stays unresolved. Closing #587 qualifies no further shape.
 The source-derived [coverage inventory](subagent-progress-coverage.md) remains distinct
 from live acceptance.

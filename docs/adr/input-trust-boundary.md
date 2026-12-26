@@ -106,5 +106,5 @@ serialization rules. See [`issue-buddy-core.mjs`](../../src/scripts/issue-buddy-
 - [`issue-intake-core.mjs`](../../src/scripts/issue-intake-core.mjs)
 - [Issue assessment rubric](./issue-assessment-rubric.md)
 
-See also [Merge gate coordination](merge-gate-coordination.md) for the proposed typed exchange
-and its host qualification requirements.
+See also [Merge gate coordination](merge-gate-coordination.md) for the typed exchange that is not
+pursued and its host qualification requirements.

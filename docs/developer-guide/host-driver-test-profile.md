@@ -385,7 +385,7 @@ remained below 80% of the existing 180 s budget. Markers using the default 60 s
 budget peaked at 0.705 s. Keep both marker budgets unchanged. This instrumented calibration
 probe does not count toward acceptance. Unknown-start calibration was completed later, see
 [Host-Driver calibration for #904](#host-driver-calibration-for-904-2026-12-12); the 20-run
-acceptance remains outstanding.
+acceptance was dropped on 2026-12-26.
 
 The bounded repeat ran from 23:29:06 to 23:51:12 MEZ on 2026-11-29. All 172 tests passed.
 The lifecycle case took 408.252 s. The 258 host samples had a `load1` mean of 15.60 and a
@@ -394,7 +394,9 @@ without the required overlap. The unknown-start case used 78.648 s of its 90 s e
 wait deadline (87.4%, above the plan's 80% threshold). This repeat does not qualify for
 acceptance. The bounded correction attempt ends here, with zero qualifying passes.
 
-The required 20-run acceptance measurement remains outstanding. Record it in batches as follows:
+The planned 20-run acceptance measurement was dropped when
+[#904](https://github.com/sebastian-software/effective-flow/issues/904) was closed as not planned on
+2026-12-26. If a timeout recurs and a new series is needed, record it in batches as follows:
 
 1. Record start and end timestamps in `Europe/Berlin` (MEZ or MESZ as applicable), the batch's
    explicit parallel phase, and the exact base revision and command.
@@ -403,7 +405,7 @@ The required 20-run acceptance measurement remains outstanding. Record it in bat
 3. Discard a run from the acceptance count when it is below the required load target; retain it in
    the log with the reason. Do not replace a discarded or censored run with an inferred pass.
 4. Continue until 20 qualifying runs have complete results, then report the batch totals and all
-   failures. Until then, state acceptance as outstanding.
+   failures.
 
 ## Host-Driver calibration for #904 (2026-12-12)
 
@@ -505,6 +507,6 @@ This load is about half that of the calibration, so it does not retest the margi
 
 ### Status
 
-These runs are calibration, not acceptance. The 20-run acceptance is still outstanding with 0
-qualifying runs on this revision and is tracked in #904. The recording procedure at the end of
-the #747 section still applies.
+These runs are calibration, not acceptance. The 20-run acceptance never started on this revision
+and was dropped on 2026-12-26, when #904 was closed as not planned. Reopen #904 if one of these
+tests times out again; the recording procedure at the end of the #747 section then applies.

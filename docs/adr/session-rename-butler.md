@@ -120,5 +120,5 @@ superseded:
 - `docs/plan/archive/2026-08-09-session-rename-butler.md` — the retired mechanism
 - `docs/adr/focus-cross-session-messages.md` — the bounded exception to "Nothing crosses a session boundary any more"
 
-See also [Merge gate coordination](merge-gate-coordination.md) for the proposed typed exchange
-and its host qualification requirements.
+See also [Merge gate coordination](merge-gate-coordination.md) for the typed exchange that is not
+pursued and its host qualification requirements.

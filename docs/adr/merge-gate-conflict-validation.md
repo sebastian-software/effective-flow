@@ -263,7 +263,8 @@ removes a marker only when its wisdom file is absent.
 nothing crosses a session boundary, and [Focus cross-session messages](focus-cross-session-messages.md)
 is the one bounded exception. A marker is local runtime state that another run reads; it addresses
 no session, holds no host reference and carries no instruction, so neither decision is amended.
-Coordination between concurrent gates, such as agreeing on a merge order, is issue #668.
+Coordination between concurrent gates, such as agreeing on a merge order, is not pursued; see
+[Merge gate coordination](merge-gate-coordination.md).
 
 **Review-fix rounds of `iterate` (AD10).** The same trade applies to the round that
 `merge-gate` delegates to `iterate` for a bot finding, with its own decisions:
@@ -332,7 +333,8 @@ Coordination between concurrent gates, such as agreeing on a merge order, is iss
 
 Review this living decision when Forgejo check identity is verified, when the nested Claude Code
 check or the Codex host check confirms the long-command fact, when the owner's execution protocol changes its stance on background work, when detection
-should accept a wider workflow subset, or when issue #668 adds coordination between gates.
+should accept a wider workflow subset, or when a host qualifies for
+[coordination between gates](merge-gate-coordination.md).
 
 ## References
 
@@ -347,5 +349,5 @@ should accept a wider workflow subset, or when issue #668 adds coordination betw
 This is a living decision. Update this file in place when the current policy changes; repository
 history preserves earlier states.
 
-See also [Merge gate coordination](merge-gate-coordination.md) for the proposed typed exchange
-and its host qualification requirements.
+See also [Merge gate coordination](merge-gate-coordination.md) for the typed exchange that is not
+pursued and its host qualification requirements.
