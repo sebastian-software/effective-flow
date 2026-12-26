@@ -99,6 +99,34 @@ Then record the decision.
 - **Thresholds, confirmed by the user:** median loading turns at least 30% lower; median estimated cost at least 5% lower. Arithmetic: of 18 loading turns, 12 are class (a); batching the known ranges and dropping the `wc -l` turn leaves about 8 to 10. The cost ceiling is about 15%.
 - **Decision:** class (a) lies above the threshold, so Stage 2 proceeds.
 
+### Stage 2 candidate (2026-12-26)
+
+- **Arms:** A is `3f59b8e2`, the squash commit of the switch on `develop`. B is one local commit on top of it, `64950454`. Both build only `dist/portable/`. The diff touches exactly the four files under "Affected files".
+- **Built sizes of A, portable:** 2,022 lines for the fragment, 1,098 lines for `tools/merge-gate.md`. With one range of headroom the upper bounds are line 2800 and line 1600.
+- **Checks on B:** the targeted contract tests and the two handoff test files pass.
+- **Reviewer configuration:** the project setup lists `recensor` under `mergeGate.bots`, contrary to the setup condition of the test PR. The reviewer has approved the head, so no trigger is due. The condition is the same in both arms, and each run also loads the configured-reviewer fragment.
+- **Codex slots, open:** the recording host lacks the pinned Codex CLI `0.163.0`, and its Codex sandbox denies commands. The Claude pairs run first; the Codex question only matters if B passes them.
+
+Frozen fragment paragraph:
+
+```text
+**Read in ranges.** This fragment is longer than one tool output: read it, and every other skill
+file, in ranges of at most 400 lines. Each range is its own read call with its own result, never
+several ranges in one command or one wrapper call. Issue all reads you already know you need as
+parallel calls in one turn, without measuring a file first: the ranges of this fragment up to line
+2800, those of `tools/merge-gate.md` up to line 1600, and lines 1 to 400 of every other skill file
+whose load trigger has already fired. A pointer whose trigger has not fired stays unread. An empty
+range past the end of a file is no truncation; while the last range of a file is full, read on. A
+truncated read is unread text; read the missing range before acting, never stop or return `ABORT`
+because of it.
+```
+
+Frozen message of `renderMessage`:
+
+```text
+Read ${tool} and follow its delegated-run section with handoff file ${handoffPath} and digest ${digest}. Read every skill file in ranges of at most 400 lines, each range as its own read call, and issue all ranges you already know you need as parallel calls in one turn, starting with tools/merge-gate.md up to line 1600 and shared/merge-gate-delegated-run.md up to line 2800; an empty range past the end of a file is no truncation, a full last range means read on, and a truncated tool output is unread text, never a reason to stop.
+```
+
 ## Outcome checkpoint
 
 **Primary source:** `sebastian-software/effective-flow` issue #1086, planned against `origin/develop` at `99d5f2fb`.
