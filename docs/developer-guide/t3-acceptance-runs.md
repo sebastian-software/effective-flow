@@ -21,9 +21,12 @@ Two other mechanisms cannot replace a top-level run:
 - `delegate_task` children never watch, even if the brief says to babysit.
 - A native sub-agent (Claude `Agent`) cannot end its turn and be woken later by a PR watch.
 
-`t3_thread_launch` is the way to get such a thread. It always creates an unlinked top-level thread;
-the tool has no parent or origin field. Every other acceptance step stays in the current thread or
-in a delegated child.
+`t3_thread_launch` is the way to get such a thread. It still creates a top-level thread without a
+parent relationship. The tool now accepts `delegatedFrom` and `workflowRun`, but as of T3 Code 0.1.18
+no read returned them; the launching thread's ID appears only as the sender of the launched thread's
+first message, visible through the thread read
+([record](t3-thread-launch-acceptance.md#replacement-for-the-origin-field)). Every other acceptance step stays in the
+current thread or in a delegated child.
 
 The host rule allows `t3_thread_launch` only when the user asks for a new thread. A maintainer's
 request for an acceptance run that this guide marks as needing its own thread counts as that
@@ -418,7 +421,10 @@ Record the evidence on the issue or PR, as #635 did. For each run:
 
 The `delegate_task` behaviour that the delegation transport depends on (wake, nesting, child tool
 surface, settings and questions) is recorded in
-[T3 delegation transport acceptance](t3-delegation-transport-acceptance.md).
+[T3 delegation transport acceptance](t3-delegation-transport-acceptance.md). The `t3_thread_launch`
+behavior (reading a launched thread by ID, origin fields, structured results, completion wakes,
+launch waves and launched `merge-gate` runs) is recorded in
+[T3 thread launch acceptance](t3-thread-launch-acceptance.md).
 
 ### Private fixtures and link lifetime
 
@@ -441,7 +447,9 @@ add to the evidence what was removed and that its links may no longer open.
 
 ## Known host gap
 
-`t3_thread_launch` has no origin field, so the link lines in the prompt and in the parent thread are
-the only relationship between the threads. A T3 thread type that is linked to its parent yet may
-watch, or an origin field on `t3_thread_launch`, would be a host feature request and is out of scope
-here.
+As of T3 Code 0.1.18, `t3_thread_launch` accepts `delegatedFrom` and `workflowRun`, but neither
+`t3_thread_read` nor `t3_thread_list` returns them, and `parentThreadId` and `relationshipToParent`
+stay `null`. The link lines in the prompt and in the parent thread therefore remain the visible
+relationship between the threads; the sender ID on the first message is visible only through the
+thread read. A T3 thread type that is linked to its parent yet may watch, or reads that return the
+origin and run fields, would be a host feature request and is out of scope here.
