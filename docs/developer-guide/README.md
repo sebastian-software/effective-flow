@@ -84,3 +84,6 @@ is no runtime application – you edit `src/`, never `dist/`.
   durations, waits for work started during a run and evidence.
 - [T3 delegation transport acceptance](t3-delegation-transport-acceptance.md) – dated spike evidence
   for T3 Code `delegate_task`: completion wake, nesting, child tool surface, settings and questions.
+- [T3 thread launch acceptance](t3-thread-launch-acceptance.md) – dated evidence for T3 Code
+  `t3_thread_launch`: reading a launched thread by ID, origin and run fields, structured results,
+  completion wakes, launch waves and launched `merge-gate` runs.
