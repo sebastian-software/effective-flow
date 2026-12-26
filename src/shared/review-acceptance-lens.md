@@ -24,9 +24,13 @@ In hidden mode add `"hiddenMode":true` to that JSON: the helper then reads no is
 receipt in `skipped[]` as `source-not-supported` with `mode: 'hidden'`; plan and appendix sources
 still work.
 
-The inputs `issues`, `noCriteria` and `postMerge` belong to `{{SKILL:merge-gate}}`'s judgment of
-merged issues without stated criteria (`merge-gate-issue-judgment`); this lens never passes them,
-so its sources and verdicts stay as stated here.
+For a pull request resolved as merged add `"postMerge":true` to that JSON: the base branch already
+contains the change, so the helper compares with the merge commit's first parent instead. Never add
+it for a pull request that is not merged; the helper rejects it.
+
+The inputs `issues` and `noCriteria` belong to `{{SKILL:merge-gate}}`'s judgment of merged issues
+without stated criteria (`merge-gate-issue-judgment`); this lens never passes them, so its sources
+and verdicts stay as stated here.
 
 `headSha` is the head OID that "Pull-request commits" of `review-scope` determined, the same one its
 comparison uses, never one resolved from a branch name. The helper is the only
@@ -50,10 +54,17 @@ Read `data` only through its fields:
 - `adrCandidates[]`: `path`, `kind`, `status`, `kept`, `reason`, `changedByPr`, `key8`.
 - `pullRequest.mergeBase`, `skipped[]` (`source`, `reason`, optional `reference`, `mode`,
   `externalTool`, `code`) and `truncated[]` (`source`, `bound`, `limit`, optional `path`, `size`, `criteria`).
+- `diffBase` (`status`, `reason`), only with `postMerge`.
 - `snapshot`: `null`, or `diffPath`, `sourcesPath`, `diffBytes`, `diffTruncated`.
 - `prStatement`: `trusted`, `reason`, `path` (`null` unless trusted), `bytes`, `truncated`; returned
   also without an acceptance source. It serves only the Phase-2c handoff: `review-scope` owns its use
   and its deletion, and stream 2d never receives the file.
+
+**No comparable change.** With a `diffBase.status` of `unknown` (a fast-forward merge, in `skipped[]`
+as `diff` with `diff-base-unknown`) or a `pullRequest.mergeBase` equal to `headSha` (the pull request
+merged during this review), start no reviewer, whatever sources exist, and delete a written snapshot
+as below. The summary reads "acceptance not assessed: the merged change cannot be compared" in place
+of the source lines below.
 
 Each criterion is `{key, key8, text, displayText, displayTruncated}`; `key` stays derived from the raw
 `text`, and the snapshot and every published line use only the neutralized `displayText`. A criterion
@@ -79,7 +90,7 @@ naming the affected sources, never a code such as `author-without-write-permissi
 ### Acceptance review
 
 With at least one trusted source, an ADR-only check included, spawn one `{{AGENT:acceptance-reviewer}}`.
-Without one, spawn nothing.
+Without one, spawn nothing. "No comparable change" above takes precedence.
 <!-- spawn-site:review-acceptance-lens/acceptance-review -->
 
 The helper wrote the leaf's two inputs, `snapshot.diffPath` (the diff from the merge base to the

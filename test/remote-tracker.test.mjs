@@ -21539,6 +21539,121 @@ test('pr-acceptance-sources: postMerge on an open pull request fails closed, and
     [],
   );
   assert.deepEqual(accSnapshotFiles(forward.root), []);
+  // The acceptance lens's call shape: `postMerge` with neither `issues` nor `noCriteria`, and a plan
+  // marker or a lifecycle receipt as the only source. The unknown base reads no Git either way.
+  for (const [source, world] of [
+    ['plan marker', { body: ACC_MARKER_BODY }],
+    [
+      'receipt',
+      {
+        body: accReceiptBody(accForgeReceipt([17])),
+        issues: { 17: { author: 'alice', body: '## Acceptance criteria\n- a\n' } },
+      },
+    ],
+  ]) {
+    const lens = await accSnapshotRun(
+      { ...world, pullExtra: { merged: true, merge_commit_sha: ACC_HEAD } },
+      { postMerge: true },
+    );
+    assert.equal(lens.envelope.ok, true, `${source}: ${JSON.stringify(lens.envelope.error)}`);
+    assert.deepEqual(
+      lens.result.diffBase,
+      { status: 'unknown', reason: 'fast-forward', mergeCommit: ACC_HEAD, firstParent: null },
+      source,
+    );
+    assert.ok(
+      lens.result.skipped.some(
+        (entry) => entry.source === 'diff' && entry.reason === 'diff-base-unknown',
+      ),
+      source,
+    );
+    assert.equal(lens.result.snapshot, null, source);
+    assert.deepEqual(
+      lens.runner.git().filter((call) => call.args[0] !== '-C'),
+      [],
+      source,
+    );
+    assert.deepEqual(accSnapshotFiles(lens.root), [], source);
+  }
+});
+
+test('pr-acceptance-sources: the lens call for a merge-commit merge compares with the first parent, and without postMerge the merge base equals the head', async () => {
+  // Invariant: for a pull request merged by a merge commit the base tip already contains the head,
+  // so the call without `postMerge` reports `pullRequest.mergeBase` equal to the head and an empty
+  // diff (the signal the acceptance lens reads as "not comparable"), while `postMerge: true`
+  // without `issues` or `noCriteria` yields the pull request's own change.
+  const root = accStateRepository();
+  const commit = (path, text, message) => {
+    mkdirSync(join(root, path, '..'), { recursive: true });
+    writeFileSync(join(root, path), text);
+    accGit(root, ['add', '-A']);
+    accGit(root, ['commit', '-q', '-m', message]);
+    return accGit(root, ['rev-parse', 'HEAD']);
+  };
+  const fork = commit('src/a.txt', 'a\n', 'A');
+  accGit(root, ['checkout', '-q', '-b', 'feat']);
+  commit('src/f.txt', 'one\n', 'F1');
+  const head = commit('src/f.txt', 'one\ntwo\n', 'F2');
+  accGit(root, ['checkout', '-q', '-b', 'develop', fork]);
+  const baseTip = commit('src/b.txt', 'base\n', 'B');
+  accGit(root, ['merge', '-q', '--no-ff', '-m', 'M', 'feat']);
+  const mergeCommit = accGit(root, ['rev-parse', 'HEAD']);
+  // The base branch tip is the merge commit; `origin` is the repository itself for the base fetch.
+  accGit(root, ['remote', 'add', 'origin', root]);
+  const expected = accGit(root, [
+    'diff',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-color',
+    '--no-renames',
+    fork,
+    head,
+  ]);
+  assert.match(expected, /\+two/);
+  const call = async (postMerge, snapshotSessionId) => {
+    const fake = accRunner({
+      body: accReceiptBody(accForgeReceipt([17])),
+      pullExtra: {
+        state: 'closed',
+        merged: true,
+        merge_commit_sha: mergeCommit,
+        head: { ref: 'feat', sha: head, repo: { id: 1 } },
+      },
+      issues: {
+        17: { author: 'alice', body: '## Acceptance criteria\n- [ ] Add the second line.\n' },
+      },
+    });
+    const runner = async (step) => (step.executable === 'git' ? realGitRunner(step) : fake(step));
+    const envelope = await executeOperation(
+      'pr-acceptance-sources',
+      {
+        repository: githubRepository,
+        number: 5,
+        headSha: head,
+        cwd: root,
+        snapshotSessionId,
+        ...(postMerge ? { postMerge: true } : {}),
+      },
+      { runner, skipProbe: true },
+    );
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+    return envelope.data.result;
+  };
+  const merged = await call(true, 'lens-post-merge');
+  assert.deepEqual(merged.diffBase, {
+    status: 'known',
+    reason: null,
+    mergeCommit,
+    firstParent: baseTip,
+  });
+  assert.equal(merged.pullRequest.mergeBase, fork);
+  assert.equal(merged.issues[0].trust, 'trusted');
+  assert.equal(merged.issues[0].criteria.length, 1);
+  assert.equal(readFileSync(merged.snapshot.diffPath, 'utf8').trim(), expected);
+  const plain = await call(false, 'lens-plain');
+  assert.equal(Object.hasOwn(plain, 'diffBase'), false);
+  assert.equal(plain.pullRequest.mergeBase, head);
+  assert.equal(readFileSync(plain.snapshot.diffPath, 'utf8').trim(), '');
 });
 
 test('pr-acceptance-sources: after a merge-commit, squash or rebase merge the post-merge diff equals the pull request change', async () => {

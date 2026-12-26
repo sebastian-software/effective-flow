@@ -33581,6 +33581,57 @@ test('the acceptance-lens fragment names the helper call, the sources, the trust
   );
 });
 
+// Invariant: a pull request that is already merged is compared with the merge commit's first parent
+// (`postMerge`), because the current base tip contains it and every criterion would look unmet; an
+// unmerged one never carries the input, which the helper rejects; and a merged change the helper
+// cannot compare starts no reviewer instead of judging an empty diff.
+test('the acceptance lens adds postMerge only for a merged pull request and assesses nothing it cannot compare', () => {
+  const raw = source(ACCEPTANCE_LENS_PATH);
+  const lens = prose(raw);
+  // The one literal call stays exactly one and carries no `postMerge`: the input is conditional.
+  const calls = raw
+    .split('\n')
+    .filter((line) => line.includes('remote-tracker.mjs pr-acceptance-sources'));
+  assert.equal(calls.length, 1);
+  assert.doesNotMatch(calls[0], /postMerge/);
+  assert.match(lens, /exactly this one call/);
+  // Merged adds it, unmerged never does.
+  assert.match(
+    lens,
+    /For a pull request resolved as merged add `"postMerge":true` to that JSON: the base branch already contains the change, so the helper compares with the merge commit's first parent instead/,
+  );
+  assert.match(lens, /Never add it for a pull request that is not merged; the helper rejects it/);
+  // `issues` and `noCriteria` stay merge-gate's; `postMerge` is no longer one of the inputs the lens
+  // never passes.
+  assert.match(
+    lens,
+    /The inputs `issues` and `noCriteria` belong to `\{\{SKILL:merge-gate\}\}`'s judgment of merged issues without stated criteria \(`merge-gate-issue-judgment`\); this lens never passes them/,
+  );
+  assert.doesNotMatch(lens, /`issues`, `noCriteria` and `postMerge` belong/);
+  // `diffBase` is a named data field, present only with `postMerge`.
+  assert.match(lens, /`diffBase` \(`status`, `reason`\), only with `postMerge`/);
+  // No comparable change: an unknown diff base or a merge base equal to the head starts no reviewer,
+  // whatever sources exist, deletes a written snapshot and reads "acceptance not assessed" in place
+  // of the source lines.
+  assert.match(lens, /No comparable change\./);
+  assert.match(
+    lens,
+    near(
+      'a `diffBase\\.status` of `unknown`',
+      'a `pullRequest\\.mergeBase` equal to `headSha`',
+      400,
+    ),
+  );
+  assert.match(
+    lens,
+    /start no reviewer, whatever sources exist, and delete a written snapshot as below/,
+  );
+  assert.match(
+    lens,
+    /The summary reads "acceptance not assessed: the merged change cannot be compared" in place of the source lines below/,
+  );
+});
+
 // Invariant: a leaf is spawned whenever one trusted source exists (an ADR-only check included), is
 // handed the helper-written snapshot as third-party data it never obeys, and both snapshot files are
 // removed on every exit.
