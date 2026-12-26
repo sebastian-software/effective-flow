@@ -289,8 +289,8 @@ Issue #1081 is open, with the label `bug`. On Forgejo/Gitea, `merge-gate` cannot
   - The renamed route section carries Forgejo/Gitea no-delta eligibility.
   - No route delivers affected deltas without historical target proof.
 - [ ] The CI order passes: `pnpm agent:check`, `pnpm test`, `node build.mjs`, `pnpm test:distribution`.
-- [ ] Post-merge (maintainer): On the maintainer's own Gitea, with `docs/system/` present, `merge-gate` with completion `Merge` squash-merges an unaffected PR that meets every other condition. It reports the merge verified, with the checked title as the commit subject.
-- [ ] Post-merge (maintainer): On the maintainer's Gitea, a run with `delivery.mergeMethod: merge` reports the unsupported route before any completion question. It names the manual merge and `delivery.mergeMethod: squash`.
+- [x] Post-merge (maintainer): On the maintainer's own Gitea, with `docs/system/` present, `merge-gate` with completion `Merge` squash-merges an unaffected PR that meets every other condition. It reports the merge verified, with the checked title as the commit subject.
+- [x] Post-merge (maintainer): On the maintainer's Gitea, a run with `delivery.mergeMethod: merge` reports the unsupported route before any completion question. It names the manual merge and `delivery.mergeMethod: squash`.
 
 ## Validation plan
 
