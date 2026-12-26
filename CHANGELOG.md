@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.2.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v2.1.0...effective-flow-v2.2.0) (2026-12-26)
+
+
+### Features
+
+* build and install only the portable skill ([3f59b8e](https://github.com/sebastian-software/effective-flow/commit/3f59b8e22757ba9452f34677c069f79d00b6fed6))
+* **plan:** link plans to their concept package and check package dependencies ([5c3a59a](https://github.com/sebastian-software/effective-flow/commit/5c3a59ad60e533695e82772d86fe1eaf9172328a))
+* **review:** review files, commits, ranges and branches from their diff ([4118255](https://github.com/sebastian-software/effective-flow/commit/4118255704cf55c9564cff1c14c33430b43cddf0))
+
+
+### Bug Fixes
+
+* **review:** check merged pull requests against their real change ([341842e](https://github.com/sebastian-software/effective-flow/commit/341842e9025efc898f47c287862d00881541544f))
+
 ## [2.1.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v2.0.1...effective-flow-v2.1.0) (2026-12-25)
 
 
