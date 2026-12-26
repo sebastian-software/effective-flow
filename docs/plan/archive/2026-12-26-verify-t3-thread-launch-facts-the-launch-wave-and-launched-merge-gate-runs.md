@@ -1,6 +1,6 @@
 # Verify T3 thread launch facts, the launch wave and launched merge-gate runs
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Documentation (`effective-flow docs`)
 **Doc category:** developer-guide
@@ -280,28 +280,28 @@ wisdom file, because the run continues after a wake or a reply.
 
 ## Acceptance criteria
 
-- [ ] `docs/developer-guide/t3-thread-launch-acceptance.md` answers F1 to F5 as confirmed, refuted or
+- [x] `docs/developer-guide/t3-thread-launch-acceptance.md` answers F1 to F5 as confirmed, refuted or
       undetermined with the reason, each with date and T3 server version, and states the skill version,
       provider, model and runtime mode of every parent and launched thread.
-- [ ] F1 names the returned fields for status, last activity and linked PRs, or their absence, for a
+- [x] F1 names the returned fields for status, last activity and linked PRs, or their absence, for a
       running, a waiting and a finished thread, including one in another T3 project.
-- [ ] F2 and F3 each state the result within one project and across two.
-- [ ] The page states for Claude and for Codex whether all three threads started after one
+- [x] F2 and F3 each state the result within one project and across two.
+- [x] The page states for Claude and for Codex whether all three threads started after one
       confirmation, and lists each further question or permission prompt.
-- [ ] The page states M1, M2 and M3 per provider as passed, failed or undetermined by the pass rules in
+- [x] The page states M1, M2 and M3 per provider as passed, failed or undetermined by the pass rules in
       step 7, together with every question or permission prompt that stopped a thread.
-- [ ] The comparison of all PRs and branch heads of the test repository before and after shows no change
+- [x] The comparison of all PRs and branch heads of the test repository before and after shows no change
       other than the fixture PRs and branches, or the page names each difference.
-- [ ] Each failed or undetermined test names its fallback, or the work package it blocks until the
+- [x] Each failed or undetermined test names its fallback, or the work package it blocks until the
       concept is reviewed, per the table in step 10. If there is one, the final report recommends that
       review. Otherwise the page says that no fallback applies.
-- [ ] The page lists the facts that work package 2 of the cross-family review concept can reuse.
-- [ ] `t3-acceptance-runs.md` no longer contradicts F2, and `docs/developer-guide/README.md` links the
+- [x] The page lists the facts that work package 2 of the cross-family review concept can reuse.
+- [x] `t3-acceptance-runs.md` no longer contradicts F2, and `docs/developer-guide/README.md` links the
       new page.
-- [ ] No file outside the "Affected files" table and this plan changes in this repository, and neither the
+- [x] No file outside the "Affected files" table and this plan changes in this repository, and neither the
       page nor the pull request body contains a thread, run or request identifier, an absolute home path
       or personal data.
-- [ ] `pnpm agent:check` passes.
+- [x] `pnpm agent:check` passes.
 - [ ] The pull request body lists every temporary object outside this repository. Cleanup follows the
       maintainer's confirmation, and its result is added to the pull request.
 
@@ -412,3 +412,33 @@ All findings are incorporated.
 ## Open points
 
 - No open points.
+
+## Test results
+
+Runs on 2026-12-26 with T3 Code 0.1.18 and Effective Flow 2.1.0 (`24a34048`); details are in
+`docs/developer-guide/t3-thread-launch-acceptance.md`.
+
+| Question | Result                                                    |
+| -------- | --------------------------------------------------------- |
+| F1       | Confirmed; merged PRs are missing from the linked-PR list |
+| F2       | Refuted within one project and across two                 |
+| F3       | Refuted within one project and across two                 |
+| F4       | Confirmed for a Claude and a Codex thread                 |
+| F5       | Confirmed for both parents; silent case only for Claude   |
+| W        | Passed on Claude and Codex                                |
+| M1–M3    | Passed on Claude and Codex                                |
+
+- Test repository: only the fixture PRs and branches changed.
+- `pnpm agent:check`: exit code 0.
+- Relative links and heading anchors of the three changed guides: all resolve.
+- Search for remaining "no origin field" statements in `docs/`, `src/` and `AGENTS.md`: none outside the
+  concept and this plan.
+- Unit, build and distribution suites were not run locally, because no source or test file changed.
+- No scenario was repeated. Cleanup of the temporary objects is open at delivery and awaits the
+  maintainer's confirmation.
+
+## Review findings
+
+The documentation workflow has no separate review phase. The check of the page against the recorded
+host results corrected the wake times, the read of a running thread with a linked PR and the evidence
+for the silent launch. No finding is open.
