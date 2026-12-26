@@ -1,16 +1,18 @@
-// Deterministic mechanics of five procedures that used to exist only as prose:
+// Deterministic mechanics of six procedures that used to exist only as prose:
 //
 // - base-branch resolution (`base-branch-resolve`, `base-branch-fetch`),
 // - dated name allocation with per-family collision suffixes (`name-allocate`),
 // - delivery branch naming with hidden-mode disclosure stripping (`delivery-branch-name`),
 // - ADR numbering (`adr-observe`, `adr-allocate`),
-// - plan-reference resolution (`plan-reference-resolve`).
+// - plan-reference resolution (`plan-reference-resolve`),
+// - review-scope classification of a commit, range or branch argument (`review-scope-resolve`).
 //
 // The owning fragments keep the judgment and the outcome handling; this module computes only what
 // they make mechanical. It imports the code that owns a rule instead of copying it, and only from
 // leaf modules whose own imports are `node:` built-ins: `plan-lint-core` (plan-file contract, plan
 // roots, safe reader, size bound), `delivery-selection-core` (fetch hardening), `remote-tracker-shared-core`
-// (disclosure patterns and the visibility enum), and `dated-name-allocation` (the error class,
+// (disclosure patterns and the visibility enum), `runtime-state-guard` (which inherited Git variables
+// redirect a call), and `dated-name-allocation` (the error class,
 // the local date, the slug, the directory containment and the first-free-name search, shared with the runtime-state helper). It spawns nothing: Git runs through the injected runner, which the CLI
 // takes from `process-runner.mjs`. Every operation is a computation or a read, except that
 // `base-branch-fetch` updates remote-tracking refs through `git fetch`.
@@ -59,6 +61,7 @@ import {
   requireString,
   slugify,
 } from './dated-name-allocation.mjs';
+import { gitBaseEnv } from './runtime-state-guard.mjs';
 
 export { MechanicsError, localDate, slugify };
 
@@ -70,6 +73,7 @@ export const MECHANICS_OPERATIONS = Object.freeze([
   'adr-observe',
   'adr-allocate',
   'plan-reference-resolve',
+  'review-scope-resolve',
 ]);
 
 // The CLI reads at most this much stdin, like `setup-status.mjs`.
@@ -1055,6 +1059,222 @@ async function planReferenceResolve(input, deps) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// review-scope-resolve
+
+export const REVIEW_SCOPE_KINDS = Object.freeze(['commit', 'range', 'branch']);
+
+// Values that are another form by their spelling: a tracker reference, a URL, a legacy plan number.
+const NEVER_A_REF = /^#|^[a-z][a-z0-9+.-]*:\/\/|^\d{4}$/i;
+const HASH_SHAPE = /^(?:[0-9a-f]{7,40}|[0-9a-f]{64})$/i;
+// A trailing `~2`, `^`, `^2`, `^!`, `^@`, `^-1`, `^{…}` or `@{…}`.
+const REVISION_SUFFIX = /.(?:~\d*|\^(?:\d*|[!@]|-\d*|\{[^{}]*\}))$|@\{[^{}]*\}$/;
+
+// The value with the content of every `{…}` masked at equal length, because `HEAD@{2 days ago}` and
+// `HEAD^{/a..b}` may hold spaces and dots that say nothing about the value's form.
+function maskBraces(value) {
+  return value.replace(/\{[^{}]*\}/g, (group) => `{${'_'.repeat(group.length - 2)}}`);
+}
+
+// Splits `A..B` or `A...B` with exactly one run of two or three dots, or returns null. A side that
+// touches the dots with a path separator makes a relative path (`../src`, `src/..`), and the bare
+// dots name no ref at all, as in Git's reading of `..`.
+function splitRange(value) {
+  const masked = maskBraces(value);
+  const runs = [...masked.matchAll(/\.{2,}/g)];
+  if (runs.length !== 1 || runs[0][0].length > 3) return null;
+  const notation = runs[0][0];
+  const base = value.slice(0, runs[0].index);
+  const head = value.slice(runs[0].index + notation.length);
+  if ((base === '' && head === '') || /[/\\]$/.test(base) || /^[/\\]/.test(head)) return null;
+  return { notation, base: base === '' ? 'HEAD' : base, head: head === '' ? 'HEAD' : head };
+}
+
+// The environment overlay of every call this operation makes. An inherited `GIT_DIR` or a similar
+// variable would answer for another checkout than `cwd`; the runner merges the overlay over
+// `process.env` and `spawn` skips an undefined value, so each such key is masked. Replace refs would
+// resolve a revision through other commits than the ones it names, and nothing here fetches.
+function reviewScopeEnv() {
+  const kept = gitBaseEnv(process.env);
+  const masked = Object.keys(process.env).filter((key) => !Object.hasOwn(kept, key));
+  return {
+    ...Object.fromEntries(masked.map((key) => [key, undefined])),
+    ...NO_LAZY_FETCH,
+    GIT_NO_REPLACE_OBJECTS: '1',
+    GIT_OPTIONAL_LOCKS: '0',
+  };
+}
+
+async function refExists(runner, cwd, ref) {
+  const { status } = await git(runner, cwd, ['show-ref', '--verify', '--quiet', ref], [0, 1, 128]);
+  return status === 0;
+}
+
+// `:/text` is a search through commit messages, not a ref, so it never selects a commit here.
+async function resolveRevision(runner, cwd, revision) {
+  return revision.startsWith(':') ? null : await resolveCommit(runner, cwd, revision);
+}
+
+// The longest configured remote whose `<remote>/` prefix the value carries, or null.
+function remotePrefix(value, remotes) {
+  return remotes
+    .filter((name) => value.startsWith(`${name}/`))
+    .reduce((longest, name) => (longest?.length > name.length ? longest : name), null);
+}
+
+const LOCAL_REF = /^(?:refs\/)?heads\//;
+const REMOTE_REF = /^(?:refs\/)?remotes\//;
+
+// The branch a (`refs/`)`heads/…` or (`refs/`)`remotes/…` spelling names, or null. A remote that is
+// no longer configured is read as the part up to the first `/`.
+function qualifiedBranch(value, remotes) {
+  if (LOCAL_REF.test(value)) {
+    const branch = value.replace(LOCAL_REF, '');
+    return { remote: null, branch, ref: `refs/heads/${branch}` };
+  }
+  if (!REMOTE_REF.test(value)) return null;
+  const name = value.replace(REMOTE_REF, '');
+  const remote = remotePrefix(name, remotes) ?? name.split('/', 1)[0];
+  return { remote, branch: name.slice(remote.length + 1), ref: `refs/remotes/${name}` };
+}
+
+// A local branch, else a remote-tracking branch: `<remote>/<branch>`, or a name that exists on
+// `origin`; each also by its qualified spelling. The ref must exist by its exact name, so `main~2`
+// is no branch; `HEAD` never is one.
+async function findBranch(runner, cwd, value, remotes) {
+  const qualified = qualifiedBranch(value, remotes);
+  const remote = remotePrefix(value, remotes);
+  const options = [
+    ...(qualified === null ? [] : [qualified]),
+    { remote: null, branch: value, ref: `refs/heads/${value}` },
+    ...(remote === null
+      ? []
+      : [{ remote, branch: value.slice(remote.length + 1), ref: `refs/remotes/${value}` }]),
+    { remote: 'origin', branch: value, ref: `refs/remotes/origin/${value}` },
+  ];
+  for (const option of options) {
+    if (option.branch === '' || option.branch === 'HEAD') continue;
+    if (!(await refExists(runner, cwd, option.ref))) continue;
+    const oid = await resolveCommit(runner, cwd, option.ref);
+    if (oid !== null) return { form: 'branch', ...option, oid };
+  }
+  return null;
+}
+
+// Every form a value without range dots matches as a ref: at most one branch and one commit. Where
+// a branch matches, the commit form needs a second ref of the same name: a tag, or for a branch that
+// exists only on `origin` anything Git itself resolves the bare name to.
+async function refCandidates(runner, cwd, value, remotes) {
+  const branch = await findBranch(runner, cwd, value, remotes);
+  if (branch === null) {
+    const oid = await resolveRevision(runner, cwd, value);
+    return oid === null ? [] : [{ form: 'commit', ref: value, oid }];
+  }
+  const tag = `refs/tags/${value}`;
+  const ref = (await refExists(runner, cwd, tag))
+    ? tag
+    : branch.ref === `refs/remotes/origin/${value}`
+      ? value
+      : null;
+  const oid = ref === null ? null : await resolveRevision(runner, cwd, ref);
+  return oid === null ? [branch] : [branch, { form: 'commit', ref, oid }];
+}
+
+// The readings of one range side as `{name, oid}`: none for an unknown side, one under the name as
+// written, or one per ref under its full name when a branch and another ref share the name. Git
+// would settle that silently for the tag. A branch that exists only on `origin` needs its
+// `origin/` prefix here, as in Git.
+async function sideReadings(runner, cwd, side, remotes) {
+  const candidates = await refCandidates(runner, cwd, side, remotes);
+  if (candidates.length > 1) return candidates.map(({ ref, oid }) => ({ name: ref, oid }));
+  const oid = await resolveRevision(runner, cwd, side);
+  return oid === null ? [] : [{ name: side, oid }];
+}
+
+// Whether the value names an existing entry of the checkout, tracked or not. A value no path can
+// carry simply names none.
+function namesCheckoutPath(fs, cwd, value) {
+  if (path.isAbsolute(value)) return false;
+  const target = path.resolve(cwd, value);
+  if (target === cwd || !isInside(cwd, target)) return false;
+  try {
+    fs.lstatSync(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Classifies one review argument against the checkout at `cwd` and reads only. `kind` restricts the
+// answer to one form; then nothing falls back to free text and a path of the same name no longer
+// competes. A value that resolves to no ref but names an existing path is an area, not a mistyped
+// ref. Every revision passes `resolveCommit`, and every other Git argument starts with `refs/`, so
+// no value can become an option.
+async function reviewScopeResolve(input, deps) {
+  requireInput(input, ['cwd', 'argument', 'kind']);
+  const cwd = requireCwd(input, deps.fs);
+  const argument = requireString(input.argument, 'argument', { allowEmpty: true }).trim();
+  const kind = input.kind ?? null;
+  if (kind !== null) requireEnum(kind, 'kind', REVIEW_SCOPE_KINDS);
+  const env = reviewScopeEnv();
+  const runner = (call) => requireRunner(deps.runner)({ ...call, env });
+
+  const none = { outcome: 'none', argument };
+  const unresolved = (reason, details = {}) => ({
+    outcome: 'unresolved',
+    argument,
+    reason,
+    ...details,
+  });
+  const mismatch = (candidates = []) => unresolved('kind-mismatch', { kind, candidates });
+  if (argument === '' || /\s/.test(maskBraces(argument))) return kind === null ? none : mismatch();
+  if (kind === null && NEVER_A_REF.test(argument)) return none;
+
+  const remotes = await remoteNames(runner, cwd);
+  const isPath = kind === null && namesCheckoutPath(deps.fs, cwd, argument);
+  const range = splitRange(argument);
+  let candidates;
+  let problem = null;
+  if (range) {
+    const bases = await sideReadings(runner, cwd, range.base, remotes);
+    const heads = await sideReadings(runner, cwd, range.head, remotes);
+    const missing = [
+      ...(bases.length === 0 ? [range.base] : []),
+      ...(heads.length === 0 ? [range.head] : []),
+    ];
+    candidates = bases.flatMap((base) =>
+      heads.map((head) => ({
+        form: 'range',
+        notation: range.notation,
+        base: base.name,
+        head: head.name,
+        baseOid: base.oid,
+        headOid: head.oid,
+      })),
+    );
+    if (missing.length > 0) problem = unresolved('range-side', { missing });
+  } else {
+    candidates = await refCandidates(runner, cwd, argument, remotes);
+    const remote = remotePrefix(argument.replace(REMOTE_REF, ''), remotes);
+    if (REVISION_SUFFIX.test(argument)) problem = unresolved('revision-suffix');
+    else if (remote !== null) problem = unresolved('remote-prefix', { remote });
+    else if (HASH_SHAPE.test(argument)) problem = unresolved('hash');
+    else if (argument.startsWith('refs/')) problem = unresolved('full-ref');
+  }
+
+  if (kind !== null) {
+    const matches = candidates.filter((entry) => entry.form === kind);
+    if (matches.length === 1) return { outcome: 'resolved', argument, ...matches[0] };
+    // Only a range reads two ways within one form; its kind does not answer which side is meant.
+    if (matches.length > 1) return { outcome: 'ambiguous', argument, candidates: matches };
+    return range && kind === 'range' ? problem : mismatch(candidates);
+  }
+  if (candidates.length === 0) return isPath || problem === null ? none : problem;
+  if (isPath) candidates.push({ form: 'path', path: argument });
+  if (candidates.length > 1) return { outcome: 'ambiguous', argument, candidates };
+  return { outcome: 'resolved', argument, ...candidates[0] };
+}
+
+// ---------------------------------------------------------------------------------------------
 // Envelope
 
 const HANDLERS = Object.freeze({
@@ -1065,6 +1285,7 @@ const HANDLERS = Object.freeze({
   'adr-observe': adrObserve,
   'adr-allocate': adrAllocate,
   'plan-reference-resolve': planReferenceResolve,
+  'review-scope-resolve': reviewScopeResolve,
 });
 
 // Runs one operation and returns its envelope; never throws. `deps` carries the injected

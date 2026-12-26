@@ -189,6 +189,7 @@ The script-scan set holds `effective-flow-mechanics` (visibility scan over every
 | `src/shared/next-steps.md`                           | Shared-scan set plus `build-lib`, `capture-contract`, `triage-contract`: live next-steps table parsing and rows.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `src/shared/pr-review-comments.md`                   | Shared-scan set plus `merge-gate-eval`, `scored-decisions-contract`: Merge Gate load set and scored decision anchor.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `src/shared/pr-review-integration.md`                | Shared-scan set plus `scored-decisions-contract`: scored decision handback.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `src/shared/review-scope.md`                         | Shared-scan set: no other test reads the fragment.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `src/shared/scored-decisions.md`                     | Shared-scan set plus `new-required-dependency-contract`, `scored-decisions-contract`: decision registry and the no-dependency-mention check.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `src/shared/setup-allowlist.md`                      | Shared-scan set plus `setup-allowlist-contract`: allowlist rules.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `src/shared/top-level-gate-run.md`                   | Shared-scan set plus `fix-validation-budget-contract`, `merge-gate-eval`: validation and gate load-set assertions.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -1333,9 +1334,17 @@ checks, headSha }`) is pure and rejects a detected `detection` without its full 
   source `HEAD`, apply them to the refreshed base with conflict detection, and reconcile the exact
   resulting diff without emitting file content.
 - **Diff-baseline.** Invoke it as `node <skill-root>/scripts/diff-baseline.mjs
-<capture|render|discard>` with one JSON object on standard input; it emits one JSON envelope and
+<capture|render|compare|discard>` with one JSON object on standard input; it emits one JSON envelope and
   uses nonzero exit codes for structured failures. `build`, `fix` and `refactor` load its contract
-  through the lazily loaded `diff-baseline` fragment. `capture` exclusively allocates
+  through the lazily loaded `diff-baseline` fragment. `compare` belongs to `review` and is defined in
+  its lazily loaded `review-scope` fragment: it allocates a run directory like `capture`, takes a
+  `source` of `working-tree`, `commit` (against its first parent) or `range` (base and head
+  OIDs; the helper computes the merge base), and writes `diff.patch`, `paths.json` and, for commit
+  and range sources, `commits.json`. `paths.json` holds the full lists `entries` (the path list),
+  `untrackedPaths`, `indexOnlyPaths`, `dirtySubmodules` and `uncommittedPaths`; the result carries
+  each cut to its first 20 items, their totals in `counts`, and `commitsCovered`, `currentHead` and
+  `cleanAtReviewedHead` (`null` for the working tree). It reads the repository only; the snapshot of
+  a working-tree source stays in the run's private store, and `discard` removes the directory. `capture` exclusively allocates
   `<RUNTIME_STATE_ROOT>/.effective-flow/runs/<RUN_ID>/diff-baseline/` (a same-second `SESSION_ID`
   collision gets a `-2`, `-3`, … suffix) and snapshots every non-ignored working-tree path into a
   tree object. `render` repeats that snapshot with the identical procedure, optionally limited to a
@@ -1765,7 +1774,7 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   with one closed-schema JSON object on standard input (at most 64 KiB); the operation is always
   the only argument, so each operation is its own command prefix. The operations are
   `base-branch-resolve`, `base-branch-fetch`, `name-allocate`, `delivery-branch-name`,
-  `adr-observe`, `adr-allocate` and `plan-reference-resolve`. All of them compute or read, except
+  `adr-observe`, `adr-allocate`, `plan-reference-resolve` and `review-scope-resolve`. All of them compute or read, except
   `base-branch-fetch`, which updates remote-tracking refs through a hardened `git fetch` (hooks
   disabled, `--no-tags`, non-interactive environment, 60 s bound on the whole process group) and
   is therefore separately allowlistable. It emits one `{ok, operation, data}` envelope whose
@@ -1788,6 +1797,10 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
     caller's `excludeNames`. It accepts `visibility` only as `standard | hidden`, the
     `VISIBILITY_VALUES` of `remote-tracker-shared-core.mjs` and the resolver's `data.visibility`
     passed verbatim; any other value, a missing one included, is `INVALID_INPUT`.
+  - `review-scope-resolve`: `resolved` (with the form `commit`, `range` or `branch` and its commit
+    OIDs), `ambiguous` (with `candidates`, for a range candidate ranges), `unresolved` (with a
+    `reason`) or `none`, which leaves the argument a described area; an optional `kind` limits it to
+    one form.
   - `adr-observe`: `numbered`, `numberless`, `inconclusive`, `none` or `outside-repo-stop`.
   - `adr-allocate`: `allocated`, `reallocated`, `collision-stop`, `symlink-stop`,
     `outside-repo-stop` or `unrecognized`, for new ADRs only.
@@ -2259,7 +2272,7 @@ and directive syntax").
   `merge-gate-issue-tick-offer`, `merge-gate-issue-references`, `merge-gate-issue-judgment`,
   `merge-gate-check-list-waiver`, `merge-gate-provider-settled-threads`,
   `merge-gate-delegation-contract`, `merge-gate-delegated-run`, `merge-gate-plan-closeout`, `merge-gate-review-fix-validation`, `iterate-review-fix-validation`, `merge-gate-repair-report`, `delegated-scope-return`, `judgment-inline-fallback`, `subagent-progress`, `review-bot-state`, `review-bot-state-observation`,
-  `delegation-envelope-examples`, `diff-baseline`, `review-depth`, `planning-batch`, `source-upstream-sync`, `setup-profiles`,
+  `delegation-envelope-examples`, `diff-baseline`, `review-scope`, `review-depth`, `planning-batch`, `source-upstream-sync`, `setup-profiles`,
   `setup-hidden-mode`, `setup-guided-core-switches`, `setup-advanced-settings`,
   `setup-targeted-change`, `setup-status`, `setup-rename-probe`, `setup-new-project`, `adr-convention`, `plan-publication`,
   `plan-pr-continuation`, `outcome-continuation`, `standard-workflow-fit`, `new-required-dependency`, `post-merge-criteria`, `focus-follow-up`, `verification-evidence`,

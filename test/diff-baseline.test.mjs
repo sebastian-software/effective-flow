@@ -20,6 +20,8 @@ import {
   gitBaseEnv,
   normalizeScope,
   parseNameStatus,
+  parseStatus,
+  serializeCommits,
 } from '../src/scripts/diff-baseline-core.mjs';
 
 const CLI = fileURLToPath(new URL('../src/scripts/diff-baseline.mjs', import.meta.url));
@@ -62,7 +64,7 @@ async function expectError(operation, input, code, deps = { runner: unreachableR
 }
 
 test('operations and error codes are frozen closed sets', () => {
-  assert.deepEqual([...DIFF_BASELINE_OPERATIONS], ['capture', 'render', 'discard']);
+  assert.deepEqual([...DIFF_BASELINE_OPERATIONS], ['capture', 'render', 'compare', 'discard']);
   assert.ok(Object.isFrozen(DIFF_BASELINE_OPERATIONS));
   assert.ok(Object.isFrozen(DIFF_BASELINE_ERROR_CODES));
   assert.deepEqual(
@@ -73,6 +75,8 @@ test('operations and error codes are frozen closed sets', () => {
       'RUNTIME_STATE_UNSAFE',
       'GIT_FAILED',
       'MISSING_OBJECT',
+      'MISSING_PARENT',
+      'NO_MERGE_BASE',
       'WRITE_FAILED',
       'INTERNAL_ERROR',
     ],
@@ -364,7 +368,7 @@ test('CLI: usage errors write one envelope line, CODE: message on stderr, exit 2
     assert.equal(envelope.error.code, 'INVALID_INPUT');
     assert.match(
       result.stderr,
-      /^INVALID_INPUT: usage: diff-baseline\.mjs <capture\|render\|discard>/,
+      /^INVALID_INPUT: usage: diff-baseline\.mjs <capture\|render\|compare\|discard>/,
     );
   }
 });
@@ -438,4 +442,67 @@ test('the build renders the diff-baseline pointer and ships the fragment', (t) =
   assert.match(shipped, /^## Diff baseline$/m);
   assert.doesNotMatch(shipped, /```(?:lazy-)?include|\{\{(?:SKILL|AGENT):/);
   assert.match(shipped, /scripts\/diff-baseline\.mjs/);
+});
+
+test('serializeCommits keeps whole commits within the byte bound and marks a cut message', () => {
+  const commits = [
+    { hash: 'a'.repeat(40), subject: 'newest', body: 'x'.repeat(400) },
+    { hash: 'b'.repeat(40), subject: 'ünï€😀', body: '😀'.repeat(400) },
+    { hash: 'c'.repeat(40), subject: 'dropped', body: '' },
+  ];
+  const whole = serializeCommits(commits, 3, 1_000_000);
+  assert.equal(whole.truncated, false);
+  assert.deepEqual(JSON.parse(whole.text).commits, commits);
+  const bound = 700;
+  const cut = serializeCommits(commits, 3, bound);
+  assert.equal(cut.truncated, true);
+  assert.ok(Buffer.byteLength(cut.text) <= bound, `${Buffer.byteLength(cut.text)} bytes`);
+  const record = JSON.parse(cut.text);
+  assert.deepEqual([record.total, record.truncated], [3, true]);
+  assert.deepEqual(record.commits[0], commits[0]);
+  assert.equal(record.commits[1].hash, commits[1].hash);
+  assert.equal(record.commits[1].messageTruncated, true);
+  assert.ok(commits[1].subject.startsWith(record.commits[1].subject));
+  assert.ok(commits[1].body.startsWith(record.commits[1].body));
+  assert.ok(!cut.text.includes('\ufffd'), 'no code point is cut in half');
+  assert.ok(!record.commits.some((entry) => entry.hash === commits[2].hash));
+  // A list that was cut before it reached the serializer is truncated even when every entry fits.
+  assert.equal(serializeCommits(commits.slice(0, 1), 5, 1_000_000).truncated, true);
+});
+
+test('parseStatus separates untracked, staged and dirty-submodule records', () => {
+  const nul = (...records) => Buffer.from(`${records.join('\0')}\0`);
+  const sub = 'N...';
+  const oid = '0'.repeat(40);
+  const records = parseStatus(
+    nul(
+      '# branch.oid abc',
+      `1 .M ${sub} 100644 100644 100644 ${oid} ${oid} unstaged.txt`,
+      `1 M. ${sub} 100644 100644 100644 ${oid} ${oid} staged.txt`,
+      `1 .M S.M. 160000 160000 160000 ${oid} ${oid} dirty-sub`,
+      `1 .M S... 160000 160000 160000 ${oid} ${oid} clean-sub`,
+      `u UU ${sub} 100644 100644 100644 100644 ${oid} ${oid} ${oid} conflict.txt`,
+      '? untracked.txt',
+      '? nested/',
+      '! ignored.log',
+    ),
+  );
+  const by = Object.fromEntries(records.map((record) => [record.path, record]));
+  assert.deepEqual(Object.keys(by), [
+    'unstaged.txt',
+    'staged.txt',
+    'dirty-sub',
+    'clean-sub',
+    'conflict.txt',
+    'untracked.txt',
+    'nested',
+  ]);
+  assert.equal(by['unstaged.txt'].staged, false);
+  assert.equal(by['staged.txt'].staged, true);
+  assert.equal(by['conflict.txt'].staged, true);
+  assert.equal(by['untracked.txt'].untracked, true);
+  assert.equal(by['dirty-sub'].dirty, true);
+  assert.equal(by['clean-sub'].dirty, false);
+  assert.equal(by['clean-sub'].submodule, true);
+  assert.throws(() => parseStatus(Buffer.from('1 .M N... 100644')), /NUL-terminated|truncated/);
 });

@@ -369,6 +369,7 @@ const MAPPING = {
     'scored-decisions-contract',
   ],
   'src/shared/pr-review-integration.md': [...SHARED_SCANS, 'scored-decisions-contract'],
+  'src/shared/review-scope.md': [...SHARED_SCANS],
   'src/shared/scored-decisions.md': [
     ...SHARED_SCANS,
     'new-required-dependency-contract',

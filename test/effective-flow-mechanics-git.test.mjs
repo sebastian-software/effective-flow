@@ -11,6 +11,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { executeOperation as resolveConfiguration } from '../src/scripts/config-resolve-core.mjs';
 import { executeOperation } from '../src/scripts/effective-flow-mechanics-core.mjs';
@@ -473,4 +474,431 @@ test('a hidden config-resolve visibility keeps the disclosure handling', async (
   });
   assert.equal(disclosing.outcome, 'prefix-discloses');
   assert.equal(disclosing.branch, undefined);
+});
+
+// ---------------------------------------------------------------------------------------------
+// review-scope-resolve (plan 2026-12-26 "Approach" step 1 and "Edge cases"); real Git throughout.
+
+async function scope(cwd, argument, kind) {
+  return await data('review-scope-resolve', {
+    cwd,
+    argument,
+    ...(kind === undefined ? {} : { kind }),
+  });
+}
+
+test('review-scope-resolve: commits resolve by full hash, short hash, HEAD, HEAD~n and tag', async (t) => {
+  const { local } = fixture(t);
+  const second = commit(local, 'c.txt', 'c\n');
+  const first = git(local, 'rev-parse', 'HEAD~1');
+  git(local, 'tag', 'v1', first);
+  const full = await scope(local, second);
+  assert.deepEqual([full.outcome, full.form, full.oid], ['resolved', 'commit', second]);
+  const short = await scope(local, second.slice(0, 8));
+  assert.deepEqual([short.outcome, short.form, short.oid], ['resolved', 'commit', second]);
+  const head = await scope(local, 'HEAD');
+  assert.deepEqual([head.outcome, head.form, head.oid], ['resolved', 'commit', second]);
+  const parent = await scope(local, 'HEAD~1');
+  assert.deepEqual([parent.outcome, parent.form, parent.oid], ['resolved', 'commit', first]);
+  const tag = await scope(local, 'v1');
+  assert.deepEqual([tag.outcome, tag.form, tag.oid], ['resolved', 'commit', first]);
+  // `HEAD` and `origin/HEAD` are never branch names.
+  const originHead = await scope(local, 'origin/HEAD');
+  assert.equal(originHead.outcome, 'resolved');
+  assert.equal(originHead.form, 'commit');
+  // An explicit `commit` kind accepts exactly these.
+  const forced = await scope(local, 'v1', 'commit');
+  assert.deepEqual([forced.outcome, forced.oid], ['resolved', first]);
+});
+
+test('review-scope-resolve: both range notations, an omitted side means HEAD', async (t) => {
+  const { local } = fixture(t);
+  const main = git(local, 'rev-parse', 'main');
+  const develop = git(local, 'rev-parse', 'origin/develop');
+  const two = await scope(local, 'origin/main..origin/develop');
+  assert.deepEqual(
+    [two.outcome, two.form, two.notation, two.baseOid, two.headOid],
+    ['resolved', 'range', '..', main, develop],
+  );
+  const three = await scope(local, 'origin/main...origin/develop');
+  assert.deepEqual(
+    [three.outcome, three.form, three.notation, three.baseOid, three.headOid],
+    ['resolved', 'range', '...', main, develop],
+  );
+  const noHead = await scope(local, 'origin/develop..');
+  assert.deepEqual([noHead.form, noHead.baseOid, noHead.headOid], ['range', develop, main]);
+  const noBase = await scope(local, '..origin/develop');
+  assert.deepEqual([noBase.form, noBase.baseOid, noBase.headOid], ['range', main, develop]);
+  const forced = await scope(local, 'origin/main..origin/develop', 'range');
+  assert.equal(forced.outcome, 'resolved');
+});
+
+test('review-scope-resolve: local branch, origin/<branch> and a branch only on origin', async (t) => {
+  const { local } = fixture(t);
+  git(local, 'branch', 'feature/login');
+  const main = git(local, 'rev-parse', 'main');
+  const develop = git(local, 'rev-parse', 'origin/develop');
+  const localBranch = await scope(local, 'feature/login');
+  assert.deepEqual(
+    [localBranch.outcome, localBranch.form, localBranch.remote, localBranch.ref, localBranch.oid],
+    ['resolved', 'branch', null, 'refs/heads/feature/login', main],
+  );
+  const remote = await scope(local, 'origin/develop');
+  assert.deepEqual(
+    [remote.outcome, remote.form, remote.remote, remote.branch, remote.oid],
+    ['resolved', 'branch', 'origin', 'develop', develop],
+  );
+  // `develop` exists only as `origin/develop`; there is no local branch of that name.
+  assert.equal(git(local, 'branch', '--list', 'develop'), '');
+  const onlyOrigin = await scope(local, 'develop');
+  assert.deepEqual(
+    [onlyOrigin.outcome, onlyOrigin.form, onlyOrigin.remote, onlyOrigin.branch, onlyOrigin.oid],
+    ['resolved', 'branch', 'origin', 'develop', develop],
+  );
+  const forced = await scope(local, 'develop', 'branch');
+  assert.deepEqual([forced.outcome, forced.form], ['resolved', 'branch']);
+  // The local branch wins over the remote-tracking one of the same name.
+  git(local, 'branch', 'develop', 'main');
+  const both = await scope(local, 'develop');
+  assert.deepEqual([both.outcome, both.remote, both.oid], ['resolved', null, main]);
+});
+
+test('review-scope-resolve: unknown side, suffix, remote prefix and hash are unresolved', async (t) => {
+  const { local } = fixture(t);
+  const unknownBase = await scope(local, 'nope..main');
+  assert.deepEqual(
+    [unknownBase.outcome, unknownBase.reason, unknownBase.missing],
+    ['unresolved', 'range-side', ['nope']],
+  );
+  const unknownHead = await scope(local, 'main...nope');
+  assert.deepEqual(
+    [unknownHead.outcome, unknownHead.reason, unknownHead.missing],
+    ['unresolved', 'range-side', ['nope']],
+  );
+  const suffix = await scope(local, 'main~5');
+  assert.deepEqual([suffix.outcome, suffix.reason], ['unresolved', 'revision-suffix']);
+  const prefix = await scope(local, 'origin/nope');
+  assert.deepEqual(
+    [prefix.outcome, prefix.reason, prefix.remote],
+    ['unresolved', 'remote-prefix', 'origin'],
+  );
+  const hash = await scope(local, 'deadbee');
+  assert.deepEqual([hash.outcome, hash.reason], ['unresolved', 'hash']);
+  const longHash = await scope(local, 'f'.repeat(40));
+  assert.deepEqual([longHash.outcome, longHash.reason], ['unresolved', 'hash']);
+  // A mistyped local branch cannot be told from an area name.
+  const typo = await scope(local, 'featur');
+  assert.equal(typo.outcome, 'none');
+});
+
+test('review-scope-resolve: an explicit kind without a match is unresolved', async (t) => {
+  const { local } = fixture(t);
+  git(local, 'branch', 'feature');
+  const cases = [
+    ['HEAD~0', 'branch'],
+    ['HEAD', 'branch'],
+    ['feature', 'range'],
+    ['origin/main..origin/develop', 'commit'],
+    ['origin/main..origin/develop', 'branch'],
+    ['authentication', 'commit'],
+    ['src/components', 'branch'],
+    ['', 'commit'],
+    ['#12', 'branch'],
+  ];
+  for (const [argument, kind] of cases) {
+    const result = await scope(local, argument, kind);
+    assert.deepEqual(
+      [result.outcome, result.reason, result.kind],
+      ['unresolved', 'kind-mismatch', kind],
+      `${argument} as ${kind}`,
+    );
+  }
+  const noRange = await scope(local, 'nope..main', 'range');
+  assert.deepEqual([noRange.outcome, noRange.reason], ['unresolved', 'range-side']);
+  const envelope = await executeOperation(
+    'review-scope-resolve',
+    { cwd: local, argument: 'main', kind: 'tag' },
+    { runner, env: {} },
+  );
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'INVALID_INPUT');
+});
+
+test('review-scope-resolve: relative paths and free text are none', async (t) => {
+  const { local } = fixture(t);
+  mkdirSync(join(local, 'src'));
+  for (const argument of [
+    '../src',
+    'src/..',
+    '..',
+    '...',
+    'src/components',
+    'authentication',
+    'login page',
+    'the checkout flow, please',
+    'main navigation',
+  ]) {
+    const result = await scope(local, argument);
+    assert.equal(result.outcome, 'none', argument);
+  }
+  // A path that exists and resolves to no ref is an area, not a mistyped ref.
+  const area = await scope(local, 'src');
+  assert.equal(area.outcome, 'none');
+});
+
+test('review-scope-resolve: empty, #12, URL and four digits answer none without calling Git', async (t) => {
+  const { local } = fixture(t);
+  const calls = [];
+  const spy = (call) => {
+    calls.push(call.args);
+    return runner(call);
+  };
+  for (const argument of ['', '   ', '#12', 'https://example.com/pull/12', '2024']) {
+    const envelope = await executeOperation(
+      'review-scope-resolve',
+      { cwd: local, argument },
+      { runner: spy, env: {} },
+    );
+    assert.equal(envelope.ok, true, JSON.stringify(envelope));
+    assert.equal(envelope.data.outcome, 'none', argument);
+  }
+  assert.deepEqual(calls, []);
+  // A four-digit value is a legacy plan reference even when a tag of that name exists.
+  git(local, 'tag', '2024');
+  assert.equal((await scope(local, '2024')).outcome, 'none');
+  // Five digits are not.
+  git(local, 'tag', '20240');
+  assert.equal((await scope(local, '20240')).outcome, 'resolved');
+});
+
+test('review-scope-resolve: a branch and a tag of the same name are ambiguous', async (t) => {
+  const { local } = fixture(t);
+  git(local, 'branch', 'release');
+  git(local, 'tag', 'release');
+  const result = await scope(local, 'release');
+  assert.equal(result.outcome, 'ambiguous');
+  assert.deepEqual(
+    result.candidates.map((entry) => entry.form),
+    ['branch', 'commit'],
+  );
+  assert.equal(result.candidates[0].ref, 'refs/heads/release');
+  assert.equal(result.candidates[1].ref, 'refs/tags/release');
+  // The kind answers the question.
+  const asBranch = await scope(local, 'release', 'branch');
+  assert.deepEqual([asBranch.outcome, asBranch.form], ['resolved', 'branch']);
+  const asCommit = await scope(local, 'release', 'commit');
+  assert.deepEqual([asCommit.outcome, asCommit.form], ['resolved', 'commit']);
+});
+
+test('review-scope-resolve: a ref that is also a path of the checkout is ambiguous', async (t) => {
+  const { local } = fixture(t);
+  mkdirSync(join(local, 'docs'));
+  git(local, 'branch', 'docs');
+  git(local, 'tag', 'notes');
+  writeFileSync(join(local, 'notes'), 'untracked file\n');
+  const branch = await scope(local, 'docs');
+  assert.equal(branch.outcome, 'ambiguous');
+  assert.deepEqual(
+    branch.candidates.map((entry) => entry.form),
+    ['branch', 'path'],
+  );
+  assert.equal(branch.candidates[1].path, 'docs');
+  const tag = await scope(local, 'notes');
+  assert.equal(tag.outcome, 'ambiguous');
+  assert.deepEqual(
+    tag.candidates.map((entry) => entry.form),
+    ['commit', 'path'],
+  );
+  // An explicit kind drops the competing path.
+  const forced = await scope(local, 'docs', 'branch');
+  assert.deepEqual([forced.outcome, forced.form], ['resolved', 'branch']);
+  const forcedCommit = await scope(local, 'notes', 'commit');
+  assert.deepEqual([forcedCommit.outcome, forcedCommit.form], ['resolved', 'commit']);
+});
+
+test('review-scope-resolve: an argument starting with "-" never reaches Git as an option', async (t) => {
+  const { local, container } = fixture(t);
+  const sentinel = join(container, 'option-effect');
+  const values = [
+    '-x',
+    '--all',
+    `--output=${sentinel}`,
+    `--upload-pack=touch ${sentinel}`,
+    `--output=${sentinel}..main`,
+    `main..--output=${sentinel}`,
+    '-h',
+  ];
+  const calls = [];
+  const spy = (call) => {
+    calls.push(call.args);
+    return runner(call);
+  };
+  for (const argument of values) {
+    for (const kind of [undefined, 'commit', 'branch', 'range']) {
+      const envelope = await executeOperation(
+        'review-scope-resolve',
+        { cwd: local, argument, ...(kind === undefined ? {} : { kind }) },
+        { runner: spy, env: {} },
+      );
+      assert.equal(envelope.ok, true, JSON.stringify(envelope));
+      assert.notEqual(envelope.data.outcome, 'resolved', `${argument} ${kind}`);
+    }
+  }
+  assert.equal(spawnSync('test', ['-e', sentinel]).status, 1, 'no option took effect');
+  assert.ok(calls.length > 0);
+  const spelling = /^-(?:x|h)|^--(?:all|output|upload-pack)/;
+  for (const args of calls) {
+    args.forEach((arg, index) => {
+      // A value that starts with "-" is only ever read after `--end-of-options`; no other
+      // argument of any call carries one of its spellings.
+      const isValue = spelling.test(arg);
+      assert.ok(
+        !isValue || args[index - 1] === '--end-of-options',
+        `${arg} reached Git in ${args}`,
+      );
+    });
+  }
+  const guarded = calls.filter((args) => args.some((arg) => spelling.test(arg)));
+  assert.ok(guarded.length > 0, 'the values were observed in the calls that read them');
+});
+
+test('review-scope-resolve: a linked worktree reads its own HEAD and paths', async (t) => {
+  const { container, local } = fixture(t);
+  const mainHead = git(local, 'rev-parse', 'HEAD');
+  const linked = join(container, 'linked');
+  git(local, 'worktree', 'add', '-q', '-b', 'linked-branch', linked);
+  const linkedHead = commit(linked, 'wtonly', 'only in the linked worktree\n');
+  git(local, 'tag', 'wtonly');
+  assert.notEqual(linkedHead, mainHead);
+  const inMain = await scope(local, 'HEAD');
+  const inLinked = await scope(linked, 'HEAD');
+  assert.equal(inMain.oid, mainHead);
+  assert.equal(inLinked.oid, linkedHead);
+  const parent = await scope(linked, 'HEAD~1');
+  assert.equal(parent.oid, mainHead);
+  const range = await scope(linked, 'main..');
+  assert.deepEqual([range.baseOid, range.headOid], [mainHead, linkedHead]);
+  const sameRangeInMain = await scope(local, 'main..');
+  assert.deepEqual([sameRangeInMain.baseOid, sameRangeInMain.headOid], [mainHead, mainHead]);
+  // The file exists only in the linked checkout, so only there does the tag compete with a path.
+  assert.equal((await scope(local, 'wtonly')).outcome, 'resolved');
+  const ambiguous = await scope(linked, 'wtonly');
+  assert.equal(ambiguous.outcome, 'ambiguous');
+  assert.deepEqual(
+    ambiguous.candidates.map((entry) => entry.form),
+    ['commit', 'path'],
+  );
+});
+
+test('review-scope-resolve: a range side that is a branch and a tag is ambiguous, not the tag', async (t) => {
+  const { local } = fixture(t);
+  const main = git(local, 'rev-parse', 'main');
+  const develop = git(local, 'rev-parse', 'origin/develop');
+  git(local, 'branch', 'release', 'origin/develop');
+  git(local, 'tag', 'release', 'main');
+  const asBranch = {
+    form: 'range',
+    notation: '..',
+    base: 'main',
+    head: 'refs/heads/release',
+    baseOid: main,
+    headOid: develop,
+  };
+  const asTag = { ...asBranch, head: 'refs/tags/release', headOid: main };
+  for (const kind of [undefined, 'range']) {
+    const result = await scope(local, 'main..release', kind);
+    assert.equal(result.outcome, 'ambiguous', String(kind));
+    assert.deepEqual(result.candidates, [asBranch, asTag]);
+  }
+  const base = await scope(local, 'release...main');
+  assert.deepEqual(
+    base.candidates.map((entry) => [entry.notation, entry.base, entry.head]),
+    [
+      ['...', 'refs/heads/release', 'main'],
+      ['...', 'refs/tags/release', 'main'],
+    ],
+  );
+  // A candidate's own spelling answers the question.
+  const chosen = await scope(local, 'main..refs/heads/release');
+  assert.deepEqual([chosen.outcome, chosen.headOid], ['resolved', develop]);
+  const chosenTag = await scope(local, 'main..refs/tags/release');
+  assert.deepEqual([chosenTag.outcome, chosenTag.headOid], ['resolved', main]);
+  // An unknown other side stays the problem to report.
+  const missing = await scope(local, 'nope..release');
+  assert.deepEqual([missing.outcome, missing.missing], ['unresolved', ['nope']]);
+});
+
+test('review-scope-resolve: qualified branch spellings are the branch, not a commit', async (t) => {
+  const { local } = fixture(t);
+  git(local, 'branch', 'feature/login');
+  git(local, 'tag', 'v1');
+  const main = git(local, 'rev-parse', 'main');
+  const develop = git(local, 'rev-parse', 'origin/develop');
+  for (const argument of ['refs/heads/feature/login', 'heads/feature/login']) {
+    for (const kind of [undefined, 'branch']) {
+      const { argument: _, outcome, ...found } = await scope(local, argument, kind);
+      assert.equal(outcome, 'resolved', argument);
+      assert.deepEqual(found, {
+        form: 'branch',
+        remote: null,
+        branch: 'feature/login',
+        ref: 'refs/heads/feature/login',
+        oid: main,
+      });
+    }
+  }
+  for (const argument of ['refs/remotes/origin/develop', 'remotes/origin/develop']) {
+    const { argument: _, outcome, ...found } = await scope(local, argument);
+    assert.equal(outcome, 'resolved', argument);
+    assert.deepEqual(found, {
+      form: 'branch',
+      remote: 'origin',
+      branch: 'develop',
+      ref: 'refs/remotes/origin/develop',
+      oid: develop,
+    });
+  }
+  // A symbolic remote HEAD and a qualified tag stay commits.
+  for (const argument of ['refs/remotes/origin/HEAD', 'refs/tags/v1']) {
+    assert.equal((await scope(local, argument)).form, 'commit', argument);
+  }
+  // A qualified name that does not exist is reported, not read as free text.
+  const unknown = await scope(local, 'refs/heads/nope');
+  assert.deepEqual([unknown.outcome, unknown.reason], ['unresolved', 'full-ref']);
+  const unknownRemote = await scope(local, 'remotes/origin/nope');
+  assert.deepEqual([unknownRemote.outcome, unknownRemote.reason], ['unresolved', 'remote-prefix']);
+});
+
+test('review-scope-resolve: replace refs do not redirect a revision', async (t) => {
+  const { local } = fixture(t);
+  const first = commit(local, 'one.txt', '1\n');
+  const second = commit(local, 'two.txt', '2\n');
+  const elsewhere = git(local, 'rev-parse', 'origin/develop');
+  git(local, 'replace', second, elsewhere);
+  // The precondition: Git itself walks through the replacement.
+  assert.notEqual(git(local, 'rev-parse', 'HEAD~1'), first);
+  assert.equal((await scope(local, 'HEAD~1')).oid, first);
+});
+
+test('review-scope-resolve: an inherited GIT_DIR never answers for another checkout', (t) => {
+  const { container, local } = fixture(t);
+  const linked = join(container, 'linked');
+  git(local, 'worktree', 'add', '-q', '-b', 'linked-branch', linked);
+  const linkedHead = commit(linked, 'other.txt', 'other\n');
+  const mainHead = git(local, 'rev-parse', 'HEAD');
+  assert.notEqual(linkedHead, mainHead);
+  const result = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL('../src/scripts/effective-flow-mechanics.mjs', import.meta.url)),
+      'review-scope-resolve',
+    ],
+    {
+      input: JSON.stringify({ cwd: linked, argument: 'HEAD' }),
+      encoding: 'utf8',
+      env: { ...GIT_ENV, GIT_DIR: join(local, '.git'), GIT_WORK_TREE: local },
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).data.oid, linkedHead);
 });
