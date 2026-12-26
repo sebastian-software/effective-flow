@@ -659,3 +659,5 @@ The **per-run** saving is a different and much smaller quantity that varies by i
 - **F-08** rename the legacy `prReview.*` merge-gate block.
 - **F-09 / F-11** document the three Groblinien as scenarios; add a leading profile question to `setup`.
 - **M-1 … M-5** are closed without a move; **M-6** alone stays open, pending a re-assessment of the upstream evidence withdrawn in `fcffae7` (#244).
+
+This review is a historical record; later decisions live in `docs/adr/`.
