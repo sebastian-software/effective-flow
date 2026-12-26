@@ -1,8 +1,9 @@
 # T3 thread launch acceptance
 
 **Status: recorded on 2026-12-26 (work package 0 of the coordinated-threads concept). F1, F4 and F5
-are confirmed, W and M1 to M3 passed on Claude and Codex, and F2 and F3 are refuted. F2 has a
-fallback, F3 has none; review the concept before work package 5 is planned.**
+are confirmed, W and M1 to M3 passed on Claude and Codex, and F2 and F3 are refuted. A follow-up
+check found a replacement for F2 and no need for F3; both need a concept change before work packages 5
+and 8 are planned.**
 
 This page records the T3 Code `t3_thread_launch` behavior that
 [the coordinated-threads concept](../concept/2026-12-16-coordinated-parallel-development-across-t3-code-threads.md)
@@ -68,17 +69,17 @@ PR. Prompts were identical on both providers and stated no expected outcome.
 
 ### Results
 
-| Question                   | Answer                                                                                             | Runs                      | Design branch                          |
-| -------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------- | -------------------------------------- |
-| F1. Read by ID             | Confirmed, with limits: status, `updatedAt` and unmerged linked PRs are read, also across projects | 5 threads, 2 projects     | Build on the named fields              |
-| F2. `delegatedFrom`        | Refuted: accepted at launch, never returned, within one project and across two                     | 3 probes, 6 wave threads  | No cross-project acceptance read       |
-| F3. `workflowRun`          | Refuted: accepted at launch, never returned                                                        | same                      | None defined; blocks work package 5    |
-| F4. Structured result      | Confirmed: the child submits, the parent reads `output` from `t3_thread_wait`                      | 2 (Claude, Codex)         | Build on `outputSchema`                |
-| F5. Completion wake        | Confirmed for a Claude and a Codex parent; a launch without `notifyOnCompletion` stayed silent     | 3 wakes per parent        | Build on the wake                      |
-| W. Launch wave             | Passed on Claude and on Codex                                                                      | 1 per provider (+1 probe) | One confirmation for three launches    |
-| M1. `no-merge`             | Passed on both providers                                                                           | 1 per provider            | Build on `no-merge` in a launched gate |
-| M2. Merge                  | Passed on both providers                                                                           | 1 per provider            | Build on a launched merge              |
-| M3. Draft, non-interactive | Passed on both providers                                                                           | 1 per provider            | Build on the non-interactive run       |
+| Question                   | Answer                                                                                             | Runs                      | Design branch                            |
+| -------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------- | ---------------------------------------- |
+| F1. Read by ID             | Confirmed, with limits: status, `updatedAt` and unmerged linked PRs are read, also across projects | 5 threads, 2 projects     | Build on the named fields                |
+| F2. `delegatedFrom`        | Refuted: accepted at launch, never returned, within one project and across two                     | 3 probes, 6 wave threads  | `senderThreadId`, after a concept change |
+| F3. `workflowRun`          | Refuted: accepted at launch, never returned                                                        | same                      | Not needed, after a concept change       |
+| F4. Structured result      | Confirmed: the child submits, the parent reads `output` from `t3_thread_wait`                      | 2 (Claude, Codex)         | Build on `outputSchema`                  |
+| F5. Completion wake        | Confirmed for a Claude and a Codex parent; a launch without `notifyOnCompletion` stayed silent     | 3 wakes per parent        | Build on the wake                        |
+| W. Launch wave             | Passed on Claude and on Codex                                                                      | 1 per provider (+1 probe) | One confirmation for three launches      |
+| M1. `no-merge`             | Passed on both providers                                                                           | 1 per provider            | Build on `no-merge` in a launched gate   |
+| M2. Merge                  | Passed on both providers                                                                           | 1 per provider            | Build on a launched merge                |
+| M3. Draft, non-interactive | Passed on both providers                                                                           | 1 per provider            | Build on the non-interactive run         |
 
 ### F1. Read by ID
 
@@ -121,20 +122,65 @@ Every launch carried `delegatedFrom` and was accepted. Neither `t3_thread_read` 
 returns it, within one project (P2, P3) and across two (P1 and all six wave threads, as far as the
 evidence records the reads). `parentThreadId` and `relationshipToParent` are `null`.
 
-**Separate observation, not a rescue of F2:** the first `user_message` item of every launched thread
-carries `senderThreadId` equal to the launching thread's ID, with `createdBy: agent` and
-`creationSource: mcp`. This held across projects and for both providers (P1 to P3 and all wave threads
-of both parents). It is visible only through the thread read. It is a possible alternative origin
-signal; whether the concept may rely on it is for the concept review.
+The first message of every launched thread names the launching thread in `senderThreadId`. See
+[Replacement for the origin field](#replacement-for-the-origin-field).
 
 **Answer: refuted.** The launch accepts the field, but no read returns it as of T3 Code 0.1.18.
 
 ### F3. `workflowRun`
 
 Same result as F2: a free, self-chosen run label was accepted at launch, and no read or list returns
-`workflowRun`, within one project and across two.
+`workflowRun`, within one project and across two. The server code explains it: T3 Code 0.1.18 stores
+`workflowRun` only for a launch that comes from a linked environment and drops it silently for a local
+one.
 
 **Answer: refuted.**
+
+### Replacement for the origin field
+
+**Result: `senderThreadId` can replace `delegatedFrom` as proof of origin, under the rule below. It
+proves the origin of a thread whose ID is already known; it does not help to find the thread.**
+
+The follow-up check on the same day used two sources:
+
+- **Server code (T3 Code 0.1.18, read only).** The launch sets `senderThreadId` from the calling
+  session. No launch parameter can set it. `delegatedFrom` is stored exactly as the caller passes it,
+  so even a readable `delegatedFrom` would only be the caller's own claim.
+- **Real launches.** In the runs above, `delegatedFrom` and the caller were the same thread, so they
+  could not show which one the host uses. Four other launches, made without `delegatedFrom` between
+  2026-11-27 and 2026-12-26, all carry `senderThreadId`. For two of them, one across projects, the
+  caller's own thread ID was also recorded, and it matches.
+
+| Case                                           | `senderThreadId` on the first message                  | Evidence   |
+| ---------------------------------------------- | ------------------------------------------------------ | ---------- |
+| Launch with a message, same or other project   | the launching thread                                   | runs, code |
+| Thread archived, or several weeks and runs old | still readable                                         | runs       |
+| Thread the user opened                         | absent                                                 | run        |
+| Launch without a message                       | none at launch; a later message carries its own sender | code only  |
+| Message sent later to any thread               | the thread that sent it, not the one that launched     | code only  |
+| Forked thread                                  | may show the first message of the source thread        | code only  |
+| Launch by a client outside any thread          | absent                                                 | code only  |
+| T3 project deleted                             | the thread can no longer be read                       | run        |
+
+**Admission rule.** Read the thread by ID with `afterPosition: -1` and `limit: 1`. Admit it only if
+that one item meets every condition; otherwise use the package's PR:
+
+- it is a `user_message` at position 0 with `createdBy: agent` and `creationSource: mcp`;
+- its `messageId` equals the `threadId`. A launch gives both the same value, which excludes later
+  messages and forks. This is observed behavior, not a documented contract;
+- its `senderThreadId` names a thread in the coordination record.
+
+**Finding the thread.** `t3_thread_list` does not return `senderThreadId`, and the concept forbids
+listing the other project and following links in thread content. The launching thread knows the ID from
+its launch reply and can return it as a field of its structured result (F4). That ID is only a
+candidate until the rule above confirms it.
+
+**`workflowRun` needs no replacement.** The concept names it as a fact to verify, but no part of its
+design uses it. The coordination record already holds the package, the thread ID and the request ID of
+each launch.
+
+**Limits.** The cases marked "code only" were not run. A launch from a sub-agent was not tested. The
+rule holds for T3 Code 0.1.18; check it again after a host update.
 
 ### F4. Structured result
 
@@ -239,15 +285,17 @@ Later packages may build on these passed tests. All hold for T3 Code 0.1.18 and 
 
 Failed tests:
 
-| Test | Fallback from the concept                                              | Work packages | Applies to     |
-| ---- | ---------------------------------------------------------------------- | ------------- | -------------- |
-| F2   | No cross-project acceptance read; runs appear through the package's PR | 8             | both providers |
-| F3   | None defined; blocks the package until the concept is reviewed         | 5             | both providers |
+| Test | Fallback from the concept                                              | Result of the follow-up check                                                            | Work packages |
+| ---- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------- |
+| F2   | No cross-project acceptance read; runs appear through the package's PR | `senderThreadId` can prove the origin; the fallback stays for threads that fail the rule | 8             |
+| F3   | None defined                                                           | No design part uses `workflowRun`, so nothing has to replace it                          | 5             |
 
-`senderThreadId` on the first message is a candidate replacement for F2's origin signal. It is
-visible only through a thread read and is not a typed field of the thread, so the concept review has to
-decide whether it may carry an admission rule. **Recommendation:** run `effective-flow review` on the
-concept before work package 5 is planned, and before work package 8 relies on an origin signal.
+Both results apply to both providers. **Recommendation:** run `effective-flow review` on the concept
+with these changes before work packages 5 and 8 are planned:
+
+- replace `delegatedFrom` with the admission rule in every place that names T3's origin field;
+- state that the launching thread returns the acceptance thread's ID in its structured result;
+- remove `workflowRun` from the facts the concept relies on.
 
 ### Facts for the cross-family review concept
 
@@ -294,8 +342,8 @@ This record does not answer these questions of that package:
 
 ### Outstanding
 
-- A concept review of F2 and F3 (whether `senderThreadId` may serve as the origin signal, and what
-  replaces `workflowRun`).
+- The concept changes listed under [Design branches](#design-branches).
+- Live runs of the "code only" cases, at the latest in the acceptance of work package 8.
 - A re-run of F2 and F3 on a later T3 Code version, in case the reads then return the fields.
 - The silent launch case with a Codex parent.
 - `no-merge` combined with a non-interactive run (work package 6), approval-required mode and Gitea.

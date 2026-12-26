@@ -302,7 +302,7 @@ wisdom file, because the run continues after a wake or a reply.
       page nor the pull request body contains a thread, run or request identifier, an absolute home path
       or personal data.
 - [x] `pnpm agent:check` passes.
-- [ ] The pull request body lists every temporary object outside this repository. Cleanup follows the
+- [x] The pull request body lists every temporary object outside this repository. Cleanup follows the
       maintainer's confirmation, and its result is added to the pull request.
 
 ## Validation plan
@@ -434,8 +434,11 @@ Runs on 2026-12-26 with T3 Code 0.1.18 and Effective Flow 2.1.0 (`24a34048`); de
 - Search for remaining "no origin field" statements in `docs/`, `src/` and `AGENTS.md`: none outside the
   concept and this plan.
 - Unit, build and distribution suites were not run locally, because no source or test file changed.
-- No scenario was repeated. Cleanup of the temporary objects is open at delivery and awaits the
-  maintainer's confirmation.
+- No scenario was repeated. The temporary objects were removed on 2026-12-26 after the maintainer's
+  confirmation.
+- Follow-up check, requested by the maintainer after delivery: `senderThreadId` can prove a launched
+  thread's origin in place of `delegatedFrom`, and `workflowRun` needs no replacement. It used the
+  server code and earlier launches and started no new thread.
 
 ## Review findings
 

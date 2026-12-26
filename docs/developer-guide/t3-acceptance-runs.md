@@ -25,7 +25,7 @@ Two other mechanisms cannot replace a top-level run:
 parent relationship. The tool now accepts `delegatedFrom` and `workflowRun`, but as of T3 Code 0.1.18
 no read returned them; the launching thread's ID appears only as the sender of the launched thread's
 first message, visible through the thread read
-([record](t3-thread-launch-acceptance.md#f2-delegatedfrom)). Every other acceptance step stays in the
+([record](t3-thread-launch-acceptance.md#replacement-for-the-origin-field)). Every other acceptance step stays in the
 current thread or in a delegated child.
 
 The host rule allows `t3_thread_launch` only when the user asks for a new thread. A maintainer's
