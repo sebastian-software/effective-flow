@@ -219,8 +219,8 @@ accounts, or comments on an idle thread, wake the thread is open.
 Not observed: case (b) of the no-wake stop (only bots pending), status contexts as the last pending
 item (for example `recensor/review`), check conclusions other than success and failure (cancelled,
 timed_out, skipped, neutral, action_required, stale), other host builds, and the Codex driver.
-These are tracked in
-[#1031](https://github.com/sebastian-software/effective-flow/issues/1031).
+Observing them is not planned
+([#1031](https://github.com/sebastian-software/effective-flow/issues/1031)).
 
 None of this is a guarantee; the contract in
 [`src/shared/host-pr-watch.md`](../../src/shared/host-pr-watch.md) still governs. #1024 applied a

@@ -2,15 +2,17 @@
 
 ## Status
 
-Proposed. Host qualification was unsuccessful for T3 Code on 2026-11-29 and for Claude Code
-and Codex Desktop on 2026-11-30. See
-[issue #668](https://github.com/sebastian-software/effective-flow/issues/668).
+Active. Direct coordination between merge-gate runs is not pursued, because no evaluated host
+qualified: T3 Code on 2026-11-29, Claude Code and Codex Desktop on 2026-11-30.
+[Issue #668](https://github.com/sebastian-software/effective-flow/issues/668) was closed as not
+planned on 2026-12-26.
 
 ## Decision
 
-Keep the existing overlap notice. Enable direct coordination only as a typed, opt-in exchange
-between two verified interactive merge-gate runs on a qualified host. Each run must obtain explicit
-local confirmation of its exact outgoing payload. The existing presence record supplies overlap
+Keep the existing overlap notice as the only behavior. Reopen the question only when a host might
+meet the requirements below. Even then, enable direct coordination only as a typed, opt-in
+exchange between two verified interactive merge-gate runs on a qualified host. Each run must obtain
+explicit local confirmation of its exact outgoing payload. The existing presence record supplies overlap
 discovery only. The [Focus messaging exception](focus-cross-session-messages.md) has its own policy.
 
 Before enabling a transport, prove all of the following on the exact host and adapter candidate:
@@ -66,7 +68,8 @@ This is a contract-based evaluation of native Claude Code in the Claude desktop 
   request. It wakes on CI failures, merge conflicts and review comments, so the session cannot
   watch a peer's merge without repointing it. The one-shot idle notice reports that a peer session
   went idle, not that its PR merged. A background timer can cover the deadline only. Any other
-  wait for the peer's verified merge would poll the forge, which the coordination plan excludes.
+  wait for the peer's verified merge would poll the forge, which the original coordination plan
+  ruled out.
   Confirmation in a turn started by a peer message and the caller-to-delegate resume path were
   not exercised.
 - **Result:** the prerequisites for the two-run acceptance test are not met. No messages were sent

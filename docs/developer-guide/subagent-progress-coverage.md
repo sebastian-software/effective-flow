@@ -1,6 +1,6 @@
 # Subagent progress coverage
 
-This page is the source-derived coverage inventory for issue [#587](https://github.com/sebastian-software/effective-flow/issues/587). It records static contract reachability separately from live transport evidence. The register in `src/shared/model-tiers.md`, the `spawn-site` markers, and generated native inventories remain authoritative; the stable identifiers below are an omission check, not a frozen count.
+This page is the source-derived coverage inventory for issue [#587](https://github.com/sebastian-software/effective-flow/issues/587). The issue was closed as not planned on 2026-12-26, so no wider live coverage is planned. The page records static contract reachability separately from live transport evidence. The register in `src/shared/model-tiers.md`, the `spawn-site` markers, and generated native inventories remain authoritative; the stable identifiers below are an omission check, not a frozen count.
 
 ## Evidence boundary and channels
 
@@ -312,13 +312,13 @@ acceptance still requires the actual checkpoint, provenance, usefulness, and joi
 its hashes and separate capacity-error history.
 
 The 17-role, 77-spawn, 31-analysis, and 33-adapter register is static reachability only. Full issue
-#587 acceptance remains incomplete. The user answered the scope question: full coverage is required
-before release, with no tested-slice waiver. The same canonical issue #587 plan comment retains
+#587 acceptance was never completed. The user had first required full coverage before release and
+dropped that requirement on 2026-12-26. The same canonical issue #587 plan comment retains
 status “Revision required”; historical lifecycle/no-send and pre-attempt productive-task publications
 have separate hash bindings in the acceptance guide. The published additional-outcome update records
-both completed attempts and the evidence interpretation above. Issue #587 is open and PR #591 is Draft; no readiness, merge, or release acceptance
-follows. The later no-send attempt remains separate from the earlier late-send trace and proves no
-host-wide incapability or denied tool. The unresolved Claude path returns to planning; no retry,
+both completed attempts and the evidence interpretation above. Closing #587 qualifies no further
+shape. The later no-send attempt remains separate from the earlier late-send trace and proves no
+host-wide incapability or denied tool. The Claude path stays unresolved; no retry,
 additional model invocation, production shape, or nested exception is authorized by that result.
 Claude preterminal parent integration remains unproven, and production is unchanged. The acceptance
 guide owns the bounded chronology, evidence limits, and hashes. Separate #581/#584 work owns

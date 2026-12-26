@@ -347,8 +347,8 @@ Native Claude allowlists add only the approved `SendMessage` capability; `Agent`
 omitted. Whole workflow delegations, strict dispatches and nested relays now carry optional,
 versioned metadata only after receiver selection verifies support; unverified receivers retain the
 legacy header-free format and phase fallback. Transport activation remains blocked for unobserved
-target/mode shapes; broader coverage remains
-[#587](https://github.com/sebastian-software/effective-flow/issues/587).
+target/mode shapes. Broader coverage is not planned
+([#587](https://github.com/sebastian-software/effective-flow/issues/587)).
 
 On 2026-10-23 the user explicitly accepted measured overhead above 10% and delayed delivery while
 the parent is busy. This supersedes the original 10% readiness gate; the historical failed result
