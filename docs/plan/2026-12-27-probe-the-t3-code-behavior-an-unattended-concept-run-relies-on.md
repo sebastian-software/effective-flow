@@ -5,6 +5,7 @@
 **Recommended workflow:** Documentation (`effective-flow docs`)
 **Doc category:** developer-guide
 **Target path:** docs/developer-guide/t3-unattended-run-acceptance.md
+**Base branch:** origin/effective-flow/concept-autopilot-integration
 **Concept package:** 2026-12-27-unattended-concept-delivery-with-autopilot#1
 
 ## Approval view
