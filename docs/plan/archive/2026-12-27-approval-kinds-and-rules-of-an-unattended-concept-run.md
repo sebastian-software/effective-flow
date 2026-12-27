@@ -1,6 +1,6 @@
 # Approval kinds and rules of an unattended concept run
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Concept package:** 2026-12-27-unattended-concept-delivery-with-autopilot#2
@@ -436,3 +436,61 @@ all of them are now part of the plan.
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Result:** The rules for who may approve what in an unattended concept run are in force and can be
+checked by helpers. A person can approve a whole concept file as a run approval, and any later byte
+change makes it stale. An observer approval is valid only for one plan of one package of one open
+run. No helper accepts or reports it as a person's approval. No concept run can be opened yet.
+
+**Architecture decisions:** as planned. The run rules live in the new, conditionally loaded fragment
+`src/shared/concept-run-rules.md`. The observer approval has its own helper,
+`src/scripts/concept-run-approval.mjs` with its core. The person's approvals stay in
+`plan-approval`. The two scored sites of a concept run are S-CRD and S-CRC.
+
+**Clarified during the review:**
+
+- S-CRC also takes the decision to add code with an effect outside the repository that has no site of
+  its own. The mark applies in every case, as the concept states, also when the concept names the
+  effect.
+- A dependency that a binding constraint forbids is never an option in a concept run. Without another
+  way the package is blocked with `concept-boundary`.
+
+**Affected files beyond the plan:** one line of `src/tools/autopilot.md`. Its final report now also
+counts the decisions that carry the mark `needsUserDecision`, which the other counts no longer
+include.
+
+**Validation:** The full suite ran before the review corrections: 9,749 tests, 9,730 passed, 0 failed,
+19 skipped. The corrected state passed the format check, the build, the distribution suite and 3,670
+targeted tests in 46 files. The complete suite did not run again on the corrected state.
+
+- The test container allows 512 processes and 4 GB of memory. Two earlier attempts at the full suite
+  reached the process limit, hung and do not count. The valid run used the three CI shards one after
+  another with `--test-concurrency=4`.
+- The format check needs `--threads=1` in that container.
+
+**Eval evidence:** `pnpm eval all verify` reports no integrity error. Evidence is stale in `iterate`,
+`merge-gate`, `next-steps` and `focus`, and absent in `build-context`. The plan expected the first two
+and `build-context`. The files listed for `next-steps` and `focus` are not part of this change.
+
+**For later packages:**
+
+- Packages 4 and 6: a plan that holds an S-CRD or S-CRC decision is refused in an ordinary Autopilot
+  run, as the acceptance criteria require. They must define how such a plan is taken over after its
+  concept run closes.
+
+## Review findings
+
+**Date:** 2026-12-27
+**Reviewer:** Node.js reviewer and generic product reviewer (tooling, reduced depth), each with a
+re-check after the corrections and a full pass on the four changed rule fragments
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    14 |
+| Open / Not implemented |     0 |
+
+One further note needed no change and is listed above under "For later packages".

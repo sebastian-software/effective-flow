@@ -154,6 +154,27 @@ The migration PR uses the marker from `buildMigrationPrMarkerLine({ recordPath, 
 rules below. The caller supplies `migrationDigestAt(commit)` to verify the candidate identified
 by the marker at the approving commit and recompute its approval digest.
 
+### Run approval
+
+A run approval, `kind: "run-concept"`, is a person's approval of one whole concept file for an
+unattended concept run. Its digest covers the raw file bytes (`concept-file/v1`), so any later byte
+change, a formatter's included, makes it `stale`. It and the concept approval above never satisfy
+each other. This contract defines no offer for it, and only an interactive top-level run can write
+it.
+
+`view`, `receipt-write` and `verify` take the keys of `kind: "concept"`; `offer-check`,
+`pullRequest`, `commit`, `remote` and `hiddenMode: true` are refused with `INVALID_INPUT`. The
+identity is the local repository ID, and the receipt is
+`<RUNTIME_STATE_ROOT>/.effective-flow/plan-approvals/run-concept-<artifactId>.json`. `view` reports
+`ready` only for an `Elaborated` concept with a valid view, no open points and no package problems.
+
+A consumer calls `verify` with `file` the concept path and `runtimeRoot` `RUNTIME_STATE_ROOT`. Only
+`approved` admits it, and the line is `Run approval: <state> (<source>, <digest prefix>)`. `verify`
+repeats none of the readiness checks.
+
+An observer approval (`concept-run-rules`) is no intent approval: no operation here reads, writes or
+returns one.
+
 ### Forge confirmation
 
 On a published plan's pull request the maintainer confirms with a comment whose whole body is one

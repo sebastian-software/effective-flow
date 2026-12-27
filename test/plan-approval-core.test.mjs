@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -15,7 +16,7 @@ import { writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -367,7 +368,7 @@ test('a change of meaning changes the digest: words, IDs, table cells, list item
 
 test('the digest covers the serialization version, the kind and for a plan the payload', () => {
   assert.notEqual(digestOf(VIEW, 'concept'), DIGEST);
-  assert.deepEqual([...APPROVAL_KINDS], ['plan', 'concept', 'migration']);
+  assert.deepEqual([...APPROVAL_KINDS], ['plan', 'concept', 'migration', 'run-concept']);
   // A concept covers only its view: any payload is ignored.
   const members = { scenarios: ['s1'] };
   assert.equal(
@@ -3284,4 +3285,361 @@ test('publication derives its digest without the pre-offer checks', () => {
     /approvalViewFromText\(decodePlanBytes\(bytes\), \{ kind: 'plan' \}\)\.digest/,
   );
   assert.doesNotMatch(source, /PRE_OFFER_CHECKS|precheckDeltas|requirement-deltas-core/);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Run approval: kind `run-concept`, a receipt over the raw bytes of a whole concept file
+
+describe('kind run-concept', () => {
+  const RUN_CONCEPT_ID = '2026-12-20-demo-concept';
+  const CONCEPT_VIEW = '**Intent:** Deliver the demo concept unattended.';
+
+  function conceptText({
+    id = RUN_CONCEPT_ID,
+    status = '**Concept status:** Elaborated',
+    view = CONCEPT_VIEW,
+    packages = [
+      `1. First package`,
+      `   - Dependencies: none`,
+      `   - Handoff: \`Work package 1 of ${id}.md\``,
+      `2. Second package`,
+      `   - Dependencies: 1`,
+      `   - Handoff: \`Work package 2 of ${id}.md\``,
+    ],
+    openPoints = ['## Open points', '', '- No open points.'],
+  } = {}) {
+    return [
+      '# Demo concept',
+      '',
+      ...(status === null ? [] : [status, '']),
+      ...(view === null ? [] : ['## Approval view', '', view, '']),
+      '## Roadmap and work packages',
+      '',
+      ...packages,
+      '',
+      ...openPoints,
+      '',
+    ].join('\n');
+  }
+
+  const sha256 = (content) => createHash('sha256').update(content).digest('hex');
+  // The digest is derived here independently of the helper: canonical JSON with sorted keys over the
+  // serialization version, the kind and the SHA-256 of the raw file bytes.
+  const runDigest = (content) =>
+    sha256(
+      `{"contentSha256":"${sha256(content)}","kind":"run-concept","serialization":"concept-file/v1"}`,
+    );
+
+  function createConceptWorld(t, { id = RUN_CONCEPT_ID, text = conceptText({ id }) } = {}) {
+    const world = createWorld(t);
+    mkdirSync(join(world.repo, CONCEPT_DIR), { recursive: true });
+    world.conceptFile = `${CONCEPT_DIR}/${id}.md`;
+    world.conceptPath = join(world.repo, world.conceptFile);
+    world.text = text;
+    writeFileSync(world.conceptPath, text);
+    world.conceptInput = (overrides = {}) => ({
+      cwd: world.repo,
+      kind: 'run-concept',
+      artifactDir: CONCEPT_DIR,
+      file: world.conceptFile,
+      ...overrides,
+    });
+    world.concept = (operation, overrides = {}) =>
+      executeOperation(operation, world.conceptInput(overrides), world.deps());
+    world.writeRun = (overrides = {}) =>
+      world.concept('receipt-write', {
+        runState: 'interactive',
+        invocation: 'top-level',
+        confirmedDigest: runDigest(readFileSync(world.conceptPath)),
+        ...overrides,
+      });
+    world.verifyRun = async (overrides = {}) => {
+      const envelope = await world.concept('verify', overrides);
+      assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+      return envelope.data;
+    };
+    world.receipts = join(world.repo, '.effective-flow', 'plan-approvals');
+    world.runReceipt = join(world.receipts, `run-concept-${id}.json`);
+    return world;
+  }
+
+  test('run approval: a finished concept is offered under its own serialization and local identity', async (t) => {
+    const world = createConceptWorld(t);
+    const envelope = await world.concept('view');
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+    const data = envelope.data;
+    assert.equal(data.offer, 'ready');
+    assert.equal(data.blocker, null);
+    assert.equal(data.kind, 'run-concept');
+    assert.equal(data.artifactId, RUN_CONCEPT_ID);
+    assert.equal(data.serializationVersion, 'concept-file/v1');
+    assert.equal(data.viewText, CONCEPT_VIEW);
+    assert.equal(data.digest, runDigest(world.text));
+    assert.equal(data.digestPrefix, data.digest.slice(0, 12));
+    assert.match(data.repository, /^local:[0-9a-f]{32}$/);
+    assert.equal(
+      approvalDigest({ kind: 'run-concept', contentSha256: sha256(world.text) }),
+      data.digest,
+    );
+    for (const contentSha256 of [undefined, 'abc', sha256(world.text).toUpperCase()]) {
+      assert.throws(() => approvalDigest({ kind: 'run-concept', contentSha256 }), {
+        code: 'INVALID_INPUT',
+      });
+    }
+  });
+
+  test('run approval: receipt-write records one receipt and verify approves with its own line', async (t) => {
+    const world = createConceptWorld(t);
+    const absent = await world.verifyRun();
+    assert.equal(absent.state, 'absent');
+    assert.equal(absent.line, `Run approval: absent (none, ${runDigest(world.text).slice(0, 12)})`);
+
+    const written = await world.writeRun();
+    assert.equal(written.ok, true, JSON.stringify(written.error));
+    assert.equal(
+      written.data.receipt,
+      `.effective-flow/plan-approvals/run-concept-${RUN_CONCEPT_ID}.json`,
+    );
+    const stored = JSON.parse(readFileSync(world.runReceipt, 'utf8'));
+    assert.deepEqual(stored, {
+      kind: 'run-concept',
+      repository: written.data.repository,
+      artifactId: RUN_CONCEPT_ID,
+      digest: runDigest(world.text),
+      serializationVersion: 'concept-file/v1',
+      time: '2026-12-10T12:00:00.000Z',
+      source: 'interactive',
+    });
+
+    const approved = await world.verifyRun();
+    assert.equal(approved.state, 'approved');
+    assert.equal(approved.source, 'receipt');
+    assert.equal(approved.serializationVersion, 'concept-file/v1');
+    assert.equal(
+      approved.line,
+      `Run approval: approved (receipt, ${runDigest(world.text).slice(0, 12)})`,
+    );
+    assert.doesNotMatch(approved.line, /Intent approval/);
+    assert.equal(world.ghCalls().length, 0);
+  });
+
+  test('run approval: any changed byte of a readable file is stale, whatever it breaks', async (t) => {
+    const world = createConceptWorld(t);
+    assert.equal((await world.writeRun()).ok, true);
+    const original = world.text;
+    const changes = {
+      'one byte': original.replace('Deliver', 'deliver'),
+      'trailing newline': `${original}\n`,
+      'line endings': original.replace(/\n/g, '\r\n'),
+      'byte order mark': `\uFEFF${original}`,
+      'view removed': conceptText({ view: null }),
+      'view over budget': conceptText({
+        view: Array.from({ length: 41 }, (_, index) => `- Point ${index}`).join('\n'),
+      }),
+      'view ambiguous': `${original}\n## Approval view\n\nSecond.\n`,
+      'status draft': conceptText({ status: '**Concept status:** Draft' }),
+      'packages broken': conceptText({ packages: ['1. Only', '   - Dependencies: 7'] }),
+      'open point': conceptText({ openPoints: ['## Open points', '', '- Who pays?'] }),
+      emptied: '',
+    };
+    for (const [label, changed] of Object.entries(changes)) {
+      writeFileSync(world.conceptPath, changed);
+      const data = await world.verifyRun();
+      assert.equal(data.state, 'stale', label);
+      assert.equal(data.digest, runDigest(changed), label);
+    }
+    writeFileSync(world.conceptPath, original);
+    assert.equal((await world.verifyRun()).state, 'approved');
+  });
+
+  test('run approval: a file that is not valid UTF-8 is an error and never approved', async (t) => {
+    const world = createConceptWorld(t);
+    assert.equal((await world.writeRun()).ok, true);
+    writeFileSync(world.conceptPath, Buffer.concat([Buffer.from(world.text), Buffer.from([0xff])]));
+    for (const operation of ['verify', 'view']) {
+      const envelope = await world.concept(operation);
+      assert.equal(envelope.ok, false, operation);
+      assert.equal(envelope.error.code, 'INVALID_CONTENT', operation);
+    }
+  });
+
+  test('run approval: a non-interactive or delegated write is refused and creates nothing', async (t) => {
+    const world = createConceptWorld(t);
+    for (const attempt of [
+      { runState: 'unattended', invocation: 'top-level' },
+      { runState: 'autopilot', invocation: 'top-level' },
+      { runState: 'interactive', invocation: 'delegated' },
+      { runState: 'interactive', invocation: 'worker' },
+    ]) {
+      const envelope = await world.writeRun(attempt);
+      assert.equal(envelope.error?.code, 'RECEIPT_WRITE_FORBIDDEN', JSON.stringify(attempt));
+      assert.equal(exitCodeFor(envelope), 3);
+    }
+    assert.equal(existsSync(join(world.repo, '.effective-flow')), false);
+  });
+
+  test('run approval: an unfinished concept is not offered and no receipt can be written', async (t) => {
+    const world = createConceptWorld(t);
+    const overBudget = Array.from({ length: 41 }, (_, index) => `- Point ${index}`).join('\n');
+    const cases = {
+      'concept-not-elaborated': [
+        conceptText({ status: '**Concept status:** Draft' }),
+        conceptText({ status: null }),
+      ],
+      'approval-view-missing': [conceptText({ view: null })],
+      'approval-view-over-budget': [conceptText({ view: overBudget })],
+      'approval-view-ambiguous': [`${conceptText()}\n## Approval view\n\nSecond.\n`],
+      'concept-open-points': [conceptText({ openPoints: ['## Open points', '', '- Who pays?'] })],
+      'concept-open-points-missing': [conceptText({ openPoints: [] })],
+      'concept-packages-invalid': [
+        conceptText({ packages: [] }),
+        conceptText({ packages: ['1. Only', '   - Dependencies: none'] }),
+        conceptText({
+          packages: [
+            '1. Only',
+            '   - Dependencies: 1',
+            `   - Handoff: \`Work package 1 of ${RUN_CONCEPT_ID}.md\``,
+          ],
+        }),
+      ],
+    };
+    for (const [blocker, texts] of Object.entries(cases)) {
+      for (const text of texts) {
+        writeFileSync(world.conceptPath, text);
+        const data = (await world.concept('view')).data;
+        assert.equal(data.offer, 'blocked', blocker);
+        assert.equal(data.blocker, blocker, text);
+        assert.equal(
+          data.digest,
+          runDigest(text),
+          'the file digest is stated whatever the outcome',
+        );
+        if (blocker === 'concept-packages-invalid') assert.ok(data.packageProblems.length > 0);
+        else assert.equal(data.packageProblems, undefined, text);
+        const written = await world.writeRun();
+        assert.equal(written.error?.code, 'APPROVAL_NOT_OFFERABLE', blocker);
+        assert.equal(written.error.details.blocker, blocker);
+      }
+    }
+    assert.equal(existsSync(world.runReceipt), false);
+  });
+
+  test('run approval: `- No open points.` counts as empty and only the current digest is recorded', async (t) => {
+    const world = createConceptWorld(t);
+    assert.equal((await world.concept('view')).data.offer, 'ready');
+    const wrong = await world.writeRun({ confirmedDigest: runDigest('other') });
+    assert.equal(wrong.error.code, 'DIGEST_MISMATCH');
+    assert.equal(existsSync(world.runReceipt), false);
+  });
+
+  test('run approval: offer-check, forge, commit, remote and hidden mode inputs are refused', async (t) => {
+    const world = createConceptWorld(t);
+    const write = { runState: 'interactive', invocation: 'top-level', confirmedDigest: DIGEST };
+    const refused = [
+      ['offer-check', { confirmedDigest: DIGEST, offerCheckpoint: {} }, 'kind'],
+      ['verify', { pullRequest: 9 }, 'pullRequest'],
+      ['verify', { commit: world.first }, 'commit'],
+      ['verify', { remote: 'origin' }, 'remote'],
+      ['verify', { hiddenMode: true }, 'hiddenMode'],
+      ['view', { remote: 'origin' }, 'remote'],
+      ['view', { hiddenMode: true }, 'hiddenMode'],
+      ['receipt-write', { ...write, remote: 'origin' }, 'remote'],
+      ['receipt-write', { ...write, hiddenMode: true }, 'hiddenMode'],
+      ['receipt-write', { ...write, offerCheckpoint: {} }, 'offerCheckpoint'],
+      ['receipt-write', { ...write, advisoryTarget: {} }, 'advisoryTarget'],
+    ];
+    for (const [operation, extra, field] of refused) {
+      const envelope = await world.concept(operation, extra);
+      assert.equal(envelope.error?.code, 'INVALID_INPUT', `${operation} ${field}`);
+      assert.equal(envelope.error.details.field, field, `${operation} ${field}`);
+      assert.equal(exitCodeFor(envelope), 2);
+    }
+    assert.equal((await world.concept('view', { hiddenMode: false })).data.offer, 'ready');
+    assert.equal(existsSync(world.runReceipt), false);
+  });
+
+  test('run approval: a foreign serialization, a malformed time or a broken receipt is never approved', async (t) => {
+    const world = createConceptWorld(t);
+    assert.equal((await world.writeRun()).ok, true);
+    const receipt = JSON.parse(readFileSync(world.runReceipt, 'utf8'));
+    for (const [change, blocker] of [
+      [{ serializationVersion: SERIALIZATION_VERSION }, 'receipt-serialization-unsupported'],
+      [{ time: '2026-12-10' }, 'receipt-malformed'],
+      [{ kind: 'concept' }, 'receipt-identity-mismatch'],
+      [{ artifactId: 'other' }, 'receipt-identity-mismatch'],
+      [{ repository: `local:${'0'.repeat(32)}` }, 'receipt-identity-mismatch'],
+    ]) {
+      writeFileSync(world.runReceipt, JSON.stringify({ ...receipt, ...change }));
+      const data = await world.verifyRun();
+      assert.equal(data.state, 'invalid', JSON.stringify(change));
+      assert.equal(data.blocker, blocker, JSON.stringify(change));
+    }
+    writeFileSync(world.runReceipt, '{ not json');
+    assert.equal((await world.verifyRun()).state, 'invalid');
+  });
+
+  test('run and concept approval never satisfy each other, in either direction', async (t) => {
+    const world = createConceptWorld(t);
+    const conceptInput = { kind: 'concept' };
+    const view = (await world.concept('view', conceptInput)).data;
+    const confirm = {
+      ...conceptInput,
+      runState: 'interactive',
+      invocation: 'top-level',
+      confirmedDigest: view.digest,
+    };
+    assert.equal((await world.concept('receipt-write', confirm)).ok, true);
+    assert.equal((await world.verifyRun(conceptInput)).state, 'approved');
+    assert.equal((await world.verifyRun()).state, 'absent');
+
+    const conceptReceipt = join(world.receipts, `concept-${RUN_CONCEPT_ID}.json`);
+    writeFileSync(world.runReceipt, readFileSync(conceptReceipt));
+    const copied = await world.verifyRun();
+    assert.equal(copied.state, 'invalid');
+    assert.notEqual(copied.state, 'approved');
+
+    rmSync(conceptReceipt);
+    rmSync(world.runReceipt);
+    assert.equal((await world.writeRun()).ok, true);
+    assert.equal((await world.verifyRun()).state, 'approved');
+    const concept = await world.verifyRun(conceptInput);
+    assert.equal(concept.state, 'absent');
+    assert.match(concept.line, /^Intent approval: absent /);
+    writeFileSync(conceptReceipt, readFileSync(world.runReceipt));
+    assert.equal((await world.verifyRun(conceptInput)).state, 'invalid');
+  });
+
+  test('a concept named `run-X` shares no receipt file with the run approval of concept X', async (t) => {
+    const world = createConceptWorld(t);
+    const other = `${CONCEPT_DIR}/run-${RUN_CONCEPT_ID}.md`;
+    writeFileSync(join(world.repo, other), conceptText({ id: `run-${RUN_CONCEPT_ID}` }));
+    const input = { kind: 'concept', file: other };
+    const view = (await world.concept('view', input)).data;
+    const ordinary = await world.concept('receipt-write', {
+      ...input,
+      runState: 'interactive',
+      invocation: 'top-level',
+      confirmedDigest: view.digest,
+    });
+    const run = await world.writeRun();
+    assert.equal(run.ok, true, JSON.stringify(run.error));
+    assert.notEqual(ordinary.data.receipt, run.data.receipt);
+    assert.equal((await world.verifyRun(input)).state, 'approved');
+    assert.equal((await world.verifyRun()).state, 'approved');
+  });
+
+  test('decideReceipt: a run approval is compared under its own serialization version', () => {
+    const identity = { ...IDENTITY, kind: 'run-concept', repository: 'local:x' };
+    const receipt = receiptOf({
+      kind: 'run-concept',
+      repository: 'local:x',
+      serializationVersion: 'concept-file/v1',
+    });
+    assert.equal(decideReceipt(receipt, identity).state, 'approved');
+    assert.equal(decideReceipt(receipt, { ...identity, digest: OTHER_DIGEST }).state, 'stale');
+    assert.equal(
+      decideReceipt({ ...receipt, serializationVersion: SERIALIZATION_VERSION }, identity).blocker,
+      'receipt-serialization-unsupported',
+    );
+  });
 });

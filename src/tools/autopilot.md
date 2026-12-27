@@ -396,7 +396,7 @@ Report in the chat language, with project paths relative to the project root:
 - after `plan-awaiting-approval`, the plan pull request and the re-entry
   `{{SKILL:autopilot}} --plan-pr <N>` once a maintainer approved it; otherwise the intent-approval
   line or gate stop of `autopilot-intent-gates` "Reporting";
-- the counts of silent, documented and tie-resolved decisions, and the remaining budget;
+- the counts of silent, documented, tie-resolved and `needsUserDecision` decisions, and the remaining budget;
 - on an issue or plan pull-request source, the `commentsDropped` count Issue Buddy dropped as
   unreadable, when recorded;
 - every blocker with its kind and, for a security blocker, only its report path and finding ID;

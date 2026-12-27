@@ -20,6 +20,7 @@ import { runWorkflowContractTests, selectTests } from '../scripts/workflow-contr
 const common = [
   'automation-emission-guard',
   'build-lib',
+  'concept-run-rules-contract',
   'context-budget',
   'delegation-mandate-contract',
   'effective-flow-mechanics',
@@ -116,6 +117,7 @@ const expected = {
 // runtime-script shipping list plus the scans over every src/scripts module.
 const sharedScans = [
   'automation-emission-guard',
+  'concept-run-rules-contract',
   'delegation-mandate-contract',
   'execution-profile-contract',
   'full-suite-limits-contract',
@@ -140,7 +142,12 @@ const sharedScans = [
   'workflow-contracts',
   'worktree-lifecycle-contract',
 ];
-const scriptScans = ['effective-flow-mechanics', 'execution-profile-contract', 'plan-publication'];
+const scriptScans = [
+  'concept-run-rules-contract',
+  'effective-flow-mechanics',
+  'execution-profile-contract',
+  'plan-publication',
+];
 // Non-tool paths carry only their own listed files, without the common tool set.
 const expectedPaths = {
   'AGENTS.md': ['build-lib', 'structure-gate', 'workflow-contracts'],
@@ -162,6 +169,7 @@ const expectedPaths = {
     'build-lib',
     'build-validation-budget-contract',
     'capacity-refusal-retry-contract',
+    'concept-run-rules-contract',
     'delegation-mandate-contract',
     'execution-profile-rendering',
     'full-suite-limits-contract',
@@ -175,12 +183,24 @@ const expectedPaths = {
   'src/agents/test-writer.md': [
     'build-lib',
     'build-validation-budget-contract',
+    'concept-run-rules-contract',
     'delegation-mandate-contract',
     'execution-profile-rendering',
     'full-suite-limits-contract',
     'top-level-gate-run-contract',
     'validation-environment-fallback-contract',
     'worker-capabilities',
+  ],
+  'src/scripts/autopilot-core.mjs': [
+    ...scriptScans,
+    'approved-plan-implementation-contract',
+    'autopilot-core',
+    'autopilot-delivery-base',
+    'issue-buddy',
+    'overview-core',
+    'planning-claim',
+    'remote-tracker',
+    'scored-decisions-contract',
   ],
   'src/scripts/claude-settings-core.mjs': [
     ...scriptScans,
@@ -195,6 +215,12 @@ const expectedPaths = {
   ],
   'src/scripts/concept-facts.mjs': [...scriptScans, 'concept-facts-core'],
   'src/scripts/concept-facts-core.mjs': [...scriptScans, 'concept-facts-core'],
+  'src/scripts/concept-run-approval.mjs': [...scriptScans, 'concept-run-approval-core'],
+  'src/scripts/concept-run-approval-core.mjs': [
+    ...scriptScans,
+    'autopilot-core',
+    'concept-run-approval-core',
+  ],
   'src/scripts/config-resolve-core.mjs': [
     ...scriptScans,
     'backlog-audit-core',
@@ -285,6 +311,33 @@ const expectedPaths = {
     'pilot-measurement-orphans',
     'pilot-measurement-timing',
   ],
+  'src/scripts/plan-approval.mjs': [
+    ...scriptScans,
+    'flow-upgrade-merge',
+    'plan-approval',
+    'requirement-deltas',
+  ],
+  'src/scripts/plan-approval-core.mjs': [
+    ...scriptScans,
+    'autopilot-core',
+    'concept-run-approval-core',
+    'flow-upgrade-candidate',
+    'flow-upgrade-cli',
+    'flow-upgrade-hidden',
+    'flow-upgrade-merge',
+    'flow-upgrade-resume',
+    'foundation-acceptance',
+    'foundation-core',
+    'issue-plan-core',
+    'issue-state-sync',
+    'plan-approval',
+    'plan-approval-core',
+    'plan-overlap-core',
+    'plan-publication-git',
+    'requirement-deltas',
+    'requirement-deltas-core',
+    'requirement-deltas-hidden-core',
+  ],
   'src/scripts/plan-lint-core.mjs': [
     ...scriptScans,
     'build-lib',
@@ -347,7 +400,22 @@ const expectedPaths = {
     'plan-publication-git',
     'remote-tracker',
   ],
+  'src/scripts/requirement-deltas-merge-core.mjs': [
+    'concept-run-rules-contract',
+    'plan-approval-core',
+    'process-runner',
+    'requirement-deltas',
+    'requirement-deltas-core',
+    'system-state-core',
+  ],
   'src/scripts/setup-status-core.mjs': [...scriptScans, 'build-lib', 'setup-status-core'],
+  'src/shared/autopilot-blockers.md': [
+    ...sharedScans,
+    'approved-plan-implementation-contract',
+    'autopilot-hidden-mode',
+    'scored-decisions-contract',
+  ],
+  'src/shared/autopilot-intent-gates.md': [...sharedScans, 'approved-plan-implementation-contract'],
   'src/shared/build-delegated-run.md': [
     ...sharedScans,
     'build-lib',
@@ -367,6 +435,7 @@ const expectedPaths = {
     'validation-environment-fallback-contract',
   ],
   'src/shared/caller-owned-commit.md': [...sharedScans, 'iterate-quick-validation-contract'],
+  'src/shared/concept-run-rules.md': [...sharedScans, 'scored-decisions-contract'],
   'src/shared/config-migration.md': [...sharedScans, 'execution-location-contract'],
   'src/shared/deferred-gate-continuation.md': [...sharedScans, 'merge-gate-eval'],
   'src/shared/delegation-mandate.md': [
@@ -389,6 +458,11 @@ const expectedPaths = {
   ],
   'src/shared/host-pr-watch.md': [...sharedScans, 'capture-contract'],
   'src/shared/issue-tracker.md': [...sharedScans],
+  'src/shared/material-change-gate.md': [
+    ...sharedScans,
+    'approved-plan-implementation-contract',
+    'system-state-contract',
+  ],
   'src/shared/merge-gate-configured-reviewer.md': [...sharedScans, 'repair-attempt-contract'],
   'src/shared/merge-gate-delegated-run.md': [
     ...sharedScans,
@@ -412,7 +486,9 @@ const expectedPaths = {
     'setup-status-core',
     'triage-contract',
   ],
+  'src/shared/new-required-dependency.md': [...sharedScans, 'new-required-dependency-contract'],
   'src/shared/next-steps.md': [...sharedScans, 'build-lib', 'capture-contract', 'triage-contract'],
+  'src/shared/plan-approval.md': [...sharedScans, 'concept-approval-contract', 'plan-approval'],
   'src/shared/plan-concept-package.md': [...sharedScans],
   'src/shared/pr-review-comments.md': [
     ...sharedScans,
@@ -439,6 +515,7 @@ const expectedPaths = {
     'scored-decisions-contract',
     'session-contracts',
     'standard-workflow-fit-contract',
+    'system-state-contract',
   ],
   'src/shared/unresolved-review-report.md': [
     ...sharedScans,

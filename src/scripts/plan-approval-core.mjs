@@ -1,4 +1,5 @@
-// Human intent approval of a plan, concept or migration: the core behind `plan-approval.mjs`.
+// Human approval of a plan, concept, migration or whole concept file: the core behind
+// `plan-approval.mjs`.
 //
 // The prose contract is `shared/plan-approval.md`; this module makes its mechanical half
 // deterministic. Three operations, each with a closed input schema and one JSON envelope:
@@ -18,6 +19,12 @@
 // A concept is confirmed only through the local receipt: it always binds the local repository ID,
 // and `verify` refuses a `pullRequest` for it.
 //
+// Kind `run-concept` is the run approval of a whole concept file for an unattended concept run. Its
+// digest covers the raw file bytes under its own serialization version, so any changed byte makes it
+// `stale`. Receipt, line (`Run approval:`) and decision are its own: it never satisfies a `concept`
+// approval, nor the reverse. The checks that the concept is finished belong to the offer (`view`,
+// `receipt-write`); `verify` compares the file alone.
+//
 // The approval is never written into the artifact. Callers verify through `verify`, never through a
 // displayed `Intent approval:` line. This module spawns nothing itself; every process goes through
 // the injected runner, which only the CLI entry creates (`process-runner.mjs`).
@@ -31,11 +38,13 @@ import {
   CanonicalJsonError,
   canonicalJson as neutralCanonicalJson,
 } from './canonical-json-core.mjs';
+import { conceptFacts, packageProblems } from './concept-facts-core.mjs';
 import { isSafeBaseRef } from './config-resolve-core.mjs';
 import { executeOperation as mechanics } from './effective-flow-mechanics-core.mjs';
 import {
   MAX_PLAN_BYTES,
   PlanLintError,
+  classifyPlanText,
   normalizePlanText,
   planSectionsByMeaning,
   readBaseBranchHeader,
@@ -88,13 +97,15 @@ export const PLAN_APPROVAL_OPERATIONS = Object.freeze([
   'receipt-write',
   'verify',
 ]);
-export const APPROVAL_KINDS = Object.freeze(['plan', 'concept', 'migration']);
+export const APPROVAL_KINDS = Object.freeze(['plan', 'concept', 'migration', 'run-concept']);
 export const DECISION_STATES = Object.freeze(['approved', 'absent', 'stale', 'invalid', 'blocked']);
 export const DECISION_SOURCES = Object.freeze(['receipt', 'native-review', 'approval-comment']);
 
 // The canonical serialization of the approval view. A change to `canonicalViewText`,
 // `canonicalJson` or the digest envelope is a new version, never an edit of this one.
 export const SERIALIZATION_VERSION = 'plan-approval-view/v1';
+// A run approval binds the raw bytes of the concept file instead of a canonical view.
+export const RUN_CONCEPT_SERIALIZATION_VERSION = 'concept-file/v1';
 // The normative payload a plan digest covers beside its view. A plan without a
 // `## Requirement deltas` section keeps this explicit empty one, so its digest and every approval
 // of it stay unchanged; a plan with deltas binds `normative-payload/v1` (`requirement-deltas-core`).
@@ -176,6 +187,10 @@ function fail(code, message, details = {}) {
   throw new PlanApprovalError(code, message, details);
 }
 
+function serializationVersionOf(kind) {
+  return kind === 'run-concept' ? RUN_CONCEPT_SERIALIZATION_VERSION : SERIALIZATION_VERSION;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Input validation
 
@@ -236,11 +251,30 @@ function closedSchema(operation, input) {
   if (missing.length > 0) {
     fail('INVALID_INPUT', `missing input keys: ${missing.join(', ')}`, { fields: missing });
   }
+  if (input.kind === 'run-concept') refuseRunConceptInput(operation, input);
+}
+
+// A run approval is one local receipt for the file in the working tree: it has no offer checkpoint,
+// no forge evidence, no committed form, no remote identity and no hidden mode.
+function refuseRunConceptInput(operation, input) {
+  if (operation === 'offer-check') {
+    fail('INVALID_INPUT', 'a run approval has no offer-check', { field: 'kind' });
+  }
+  for (const field of ['pullRequest', 'commit', 'remote', 'offerCheckpoint', 'advisoryTarget']) {
+    if (input[field] !== undefined) {
+      fail('INVALID_INPUT', `a run approval takes no ${field}`, { field });
+    }
+  }
+  if (input.hiddenMode === true) {
+    fail('INVALID_INPUT', 'hidden mode admits no run approval', { field: 'hiddenMode' });
+  }
 }
 
 function requireKind(value) {
   if (!APPROVAL_KINDS.includes(value)) {
-    fail('INVALID_INPUT', 'kind must be plan, concept or migration', { field: 'kind' });
+    fail('INVALID_INPUT', 'kind must be plan, concept, migration or run-concept', {
+      field: 'kind',
+    });
   }
   return value;
 }
@@ -572,9 +606,17 @@ export function canonicalViewText(text) {
 
 // The approval digest: SHA-256 over the canonical JSON of the serialization version, the kind, the
 // canonical view and, for a plan or migration, the canonical payload. A concept's digest covers only
-// its view. Repository and artifact identity are bound in the evidence record, not in the digest.
-export function approvalDigest({ kind, view, payload } = {}) {
+// its view. A run approval has no view: its digest covers `contentSha256`, the SHA-256 of the raw
+// file bytes. Repository and artifact identity are bound in the evidence record, not in the digest.
+export function approvalDigest({ kind, view, payload, contentSha256 } = {}) {
   requireKind(kind);
+  if (kind === 'run-concept') {
+    if (typeof contentSha256 !== 'string' || !DIGEST.test(contentSha256)) {
+      fail('INVALID_INPUT', 'contentSha256 must be a full lower-case SHA-256 digest');
+    }
+    const content = { serialization: RUN_CONCEPT_SERIALIZATION_VERSION, kind, contentSha256 };
+    return createHash('sha256').update(canonicalJson(content), 'utf8').digest('hex');
+  }
   if (typeof view !== 'string') fail('INVALID_INPUT', 'view must be a string');
   const envelope = { serialization: SERIALIZATION_VERSION, kind, view: canonicalViewText(view) };
   if (kind === 'plan') envelope.payload = JSON.parse(canonicalPayload(payload));
@@ -704,8 +746,20 @@ export function intentApprovalLine(decision) {
   return `Intent approval: ${decision.state} (${detail}, ${digestPrefix(decision.digest)})`;
 }
 
+// The line of a run approval; it never reads as an intent approval.
+export function runApprovalLine(decision) {
+  return `Run approval: ${decision.state} (${decision.source ?? 'none'}, ${digestPrefix(decision.digest)})`;
+}
+
+function decisionLine(decision) {
+  return decision.kind === 'run-concept' ? runApprovalLine(decision) : intentApprovalLine(decision);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Artifact and repository identity
+//
+// `readArtifact`, `readArtifactAtCommit`, `repositoryIdentity`, `runtimeContext`, `gitContext` and
+// `readGuardedState` are exported for `concept-run-approval-core.mjs`.
 
 function artifactIdOf(file) {
   const stem = path.posix.basename(file.path, '.md');
@@ -715,7 +769,7 @@ function artifactIdOf(file) {
   return stem;
 }
 
-function readArtifact(input, fs) {
+export function readArtifact(input, fs) {
   let roots;
   let file;
   let bytes;
@@ -767,26 +821,57 @@ function readApprovalArtifact(input, fs) {
   };
 }
 
+// The offer of a run approval: the concept is finished, its approval view is valid and within
+// budget, nothing is open and every work package is exact. `digest` is the file digest, whatever
+// the outcome.
+function runConceptView(artifact) {
+  const view = approvalViewFromText(artifact.text, { kind: 'concept' });
+  const facts = conceptFacts(artifact.text);
+  const { openPoints } = classifyPlanText(artifact.text);
+  const problems = packageProblems(facts.packages, {
+    concept: artifact.artifactId,
+    conceptDir: artifact.artifactDir,
+  });
+  let blocker = null;
+  if (facts.status !== 'elaborated') blocker = 'concept-not-elaborated';
+  else if (view.offer !== 'ready') blocker = view.blocker;
+  else if (openPoints === null) blocker = 'concept-open-points-missing';
+  else if (openPoints > 0) blocker = 'concept-open-points';
+  else if (problems.length > 0) blocker = 'concept-packages-invalid';
+  return {
+    ...view,
+    digest: approvalDigest({ kind: 'run-concept', contentSha256: artifact.bytesHash }),
+    offer: blocker === null ? 'ready' : 'blocked',
+    blocker,
+    ...(problems.length > 0 ? { packageProblems: problems } : {}),
+  };
+}
+
 function viewForArtifact(artifact, kind) {
+  if (kind === 'run-concept') return runConceptView(artifact);
   return kind === 'migration'
     ? approvalViewBody(artifact.viewLines, { kind, payload: artifact.payload })
     : approvalViewFromText(artifact.text, { kind });
 }
 
-function gitContext(runner) {
+export function gitContext(runner) {
   return { runner, env: { ...gitBaseEnv(process.env), GIT_TERMINAL_PROMPT: '0' } };
 }
 
 // The repository identity a decision is bound to: the normalized `host/owner/name` of the remote,
-// or the local repository root ID. Concepts and migration receipts bind the local ID so they also
-// work in repositories without remotes. Linked worktrees of one repository share the ID.
+// or the local repository root ID. Concepts, run approvals and migration receipts bind the local ID
+// so they also work in repositories without remotes. Linked worktrees of one repository share the ID.
 export function localApprovalRepositoryId(canonicalCommonGitDirectory) {
   return `local:${createHash('sha256').update(canonicalCommonGitDirectory, 'utf8').digest('hex').slice(0, 32)}`;
 }
 
-async function repositoryIdentity(context, cwdReal, { kind, hiddenMode, remote, remoteUrl }) {
+export async function repositoryIdentity(
+  context,
+  cwdReal,
+  { kind, hiddenMode, remote, remoteUrl },
+) {
   try {
-    if (hiddenMode || kind === 'concept' || kind === 'migration') {
+    if (hiddenMode || ['concept', 'migration', 'run-concept'].includes(kind)) {
       const common = await gitText(context, cwdReal, [
         'rev-parse',
         '--path-format=absolute',
@@ -807,7 +892,7 @@ async function repositoryIdentity(context, cwdReal, { kind, hiddenMode, remote, 
 // ---------------------------------------------------------------------------------------------
 // Receipt
 
-async function runtimeContext(input, runner) {
+export async function runtimeContext(input, runner) {
   const context = gitContext(runner);
   try {
     await resolveRuntimeRoot(context, input.runtimeRoot ?? input.cwd);
@@ -839,7 +924,7 @@ export function decideReceipt(receipt, { kind, repository, artifactId, digest })
     RECEIPT_KEYS.some((key) => typeof receipt[key] !== 'string') ||
     !DIGEST.test(receipt.digest) ||
     receipt.source !== RECEIPT_SOURCE ||
-    (kind === 'migration' &&
+    (['migration', 'run-concept'].includes(kind) &&
       (!Number.isFinite(Date.parse(receipt.time)) ||
         new Date(receipt.time).toISOString() !== receipt.time))
   ) {
@@ -852,28 +937,33 @@ export function decideReceipt(receipt, { kind, repository, artifactId, digest })
   ) {
     return { ...base, state: 'invalid', blocker: 'receipt-identity-mismatch' };
   }
-  if (receipt.serializationVersion !== SERIALIZATION_VERSION) {
+  if (receipt.serializationVersion !== serializationVersionOf(kind)) {
     return { ...base, state: 'invalid', blocker: 'receipt-serialization-unsupported' };
   }
   if (digest === null) return { ...base, state: 'blocked', blocker: 'approval-view-missing' };
   return receipt.digest === digest ? { ...base, state: 'approved' } : { ...base, state: 'stale' };
 }
 
-async function readReceipt(context, kind, artifactId, fs) {
-  const target = receiptPath(context, kind, artifactId);
-  // A receipt is trusted only from guarded, ignored and untracked runtime state reached through a
-  // symlink-free directory chain: a committed or redirected file is no local confirmation. A state
-  // directory that does not exist yet holds no receipt.
+// One bounded file of the runtime state. It is trusted only from guarded, ignored and untracked
+// state reached through a symlink-free directory chain: a committed or redirected file is no local
+// confirmation. A directory that does not exist yet holds no file. Returns the `readBoundedFile`
+// result, `{ state: 'missing' }` or `{ state: 'unsafe', detail }`; only `ok` may be trusted.
+export async function readGuardedState(context, target, maxBytes, fs) {
   try {
     if (!(await assertDirectoryChain(context.cwd, path.dirname(target), { allowMissing: true }))) {
-      return null;
+      return { state: 'missing' };
     }
     await guardTarget(context, target);
   } catch (error) {
-    if (error instanceof RuntimeStateError) return undefined;
+    if (error instanceof RuntimeStateError) return { state: 'unsafe', detail: error.code };
     throw error;
   }
-  const result = await readBoundedFile(fs, target, MAX_RECEIPT_BYTES);
+  return readBoundedFile(fs, target, maxBytes);
+}
+
+async function readReceipt(context, kind, artifactId, fs) {
+  const target = receiptPath(context, kind, artifactId);
+  const result = await readGuardedState(context, target, MAX_RECEIPT_BYTES, fs);
   if (result.state === 'missing') return null;
   if (result.state !== 'ok') return undefined;
   try {
@@ -1169,7 +1259,7 @@ async function artifactBlobAt(gitCtx, cwdReal, commit, file, failCode) {
 // the working tree, so a gate can verify a delivery head after its worktree was withdrawn. The path
 // is checked lexically like plan-lint's `files` entry (directly in `artifactDir` or its archive);
 // a commit absent from the repository and a path that is no blob at the commit are refused.
-async function readArtifactAtCommit(input, commit, deps) {
+export async function readArtifactAtCommit(input, commit, deps) {
   let roots;
   try {
     roots =
@@ -1523,7 +1613,7 @@ async function viewOperation(input, deps) {
     kind,
     repository,
     artifactId: artifact.artifactId,
-    serializationVersion: SERIALIZATION_VERSION,
+    serializationVersion: serializationVersionOf(kind),
     digestPrefix: view.digest === null ? null : digestPrefix(view.digest),
     ...view,
     ...(offerCheckpoint === null ? {} : { offerCheckpoint }),
@@ -1690,7 +1780,7 @@ async function receiptWriteOperation(input, deps) {
     repository,
     artifactId: artifact.artifactId,
     digest: view.digest,
-    serializationVersion: SERIALIZATION_VERSION,
+    serializationVersion: serializationVersionOf(kind),
     time: new Date(deps.now()).toISOString(),
     source: RECEIPT_SOURCE,
   };
@@ -1754,7 +1844,12 @@ async function verifyOperation(input, deps) {
     input.commit === undefined
       ? readApprovalArtifact(input, deps.fs)
       : await readArtifactAtCommit(input, input.commit, deps);
-  const view = viewForArtifact(artifact, kind);
+  // A run approval compares the file digest alone, so a changed file is `stale` whatever became of
+  // its view, status or packages.
+  const view =
+    kind === 'run-concept'
+      ? { digest: approvalDigest({ kind, contentSha256: artifact.bytesHash }) }
+      : viewForArtifact(artifact, kind);
   const repository = await repositoryIdentity(gitContext(deps.runner), artifact.cwdReal, {
     kind,
     hiddenMode,
@@ -1837,8 +1932,8 @@ async function verifyOperation(input, deps) {
   }
   return {
     ...decision,
-    line: intentApprovalLine(decision),
-    serializationVersion: SERIALIZATION_VERSION,
+    line: decisionLine(decision),
+    serializationVersion: serializationVersionOf(kind),
     ...viewSource,
     ...(includeReceiptSnapshot && decision.state === 'approved' && decision.source === 'receipt'
       ? { receiptSnapshot: stored }

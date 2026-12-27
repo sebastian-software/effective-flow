@@ -8,6 +8,9 @@
 - **Approval view**: The bounded part of a plan or concept that presents the intent for a human decision. Avoid: review result.
 - **Concept package**: A numbered work package in a concept's roadmap; a plan refers to it as `<concept name>#<N>`. Avoid: planning package.
 - **Requirement delta**: A proposed change to one stable requirement in a capability spec. Avoid: implementation step.
+- **Concept run**: An unattended run that implements the work packages of one approved concept file. Avoid: autopilot run.
+- **Run approval**: A person's approval of the exact bytes of a whole concept file for a concept run. Avoid: concept approval, intent approval.
+- **Observer approval**: The approval that the session leading a concept run records under its own name for one work package's plan. Avoid: intent approval, receipt.
 
 ## Delivery terms
 

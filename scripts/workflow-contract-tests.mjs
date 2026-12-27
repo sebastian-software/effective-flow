@@ -22,6 +22,7 @@ export const NO_MAPPED_TESTS_STATUS = 3;
 const COMMON = [
   'automation-emission-guard',
   'build-lib',
+  'concept-run-rules-contract',
   'context-budget',
   'delegation-mandate-contract',
   'effective-flow-mechanics',
@@ -51,6 +52,7 @@ const COMMON = [
 // These files scan every src/shared fragment and assert on each one.
 const SHARED_SCANS = [
   'automation-emission-guard',
+  'concept-run-rules-contract',
   'delegation-mandate-contract',
   'execution-profile-contract',
   'full-suite-limits-contract',
@@ -76,7 +78,12 @@ const SHARED_SCANS = [
   'worktree-lifecycle-contract',
 ];
 // These files guard RUNTIME_SCRIPT_FILES shipping or scan every src/scripts module.
-const SCRIPT_SCANS = ['effective-flow-mechanics', 'execution-profile-contract', 'plan-publication'];
+const SCRIPT_SCANS = [
+  'concept-run-rules-contract',
+  'effective-flow-mechanics',
+  'execution-profile-contract',
+  'plan-publication',
+];
 const MAPPING = {
   'AGENTS.md': ['build-lib', 'structure-gate', 'workflow-contracts'],
   'README.md.src': ['build-lib'],
@@ -97,6 +104,7 @@ const MAPPING = {
     'build-lib',
     'build-validation-budget-contract',
     'capacity-refusal-retry-contract',
+    'concept-run-rules-contract',
     'delegation-mandate-contract',
     'execution-profile-rendering',
     'full-suite-limits-contract',
@@ -110,12 +118,24 @@ const MAPPING = {
   'src/agents/test-writer.md': [
     'build-lib',
     'build-validation-budget-contract',
+    'concept-run-rules-contract',
     'delegation-mandate-contract',
     'execution-profile-rendering',
     'full-suite-limits-contract',
     'top-level-gate-run-contract',
     'validation-environment-fallback-contract',
     'worker-capabilities',
+  ],
+  'src/scripts/autopilot-core.mjs': [
+    ...SCRIPT_SCANS,
+    'approved-plan-implementation-contract',
+    'autopilot-core',
+    'autopilot-delivery-base',
+    'issue-buddy',
+    'overview-core',
+    'planning-claim',
+    'remote-tracker',
+    'scored-decisions-contract',
   ],
   'src/scripts/claude-settings-core.mjs': [
     ...SCRIPT_SCANS,
@@ -130,6 +150,12 @@ const MAPPING = {
   ],
   'src/scripts/concept-facts.mjs': [...SCRIPT_SCANS, 'concept-facts-core'],
   'src/scripts/concept-facts-core.mjs': [...SCRIPT_SCANS, 'concept-facts-core'],
+  'src/scripts/concept-run-approval.mjs': [...SCRIPT_SCANS, 'concept-run-approval-core'],
+  'src/scripts/concept-run-approval-core.mjs': [
+    ...SCRIPT_SCANS,
+    'autopilot-core',
+    'concept-run-approval-core',
+  ],
   'src/scripts/config-resolve-core.mjs': [
     ...SCRIPT_SCANS,
     'backlog-audit-core',
@@ -220,6 +246,33 @@ const MAPPING = {
     'pilot-measurement-orphans',
     'pilot-measurement-timing',
   ],
+  'src/scripts/plan-approval.mjs': [
+    ...SCRIPT_SCANS,
+    'flow-upgrade-merge',
+    'plan-approval',
+    'requirement-deltas',
+  ],
+  'src/scripts/plan-approval-core.mjs': [
+    ...SCRIPT_SCANS,
+    'autopilot-core',
+    'concept-run-approval-core',
+    'flow-upgrade-candidate',
+    'flow-upgrade-cli',
+    'flow-upgrade-hidden',
+    'flow-upgrade-merge',
+    'flow-upgrade-resume',
+    'foundation-acceptance',
+    'foundation-core',
+    'issue-plan-core',
+    'issue-state-sync',
+    'plan-approval',
+    'plan-approval-core',
+    'plan-overlap-core',
+    'plan-publication-git',
+    'requirement-deltas',
+    'requirement-deltas-core',
+    'requirement-deltas-hidden-core',
+  ],
   'src/scripts/plan-lint-core.mjs': [
     ...SCRIPT_SCANS,
     'build-lib',
@@ -283,6 +336,7 @@ const MAPPING = {
     'remote-tracker',
   ],
   'src/scripts/requirement-deltas-merge-core.mjs': [
+    'concept-run-rules-contract',
     'plan-approval-core',
     'process-runner',
     'requirement-deltas',
@@ -301,6 +355,16 @@ const MAPPING = {
     'requirement-deltas-hidden-core',
   ],
   'src/scripts/setup-status-core.mjs': [...SCRIPT_SCANS, 'build-lib', 'setup-status-core'],
+  'src/shared/autopilot-blockers.md': [
+    ...SHARED_SCANS,
+    'approved-plan-implementation-contract',
+    'autopilot-hidden-mode',
+    'scored-decisions-contract',
+  ],
+  'src/shared/autopilot-intent-gates.md': [
+    ...SHARED_SCANS,
+    'approved-plan-implementation-contract',
+  ],
   'src/shared/build-delegated-run.md': [
     ...SHARED_SCANS,
     'build-lib',
@@ -320,6 +384,7 @@ const MAPPING = {
     'validation-environment-fallback-contract',
   ],
   'src/shared/caller-owned-commit.md': [...SHARED_SCANS, 'iterate-quick-validation-contract'],
+  'src/shared/concept-run-rules.md': [...SHARED_SCANS, 'scored-decisions-contract'],
   'src/shared/config-migration.md': [...SHARED_SCANS, 'execution-location-contract'],
   'src/shared/deferred-gate-continuation.md': [...SHARED_SCANS, 'merge-gate-eval'],
   'src/shared/delegation-mandate.md': [
@@ -342,6 +407,11 @@ const MAPPING = {
   ],
   'src/shared/host-pr-watch.md': [...SHARED_SCANS, 'capture-contract'],
   'src/shared/issue-tracker.md': [...SHARED_SCANS],
+  'src/shared/material-change-gate.md': [
+    ...SHARED_SCANS,
+    'approved-plan-implementation-contract',
+    'system-state-contract',
+  ],
   'src/shared/merge-gate-configured-reviewer.md': [...SHARED_SCANS, 'repair-attempt-contract'],
   'src/shared/merge-gate-delegated-run.md': [
     ...SHARED_SCANS,
@@ -365,7 +435,9 @@ const MAPPING = {
     'setup-status-core',
     'triage-contract',
   ],
+  'src/shared/new-required-dependency.md': [...SHARED_SCANS, 'new-required-dependency-contract'],
   'src/shared/next-steps.md': [...SHARED_SCANS, 'build-lib', 'capture-contract', 'triage-contract'],
+  'src/shared/plan-approval.md': [...SHARED_SCANS, 'concept-approval-contract', 'plan-approval'],
   'src/shared/plan-concept-package.md': [...SHARED_SCANS],
   'src/shared/pr-review-comments.md': [
     ...SHARED_SCANS,
@@ -392,6 +464,7 @@ const MAPPING = {
     'scored-decisions-contract',
     'session-contracts',
     'standard-workflow-fit-contract',
+    'system-state-contract',
   ],
   'src/shared/unresolved-review-report.md': [
     ...SHARED_SCANS,

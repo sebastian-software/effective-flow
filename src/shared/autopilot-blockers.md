@@ -7,7 +7,8 @@ clarity gate, the decision cap, a local-only security finding), a plan that did 
 `Approved` with zero open points (`plan-not-approved`), an appendix scan finding
 (`appendix-scan`), a failure after branch creation (`post-branch-failure`) and a worktree path a
 loaded instruction forbids (`worktree-location-conflict`, `worktree-conflict-stop`), and the gate
-stops below. Record each one with `blocker-record` as `scored-decisions` "Records" defines, unless
+stops below. In a concept run, a blocking open point of the plan that names `concept-boundary` is
+recorded as that kind instead of `plan-not-approved`. Record each one with `blocker-record` as `scored-decisions` "Records" defines, unless
 the helper already recorded it.
 
 ```lazy-include
@@ -33,9 +34,9 @@ choose exactly one ending below.
 
 ### Gate stop
 
-`intent-not-approved`, `moved-head`, `material-change` and `implementation-claimed` write nothing
-to the forge, whatever else stands: no push, no appendix, no description update and no plan-only
-draft. `pr-appendix` returns `withheld` and `appendix-merge` refuses with `APPENDIX_WITHHELD`. A stop
+`intent-not-approved`, `moved-head`, `material-change`, `implementation-claimed` and, in a concept
+run only, `concept-boundary` (`concept-run-rules`) write nothing to the forge, whatever else
+stands: no push, no appendix, no description update and no plan-only draft. `pr-appendix` returns `withheld` and `appendix-merge` refuses with `APPENDIX_WITHHELD`. A stop
 before any implementation write (the entry gate, the plan-on-base claim) withdraws the run-owned
 worktree with one `worktree remove` call, so a rerun after approval provisions again: the delivery
 worktree, whose `retain` policy keeps the branch, or the plan-on-base worktree as "Plan on the

@@ -155,6 +155,8 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'claude-settings-core.mjs',
   'concept-facts-core.mjs',
   'concept-facts.mjs',
+  'concept-run-approval-core.mjs',
+  'concept-run-approval.mjs',
   'config-resolve-core.mjs',
   'config-resolve.mjs',
   'conflict-validation-core.mjs',

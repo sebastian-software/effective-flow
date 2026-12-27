@@ -280,6 +280,8 @@ const RUNTIME_SCRIPT_FILES = [
   'flow-upgrade-tracker-core.mjs',
   'concept-facts.mjs',
   'concept-facts-core.mjs',
+  'concept-run-approval.mjs',
+  'concept-run-approval-core.mjs',
   'requirement-deltas-delivery-core.mjs',
   'requirement-deltas-forge-attempt-core.mjs',
   'requirement-deltas-forge-squash-core.mjs',
