@@ -1,8 +1,10 @@
 # Load merge-gate instructions in fewer model turns on Claude
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Refactoring (`effective-flow refactor`)
+
+**Outcome:** Leave as is. The candidate loads the instructions in far fewer turns, but every pair cost more. No file under `src/` or `test/` changes. See "Measurement result and decision".
 
 ## Approval view
 
@@ -100,6 +102,54 @@ Six recorded delegated runs on t3-2, 2026-12-22 to 2026-12-26, all on `claude-so
 - **Truncation is detected in two ways.** For the two known files, the message names each file's last line, so a missing range is evident. For every other file, a read without a limit carries the tool's own partial-view notice. In both cases the run reads the missing lines before it acts. Shell reads of skill files are ruled out.
 - **This measurement runs before the one of the parallel plan** ("fewer model turns when reading" in subagents). The user confirmed this order on 2026-12-27. It is smaller and touches one helper. If the general reading rule came first, it could change how the gate loads its instructions and blur this comparison. The second measurement then starts from a `develop` that already contains the result of the first. The two never swap the installed skill in the same period.
 
+## Measurement result and decision
+
+Measured on 2026-12-27 on t3-2, on Claude in T3 Code. All runs used `claude-sonnet-5-6`.
+
+**Arms:**
+
+| Arm             | Commit                      | `tools/merge-gate.md`     | `shared/merge-gate-delegated-run.md` |
+| --------------- | --------------------------- | ------------------------- | ------------------------------------ |
+| A, today's text | `795c680e`                  | 1,114 lines, 96,624 bytes | 2,024 lines, 169,258 bytes           |
+| B, candidate    | one unpublished commit on A | 1,114 lines, 96,624 bytes | 2,026 lines                          |
+
+The two builds differed only in the handoff helper and the fragment. B used ranges of 550 lines instead of the drafted 600, because one 600-line range exceeded the 55,000-byte limit. The fragment sentence was the draft of step 6. The frozen message was the draft with these ranges: `${tool}` lines 1-550, 551-1100 and 1101-1114; `${fragment}` lines 1-550, 551-1100, 1101-1650 and 1651-2026.
+
+**Stage 1:** the recorded gate runs on t3 and t3-2 used `claude-sonnet-5-5`, so arm A was run once outside the pairs. It needed 29 turns, 10 of them loading turns, and spent six turns on opening the two always-needed files. The problem still existed, so Stage 2 followed.
+
+**Pairs** (cost in weighted token units; negative means B was worse):
+
+| Measure               | A1, A2, A3                | B1, B2, B3                    | Reduction per pair     | Median reduction | Threshold           |
+| --------------------- | ------------------------- | ----------------------------- | ---------------------- | ---------------- | ------------------- |
+| Loading turns         | 8, 10, 10                 | 4, 3, 4                       | 50.0%, 70.0%, 60.0%    | 60.0%            | at least 30%: met   |
+| Estimated cost        | 669,857, 798,642, 791,471 | 1,034,511, 1,004,720, 915,547 | -54.4%, -25.8%, -15.7% | -25.8%           | at least 5%: missed |
+| All turns             | 21, 23, 26                | 28, 26, 23                    | -33.3%, -13.0%, 11.5%  | -13.0%           | none                |
+| Run time in seconds   | 109, 114, 117             | 142, 131, 128                 | -30.3%, -14.9%, -9.4%  | -14.9%           | none                |
+| Cost of loading turns | 241,035, 272,191, 245,010 | 125,874, 139,816, 180,337     | 47.8%, 48.6%, 26.4%    | 47.8%            | none                |
+
+| Measure             | A median (range)             | B median (range)                 |
+| ------------------- | ---------------------------- | -------------------------------- |
+| Loading turns       | 10 (8 to 10)                 | 4 (3 to 4)                       |
+| Estimated cost      | 791,471 (669,857 to 798,642) | 1,004,720 (915,547 to 1,034,511) |
+| All turns           | 23 (21 to 26)                | 26 (23 to 28)                    |
+| Run time in seconds | 114 (109 to 117)             | 131 (128 to 142)                 |
+
+The pairs agree that B is dearer and the median is outside 3% to 7%, so no extension was due. Seven delegated runs were used, all valid.
+
+**Gate:** the verdict, stop reason, checks and reviewer items were equal in all runs, and nothing was written to the pull request. The helper-operation rule failed: every B run called `memory migrate-directory`, and single B runs called `pr-wake-wait` or `forge-squash-verify`, none of which any A run used. The migration call is not a fault of B: its load trigger fires before the first write below `.effective-flow/`, and no A run read that file.
+
+**Coverage:** every B run read both always-needed files completely and left no cut-off unread. Every other file it opened was read whole. One B run loaded `requirement-deltas.md` and `review-bot-state-observation.md` before their triggers, which fails the condition. One B run did not read `deferred-gate-continuation.md`; whether its trigger fired was not established. Gaps in A, reported separately: no A run read `effective-flow-dir-migration.md`, and two of three left parts of opened files unread, among them more than half of `host-pr-watch.md`.
+
+**Probable reason for the cost:** most of the extra cost is cache reads, 494,000 to 611,000 units in B against 324,000 to 411,000 in A. In B the full instruction text is in the context from the second turn on, and B read more files whole, so every later turn processes a larger history. B also used more turns outside loading. The measurement does not separate these causes.
+
+**Decision:** leave as is. The cost threshold is missed in every pair, and the gate and coverage conditions fail as well.
+
+**Limits:** three pairs, one test pull request that needed no repair, one host, one model. The estimate weights input 1, cache write 1.25, cache read 0.1 and output 5.
+
+**Deviations:** a one-time migration marker created by each B run was set aside so that every run started from the same state. The full suite and the evals were not run for the candidate; its targeted tests passed.
+
+**Restored:** both skill links point to their recorded target at version 2.1.0 (24a34048), the Codex link never changed, and the test pull request is closed unmerged with its branch deleted.
+
 ## Affected files
 
 On adoption:
@@ -192,13 +242,13 @@ Raw data stays private under `<RUNTIME_STATE_ROOT>/.effective-flow/investigation
 
 ## Acceptance criteria
 
-- [ ] The plan names the model of the evaluated runs and in how many turns the unchanged skill loaded the two always-needed files, from recorded runs or from arm A.
-- [ ] Until this plan's delivery, no measurement of the parallel plan has started, and no other one ran between the first link change and the verified restore.
-- [ ] One of three endings is recorded: Stage 1 stopped with "leave as is"; fewer than three valid pairs were possible, which also means "leave as is"; or at least three valid pairs are compared and the plan states median and range per arm for turns, loading turns, run time and weighted cost.
-- [ ] For every valid pair, the plan states whether the gate decision, the mandatory checks and the instruction coverage are equal. A failed coverage or gate condition of step 10 leads to "leave as is".
-- [ ] On "adopt": a Claude handoff yields the frozen message with exact ranges covering both files; every other handoff, and any failure to read the two files, yields today's message byte for byte; `src/shared/merge-gate-delegated-run.md` differs only by the one sentence, which matches the frozen wording. On "leave as is": nothing under `src/` or `test/` changes.
-- [ ] If the measurement was prepared: the Claude skill link and version equal the record from before the first run, the Codex skill link is unchanged, and the test pull request is closed unmerged with its branch deleted.
-- [ ] The plan and the pull request contain only aggregated figures, with no session content and no names of other repositories or pull requests from recorded sessions.
+- [x] The plan names the model of the evaluated runs and in how many turns the unchanged skill loaded the two always-needed files, from recorded runs or from arm A.
+- [x] Until this plan's delivery, no measurement of the parallel plan has started, and no other one ran between the first link change and the verified restore.
+- [x] One of three endings is recorded: Stage 1 stopped with "leave as is"; fewer than three valid pairs were possible, which also means "leave as is"; or at least three valid pairs are compared and the plan states median and range per arm for turns, loading turns, run time and weighted cost.
+- [x] For every valid pair, the plan states whether the gate decision, the mandatory checks and the instruction coverage are equal. A failed coverage or gate condition of step 10 leads to "leave as is".
+- [x] On "adopt": a Claude handoff yields the frozen message with exact ranges covering both files; every other handoff, and any failure to read the two files, yields today's message byte for byte; `src/shared/merge-gate-delegated-run.md` differs only by the one sentence, which matches the frozen wording. On "leave as is": nothing under `src/` or `test/` changes.
+- [x] If the measurement was prepared: the Claude skill link and version equal the record from before the first run, the Codex skill link is unchanged, and the test pull request is closed unmerged with its branch deleted.
+- [x] The plan and the pull request contain only aggregated figures, with no session content and no names of other repositories or pull requests from recorded sessions.
 
 ## Validation plan
 
