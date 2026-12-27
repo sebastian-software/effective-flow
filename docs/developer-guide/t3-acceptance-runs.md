@@ -68,7 +68,8 @@ about 45 seconds, and the agent reported "ten minutes" and "over 20 minutes" alt
 
 Report every duration from host timestamps only: thread `createdAt` and `updatedAt`, run
 `startedAt` and `completedAt`, PR check completion times and wake times. Never derive a duration
-from a requested timeout or an estimate.
+from a requested timeout or an estimate. Name the time zone when you quote a single
+timestamp.
 
 ### Waits for work started during a run
 
