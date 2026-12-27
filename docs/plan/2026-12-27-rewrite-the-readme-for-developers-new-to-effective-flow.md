@@ -63,16 +63,16 @@ Verified problems in `README.md.src`:
 
 ## Affected files
 
-| File                                  | Description                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `README.md.src`                       | Rewritten and reordered as described below; the `mdtheme:badges` markers stay.                                                                                                                                                                                                                                                                                                                                   |
-| `README.md`                           | Regenerated with `mise run readme:write`, never edited by hand.                                                                                                                                                                                                                                                                                                                                                  |
-| `docs/user-guide/getting-started.md`  | Remove the claim that the repository is private and the reference to the closed issue #143; add the preparation of existing repositories before the section "The typical flow: Plan → Build → Pull Request"; in "Starting a new project", say that setup collects the delivery settings and hands an existing product over to `flow-upgrade` without writing a configuration.                                    |
-| `docs/user-guide/tools-setup.md`      | "New project or existing product": `flow-upgrade` is available, and setup hands existing products over to it. Correct the recovery sentence: before `flow-upgrade` has delivered anything, running setup again is enough.                                                                                                                                                                                        |
-| `docs/user-guide/tools-understand.md` | `foundation`: drop "coming" for `flow-upgrade` in both places.                                                                                                                                                                                                                                                                                                                                                   |
-| `docs/user-guide/flow-upgrade.md`     | Replace the paragraph that calls the 2.0 release pending; say that a repository with existing code needs this step on first use too. Adjust the first sentence of "Before you start": Effective Flow 2.0 or newer; on first use, start with `/effective-flow setup`, which hands its settings over. Say there too that the `.gitignore` change from `setup` must be committed before the migration is confirmed. |
-| `docs/user-guide/configuration.md`    | Introduction: safe defaults apply to individual unset keys, but a repository must be prepared once with `setup`, and with `flow-upgrade` when it holds code.                                                                                                                                                                                                                                                     |
-| `docs/user-guide/troubleshooting.md`  | "There is no project-setup ADR": most tools stop without configuration; name the same two routes.                                                                                                                                                                                                                                                                                                                |
+| File                                  | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `README.md.src`                       | Rewritten and reordered as described below; the `mdtheme:badges` markers stay.                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `README.md`                           | Regenerated with `mise run readme:write`, never edited by hand.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `docs/user-guide/getting-started.md`  | Remove the claim that the repository is private and the reference to the closed issue #143; add a section on preparing a repository, for new projects and existing code, before the section "The typical flow: Plan → Build → Pull Request"; in "The typical flow", say that `plan` suggests `apply <plan file>` and that it starts the recommended tool; in "Starting a new project", say that setup collects the delivery settings and hands an existing product over to `flow-upgrade` without writing a configuration. |
+| `docs/user-guide/tools-setup.md`      | "New project or existing product": `flow-upgrade` is available, and setup hands existing products over to it. Correct the recovery sentence: before `flow-upgrade` has delivered anything, running setup again is enough.                                                                                                                                                                                                                                                                                                  |
+| `docs/user-guide/tools-understand.md` | `foundation`: drop "coming" for `flow-upgrade` in both places.                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `docs/user-guide/flow-upgrade.md`     | Replace the paragraph that calls the 2.0 release pending; say that a repository with existing code needs this step on first use too. Adjust the first sentence of "Before you start": Effective Flow 2.0 or newer; on first use, start with `/effective-flow setup`, which hands its settings over. Say there too that the `.gitignore` change from `setup` must be committed before the migration is confirmed.                                                                                                           |
+| `docs/user-guide/configuration.md`    | Introduction: safe defaults apply to individual unset keys, but a repository must be prepared once with `setup`, and with `flow-upgrade` when it holds code.                                                                                                                                                                                                                                                                                                                                                               |
+| `docs/user-guide/troubleshooting.md`  | "There is no project-setup ADR": most tools stop without configuration; name the same two routes.                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 ## Implementation details
 
@@ -81,18 +81,19 @@ Verified problems in `README.md.src`:
 1. **Opening** (below the badges, at most 90 words, no tool list). It answers what this is, what it does for me and where it runs. Direction for the copy, to be refined by the writer: "Effective Flow gives your coding agent a structured way to work. You describe a task. It clarifies the requirement with you, writes a plan, implements it with tests and documentation, reviews the result and delivers it. It is a skill for Claude Code and Codex: one command, `/effective-flow <tool>`, with a tool for each step."
 2. **How it works.** Walk through one small feature in a repository that is already set up, and say so with a link to Quick start:
    - `/effective-flow plan "<task>"` asks questions where something is unclear and writes a plan file to `docs/plan/`, without touching code.
-   - The reader checks the plan. This is the point where they steer the result.
+   - The reader checks the plan. This is the point where they steer the result. Before it ends, `plan` may ask a few more questions: whether to review the plan more deeply, whether the reader approves it and, with pull requests, whether to publish it as a draft.
+   - `plan` closes by suggesting `/effective-flow apply <plan file>`. Say in one sentence that `apply` starts the tool the plan recommends, here `build`, so the reader recognizes the suggestion and can use either command.
    - `/effective-flow build <plan file>` implements the plan in its own Git worktree, including tests, docs, validation and review.
    - How the result comes back is what the reader chose in `setup`: merged into the local base branch, or opened as a pull request on GitHub or Gitea. `setup guided` also offers to leave a branch standing.
    - Close with one sentence: a run ends with a suggested next step when there is one, and small tasks can skip the plan, for example `/effective-flow fix "<bug>"`. Link to `docs/user-guide/getting-started.md` for the longer version.
 3. **Quick start,** as numbered steps:
    1. Requirements: Claude Code or Codex, Git, and Node.js 22 or newer. For pull requests also a GitHub or Gitea remote and its command-line client, signed in.
    2. Install. Say that DALO itself must be installed first, with the existing link. Keep the DALO command block unchanged. In the Skills CLI block and its introduction use `skills@^1` instead of `1.5.19` (`docs/developer-guide/release-and-installation.md` gives the reason). Keep the note on reviewing DALO's audit findings unchanged in substance.
-   3. Prepare the repository once with `/effective-flow setup` (`$effective-flow setup` in Codex and T3 Code; name the prefix rule here). `setup` asks for a workflow profile: **Fully local** merges results into the local branch, **Forge + issues** opens pull requests on GitHub or Gitea. Keep **Standard** visibility unless the team has not adopted Effective Flow. Link to `docs/user-guide/getting-started.md#choose-a-workflow-topology`. Then show the two cases:
-      - **New project** (only a README, licence or similar files; a generated scaffold counts as existing code): make a first commit. For pull requests, connect the GitHub or Gitea repository and push that commit first. Run `setup`, choose **New project**, commit the files it wrote, and push them too for pull requests.
-      - **Existing code:** `setup` adds `.effective-flow/` to `.gitignore` where it is missing and leads to `/effective-flow flow-upgrade`, which proposes the project structure. Commit the `.gitignore` change before confirming the migration. Then review, confirm and deliver it. With pull requests it takes effect once the pull request is merged and the local branch is updated.
+   3. Prepare the repository once with `/effective-flow setup` (`$effective-flow setup` in Codex and T3 Code; name the prefix rule here). `setup` asks for a workflow profile: **Fully local** merges results into the local branch, **Forge + issues** opens pull requests on GitHub or Gitea. Keep **Standard** visibility unless the team has not adopted Effective Flow. Link to `docs/user-guide/getting-started.md#choose-a-workflow-topology`. Then show the two cases in at most three sentences each:
+      - **New project** (no code yet; a generated scaffold counts as existing code): make a first commit, run `setup`, choose **New project** and commit the files it wrote.
+      - **Existing code:** run `setup`, then `/effective-flow flow-upgrade`. It proposes the project structure, which the reader reviews and confirms.
 
-      Say plainly that the other tools stop until this is done.
+      Say plainly that the other tools stop until this is done. One link leads to the new preparation section in `getting-started.md`, which holds the details: pushing first with pull requests, committing the `.gitignore` change, and updating the local branch after the migration is merged.
 
    4. Start the first task with `/effective-flow plan "<task>"`. For an application whose shape is still open, start with `/effective-flow concept`; once the concept is approved, `/effective-flow foundation` turns it into the first plan. Link to `docs/user-guide/getting-started.md#starting-a-new-project`. The call without a tool name lists all tools.
 4. **Which tool do I need?** A table with the columns "I want to …", "Start with" and "Details", with these 14 rows in the order of a typical project: shape a new application (`concept`), record a problem as a GitHub or Gitea issue (`capture`, needs a configured tracker), find the cause of a bug (`investigate`), plan a change (`plan`), build a feature (`build`), fix a known bug (`fix`), improve structure without changing behavior (`refactor`), update documentation (`docs`), update dependencies in a Node project (`maintain`), check code (`review`), deliver local changes (`deliver`), get an open pull request merged (`merge-gate`), take an approved plan to a draft pull request unattended (`autopilot`), see where work stands (`overview`). The anchor for `merge-gate` is `tools-deliver.md#effective-flow-merge-gate-pr-reference`. Below the table, one sentence links to the complete tool reference in the user guide for the rest.
@@ -109,13 +110,17 @@ Verified problems in `README.md.src`:
 7. **Upgrading to Effective Flow 2.0.** Move below Language support, with commands and link unchanged. Its first sentence limits it to projects that already use Effective Flow 1.x and refers everyone else to Quick start.
 8. **Read on.** Exactly the two existing links, user guide first and developer guide second. `effective-flow docs` checks this.
 9. **Check what is removed.** For each statement dropped from the README, confirm that the user guide covers it, or the developer guide for technical statements. If one is missing there, report it instead of moving it silently.
-10. **Correct the user guide** at exactly the passages named under Affected files, checked against `src/tools/setup.md`, `src/shared/setup-new-project.md` and `src/tools/flow-upgrade.md`. Do not restructure these pages.
-11. **Generate and check** `README.md` as in the validation plan.
+10. **Write the preparation section** in `getting-started.md`. It carries the details the README leaves out:
+    - New project: for pull requests, connect the GitHub or Gitea repository and push the first commit before `setup`; afterwards push the files `setup` wrote as well.
+    - Existing code: `setup` adds `.effective-flow/` to `.gitignore` where it is missing. Commit that change before confirming the migration. With pull requests, the migration takes effect once its pull request is merged and the local branch is updated.
+11. **Correct the user guide** at exactly the passages named under Affected files, checked against `src/tools/setup.md`, `src/shared/setup-new-project.md` and `src/tools/flow-upgrade.md`. Do not restructure these pages.
+12. **Generate and check** `README.md` as in the validation plan.
 
 ### Edge cases
 
 - **Hidden mode:** `setup hidden` keeps configuration and plans untracked. It appears only as a benefit, not as a branch of the Quick start.
 - **Delivery:** the profile chosen in `setup` decides between local merge and pull request. No sentence may say that every run opens a pull request, or that every run merges locally.
+- **Details of the preparation:** the two following cases are explained in `getting-started.md`. The README names only the first commit and links there.
 - **Repository without commits:** `setup` stops before it writes the configuration, so the first commit comes before `setup`. The pull-request profiles also need that commit on the remote.
 - **Uncommitted `.gitignore`:** a local delivery of the migration needs a clean checkout, so the change `setup` makes must be committed first.
 - **Different prefixes:** the text uses `/effective-flow` throughout and explains `$effective-flow` once in Quick start, so examples are not doubled.
@@ -126,8 +131,9 @@ Verified problems in `README.md.src`:
 
 - [ ] `README.md.src` has the level-2 sections in this order: How it works, Quick start, Which tool do I need?, Why Effective Flow, Language support, Upgrading to Effective Flow 2.0, Read on.
 - [ ] The text before the first level-2 heading has at most 90 words, names no single tool, and says what Effective Flow does and that it runs in Claude Code and Codex.
-- [ ] How it works shows `plan` followed by `build` with the plan file, and says that the choice in `setup` decides between local merge and pull request.
-- [ ] Quick start names Node.js 22 or newer and the preparation step, names the profile choice and its effect on delivery, and covers a new project (first commit, pushed for pull requests; `setup`; commit the result) and existing code (`setup`, commit `.gitignore`, `flow-upgrade`, updated local branch). No sentence says that setup is optional or that Effective Flow works without configuration.
+- [ ] How it works shows `plan` followed by `build` with the plan file, and says that the choice in `setup` decides between local merge and pull request. It mentions that `plan` suggests `apply` and that `apply` starts the recommended tool.
+- [ ] Quick start names Node.js 22 or newer, the preparation step, and the profile choice with its effect on delivery. It covers a new project (first commit, `setup`, commit the result) and existing code (`setup`, `flow-upgrade`) in at most three sentences each and links to the preparation section. No sentence says that setup is optional or that Effective Flow works without configuration.
+- [ ] The preparation section in `getting-started.md` covers the push before and after `setup` with pull requests, the `.gitignore` commit before the migration is confirmed, and the updated local branch after the merge.
 - [ ] Every tool in the table exists in the router catalog, each row agrees with that tool's "Purpose" in the user guide (for `capture`, its opening description), and every row links to an existing heading there.
 - [ ] Read on contains exactly the two links to the user guide and the developer guide.
 - [ ] No paragraph is longer than five sentences, and the README source has fewer words than before the change.
@@ -139,11 +145,14 @@ Verified problems in `README.md.src`:
 
 ## Validation plan
 
+- **Before the first edit,** confirm that `mise which mdtheme` succeeds in the environment that runs the project tools. If `mise` or the pinned `mdtheme` is missing there, provide it first within the rules of that machine. Without it `README.md` cannot be generated. Never edit `README.md` by hand instead.
 - `mise install --locked`, `mise run readme:write`, then `mise run readme:check`.
 - During the work: `pnpm test:workflow-contracts README.md.src`; the user guide has no guaranteed mapping, so status 3 there means no coverage, not a failure. At the end, in CI order: `pnpm agent:check`, `pnpm test`, `node build.mjs`, `pnpm test:distribution`.
 - Compare word counts with `git show origin/develop:README.md.src | wc -w`, and check each relative link and anchor against its target file.
 - Fresh-reader check: a read-only sub-agent receives only the README text and the questions from the acceptance criteria. Compare its answers with the shipped behavior of the structure gate, `setup` and delivery, not with the guide alone.
 - Preflight check: in temporary repositories (one empty, one with code), confirm after `node build.mjs` with `dist/portable/effective-flow/scripts/structure-gate.mjs preflight` that `plan` stops before the preparation step and that `setup` and `flow-upgrade` are admitted. For the empty one, confirm that `plan` proceeds with the configuration that **New project** writes. Check the wording for a repository without commits against `src/shared/setup-profiles.md`.
+- Existing-code path: in a temporary repository with code and no remote, run `setup` (**Fully local**) and `flow-upgrade` from the new build up to the merged migration, following only the README and the preparation section. Then confirm that the preflight admits `plan`. If this needs an interactive session the run does not have, report the check as open instead of passed.
+- Ask one developer who does not know Effective Flow to read the README before the pull request is merged. The sub-agent check shows only that the answers are in the text, not that a person finds them easily. This is a recommendation to the maintainer and does not block the run.
 - View the rendered README on the pull-request branch, including the table at a narrow width.
 
 ## Assumptions and open points
@@ -160,6 +169,32 @@ Verified problems in `README.md.src`:
 
 | Area            | Critical | Important | Note |
 | --------------- | -------: | --------: | ---: |
+| Architecture    |        0 |         0 |    0 |
+| Security        |        0 |         0 |    0 |
+| Data protection |        0 |         0 |    0 |
+| Error cases     |        0 |         1 |    0 |
+| Testability     |        0 |         1 |    2 |
+| Scope           |        0 |         1 |    0 |
+| Maintainability |        0 |         0 |    0 |
+
+### Findings
+
+This pass was made by the session that wrote the plan, not by an independent reviewer. All findings are incorporated.
+
+- Error cases, Important: the worked example showed `build`, while `plan` itself suggests `apply`. The example now explains both.
+- Scope, Important: Quick start had collected so many special cases that it contradicted the rule "the README explains, the user guide specifies". The details move to a preparation section in `getting-started.md`.
+- Testability, Important: generating `README.md` needs `mise` and `mdtheme`, which an environment may lack. The check now comes before the first edit.
+- Testability, Note: the preflight check did not cover existing code up to an admitted `plan`. Added.
+- Testability, Note: the fresh-reader check by a sub-agent does not prove that a person understands the text. A human reader is recommended.
+
+### Review history (2026-12-27, deep review)
+
+Result at that time: Approved
+
+#### Summary
+
+| Area            | Critical | Important | Note |
+| --------------- | -------: | --------: | ---: |
 | Architecture    |        0 |         1 |    0 |
 | Security        |        0 |         0 |    0 |
 | Data protection |        0 |         0 |    0 |
@@ -168,7 +203,7 @@ Verified problems in `README.md.src`:
 | Scope           |        0 |         1 |    1 |
 | Maintainability |        0 |         0 |    1 |
 
-### Findings
+#### Findings
 
 All findings are incorporated.
 
