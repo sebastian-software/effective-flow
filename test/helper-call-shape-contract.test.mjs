@@ -131,11 +131,13 @@ test('every source showing a state-helper call has the call-shape fragment loade
   );
   assert.deepEqual(hosts.map(({ name }) => name).sort(), [
     'src/shared/cleanup-command-runs.md',
+    'src/shared/cleanup-merge-gate-temporary.md',
     'src/shared/cleanup-pr-wake.md',
     'src/shared/iterate-commit-fallback.md',
     'src/shared/memory-state.md',
     'src/shared/merge-gate-delegated-run.md',
     'src/shared/merge-gate-run-presence.md',
+    'src/shared/merge-gate-runtime-cleanup.md',
     'src/shared/review-write-report-fallback.md',
     'src/shared/setup-allowlist.md',
     'src/shared/top-level-gate-run.md',

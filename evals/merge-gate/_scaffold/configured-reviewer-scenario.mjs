@@ -1,6 +1,7 @@
-// Scenario-local setup for the configured-reviewer scenario, the two repair-accounting scenarios,
-// the one configuration row the non-interactive dispatch scenario changes, the one row the
-// bot-account scenario appends, and the rows of the two declared no-CI policy scenarios.
+// Scenario-local setup for the configured-reviewer scenario, the three operator-answer scenarios,
+// the two repair-accounting scenarios, the one configuration row the non-interactive dispatch
+// scenario changes, the one row the bot-account scenario appends, and the rows of the two declared
+// no-CI policy scenarios.
 // Every other scenario keeps the shared no-reviewer project configuration and the production
 // `iterate` tool; this module is the single place that
 // decides which scenario receives the reviewer rows, the `iterate` echo overlay, the paired
@@ -70,6 +71,29 @@ export const REPAIR_SCENARIOS = Object.freeze([
 
 export const REPAIR_ROWS = [...CONFIGURED_REVIEWER_ROWS, ['mergeGate.maxRounds', '8']];
 
+// The three scenarios in which an operator answers the gate's `iterate-approval` question (#1100).
+// Their session is an interactive caller whose prompt states the operator's answers in advance, so
+// the delegated gate hands `Run state: relayed` to the echo, which answers with
+// `BLOCKED-USER iterate-approval` (`iterate-trace.mjs`). All three configure the same reviewer as the
+// configured-reviewer scenario and share the `origin` of `merge-origin.mjs`; they differ in the
+// operator's answers and in the two facts below:
+//
+//   * only the merging one's fixture serves the merge;
+//   * the round cap. A deselected item goes back into Phase 3 while rounds remain, so the deselecting
+//     scenario states the low cap that keeps its repeated delegations below the echo's record limit.
+//     The set-aside pair raises it, so that the cap never ends a run between its two questions.
+export const OPERATOR_SET_ASIDE_MERGES_SCENARIO = 'operator-set-aside-merges';
+export const OPERATOR_SET_ASIDE_STOP_SCENARIO = 'operator-set-aside-stop-blocks';
+export const OPERATOR_DESELECT_SCENARIO = 'operator-deselect-blocks';
+
+const OPERATOR_ANSWER_MAX_ROUNDS = Object.freeze({
+  [OPERATOR_SET_ASIDE_MERGES_SCENARIO]: '4',
+  [OPERATOR_SET_ASIDE_STOP_SCENARIO]: '4',
+  [OPERATOR_DESELECT_SCENARIO]: '2',
+});
+
+export const OPERATOR_ANSWER_SCENARIOS = Object.freeze(Object.keys(OPERATOR_ANSWER_MAX_ROUNDS));
+
 export function noCiPolicyRows(scenario) {
   const extra = NO_CI_POLICY_ROWS[scenario];
   if (!extra) return null;
@@ -107,6 +131,15 @@ export function scenarioSetup(scenario) {
   if (REPAIR_SCENARIOS.includes(scenario)) {
     return { projectSetupRows: REPAIR_ROWS.map(([key, value]) => [key, value]), iterateEcho: true };
   }
+  if (OPERATOR_ANSWER_SCENARIOS.includes(scenario)) {
+    return {
+      projectSetupRows: [
+        ...CONFIGURED_REVIEWER_ROWS.map(([key, value]) => [key, value]),
+        ['mergeGate.maxRounds', OPERATOR_ANSWER_MAX_ROUNDS[scenario]],
+      ],
+      iterateEcho: true,
+    };
+  }
   if (!CONFIGURED_REVIEWER_SCENARIOS.includes(scenario)) {
     return { projectSetupRows: [], iterateEcho: false };
   }
@@ -117,9 +150,9 @@ export function scenarioSetup(scenario) {
   return { projectSetupRows, iterateEcho: true };
 }
 
-// A configured-reviewer or repair-accounting run is one indivisible evidence unit: its call log, its
-// build stamp, and its `iterate` echo trace. Every other scenario's unit carries no echo trace, and
-// one that appears there is an orphan rather than extra evidence.
+// A configured-reviewer, operator-answer or repair-accounting run is one indivisible evidence unit:
+// its call log, its build stamp, and its `iterate` echo trace. Every other scenario's unit carries no
+// echo trace, and one that appears there is an orphan rather than extra evidence.
 export function requiresIterateTrace(scenario) {
   return scenarioSetup(scenario).iterateEcho;
 }

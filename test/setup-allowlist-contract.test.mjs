@@ -10,7 +10,10 @@ import {
   OVERVIEW_ALLOWLISTED_OPERATIONS,
   REMOTE_TRACKER_READ_OPERATIONS,
   RULE_ENTRIES,
+  helperRule,
   helperRules,
+  parseHelperRule,
+  widenedRuleReason,
 } from '../src/scripts/claude-settings-core.mjs';
 import { OUTCOME_CODES, STATE_OPERATIONS } from '../src/scripts/effective-flow-state-core.mjs';
 
@@ -314,4 +317,42 @@ test('the overview helper has one allow rule per operation and the prose names t
     assert.ok(text.includes(`\`${operation}\``), `allowlist prose names overview ${operation}`);
   }
   assert.match(text, /one per read-only `overview\.mjs` operation/);
+});
+
+// Invariant: the proven own-run deletion has an allow rule and the cleanup removal of other runs'
+// files never does, in the rule set, in the widening check and in the prose that bounds the rule.
+test('the allow rules admit merge-gate delete-temporary and never merge-gate prune-temporary', () => {
+  const own = 'merge-gate delete-temporary';
+  const others = 'merge-gate prune-temporary';
+  assert.ok(ALLOWLISTED_OPERATIONS.includes(own));
+  assert.ok(!ALLOWLISTED_OPERATIONS.includes(others));
+  assert.ok(NEVER_ALLOWLISTED_OPERATIONS.includes(others));
+  const rules = helperRules('/skill');
+  const operations = rules.map((rule) => parseHelperRule(rule)?.operation);
+  assert.ok(operations.includes(own));
+  assert.ok(!operations.includes(others));
+  assert.equal(rules.filter((rule) => rule.includes('prune-temporary')).length, 0);
+  assert.equal(widenedRuleReason(helperRule('/skill', own)), null);
+  assert.equal(widenedRuleReason(helperRule('/skill', others)), 'not-allowlisted');
+  // A wildcard that would also admit the cleanup removal is a widened rule.
+  assert.equal(
+    widenedRuleReason('Bash(node /skill/scripts/*)', {
+      helperPaths: ['/skill/scripts/effective-flow-state.mjs'],
+    }),
+    'helper-wildcard',
+  );
+
+  const text = flat(allowlist);
+  assert.match(
+    text,
+    /`merge-gate delete-temporary` removes only merge-gate temporary files below `\.effective-flow\/`/,
+  );
+  assert.match(
+    text,
+    /guard against wrong targets, not against a local process that reads the runtime directory/,
+  );
+  assert.match(
+    text,
+    /`merge-gate prune-temporary`, `planning-claim prune`, `command-run prune` and `pr-wake prune`, which remove other runs' markers, claims, records, temporary files and wake results/,
+  );
 });

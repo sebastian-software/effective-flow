@@ -232,9 +232,14 @@ reachable through the caller, unlike `non-interactive`: every user gate returns
 answer as `Relayed answer:`; a `Stop` (or `Report only`) answer ends the gate at Entry with its
 report. `iterate` accepts `relayed` too, while its per-item runs still receive `non-interactive`;
 the round consuming a relayed `iterate-approval` passes the approved outcomes as the helper-built
-`Approved outcomes:` line, which `iterate` applies as its approval before any write. The gate checks
-every round's return with `check-return`, so a relayed round that implemented without approval ends
-the run with `ABORT: approval-missing`.
+`Approved outcomes:` line, which `iterate` applies as its approval before any write. A relayed
+`iterate-approval` also accepts `Set aside`
+(`Relayed answer: … option=Set aside; set-aside=<durable key>,…`): the consuming round delegates
+the item set minus the named keys, records each named key itself as `deferred` through a separate
+operator set-aside outcome source, and approves the rest. That outcome blocks conditions 7 and 10
+until the `set-aside` confirmation clears it at the verified head, and no delegated return decides
+it. The gate checks every round's return with `check-return`, so a relayed round that implemented
+without approval ends the run with `ABORT: approval-missing`.
 Phase 5.5 of the gate poses two separate post-merge questions, `issue-tick-done` before `issue-done`:
 `issue-tick-done` is the confirmation-gated `Tick & close` offer for an issue that is `incomplete`
 only because of unticked task-list entries. Its eligibility composes `issue-acceptance-criteria`
@@ -280,6 +285,14 @@ the spawn tool at its depth limit and refuse only the call: the Codex CLI answer
 "Agent depth limit reached". A deeper spawn the host later refuses for depth is a declined
 delegation under the delegation mandate, never a tier-parameter rejection
 ([`model-tiers`](../../src/shared/model-tiers.md), "Host overrides").
+
+A gate run deletes its own temporary files (wisdom file, repair checkpoint, handoff and round
+delegation pairs) only through the state helper's `merge-gate delete-temporary`, on every host; no
+host-native delete operation remains. Leftovers of other runs are cleaned only by
+[`cleanup`](../user-guide/tools-setup.md#effective-flow-cleanup) through `merge-gate
+prune-temporary`, which keeps files younger than 24 hours and offers a possibly suspended run's files
+only once its pull request is merged or closed. The operations and their bounds are in the
+[build system guide](build-system.md).
 
 Every worker carries the leaf contract in its instructions, regardless of its own read/write
 authority. The portable build runs workers in the harness's built-in subagents, which offer no

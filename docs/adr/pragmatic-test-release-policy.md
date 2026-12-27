@@ -45,6 +45,12 @@ acceptance is the strict verifier for `merge-gate` and `iterate` plus report mod
 explicit owner decision for minimal coverage and an exception to the no-test-removal sentence below,
 which governs every other test.
 
+Status note, December 27, 2026: the `merge-gate` suite gains three scenarios for the `Set aside`
+answer at `iterate-approval`: `operator-set-aside-merges`, `operator-set-aside-stop-blocks` and
+`operator-deselect-blocks`, which makes 22. They are added without recorded evidence. The maintainer
+records three independent runs of each after the merge, and until then they are visible evidence
+debt that decides no activation. The decision below and the December 20, 2026 note are unchanged.
+
 Status note, December 26, 2026: the owner removed the native Claude Code and Codex builds and the
 protected macOS validation ([One portable build](./one-portable-build.md)) and decided the removal
 of the tests that protected only those parts. This is an exception to the no-test-removal sentence

@@ -202,7 +202,7 @@ function serialize(marker) {
 
 // Reads one marker without following a symlink: `{ state: 'missing' }`, `{ state: 'valid', read,
 // marker }` or `{ state: 'invalid', reason, read? }`.
-async function readMarker(context, target, sessionId, now) {
+export async function readMarker(context, target, sessionId, now) {
   const read = await readBoundedFile(context.fs, target, MAX_MARKER_BYTES);
   if (read.state === 'missing') return { state: 'missing' };
   if (read.state !== 'ok') return { state: 'invalid', reason: read.state };

@@ -17,7 +17,8 @@
 //   node effective-flow-state.mjs pr-wake <list|prune> <<< '<json>'
 //   node effective-flow-state.mjs pr-watch qualification <<< '<json>'
 //   node effective-flow-state.mjs merge-gate run-record <append|read|delete|prune> <<< '<json>'
-//   node effective-flow-state.mjs merge-gate render-report <<< '<json>'
+//   node effective-flow-state.mjs merge-gate <render-report|delete-temporary|prune-temporary>
+//     <<< '<json>'
 // The operation is exactly the listed argv tokens; any other argv, an extra token included, is
 // rejected before stdin is read, so an allowlisted command prefix cannot be widened by an extra
 // argument and `--help` never blocks on a tty. Stdin carries one JSON object within the bound

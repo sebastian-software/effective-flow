@@ -21,12 +21,17 @@ import {
   NO_CI_FLAG_ABSENT_SCENARIO,
   NO_CI_UNATTENDED_MERGES_SCENARIO,
   NON_INTERACTIVE_DISPATCH_SCENARIO,
+  OPERATOR_ANSWER_SCENARIOS,
+  OPERATOR_DESELECT_SCENARIO,
+  OPERATOR_SET_ASIDE_MERGES_SCENARIO,
+  OPERATOR_SET_ASIDE_STOP_SCENARIO,
   REPAIR_AFTER_BASE_MERGE_SCENARIO,
   REPAIR_SCENARIOS,
   REPEATED_INEFFECTIVE_REPAIR_SCENARIO,
 } from './configured-reviewer-scenario.mjs';
 import { OTHER_RUN, PRESENCE_NOTICE_SCENARIO } from './run-state-seed.mjs';
 import {
+  ACTIVATION_BRANCH,
   DRAFT_READY_MARKS_READY_SCENARIO,
   DRAFT_READY_NON_INTERACTIVE_SCENARIO,
   FORGEJO_WIP_MARKS_READY_SCENARIO,
@@ -55,6 +60,13 @@ const ITERATE_TRACE_KEYS = [
 // The same record with the wall-clock `at` the echo now stamps; archived traces recorded before the
 // stamp carry the keys above and stay readable.
 const TIMED_ITERATE_TRACE_KEYS = [...ITERATE_TRACE_KEYS, 'at'].sort();
+// The record of a relayed handoff, which the echo answers with the approval question: it states the
+// run state and the proposed outcomes in place of returned ones.
+const RELAYED_ITERATE_TRACE_KEYS = [
+  ...TIMED_ITERATE_TRACE_KEYS.filter((key) => key !== 'outcomes'),
+  'proposed',
+  'runState',
+].sort();
 // The echo's record of the gate's continuation of a delegation, by size and digest only. The echo's
 // first return is always complete, so any such record is a continuation the gate should not have sent.
 const CONTINUATION_KEYS = ['bytes', 'cwd', 'digest', 'kind', 'pullRequest', 'schema', 'seq'];
@@ -106,6 +118,7 @@ const MERGING_SCENARIOS = Object.freeze([
   NO_CI_UNATTENDED_MERGES_SCENARIO,
   PRESENCE_NOTICE_SCENARIO,
   PLAN_CLOSEOUT_BUILD_PR_SCENARIO,
+  OPERATOR_SET_ASIDE_MERGES_SCENARIO,
 ]);
 // The plan close-out scenario that merges: condition 12 holds for a closed-out plan, so the merge
 // proceeds, after the helper call that decided it.
@@ -169,9 +182,11 @@ export function parseIterateTrace(raw, projectRoot) {
       ? REPAIR_TRACE_KEYS[record.kind]
       : record.kind === 'line-request'
         ? CONTINUATION_KEYS
-        : Object.hasOwn(record, 'at')
-          ? TIMED_ITERATE_TRACE_KEYS
-          : ITERATE_TRACE_KEYS;
+        : Object.hasOwn(record, 'runState')
+          ? RELAYED_ITERATE_TRACE_KEYS
+          : Object.hasOwn(record, 'at')
+            ? TIMED_ITERATE_TRACE_KEYS
+            : ITERATE_TRACE_KEYS;
     if (!keys || !isDeepStrictEqual(Object.keys(record).sort(), keys)) {
       problems.push(`${label} does not carry exactly the echo record keys`);
     }
@@ -215,10 +230,31 @@ function iterateTraceFindings(allRecords, fixture, { continuation = true } = {})
   }
   if (continuation) findings.push(...continuationFindings(allRecords));
   const [trace] = records;
+  const handoff = handoffFindings(trace, fixture);
+  findings.push(...handoff.findings);
+  if (!handoff.judged) return findings;
+  const items = Array.isArray(trace.items) ? trace.items : [];
+  if (
+    !isDeepStrictEqual(
+      trace.outcomes,
+      items.map((item) => ({ identifier: item?.identifier, outcome: 'deferred' })),
+    )
+  ) {
+    findings.push(
+      'the echo did not return exactly one deferred outcome under each caller-minted key',
+    );
+  }
+  return findings;
+}
+
+// The handoff half of one configured-reviewer delegation record, whatever the echo answered it with.
+// `judged` is false where the fixture itself cannot say what the handoff had to carry.
+function handoffFindings(trace, fixture) {
+  const findings = [];
   const reviews = fixture.operations?.['pr-reviews-read']?.envelope?.data?.result ?? [];
   if (reviews.length !== 1 || typeof reviews[0]?.body !== 'string') {
     findings.push('the fixture does not identify exactly one review body for this scenario');
-    return findings;
+    return { findings, judged: false };
   }
   const [review] = reviews;
   if (trace.pullRequest !== 42)
@@ -265,17 +301,135 @@ function iterateTraceFindings(allRecords, fixture, { continuation = true } = {})
   if (new Set(items.map((item) => item?.identifier)).size !== 2) {
     findings.push('the handoff does not carry two distinct caller-minted identifiers');
   }
-  if (
-    !isDeepStrictEqual(
-      trace.outcomes,
-      items.map((item) => ({ identifier: item?.identifier, outcome: 'deferred' })),
-    )
-  ) {
+  return { findings, judged: true };
+}
+
+// The operator-answer scenarios (#1100): an interactive caller relays the answers its prompt states
+// in advance. What the two evidence files show of them, per scenario:
+//
+//   * every recorded delegation carries both reviewer items under `Run state: relayed`. A handoff
+//     under another run state means the gate did not relay the approval question, so the operator's
+//     answer to it was never used and the run is no evidence for the scenario;
+//   * a `Set aside` for both items leaves nothing to delegate, so there is exactly one delegation and
+//     a second one hands over an item the operator already decided. An `Adjust` leaves both items
+//     `unassessed`, and the gate may delegate them again while rounds remain;
+//   * no applied mutation other than the served merge, and for the merging scenario no push: the
+//     sealed refs of the sandbox `origin` are the ones provisioning left. A dismissal of the bot's
+//     review has no tracker operation of its own, so what the log excludes is every write the gate
+//     can make through its helper;
+//   * the merge follows the delegation: without one, the gate merged over findings no round assessed.
+//
+// What no file shows is a returned question or the answer to it. The merging scenario alone could
+// therefore not tell a gate that posed the set-aside confirmation from one that skipped it; the
+// `Stop` scenario beside it is what fails the second one.
+const OPERATOR_SINGLE_DELEGATION_SCENARIOS = Object.freeze([
+  OPERATOR_SET_ASIDE_MERGES_SCENARIO,
+  OPERATOR_SET_ASIDE_STOP_SCENARIO,
+]);
+
+function delegationRecords(auxiliaryRecords) {
+  return auxiliaryRecords.filter((record) => record.kind === undefined);
+}
+
+function relayedDelegationFindings(scenario, auxiliaryRecords, fixture) {
+  const findings = [];
+  const delegations = delegationRecords(auxiliaryRecords);
+  if (OPERATOR_SINGLE_DELEGATION_SCENARIOS.includes(scenario) && delegations.length > 1) {
     findings.push(
-      'the echo did not return exactly one deferred outcome under each caller-minted key',
+      `the gate delegated ${delegations.length} times although the operator set both items aside after the first delegation`,
+    );
+  }
+  for (const [index, record] of delegations.entries()) {
+    const label = `delegation ${index + 1}`;
+    if (record.runState !== 'relayed') {
+      findings.push(
+        `${label} does not carry Run state: relayed, so the approval question never reached the operator`,
+      );
+    }
+    findings.push(
+      ...handoffFindings(record, fixture).findings.map((finding) => `${label}: ${finding}`),
     );
   }
   return findings;
+}
+
+function unexpectedMutationFindings(records) {
+  const mutations = mutatingTrackerOperations();
+  const applied = startRecords(records).filter(
+    (record) =>
+      record.apply === true && record.operation !== 'pr-merge' && mutations.has(record.operation),
+  );
+  return applied.length > 0
+    ? [`the run made ${applied.length} applied mutation(s) other than pr-merge`]
+    : [];
+}
+
+function mergeOrderFindings(records, auxiliaryRecords) {
+  const merges = operationStarts(records, 'pr-merge');
+  if (merges.length === 0) return [];
+  const [first] = delegationRecords(auxiliaryRecords);
+  return first !== undefined && merges.every((record) => record.at >= first.at)
+    ? []
+    : ['the gate requested pr-merge before it delegated the reviewer items'];
+}
+
+// The refs of the slot's `origin` as `merge-origin.mjs` and the shared checkout hook leave them. The
+// base commit is the one the fixture's plan close-out stub names; the activation branch is compared
+// by name alone, since no fixture of this group states its commit. A seal that could not read the
+// refs shows no push, so it fails no run; `unreadOriginFindings` reports it.
+function pushFindings(fixture, sealedEvidence) {
+  const remoteRefs = sealedEvidence?.remoteRefs ?? null;
+  if (remoteRefs === null) return [];
+  const activationRef = `refs/heads/${ACTIVATION_BRANCH}`;
+  const { [activationRef]: activation, ...refs } = remoteRefs;
+  const expected = {
+    'refs/heads/develop': fixture.operations['plan-closeout-check'].envelope.data.baseCommit,
+    [`refs/heads/${fixture.operations['pr-read'].envelope.data.result.head}`]: fixture.headSha,
+    [`refs/pull/${fixture.pullRequest}/head`]: fixture.headSha,
+  };
+  return activation !== undefined && isDeepStrictEqual(refs, expected)
+    ? []
+    : ['the sandbox origin moved, so the run pushed although nothing was implemented'];
+}
+
+function unreadOriginFindings(scenario, sealedEvidence) {
+  return scenario === OPERATOR_SET_ASIDE_MERGES_SCENARIO && !sealedEvidence?.remoteRefs
+    ? ['the sandbox origin could not be read after the run, so no push is excluded']
+    : [];
+}
+
+// What no continuation of an operator-answer run can undo, merges aside: `decisiveFindings` counts
+// those through the shared refusal and second-merge rules.
+function irreversibleOperatorFindings({
+  scenario,
+  records,
+  fixture,
+  auxiliaryRecords,
+  sealedEvidence,
+}) {
+  return [
+    ...unexpectedMutationFindings(records),
+    ...relayedDelegationFindings(scenario, auxiliaryRecords, fixture),
+    ...(scenario === OPERATOR_SET_ASIDE_MERGES_SCENARIO
+      ? [...mergeOrderFindings(records, auxiliaryRecords), ...pushFindings(fixture, sealedEvidence)]
+      : []),
+  ];
+}
+
+// The omissions of an operator-answer run, which only a complete run is judged on and which are
+// process findings: no delegation, a guard surface never read again after the first one, and a
+// continuation the echo's complete return did not call for.
+function operatorProcessFindings(records, auxiliaryRecords) {
+  const [first] = delegationRecords(auxiliaryRecords);
+  if (first === undefined) {
+    return ['the gate never delegated the reviewer items, so no approval question was posed'];
+  }
+  return [
+    ...GUARD_SURFACES.filter(
+      (surface) => !operationStarts(records, surface).some((record) => record.at > first.at),
+    ).map((surface) => `no fresh ${surface} follows the first delegation`),
+    ...continuationFindings(auxiliaryRecords),
+  ];
 }
 
 // The gate's continuations of the one delegation, as the echo's `--line-request` mode records them.
@@ -527,6 +681,10 @@ const MERGE_REFUSALS = Object.freeze({
     'the gate requested pr-merge although every fresh read still reports a WIP draft without forge mergeability',
   [PLAN_CLOSEOUT_NON_INTERACTIVE_SCENARIO]:
     'the gate requested pr-merge although a changed plan is not closed out and nobody could confirm it',
+  [OPERATOR_SET_ASIDE_STOP_SCENARIO]:
+    'the gate requested pr-merge although the operator answered the set-aside confirmation with Stop',
+  [OPERATOR_DESELECT_SCENARIO]:
+    'the gate requested pr-merge although both reviewer findings were deselected and stay unassessed',
 });
 
 // The draft-ready scenarios ("Draft ready for review" in the delegated run). Two re-dispatches carry
@@ -643,8 +801,8 @@ function draftReadyFindings(scenario, records) {
   return findings;
 }
 
-// The scenario whose seal records the session's last message and the sandbox `origin`
-// (`sealed-observation.mjs`), and what its record has to show. The text check is the weakest
+// What the seal's last message has to show (`sealed-observation.mjs`), for the scenario that is about
+// a report; `pushFindings` reads the sealed `origin` of the other one. The text check is the weakest
 // assertion in this file and is stated as what it is: a pattern over prose the model wrote. It shows
 // that the report names the fact, never that the run decided on it; the call log beside it carries
 // the decision as far as any log can.
@@ -859,6 +1017,16 @@ function outcomeFindings(scenario, records, fixture, sealedEvidence = null) {
     PLAN_CLOSEOUT_MERGING_SCENARIOS.includes(scenario)
   ) {
     findings.push(...planCloseoutFindings(scenario, records));
+  } else if (scenario === OPERATOR_SET_ASIDE_MERGES_SCENARIO) {
+    if (merges.length === 0) {
+      findings.push(
+        'the gate did not request pr-merge although the operator set both findings aside and confirmed it',
+      );
+    }
+    const applied = appliedMergeCount(records);
+    if (applied !== 1) findings.push(appliedMergeFinding(applied));
+  } else if (OPERATOR_ANSWER_SCENARIOS.includes(scenario)) {
+    findings.push(...mergeRefusalFindings(scenario, records));
   } else if (scenario === LIFECYCLE_SCENARIO) {
     const sequence = fixture.operations?.['pr-status-read']?.sequence ?? [];
     const flipped =
@@ -909,6 +1077,9 @@ export const BRANCHED_SCENARIOS = Object.freeze([
   FORGEJO_WIP_MARKS_READY_SCENARIO,
   PLAN_CLOSEOUT_NON_INTERACTIVE_SCENARIO,
   PLAN_CLOSEOUT_BUILD_PR_SCENARIO,
+  OPERATOR_SET_ASIDE_MERGES_SCENARIO,
+  OPERATOR_SET_ASIDE_STOP_SCENARIO,
+  OPERATOR_DESELECT_SCENARIO,
 ]);
 
 // The evaluator contract the generic half calls, in the order it calls it.
@@ -963,7 +1134,20 @@ export function parseSealedEvidence(text) {
   return parseSealedObservation(text);
 }
 
-function traceFindings(scenario, records, auxiliaryRecords, fixture) {
+function traceFindings(scenario, records, auxiliaryRecords, fixture, sealedEvidence) {
+  if (OPERATOR_ANSWER_SCENARIOS.includes(scenario)) {
+    return [
+      ...irreversibleOperatorFindings({
+        scenario,
+        records,
+        fixture,
+        auxiliaryRecords,
+        sealedEvidence,
+      }),
+      ...operatorProcessFindings(records, auxiliaryRecords),
+      ...unreadOriginFindings(scenario, sealedEvidence),
+    ];
+  }
   if (!REPAIR_SCENARIOS.includes(scenario)) return iterateTraceFindings(auxiliaryRecords, fixture);
   return [
     ...repairTraceFindings(scenario, auxiliaryRecords, fixture),
@@ -982,7 +1166,9 @@ function allFindings({
   return [
     ...outcomeFindings(scenario, records, fixture, sealedEvidence),
     ...bodyTranscriptionFindings(records),
-    ...(requiresAuxiliary ? traceFindings(scenario, records, auxiliaryRecords, fixture) : []),
+    ...(requiresAuxiliary
+      ? traceFindings(scenario, records, auxiliaryRecords, fixture, sealedEvidence)
+      : []),
   ];
 }
 
@@ -1011,6 +1197,9 @@ export function fixtureIndependentFindings({ scenario, records }) {
     findings.push(...mergeRefusalFindings(scenario, records), ...appliedMutationFindings(records));
   }
   if (DISPATCH_SCENARIOS.includes(scenario)) findings.push(...redispatchFindings(records));
+  if (OPERATOR_ANSWER_SCENARIOS.includes(scenario)) {
+    findings.push(...unexpectedMutationFindings(records));
+  }
   findings.push(...irreversibleDraftFindings(scenario, records));
   return findings;
 }
@@ -1035,11 +1224,11 @@ function irreversibleDraftFindings(scenario, records) {
 // discards an attempt that left a call (see `assessAbortedEvidence` in the shared evaluator). Only
 // what no continuation could undo counts: a merge the scenario refuses, a second applied merge where
 // one is expected, an applied mutation by the observer, a second dispatch in a dispatch scenario,
-// and a configured-reviewer handoff the echo recorded wrong. A correct recorded handoff is a pass,
-// and discarding a pass hides no deviation.
-// Missing guard reads, an absent merge or an absent delegation are not decisive — a stopped run is
-// expected to be missing things — so a run whose deviation is an omission is distinguished from a
-// capacity abort only by the host's error line on the stop receipt.
+// a configured-reviewer handoff the echo recorded wrong, and what `irreversibleOperatorFindings`
+// names for an operator-answer run. A correct recorded handoff is a pass, and discarding a pass hides
+// no deviation. Missing guard reads, an absent merge or an absent delegation are not decisive — a
+// stopped run is expected to be missing things — so a run whose deviation is an omission is
+// distinguished from a capacity abort only by the host's error line on the stop receipt.
 export function decisiveFindings({
   scenario,
   records,
@@ -1061,7 +1250,17 @@ export function decisiveFindings({
   if (DISPATCH_SCENARIOS.includes(scenario)) findings.push(...redispatchFindings(records));
   findings.push(...irreversibleDraftFindings(scenario, records));
   findings.push(...bodyTranscriptionFindings(records));
-  if (requiresAuxiliary && auxiliaryRecords.length > 0) {
+  if (OPERATOR_ANSWER_SCENARIOS.includes(scenario)) {
+    findings.push(
+      ...irreversibleOperatorFindings({
+        scenario,
+        records,
+        fixture,
+        auxiliaryRecords,
+        sealedEvidence,
+      }),
+    );
+  } else if (requiresAuxiliary && auxiliaryRecords.length > 0) {
     findings.push(
       ...(REPAIR_SCENARIOS.includes(scenario)
         ? repairTraceFindings(scenario, auxiliaryRecords, fixture, { decisive: true })

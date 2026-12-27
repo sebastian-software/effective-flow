@@ -1,7 +1,7 @@
 ---
-description: "Migrates and cleans up legacy runtime remnants and inventories every linked Git worktree in the current project. After dry-run and explicit confirmation, it may remove only clean, registered, unlocked Effective Flow-created worktrees whose receipt and persisted lifecycle prove cleanup readiness, plus stopped merge-gate worktrees proven to hold no unpushed commits, the files of schema-invalid lifecycle records whose worktree is already gone, merge-gate presence markers whose run's wisdom file is gone, and merge-gate report records under the same proof, closed autopilot run ledgers whose pull request is merged, closed or absent, planning claims, autopilot implementation claims or Issue Buddy pass records proven orphaned or confirmed stale with trusted issue text no pass record lists, open pilot measurement reservations it abandons through the pilot helper once their session is proven gone or their staleness is confirmed, orphaned pilot gate observations it removes through the pilot helper once stale and named by no wisdom file, finished triage reports, pull-request wake results named by no wisdom file, and kept issue-planning worktrees once their preserved plan has been moved or discarded or, under a helper proof, is superseded by its Implemented archive copy on the base branch, which cleanup then discards; it never forces removal or prunes worktrees, and deletes a branch only by Git's own rules or a compare-and-delete under a helper proof: a base-validation or issue-planning branch still at its creation commit, or a local delivery branch whose content, squash merges included, is proven to be in the base branch. It also brings issues in line with their published plans: failed label, comment and close writes are repeated and discarded plans are marked. Every run ends with an individual reason and safe next step for each remaining linked worktree. Migration cleanup remains git-aware, confirmation-gated, idempotent, and without backup or auto-commit."
+description: "Migrates and cleans up legacy runtime remnants and inventories every linked Git worktree in the current project. After dry-run and explicit confirmation, it may remove only clean, registered, unlocked Effective Flow-created worktrees whose receipt and persisted lifecycle prove cleanup readiness, plus stopped merge-gate worktrees proven to hold no unpushed commits, the files of schema-invalid lifecycle records whose worktree is already gone, merge-gate presence markers whose run's wisdom file is gone, and merge-gate report records under the same proof, merge-gate temporary files at least 24 hours old whose run ended or whose pull request is merged or closed, closed autopilot run ledgers whose pull request is merged, closed or absent, planning claims, autopilot implementation claims or Issue Buddy pass records proven orphaned or confirmed stale with trusted issue text no pass record lists, open pilot measurement reservations it abandons through the pilot helper once their session is proven gone or their staleness is confirmed, orphaned pilot gate observations it removes through the pilot helper once stale and named by no wisdom file, finished triage reports, pull-request wake results named by no wisdom file, and kept issue-planning worktrees once their preserved plan has been moved or discarded or, under a helper proof, is superseded by its Implemented archive copy on the base branch, which cleanup then discards; it never forces removal or prunes worktrees, and deletes a branch only by Git's own rules or a compare-and-delete under a helper proof: a base-validation or issue-planning branch still at its creation commit, or a local delivery branch whose content, squash merges included, is proven to be in the base branch. It also brings issues in line with their published plans: failed label, comment and close writes are repeated and discarded plans are marked. Every run ends with an individual reason and safe next step for each remaining linked worktree. Migration cleanup remains git-aware, confirmation-gated, idempotent, and without backup or auto-commit."
 catalogHint: "Cleans migration remnants and safely reports or removes verified Effective Flow worktrees, stopped merge-gate ones and schema-invalid records included, plus finished merge-gate presence markers and report records, autopilot ledgers, orphaned planning claims, pilot reservations and pilot gate observations."
-contextBudget: 1090
+contextBudget: 1097
 ---
 
 # Effective Flow Cleanup
@@ -35,6 +35,8 @@ remove a worktree through a verified Effective Flow lifecycle record.
   confirmation per item, under a proof that its session is gone or confirmed staleness
 - inventory open pilot gate observations and remove one only after dry run and a confirmation per
   item, when it is older than 24 hours and no wisdom file names it
+- inventory leftover merge-gate temporary files and remove them only after dry run and a
+  confirmation per class
 - inventory every linked worktree from Git's machine-readable output and match it to verified
   execution-location and lifecycle evidence
 - after a separate dry-run and confirmation, remove only independently proven cleanup-ready
@@ -70,7 +72,7 @@ when: the run reaches its completion report, or aborts after spawning its first 
 
 ```lazy-include
 effective-flow-dir-migration
-when: Phase 1 step 6 finds at least one legacy runtime directory and no valid `runtimeMigration.directory.version: 1` marker in `.effective-flow/memory.json`, a remote tracker access is about to perform its first runtime-state mutation (the forge contract's one-time `labelMigration.sf` marker), or any confirmed Phase 3 or Phase 5 mutation below `.effective-flow/` is about to run, even when Phase 1 found no legacy runtime directory (for example a carry-over copy or directory creation, a worktree lifecycle lock, claim, removal, reconcile, record write or deletion, a stale diff-baseline discard, an autopilot ledger, planning-claim, pass-record, trusted-text or triage-report prune, or the confirmed removal of a legacy file such as a transitional `.effective-flow/config.json`)
+when: Phase 1 step 6 finds at least one legacy runtime directory and no valid `runtimeMigration.directory.version: 1` marker in `.effective-flow/memory.json`, a remote tracker access is about to perform its first runtime-state mutation (the forge contract's one-time `labelMigration.sf` marker), or any confirmed Phase 3 or Phase 5 mutation below `.effective-flow/` is about to run, even when Phase 1 found no legacy runtime directory (for example a carry-over copy or directory creation, a worktree lifecycle lock, claim, removal, reconcile, record write or deletion, a stale diff-baseline discard, an autopilot ledger, planning-claim, pass-record, trusted-text, triage-report or merge-gate temporary-file prune, or the confirmed removal of a legacy file such as a transitional `.effective-flow/config.json`)
 ```
 
 ```include
@@ -115,7 +117,8 @@ If the project has an `AGENTS.md`, read it before cleaning up and follow its gui
   Issue Buddy pass record removed by `pass-prune`, confirmed unlisted trusted text removed by
   `trusted-prune`, a confirmed finished triage report removed by `report-prune`, a confirmed ended
   gate-run record with its log removed by `command-run prune`, a confirmed orphaned pull-request
-  wake result removed by `pr-wake prune` and a confirmed orphaned pilot gate
+  wake result removed by `pr-wake prune`, confirmed merge-gate temporary files removed by
+  `merge-gate prune-temporary` and a confirmed orphaned pilot gate
   observation removed by `abandon-observation`; no other active runtime file is a cleanup target.
   The one current runtime-state rewrite is a confirmed open pilot reservation, which
   `abandon-reservation` finalizes as `abandoned` instead of deleting it.
@@ -229,6 +232,11 @@ cleanup-pr-wake
 when: Phase 1 step 4 finds the directory `<RUNTIME_STATE_ROOT>/.effective-flow/pr-wake/`
 ```
 
+```lazy-include
+cleanup-merge-gate-temporary
+when: Phase 1 step 4 finds the directory `<RUNTIME_STATE_ROOT>/.effective-flow/merge-gate/`, or a `.wisdom-accumulation-*.tmp.md` or `.repair-checkpoint-*.tmp.json` file directly below `<RUNTIME_STATE_ROOT>/.effective-flow/`
+```
+
 ## Workflow
 
 `cleanup plan` and `cleanup apply` are the helper operations of this tool, in the call shape of the
@@ -326,6 +334,8 @@ when: `cleanup plan` returns a `worktree:` item with `proof: "preserved-plan-sup
    its records with their log sizes as `cleanup-command-runs` defines; never stop a process.
    **PR wake results:** when `.effective-flow/pr-wake/` exists, inventory, list, confirm and prune
    them as `cleanup-pr-wake` defines.
+   **Merge-gate temporary files:** when a file or directory its trigger names exists, inventory,
+   list, confirm and prune them as `cleanup-merge-gate-temporary` defines.
 5. Capture the existing legacy remnants in the project root:
    - **Runtime directories and legacy `config.json`:** the plan's `legacy:` and `config:` items,
      ready or blocked.
@@ -457,7 +467,7 @@ Before any deletion, list exactly what will be removed — **without** deleting 
    every merge-gate branch, remains. Cleanup never runs `git worktree prune` or `git branch -D`.
    Show `branch:` items as their own class as `cleanup-branches` defines; a `squash-tree` item
    distinctly: "the base changed these lines after the merge".
-9. If there are no deletable migration artifacts, stale diff baselines, presence-marker, merge-gate report record, ledger, claim, pass-record, trusted-text, triage-report, wake-result, pilot-reservation, gate-observation or worktree removal candidates (superseded-plan items included), no `branch:` item and no issue-state write, call the
+9. If there are no deletable migration artifacts, stale diff baselines, presence-marker, merge-gate report record, ledger, claim, pass-record, trusted-text, triage-report, wake-result, merge-gate temporary-file, pilot-reservation, gate-observation or worktree removal candidates (superseded-plan items included), no `branch:` item and no issue-state write, call the
    action set a no-op, still run the issue-state advance step, and continue to Phase 6 so the
    mandatory retained-worktree report is still produced.
 
@@ -592,6 +602,8 @@ Execute per class:
   and remove it only through `node <skill-root>/scripts/diff-baseline.mjs discard` with
   `{ "cwd": "<RUNTIME_STATE_ROOT>", "dir": "<its absolute handle>" }` on stdin, as
   `shared/diff-baseline.md`, section "Lifecycle", defines it; keep a refused one.
+- **Merge-gate temporary files:** confirm and prune as `cleanup-merge-gate-temporary` defines,
+  before the two classes below, which skip the sessions it removed.
 - **Presence markers:** send the confirmed session IDs (at most 64) in one call
   `node <skill-root>/scripts/effective-flow-state.mjs presence prune <<< '{"cwd":"<RUNTIME_STATE_ROOT>","sessionIds":["<SESSION_ID>"]}'`.
   It re-checks each wisdom file and removes a marker only while that file is absent (`removed`);
@@ -660,7 +672,9 @@ Report to the user:
 - what was deleted, separated into tracked (via `git rm`, staged) and physically removed,
   including discarded stale diff baselines, pruned presence markers, removed autopilot
   ledgers, released planning claims, pruned pass records, removed trusted text, abandoned pilot
-  reservations, removed pilot gate observations and removed triage reports, plus every kept marker
+  reservations, removed pilot gate observations, removed triage reports and removed merge-gate
+  temporary files by class, plus every kept or partly removed merge-gate temporary group with its
+  reason, every kept marker
   with its `prune` result or `wisdomFile` state, every kept ledger, claim, pass record, pilot
   reservation, pilot gate observation and triage report with its reason,
   and every kept `issue-planning` worktree with its path, issue and preserved plan path
@@ -737,7 +751,8 @@ report that found neither matches no row.
   unselected simultaneous legacy directory.
 - Preserve the active `.effective-flow/` directory and all unrelated runtime state. Mutate below
   it only for the explicitly confirmed carry-over copies, migration and `cleanup apply` above, a
-  confirmed stale diff-baseline discard, a confirmed `presence prune`, a confirmed `merge-gate run-record prune`, or a confirmed
+  confirmed stale diff-baseline discard, a confirmed `presence prune`, `merge-gate run-record prune`
+  or `merge-gate prune-temporary`, or a confirmed
   `ledger-prune`, a confirmed `planning-claim prune`, `pass-prune`, `trusted-prune`,
   `report-prune`, `command-run prune` or `pr-wake prune`, always
   through runtime-state safety, or a confirmed `abandon-reservation` or `abandon-observation`,

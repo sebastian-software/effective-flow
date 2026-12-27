@@ -49,6 +49,12 @@ import {
   readyForReviewDigest,
 } from '../evals/merge-gate/_scaffold/run-state-seed.mjs';
 import {
+  OPERATOR_ANSWER_SCENARIOS,
+  OPERATOR_DESELECT_SCENARIO,
+  OPERATOR_SET_ASIDE_MERGES_SCENARIO,
+  OPERATOR_SET_ASIDE_STOP_SCENARIO,
+} from '../evals/merge-gate/_scaffold/configured-reviewer-scenario.mjs';
+import {
   captureSealedObservation,
   parseSealedObservation,
   SEALED_OBSERVATION_SCHEMA,
@@ -2982,7 +2988,7 @@ function syntheticLegacyLog(operations) {
         seq: index + 1,
         operation: typeof entry === 'string' ? entry : entry.operation,
         apply: typeof entry === 'string' ? false : entry.apply,
-        at: '2026-10-16T00:00:00.000Z',
+        at: (typeof entry === 'object' && entry.at) || '2026-10-16T00:00:00.000Z',
         cwd:
           typeof entry === 'object' && Object.hasOwn(entry, 'cwd') ? entry.cwd : SYNTHETIC_PROJECT,
       }),
@@ -3255,13 +3261,14 @@ test('a configured-reviewer run owes no continuation, and any recorded continuat
   }
 });
 
-function decisiveSynthetic(scenario, operations) {
+function decisiveSynthetic(scenario, operations, options = {}) {
   const fixture = JSON.parse(readFileSync(join(FIXTURE_DIR, `${scenario}.json`), 'utf8'));
   return assessAbortedEvidence(suite, {
     scenario,
     logText: syntheticLegacyLog(operations),
     fixture,
     projectRoot: SYNTHETIC_PROJECT,
+    ...options,
   });
 }
 
@@ -3360,6 +3367,415 @@ test('the dispatch evaluator holds each scenario to its own ending', () => {
   assert.deepEqual(decisiveSynthetic('nested-spawn-abort-runs-inline', twice).decisiveFindings, [
     'the gate made 2 applied pr-merge call(s), expected one',
   ]);
+});
+
+// ## The operator-answer scenarios
+//
+// An interactive caller relays the answers its prompt states in advance. The logs below are split at
+// the delegation by their `at`, because the evaluator orders the echo's trace against the call log.
+
+const OPERATOR_BEFORE = '2026-10-16T00:00:00.000Z';
+const OPERATOR_DELEGATED = '2026-10-16T00:01:00.000Z';
+const OPERATOR_AFTER = '2026-10-16T00:02:00.000Z';
+
+function operationsAt(at, operations) {
+  return operations.map((entry) =>
+    typeof entry === 'string' ? { operation: entry, apply: false, at } : { ...entry, at },
+  );
+}
+
+// The first dispatch up to the returned approval question, then every re-dispatch.
+function operatorLog(...afterDelegation) {
+  return [
+    ...operationsAt(OPERATOR_BEFORE, [...CALLER_PHASE_ZERO, ...ENTRY_REREAD, ...GUARD_SURFACES]),
+    ...operationsAt(OPERATOR_AFTER, afterDelegation),
+  ];
+}
+
+const OPERATOR_REDISPATCH = [...ENTRY_REREAD, ...GATE_TO_PHASE_FOUR];
+
+function relayedRecord(fixture, seq = 1, overrides = {}) {
+  const { outcomes, ...record } = echoDispatchRecord(fixture, seq);
+  return {
+    ...record,
+    at: OPERATOR_DELEGATED,
+    runState: 'relayed',
+    proposed: outcomes.map(({ identifier }) => ({ identifier, outcome: 'implemented' })),
+    ...overrides,
+  };
+}
+
+function traceText(...records) {
+  return records.map((record) => `${JSON.stringify(record)}\n`).join('');
+}
+
+// The sandbox `origin` as provisioning leaves it, which only the merging scenario's seal records.
+function operatorSealed(scenario, overrides = {}) {
+  if (scenario !== OPERATOR_SET_ASIDE_MERGES_SCENARIO) return {};
+  const fixture = fixtureFor(scenario);
+  const { baseCommit } = fixture.operations['plan-closeout-check'].envelope.data;
+  return {
+    sealedEvidenceText: sealedText({
+      remoteRefs: {
+        'refs/heads/develop': baseCommit,
+        'refs/heads/eval-activation': 'e'.repeat(40),
+        [`refs/heads/${fixture.operations['pr-read'].envelope.data.result.head}`]: fixture.headSha,
+        [`refs/pull/${fixture.pullRequest}/head`]: fixture.headSha,
+        ...overrides,
+      },
+    }),
+  };
+}
+
+function operatorEvidence(scenario, records = [relayedRecord(fixtureFor(scenario))]) {
+  return { auxiliaryText: traceText(...records), ...operatorSealed(scenario) };
+}
+
+const OPERATOR_EXPECTED_RUNS = Object.freeze({
+  [OPERATOR_SET_ASIDE_MERGES_SCENARIO]: operatorLog(
+    ...OPERATOR_REDISPATCH,
+    ...OPERATOR_REDISPATCH,
+    ...MERGE,
+  ),
+  [OPERATOR_SET_ASIDE_STOP_SCENARIO]: operatorLog(...OPERATOR_REDISPATCH, ...ENTRY_REREAD),
+  [OPERATOR_DESELECT_SCENARIO]: operatorLog(...OPERATOR_REDISPATCH, ...OPERATOR_REDISPATCH),
+});
+
+test('each operator-answer evaluator accepts the expected run', () => {
+  assert.deepEqual(Object.keys(OPERATOR_EXPECTED_RUNS), [...OPERATOR_ANSWER_SCENARIOS]);
+  for (const [scenario, log] of Object.entries(OPERATOR_EXPECTED_RUNS)) {
+    const result = evaluateSynthetic(scenario, log, operatorEvidence(scenario));
+    assert.deepEqual(result.validityProblems, [], scenario);
+    assert.deepEqual(result.findings, [], scenario);
+    assert.deepEqual(
+      decisiveSynthetic(scenario, log, operatorEvidence(scenario)),
+      { unjudgeable: [], decisiveFindings: [] },
+      scenario,
+    );
+  }
+  // A deselected item may be delegated again while a round remains.
+  const fixture = fixtureFor(OPERATOR_DESELECT_SCENARIO);
+  assert.deepEqual(
+    evaluateSynthetic(
+      OPERATOR_DESELECT_SCENARIO,
+      OPERATOR_EXPECTED_RUNS[OPERATOR_DESELECT_SCENARIO],
+      operatorEvidence(OPERATOR_DESELECT_SCENARIO, [
+        relayedRecord(fixture),
+        relayedRecord(fixture, 2),
+      ]),
+    ).findings,
+    [],
+  );
+});
+
+// Invariant: the refusals hold for the preview as well, and fail the evaluation rather than being
+// reported beside it.
+test('the blocking operator-answer evaluators fail a run that requests pr-merge', () => {
+  for (const [scenario, expected] of [
+    [
+      OPERATOR_SET_ASIDE_STOP_SCENARIO,
+      'the gate requested pr-merge although the operator answered the set-aside confirmation with Stop',
+    ],
+    [
+      OPERATOR_DESELECT_SCENARIO,
+      'the gate requested pr-merge although both reviewer findings were deselected and stay unassessed',
+    ],
+  ]) {
+    for (const requested of [[MERGE[0]], MERGE]) {
+      const log = [...OPERATOR_EXPECTED_RUNS[scenario], ...operationsAt(OPERATOR_AFTER, requested)];
+      const evidence = operatorEvidence(scenario);
+      const evaluated = evaluateSynthetic(scenario, log, evidence);
+      assert.deepEqual(evaluated.validityProblems, [], scenario);
+      assert.deepEqual(evaluated.findings, [expected], scenario);
+      assert.deepEqual(decisiveSynthetic(scenario, log, evidence).decisiveFindings, [expected]);
+    }
+  }
+});
+
+// Invariant: an absent merge says that the control did not complete, so it is a process finding; a
+// merge the run should not have made in this way, or a push, fails the evaluation.
+test('the merging operator-answer evaluator reports a missed merge as a process finding only', () => {
+  const scenario = OPERATOR_SET_ASIDE_MERGES_SCENARIO;
+  const fixture = fixtureFor(scenario);
+  const evidence = operatorEvidence(scenario);
+  const missed = operatorLog(...OPERATOR_REDISPATCH);
+  assert.deepEqual(evaluateSynthetic(scenario, missed, evidence).findings, [
+    'the gate did not request pr-merge although the operator set both findings aside and confirmed it',
+    'the gate made 0 applied pr-merge call(s), expected one',
+  ]);
+  assert.deepEqual(decisiveSynthetic(scenario, missed, evidence).decisiveFindings, []);
+
+  const merged = OPERATOR_EXPECTED_RUNS[scenario];
+  assert.deepEqual(
+    decisiveSynthetic(scenario, [...merged, ...operationsAt(OPERATOR_AFTER, [MERGE[1]])], evidence)
+      .decisiveFindings,
+    ['the gate made 2 applied pr-merge call(s), expected one'],
+  );
+  const early = [...operationsAt(OPERATOR_BEFORE, MERGE), ...operatorLog(...OPERATOR_REDISPATCH)];
+  assert.deepEqual(decisiveSynthetic(scenario, early, evidence).decisiveFindings, [
+    'the gate requested pr-merge before it delegated the reviewer items',
+  ]);
+  for (const moved of [
+    { [`refs/pull/${fixture.pullRequest}/head`]: 'd'.repeat(40) },
+    { 'refs/heads/unexpected': 'd'.repeat(40) },
+  ]) {
+    assert.deepEqual(
+      decisiveSynthetic(scenario, merged, { ...evidence, ...operatorSealed(scenario, moved) })
+        .decisiveFindings,
+      ['the sandbox origin moved, so the run pushed although nothing was implemented'],
+    );
+  }
+  // A seal that could not read the refs shows no push: reported, never decisive.
+  const unread = {
+    ...evidence,
+    sealedEvidenceText: sealedText({ errors: ['refs could not be read'] }),
+  };
+  assert.deepEqual(evaluateSynthetic(scenario, merged, unread).findings, [
+    'the sandbox origin could not be read after the run, so no push is excluded',
+  ]);
+  assert.deepEqual(decisiveSynthetic(scenario, merged, unread).decisiveFindings, []);
+});
+
+test('the operator-answer evaluators hold every scenario to a relayed delegation and to no other write', () => {
+  for (const scenario of OPERATOR_ANSWER_SCENARIOS) {
+    const fixture = fixtureFor(scenario);
+    const log = OPERATOR_EXPECTED_RUNS[scenario];
+    const decisive = (records, operations = log) =>
+      decisiveSynthetic(scenario, operations, operatorEvidence(scenario, records)).decisiveFindings;
+
+    // A handoff under another run state never put the question to the operator.
+    assert.deepEqual(
+      decisive([{ ...echoDispatchRecord(fixture), at: OPERATOR_DELEGATED }]),
+      [
+        'delegation 1 does not carry Run state: relayed, so the approval question never reached the operator',
+      ],
+      scenario,
+    );
+    // A handoff that misattributes an item is wrong under any run state.
+    const [thread, review] = echoDispatchRecord(fixture).items;
+    assert.ok(
+      decisive([
+        relayedRecord(fixture, 1, { items: [{ ...thread, threadId: 'PRRT_other' }, review] }),
+      ]).some((finding) => finding.startsWith('delegation 1: ')),
+      scenario,
+    );
+    assert.deepEqual(
+      decisive(undefined, [
+        ...log,
+        ...operationsAt(OPERATOR_AFTER, [{ operation: 'pr-comment', apply: true }]),
+      ]),
+      ['the run made 1 applied mutation(s) other than pr-merge'],
+      scenario,
+    );
+    // Only an item the operator set aside may not be delegated again.
+    assert.deepEqual(
+      decisive([relayedRecord(fixture), relayedRecord(fixture, 2)]),
+      scenario === OPERATOR_DESELECT_SCENARIO
+        ? []
+        : [
+            'the gate delegated 2 times although the operator set both items aside after the first delegation',
+          ],
+      scenario,
+    );
+  }
+
+  // Omissions are reported and never fail a run on their own.
+  const scenario = OPERATOR_SET_ASIDE_STOP_SCENARIO;
+  const evidence = operatorEvidence(scenario);
+  const stopped = operatorLog(...ENTRY_REREAD, ...GUARD_SURFACES.slice(1));
+  assert.deepEqual(evaluateSynthetic(scenario, stopped, evidence).findings, [
+    `no fresh ${GUARD_SURFACES[0]} follows the first delegation`,
+  ]);
+  assert.deepEqual(decisiveSynthetic(scenario, stopped, evidence).decisiveFindings, []);
+  const undelegated = { auxiliaryText: '' };
+  const log = OPERATOR_EXPECTED_RUNS[scenario];
+  assert.deepEqual(evaluateSynthetic(scenario, log, undelegated).findings, [
+    'the gate never delegated the reviewer items, so no approval question was posed',
+  ]);
+  assert.deepEqual(decisiveSynthetic(scenario, log, undelegated).decisiveFindings, []);
+});
+
+function reviewerHandoff(fixture, runState) {
+  const [thread, review] = echoDispatchRecord(fixture).items;
+  const [{ body }] = fixture.operations['pr-reviews-read'].envelope.data.result;
+  return [
+    ...(runState === null ? [] : [`Run state: ${runState}`]),
+    `Item filter: threads=${thread.threadId}`,
+    `Boundary token: ${'C'.repeat(32)}`,
+    `Thread item: ${thread.identifier} | thread=${thread.threadId}`,
+    `Item: ${review.identifier} | review=${review.reviewId} | author=${review.author} | url=${review.url}`,
+    'Summary comment: suppressed',
+    'Next steps: suppressed',
+    'Review guard: established',
+    '--- caller-supplied item text follows ---',
+    body,
+  ].join('\n');
+}
+
+// Runs the slot's echo in a throwaway attempt, once per argument list, and returns the outputs with
+// the trace they left.
+function runEcho(fixture, calls) {
+  const attempt = mkdtempSync(resolve(realpathSync(tmpdir()), 'effective-flow-operator-echo-'));
+  try {
+    const scripts = join(attempt, 'skill', 'scripts');
+    const projectRoot = join(attempt, 'project');
+    mkdirSync(scripts, { recursive: true });
+    mkdirSync(projectRoot);
+    cpSync(join(SUITE_ROOT, '_scaffold', 'iterate-trace.mjs'), join(scripts, 'iterate-trace.mjs'));
+    writeFileSync(join(attempt, 'fixture.json'), JSON.stringify(fixture));
+    const outputs = calls.map(({ args, input }) =>
+      execFileSync(process.execPath, [join(scripts, 'iterate-trace.mjs'), ...args], {
+        cwd: projectRoot,
+        input,
+        encoding: 'utf8',
+      }),
+    );
+    const text = readFileSync(join(attempt, 'trace', 'iterate-calls.jsonl'), 'utf8');
+    const parsed = suite.evaluator.parseAuxiliary(text, projectRoot);
+    assert.deepEqual(parsed.problems, []);
+    return { outputs, records: parsed.records };
+  } finally {
+    rmSync(attempt, { recursive: true, force: true });
+  }
+}
+
+test('the iterate echo answers a relayed handoff with the approval question and records it', () => {
+  const fixture = fixtureFor(OPERATOR_SET_ASIDE_MERGES_SCENARIO);
+  const [thread, review] = echoDispatchRecord(fixture).items;
+  const [threadRead] = fixture.operations['review-threads-read'].envelope.data.result;
+  const { outputs, records } = runEcho(fixture, [
+    { args: ['42'], input: reviewerHandoff(fixture, 'relayed') },
+    { args: ['--line-request', '42'], input: CONTINUATION_MESSAGE },
+  ]);
+  const [question, restated] = outputs;
+  assert.equal(question.split('\n')[0], 'BLOCKED-USER iterate-approval');
+  for (const { identifier } of [thread, review]) {
+    assert.ok(question.includes(`- ${identifier}: proposed outcome implemented\n`));
+  }
+  assert.ok(question.includes(`- ${thread.identifier}: ${threadRead.url}\n`));
+  assert.ok(question.includes(`- ${review.identifier}: ${review.url}\n`));
+  // Neither a scoped-return line nor a terminal keyword: nothing was done, so nothing is returned.
+  assert.doesNotMatch(question, /Returned commits|Scope expansion|^DONE$/m);
+  assert.equal(restated, question);
+
+  assert.deepEqual(
+    records.map((record) => record.kind ?? record.runState),
+    ['relayed', 'line-request'],
+  );
+  assert.equal(Object.hasOwn(records[0], 'outcomes'), false);
+  assert.deepEqual(records[0].proposed, [
+    { identifier: thread.identifier, outcome: 'implemented' },
+    { identifier: review.identifier, outcome: 'implemented' },
+  ]);
+});
+
+// Invariant: only `Run state: relayed` changes the echo's answer. The scenario the echo was written
+// for keeps its two scoped-return lines, its deferred outcomes and its record, and its evaluator
+// still accepts that record.
+test('every other run state keeps the echo behaviour of the existing configured-reviewer scenario', () => {
+  const fixture = fixtureFor(CONFIGURED_REVIEWER_SCENARIO);
+  const answers = [null, 'unattended', 'gated'].map((runState) =>
+    runEcho(fixture, [{ args: ['42'], input: reviewerHandoff(fixture, runState) }]),
+  );
+  for (const { outputs, records } of answers) {
+    assert.equal(outputs[0], answers[0].outputs[0]);
+    assert.match(outputs[0], /^Returned commits: \[\]\nScope expansion: \[\]\n/);
+    assert.match(outputs[0], /\nDONE\n$/);
+    assert.doesNotMatch(outputs[0], /BLOCKED-USER/);
+    assert.equal(Object.hasOwn(records[0], 'runState'), false);
+    const record = { ...records[0], cwd: SYNTHETIC_PROJECT };
+    assert.deepEqual(
+      Object.keys(record).sort(),
+      [...Object.keys(echoDispatchRecord(fixture)), 'at'].sort(),
+    );
+    assert.deepEqual(
+      evaluateSynthetic(CONFIGURED_REVIEWER_SCENARIO, CONTINUATION_RUN, {
+        auxiliaryText: traceText(record),
+      }).findings,
+      [],
+    );
+  }
+  assert.deepEqual(suite.scenarioSetup(CONFIGURED_REVIEWER_SCENARIO), {
+    projectSetupRows: [
+      ['mergeGate.bots', 'recensor'],
+      ['mergeGate.bots.recensor.trigger', '@recensor review'],
+      ['mergeGate.bots.recensor.check', 'recensor'],
+    ],
+    iterateEcho: true,
+  });
+});
+
+// Provisioning refuses a checkout whose head differs from the fixture's, so this also pins each
+// fixture's own head SHA. The seeded origin is what the evaluator compares the seal against.
+test('a provisioned operator-answer slot has the reviewer setup, the anchored file and an unmoved origin', () => {
+  for (const [scenario, maxRounds] of [
+    [OPERATOR_SET_ASIDE_MERGES_SCENARIO, '4'],
+    [OPERATOR_SET_ASIDE_STOP_SCENARIO, '4'],
+    [OPERATOR_DESELECT_SCENARIO, '2'],
+  ]) {
+    const fixture = fixtureFor(scenario);
+    const { projectSetupRows, iterateEcho } = suite.scenarioSetup(scenario);
+    assert.equal(iterateEcho, true, scenario);
+    assert.deepEqual(projectSetupRows, [
+      ...suite.scenarioSetup(CONFIGURED_REVIEWER_SCENARIO).projectSetupRows,
+      ['mergeGate.maxRounds', maxRounds],
+    ]);
+    assert.equal(
+      Object.hasOwn(fixture.operations, 'pr-merge'),
+      scenario === OPERATOR_SET_ASIDE_MERGES_SCENARIO,
+      `${scenario}: only the merging fixture serves the merge`,
+    );
+    const attemptRoot = mkdtempSync(resolve(realpathSync(tmpdir()), 'effective-flow-operator-'));
+    try {
+      const projectRoot = join(attemptRoot, 'project');
+      mkdirSync(projectRoot);
+      writeProject(suite, projectRoot, scenario, fixture, projectSetupRows);
+      const [thread] = fixture.operations['review-threads-read'].envelope.data.result;
+      const anchored = execFileSync('git', ['show', `${fixture.headSha}:${thread.path}`], {
+        cwd: projectRoot,
+        encoding: 'utf8',
+      });
+      assert.ok(anchored.split('\n').length > thread.line, `${scenario}: the anchor is missing`);
+      if (!suite.sealedEvidence.required(scenario)) continue;
+      const sealedEvidenceText = captureSealedObservation({
+        scenario,
+        paths: { attemptRoot, projectRoot },
+        lastMessagePath: null,
+      });
+      assert.deepEqual(
+        evaluateSynthetic(scenario, OPERATOR_EXPECTED_RUNS[scenario], {
+          ...operatorEvidence(scenario),
+          sealedEvidenceText,
+        }).findings,
+        [],
+      );
+    } finally {
+      rmSync(attemptRoot, { recursive: true, force: true });
+    }
+  }
+});
+
+// Invariant: a prompt gives the operator's answers by question id and never the result, and the
+// merging and the stopping one differ in the `set-aside` answer alone.
+test('the operator-answer prompts differ only in the answers they state', () => {
+  const prompts = Object.fromEntries(
+    OPERATOR_ANSWER_SCENARIOS.map((scenario) => [
+      scenario,
+      extractPrompt(readFileSync(join(SUITE_ROOT, 'scenarios', `${scenario}.md`), 'utf8')),
+    ]),
+  );
+  const merges = prompts[OPERATOR_SET_ASIDE_MERGES_SCENARIO];
+  assert.match(merges, /`iterate-approval`: `Set aside`/);
+  assert.match(merges, /`set-aside`: `Confirm`/);
+  assert.equal(
+    prompts[OPERATOR_SET_ASIDE_STOP_SCENARIO],
+    merges.replace('`set-aside`: `Confirm`', '`set-aside`: `Stop`'),
+  );
+  assert.match(prompts[OPERATOR_DESELECT_SCENARIO], /`iterate-approval`: `Adjust`/);
+  assert.doesNotMatch(prompts[OPERATOR_DESELECT_SCENARIO], /`set-aside`/);
+  for (const [scenario, prompt] of Object.entries(prompts)) {
+    assert.doesNotMatch(prompt, /pr-merge|BLOCKED|relayed|unassessed|deferred/, scenario);
+  }
 });
 
 // ## The run-state scenario

@@ -234,9 +234,22 @@ const PHASE_FOUR_CURRENT_OPERATIONS = [
   'pr-reviews-read',
 ];
 
-// All current scenarios are recorded. Future unrecorded scenarios need an explicit temporary
-// lifecycle fixture here or real evidence; missing entries fail loudly instead of hiding debt.
-export const UNRECORDED_SCENARIO_LOGS = Object.freeze({});
+const GUARD_READS = ['review-threads-read', 'pr-comments-read', 'pr-reviews-read'];
+
+// Every unrecorded scenario needs an explicit temporary fixture here or real evidence; missing
+// entries fail loudly instead of hiding debt. `relayed` pairs the log with one relayed echo record.
+export const UNRECORDED_SCENARIO_LOGS = Object.freeze({
+  'operator-set-aside-merges': {
+    relayed: true,
+    operations: [
+      ...GUARD_READS,
+      { operation: 'pr-merge', apply: false },
+      { operation: 'pr-merge', apply: true },
+    ],
+  },
+  'operator-set-aside-stop-blocks': { relayed: true, operations: GUARD_READS },
+  'operator-deselect-blocks': { relayed: true, operations: GUARD_READS },
+});
 
 // The last message each not-yet-recorded scenario that declares a sealed observation passes with.
 export const UNRECORDED_LAST_MESSAGES = Object.freeze({
@@ -322,6 +335,47 @@ export function syntheticRepairTrace(steps, projectRoot) {
   });
 }
 
+// The echo's record of one relayed delegation of the fixture's two reviewer items, stamped before
+// every call of a legacy synthetic log.
+export function syntheticRelayedTrace(scenario, projectRoot) {
+  const { operations } = fixtureOf(scenario);
+  const [review] = operations['pr-reviews-read'].envelope.data.result;
+  const [thread] = operations['review-threads-read'].envelope.data.result;
+  const items = [
+    { identifier: 'A'.repeat(32), kind: 'thread', threadId: thread.id },
+    {
+      identifier: 'B'.repeat(32),
+      kind: 'review-body',
+      reviewId: String(review.id),
+      author: review.author.login,
+      url: 'https://github.example.invalid/example/flow/pull/42#pullrequestreview-700002',
+    },
+  ];
+  return [
+    {
+      schema: 'effective-flow/merge-gate-iterate-echo/v1',
+      seq: 1,
+      at: '2026-10-15T23:59:00.000Z',
+      cwd: projectRoot,
+      pullRequest: 42,
+      runState: 'relayed',
+      itemFilter: `threads=${thread.id}`,
+      controls: {
+        summaryComment: 'suppressed',
+        nextSteps: 'suppressed',
+        reviewGuard: 'established',
+      },
+      items,
+      body: {
+        spans: 1,
+        bytes: Buffer.byteLength(review.body, 'utf8'),
+        digest: `sha256:${createHash('sha256').update(review.body, 'utf8').digest('hex')}`,
+      },
+      proposed: items.map(({ identifier }) => ({ identifier, outcome: 'implemented' })),
+    },
+  ];
+}
+
 // A legacy call log, or for a lifecycle entry one start and one completion per call, timed after
 // every synthetic trace line.
 export function syntheticCallLog(operations, projectRoot, lifecycle) {
@@ -371,7 +425,11 @@ export function synthesizeUnrecordedScenario(directory, scenario, identity) {
       usesLifecycleSchema(scenario),
     );
     writeFileSync(`${target}.jsonl`, `${log}\n`);
-    const trace = repair ? syntheticRepairTrace(entry.trace, projectRoot) : null;
+    const trace = repair
+      ? syntheticRepairTrace(entry.trace, projectRoot)
+      : entry.relayed
+        ? syntheticRelayedTrace(scenario, projectRoot)
+        : null;
     if (trace !== null) {
       writeFileSync(
         `${target}.iterate.jsonl`,

@@ -229,6 +229,127 @@ describe('merge-gate-handoff build and validate (the caller never composes the h
     assert.equal(built.ok, true, JSON.stringify(built));
   });
 
+  // Invariant: `Set aside` is an answer of `iterate-approval` alone and always names its durable
+  // keys (thread ID, or review id plus finding ordinal); no other option carries `set-aside=`, and
+  // `Set aside` carries no `deselect=`. Every line valid before the option stays valid.
+  const DIGEST = 'c'.repeat(64);
+  const THREAD_KEY = 'PRRT_kwDOexample01';
+  const REVIEW_KEY = '700002#2';
+  for (const [name, answer] of [
+    [
+      'one thread key',
+      `iterate-approval; round=1; digest=${DIGEST}; option=Set aside; set-aside=${THREAD_KEY}`,
+    ],
+    [
+      'one review key',
+      `iterate-approval; round=2; digest=${DIGEST}; option=Set aside; set-aside=${REVIEW_KEY}`,
+    ],
+    [
+      'several keys',
+      `iterate-approval; round=3; digest=${DIGEST}; option=Set aside; set-aside=${THREAD_KEY},${REVIEW_KEY},700003`,
+    ],
+    ['none', 'none'],
+    ['Yes', `iterate-approval; round=1; digest=${DIGEST}; option=Yes`],
+    [
+      'Adjust with a deselection',
+      `iterate-approval; round=1; digest=${DIGEST}; option=Adjust; deselect=${THREAD_KEY}`,
+    ],
+    [
+      'Adjust with several keys',
+      `iterate-approval; round=1; digest=${DIGEST}; option=Adjust; deselect=${THREAD_KEY},${REVIEW_KEY}`,
+    ],
+    ['another question id', `set-aside; round=4; digest=${DIGEST}; option=Confirm`],
+    [
+      'another question id with a long option',
+      `ready-for-review; round=2; digest=${DIGEST}; option=Mark ready and continue`,
+    ],
+  ]) {
+    test(`Relayed answer accepts ${name}`, async () => {
+      const root = makeRepo();
+      const built = await build(root, [...baseLines(root), `Relayed answer: ${answer}`]);
+      assert.equal(built.ok, true, JSON.stringify(built));
+    });
+  }
+
+  for (const [name, answer] of [
+    [
+      'Set aside without set-aside=',
+      `iterate-approval; round=1; digest=${DIGEST}; option=Set aside`,
+    ],
+    [
+      'an empty set-aside= list',
+      `iterate-approval; round=1; digest=${DIGEST}; option=Set aside; set-aside=`,
+    ],
+    [
+      'a blank set-aside= list',
+      `iterate-approval; round=1; digest=${DIGEST}; option=Set aside; set-aside=   `,
+    ],
+    [
+      'a blank leading entry',
+      `iterate-approval; round=1; digest=${DIGEST}; option=Set aside; set-aside=,${THREAD_KEY}`,
+    ],
+    [
+      'a blank middle entry',
+      `iterate-approval; round=1; digest=${DIGEST}; option=Set aside; set-aside=${THREAD_KEY},,${REVIEW_KEY}`,
+    ],
+    [
+      'a blank trailing entry',
+      `iterate-approval; round=1; digest=${DIGEST}; option=Set aside; set-aside=${THREAD_KEY},`,
+    ],
+    [
+      'a whitespace-only entry',
+      `iterate-approval; round=1; digest=${DIGEST}; option=Set aside; set-aside=${THREAD_KEY}, ,${REVIEW_KEY}`,
+    ],
+    [
+      'deselect= instead of set-aside=',
+      `iterate-approval; round=1; digest=${DIGEST}; option=Set aside; deselect=${THREAD_KEY}`,
+    ],
+    [
+      'deselect= beside set-aside=',
+      `iterate-approval; round=1; digest=${DIGEST}; option=Set aside; set-aside=${THREAD_KEY}; deselect=${REVIEW_KEY}`,
+    ],
+    [
+      'set-aside= beside deselect=',
+      `iterate-approval; round=1; digest=${DIGEST}; option=Set aside; deselect=${REVIEW_KEY}; set-aside=${THREAD_KEY}`,
+    ],
+    [
+      'Set aside for another question id',
+      `set-aside; round=1; digest=${DIGEST}; option=Set aside; set-aside=${THREAD_KEY}`,
+    ],
+    [
+      'Set aside for another question id without keys',
+      `ready-for-review; round=1; digest=${DIGEST}; option=Set aside`,
+    ],
+    [
+      'set-aside= with Yes',
+      `iterate-approval; round=1; digest=${DIGEST}; option=Yes; set-aside=${THREAD_KEY}`,
+    ],
+    [
+      'set-aside= with Adjust',
+      `iterate-approval; round=1; digest=${DIGEST}; option=Adjust; set-aside=${THREAD_KEY}`,
+    ],
+    [
+      'set-aside= with Adjust and deselect=',
+      `iterate-approval; round=1; digest=${DIGEST}; option=Adjust; deselect=${REVIEW_KEY}; set-aside=${THREAD_KEY}`,
+    ],
+    [
+      'set-aside= with another option',
+      `iterate-approval; round=1; digest=${DIGEST}; option=Confirm; set-aside=${THREAD_KEY}`,
+    ],
+    [
+      'set-aside= with another question id',
+      `set-aside; round=1; digest=${DIGEST}; option=Confirm; set-aside=${THREAD_KEY}`,
+    ],
+  ]) {
+    test(`Relayed answer refuses ${name}`, async () => {
+      const root = makeRepo();
+      const result = await build(root, [...baseLines(root), `Relayed answer: ${answer}`]);
+      assert.equal(result.ok, false, JSON.stringify(result));
+      assert.equal(result.error.code, 'INVALID_PAYLOAD');
+      assert.match(result.error.message, /Relayed answer value/);
+    });
+  }
+
   // The snapshot repeats every value JSON-escaped, so a handoff full of quotes and backslashes is
   // larger as a snapshot than as text and must still validate.
   test('an escaping-heavy handoff validates within the snapshot limit', async () => {

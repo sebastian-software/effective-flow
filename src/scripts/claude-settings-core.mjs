@@ -129,6 +129,12 @@ export const ALLOWLISTED_OPERATIONS = Object.freeze([
   'merge-gate run-record read',
   'merge-gate run-record delete',
   'merge-gate render-report',
+  // `merge-gate delete-temporary` removes only the calling run's own temporary files: the wisdom file
+  // and repair checkpoint of a session whose wisdom file contains the given run token, and the handoff
+  // and delegation pairs that match the path and digest their `build` returned. It refuses symlinks,
+  // multiply linked and changed files (see `effective-flow-state-merge-gate-temp-core.mjs`). The proofs
+  // guard against wrong targets, not against a local process that reads the runtime directory.
+  'merge-gate delete-temporary',
   // The per-issue planning claims: `planning-claim key` only computes the claim key, `acquire`
   // creates one claim record (at most MAX_CLAIM_BYTES) no-clobber below
   // `.effective-flow/planning-claims/` and never replaces another run's claim, `release` removes
@@ -162,7 +168,8 @@ export const ALLOWLISTED_OPERATIONS = Object.freeze([
 // worktree and branch removal of `worktree remove`, the confirmed removals of `cleanup apply`, the
 // removal of other runs' presence markers by `presence prune`, the removal of other runs' planning
 // claims by `planning-claim prune`, the removal of other runs' command-run records and logs by
-// `command-run prune`, the removal of orphaned wake result files by `pr-wake prune`) or the writer of the rules itself. A rule that would also admit
+// `command-run prune`, the removal of other merge-gate runs' leftover files by `merge-gate
+// prune-temporary`, the removal of orphaned wake result files by `pr-wake prune`) or the writer of the rules itself. A rule that would also admit
 // one of them is widened.
 export const NEVER_ALLOWLISTED_OPERATIONS = Object.freeze([
   'lock break',
@@ -171,6 +178,7 @@ export const NEVER_ALLOWLISTED_OPERATIONS = Object.freeze([
   'cleanup apply',
   'presence prune',
   'merge-gate run-record prune',
+  'merge-gate prune-temporary',
   'planning-claim prune',
   'command-run prune',
   'pr-wake prune',

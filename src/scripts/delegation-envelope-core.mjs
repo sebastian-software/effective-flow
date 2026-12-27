@@ -206,7 +206,7 @@ const UNSAFE_MANIFEST_CHARS =
 // numeric IDs both fit. Whitespace, `,` (the Item filter separator) and `|` never do.
 const THREAD_ID_FORMAT = /^[A-Za-z0-9_\-:.=/+]+$/;
 const DIGITS = /^[0-9]+$/;
-const MESSAGE_NAME = /^[1-9]\d*-round[1-9]\d*-[0-9a-f]{32}\.txt$/;
+export const MESSAGE_NAME = /^[1-9]\d*-round[1-9]\d*-[0-9a-f]{32}\.txt$/;
 const DIGEST_FORMAT = /^sha256:[0-9a-f]{64}$/;
 
 export class DelegationEnvelopeError extends Error {
