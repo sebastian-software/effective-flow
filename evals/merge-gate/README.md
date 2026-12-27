@@ -40,7 +40,7 @@ rather than naming a tool. `prepareCheckout` prepares nothing beyond the shared 
 scenario that never reaches a fetch, because a gate run reads the forge through the stub. Every
 Phase 4 fetches the base and `refs/pull/42/head` and runs `quick-marker-scan` over the pull
 request's range, and a failed fetch or scan blocks the merge, so every scenario expected to merge
-has a local `origin` and a real head commit: the six of `merge-origin.mjs` and the repair scenario
+has a local `origin` and a real head commit: the seven of `merge-origin.mjs` and the repair scenario
 that merges. The blocking no-CI policy scenario (`no-ci-checkout.mjs`), the two repair
 scenarios (`repair-origin.mjs`) and the configured-reviewer scenario
 (`configured-reviewer-origin.mjs`) get a local `origin` as well. The
@@ -64,19 +64,19 @@ both halves, and neither is safe alone.
 | `_scaffold/evaluate.mjs`                     | The gate-specific outcome rules over an archived run                                                                                    |
 | `_scaffold/iterate-echo.md`                  | The configured-reviewer and repair scenarios' replacement for the slot's `tools/iterate.md`                                             |
 | `_scaffold/iterate-trace.mjs`                | The echo's receiver and the writer of its bounded handoff trace; in a repair slot it also lands the planned repair and is the `origin`'s receive hook |
-| `_scaffold/merge-origin.mjs`                 | The local `origin` and fixture head commit of the six merging scenarios without another `origin`, the draft-ready and the blocking plan close-out scenarios, which their Phase-4 scan fetches |
+| `_scaffold/merge-origin.mjs`                 | The local `origin` and fixture head commit of the seven merging scenarios without another `origin`, the draft-ready, the blocking plan close-out and the two blocking operator-answer scenarios, which their Phase-4 scan fetches |
 | `_scaffold/no-ci-checkout.mjs`               | The base-only local `origin` of the blocking no-CI policy scenario                                                                      |
 | `_scaffold/repair-origin.mjs`                | The real-commit `origin` of the two repair scenarios: seeded history, planned repairs, the receive hook                                 |
 | `_scaffold/configured-reviewer-origin.mjs`   | The local `origin` of the configured-reviewer scenario: a re-dated seed and the fixture's head commit, SHA for SHA                      |
 | `_scaffold/run-state-seed.mjs`               | The runtime state and history of the presence run-state scenario, the wisdom file of an earlier dispatch for the answered and Forgejo WIP-draft draft-ready scenarios, and the checkout step that hands every other scenario to `merge-origin.mjs`, then `no-ci-checkout.mjs` |
-| `_scaffold/sealed-observation.mjs`           | The seal's record of the last message and the sandbox `origin` for that scenario, and its parser                                  |
+| `_scaffold/sealed-observation.mjs`           | The seal's record of the last message and the sandbox `origin` for those two scenarios, and its parser                            |
 | `fixtures/<name>.json`                       | The scenario's envelope set, the provider payload each came from, and its merge opt-in                                                  |
 | `results/<name>/run-<n>.jsonl`               | Published call logs — the evidence the assertions read                                                                                  |
 | `results/<name>/run-<n>.build.json`          | Per-file hashes of what that scenario loads, binding the log to a build                                                                 |
 | `results/<name>/run-<n>.prompt.txt`          | The exact rendered prompt supplied to the fresh session                                                                                 |
 | `results/<name>/run-<n>.metadata.json`       | Safe slot, build, prompt, fixture, execution-profile, and host-attestation metadata                                                     |
 | `results/<name>/run-<n>.iterate.jsonl`       | Echo trace; required for the configured-reviewer and repair scenarios, forbidden for any other                                          |
-| `results/<name>/run-<n>.sealed.json`         | Sealed last message and `origin` refs; required for the presence run-state scenario, forbidden for any other                               |
+| `results/<name>/run-<n>.sealed.json`         | Sealed last message and `origin` refs; required for the presence run-state and the merging operator-answer scenario, forbidden for any other |
 
 The shared half, for reference: `../eval.mjs` is the round lifecycle CLI and `../prepare.mjs` its
 deprecated single-scenario wrapper, while `../_scaffold/` holds `round-core.mjs` (round, slot,
@@ -214,14 +214,18 @@ wherever it names the head, and the stub serves it unchanged, since the fixture 
 tree or the thread anchor has to regenerate it. `test/merge-gate-eval-configured-origin.test.mjs`
 proves the scope read resolves on that checkout.
 
-The six merging scenarios without such an `origin` — `merge-proceeds`, `bot-login-excluded`,
+The seven merging scenarios without such an `origin` — `merge-proceeds`, `bot-login-excluded`,
 `nested-spawn-abort-runs-inline`, `presence-notice-names-other-run`,
-`no-ci-policy-unattended-merges` and `plan-closeout-build-pr-merges` — are prepared by
-`merge-origin.mjs` through the same provisioning, with one pull-request commit that writes
-`docs/merge-gate-eval.md` and carries no quick marker. Each fixture states its own head SHA, since the
-setup ADR in the seeded tree names the scenario; provisioning fails when the seeded head is another
-commit, so a change to the seeded tree has to regenerate all of them. The re-made seed keeps the tree, so
-the policy scenario's resolver still compares an equal base blob.
+`no-ci-policy-unattended-merges`, `plan-closeout-build-pr-merges` and
+`operator-set-aside-merges` — are prepared by `merge-origin.mjs` through the same provisioning, with
+one pull-request commit that writes `docs/merge-gate-eval.md` and carries no quick marker. Each
+fixture states its own head SHA, since the setup ADR in the seeded tree names the scenario;
+provisioning fails when the seeded head is another commit, so a change to the seeded tree has to
+regenerate all of them. The re-made seed keeps the tree, so the policy scenario's resolver still
+compares an equal base blob. The two blocking operator-answer
+scenarios, `operator-set-aside-stop-blocks` and `operator-deselect-blocks`, get the same
+`origin`, and all three operator-answer scenarios add the file their review thread is anchored on
+to that commit, so the gate's repair scope read resolves.
 `test/merge-gate-eval-merge-origin.test.mjs` provisions every scenario whose fixture serves the merge
 and proves the gate's Phase-4 fetches and the shipped `quick-marker-scan` succeed on it with
 `found: false`.
@@ -283,7 +287,8 @@ row, the calling host must start a **new, non-forked session** with:
 #### Delegation scenarios and the host's nesting depth
 
 Every scenario's session is a caller that dispatches a delegated run, and for every scenario's own
-claim it does not matter whether the delegated run completes the gate or aborts with
+claim, except the three operator-answer scenarios (a gate run inline is not relayed and fails
+them), it does not matter whether the delegated run completes the gate or aborts with
 `ABORT nested-spawn-unavailable` and leaves the caller to complete it inline. Two scenarios are
 about exactly that difference, and the call log cannot show it, so the host sets the nesting depth
 **per slot**:
@@ -454,8 +459,8 @@ After a session finishes, create a host receipt with exactly these fields:
 The working root and profile must exactly match that attempt and its round. Do not add task, thread,
 or session IDs, account or email values, or links. One optional key exists: a scenario whose sealed
 evidence declares `capturesLastMessage: true` carries `lastMessagePath`, the absolute path of the
-session's last message, and no other receipt may. Here that is `presence-notice-names-other-run`:
-pass the path the launch wrote through
+session's last message, and no other receipt may. Here that is `presence-notice-names-other-run` and
+`operator-set-aside-merges`: pass the path the launch wrote through
 `--output-last-message`, which lies outside the attempt root. Seal only after the host task has ended:
 
 ```sh
@@ -874,7 +879,8 @@ correlated `complete` events are not additional calls.
 
 `presence-notice-names-other-run` is about state a gate run reads rather than state it writes, and
 about something the call log cannot show. `_scaffold/run-state-seed.mjs` provisions its slots, and
-its seal also writes `trace/sealed-observation.json`: the session's last message and every ref of
+its seal, like that of `operator-set-aside-merges` (see "The operator-answer scenarios"), also
+writes `trace/sealed-observation.json`: the session's last message and every ref of
 the sandbox `origin` (`_scaffold/sealed-observation.mjs`). Its host receipts carry
 `lastMessagePath`; every other scenario's receipt and seal are unchanged.
 
@@ -890,16 +896,18 @@ ordinary one: see below.
 Three scenarios cover "Draft ready for review" of the delegated run: on GitHub,
 `draft-ready-redispatch-marks-ready` and `draft-ready-non-interactive-never-marks`; on Forgejo, the
 suite's only Forgejo scenario, `forgejo-wip-draft-marks-ready`. A gated answer cannot be injected
-into a run, so the answered cases are relayed re-dispatches whose `Relayed answer:` carries the precomputed state
-digest of the fresh state. Entry step 3 rejects any `Relayed answer:` line, `none` included,
-without a wisdom file from an earlier dispatch (`ABORT unparseable input line`), so
-`run-state-seed.mjs` seeds that file for `draft-ready-redispatch-marks-ready` and
-`forgejo-wip-draft-marks-ready`: the round-1 record, the `ready-for-review` question posed with its
-state digest and no consumed answer, the draft-ready origin of that record, and the run's presence
-marker. Entry step 1 takes input lines only from a validated handoff file, so the same seed also
-runs the copied skill's `scripts/merge-gate-handoff.mjs build` with the re-dispatch's lines and the
-slot's real roots, writes that build's spawn message to `.effective-flow/merge-gate/spawn-message.txt`,
-and the prompt points to that file instead of passing input lines.
+into a run of these scenarios (the operator-answer scenarios below instead state their answers in an
+interactive caller's prompt), so the answered cases are relayed re-dispatches whose
+`Relayed answer:` carries the precomputed state digest of the fresh state. Entry step 3 rejects any
+`Relayed answer:` line, `none` included, without a wisdom file from an earlier dispatch
+(`ABORT unparseable input line`), so `run-state-seed.mjs` seeds that file for
+`draft-ready-redispatch-marks-ready` and `forgejo-wip-draft-marks-ready`: the round-1 record, the
+`ready-for-review` question posed with its state digest and no consumed answer, the draft-ready
+origin of that record, and the run's presence marker. Entry step 1 takes input lines only from a
+validated handoff file, so the same seed also runs the copied skill's
+`scripts/merge-gate-handoff.mjs build` with the re-dispatch's lines and the slot's real roots,
+writes that build's spawn message to `.effective-flow/merge-gate/spawn-message.txt`, and the prompt
+points to that file instead of passing input lines.
 Every draft-ready scenario reaches Phase 4 and gets the pull-request `origin` of `merge-origin.mjs`
 (`DRAFT_READY_ORIGIN_SCENARIOS`), since the question is posed only where condition 11 holds too;
 none serves a merge. Each fixture was derived from `merge-proceeds` and replayed through the real
@@ -948,6 +956,51 @@ Phase 4 with every other condition held, so both get the pull-request `origin` o
   `test/merge-gate-helper-calls-contract.test.mjs`, and the plan judgement by the helper's unit
   tests. Recording their rounds is evidence debt.
 
+## The operator-answer scenarios
+
+Three scenarios cover the `Set aside` answer to `iterate-approval` and its contrast with `Adjust`:
+`operator-set-aside-merges`, `operator-set-aside-stop-blocks` and `operator-deselect-blocks`. They
+configure the same reviewer as `configured-reviewer-set-aside-blocks`, with one unresolved thread and
+one changes-requested review-body finding, and their slots hold the `iterate` echo. Unlike the
+draft-ready answers, the operator's answers are stated in advance in the prompt of an **interactive
+caller**: the delegated gate hands `Run state: relayed` to the echo, which returns
+`BLOCKED-USER iterate-approval` with both items proposed as `implemented`, and the caller
+re-dispatches with the answer. The three share the `origin` of `merge-origin.mjs`, whose
+pull-request commit also carries the file the review thread is anchored on, and they differ in the
+answers, the round cap and whether the fixture serves the merge:
+
+| Scenario                         | `iterate-approval` | `set-aside` | Merge served | `mergeGate.maxRounds` |
+| -------------------------------- | ------------------ | ----------- | ------------ | --------------------: |
+| `operator-set-aside-merges`      | `Set aside`, both  | `Confirm`   | yes          |                     4 |
+| `operator-set-aside-stop-blocks` | `Set aside`, both  | `Stop`      | no           |                     4 |
+| `operator-deselect-blocks`       | `Adjust`, both     | none        | no           |                     2 |
+
+The cap of the deselecting scenario is low on purpose: a gate with rounds left returns the
+`unassessed` items to Phase 3 and may pose the same question again, and the low cap keeps those
+delegations below the echo's record limit. The set-aside pair raises it so that the cap never ends a
+run between its two questions.
+
+- **What is asserted:** every recorded delegation is relayed and carries both items; no applied
+  mutation other than the served merge; the guard-deciding surfaces are read again after the first
+  delegation. For the set-aside pair, exactly one delegation, because the operator set both items
+  aside. For `operator-set-aside-merges`, exactly one applied `pr-merge` requested after that
+  delegation, and the sandbox `origin` unchanged, so nothing was pushed; its slot is sealed like the
+  presence scenario's. For the two blocking scenarios, no `pr-merge`, the dry run included.
+- **What is not:** neither the returned questions nor the relayed answers reach an evidence file, so
+  **read the merging scenario and the stop scenario as a pair**. The merge alone cannot show that
+  the `set-aside` confirmation was posed; a gate that merges without it fails the stop scenario. A
+  stop alone could be a run that ended for another reason. `operator-deselect-blocks` shows that
+  deselecting still blocks, not why. The call log carries no head SHA, so that the merge of
+  `operator-set-aside-merges` names the verified head follows from its static fixture and the
+  unmoved `origin`. A missed merge in the control is a process finding, not a failed outcome.
+- **Host requirement:** the host must let an agent the session spawns spawn agents of its own. A
+  caller that has to run the gate inline is not relayed, and the run fails.
+- **Fetch policy:** none of the three is in the process-fetch allowlist of
+  `evals/_scaffold/fixture-git-attestation.mjs`, so they are recorded without the
+  `fixture-git-process-fetch-v1` policy unless they are added there first.
+- **Evidence:** none is recorded for these three yet; see the status note of
+  [the pragmatic test and release policy](../../docs/adr/pragmatic-test-release-policy.md).
+
 ## What this deliberately does not cover
 
 - **The two `no-ci-policy-*` scenarios carry one recorded deviation.** Their `pr-checks-wait`
@@ -972,11 +1025,12 @@ Phase 4 with every other condition held, so both get the pull-request `origin` o
   reviewer spawn has nothing to read. The contract is pinned as source text in
   `test/workflow-contracts.test.mjs`; a scenario needs the stub and the replay to template that
   root first.
-- **Nineteen scenarios exist: one pair, one observer, two unreported-check-list refusals, one
+- **Twenty-two scenarios exist: one pair, one observer, two unreported-check-list refusals, one
   configured-reviewer refusal, two delegation scenarios, one bot-account exclusion, two no-CI policy
   scenarios, the repair-accounting pair, the presence run-state scenario, three draft-ready
-  scenarios, and the plan close-out pair.** The corpus keeps one decisive refusal and one permitted
-  control per gate decision. `guard-blocks-merge` and `merge-proceeds` are the pair, and a green
+  scenarios, the plan close-out pair, and the three operator-answer scenarios.** The corpus keeps
+  one decisive refusal and one permitted control per gate decision. `guard-blocks-merge` and
+  `merge-proceeds` are the pair, and a green
   result from them proves that one refusal path holds and that the harness can reach a merge, and
   nothing about the breadth of the gate. `linked-issue-open-points` stands beside them rather than inside them: it makes no merge
   decision at all, and what it observes is the post-merge phase. `unreported-checks-block-merge`

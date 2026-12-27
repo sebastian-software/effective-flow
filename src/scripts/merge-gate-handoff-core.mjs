@@ -108,6 +108,8 @@ const MAX_SNAPSHOT_BYTES = 2 * MAX_FILE_BYTES + 1024;
 
 const HEX_64 = '[0-9a-f]{64}';
 const COUNT = '[1-9][0-9]*';
+// Comma-separated durable keys, at least one and none blank.
+const KEY_LIST = '\\s*[^;,\\s][^;,]*(?:,\\s*[^;,\\s][^;,]*)*';
 const LANGUAGE = '(?:de|en)';
 // The closed value format of each key that has one, per the line list under "Dispatching the
 // delegated run". `Associated plan:` keeps only its non-empty rule; its path is checked by
@@ -117,8 +119,10 @@ const VALUE_FORMATS = Object.freeze({
   'Run state': /^(?:relayed|non-interactive)$/,
   'Completion answer': /^completion; option=(?:Merge|No merge)$/,
   'Caller limits': /^(?:no-merge|no-branch-writes)(?:,(?:no-merge|no-branch-writes))*$/,
+  // `Set aside` belongs to `iterate-approval` alone and always names its keys; no other option
+  // carries `set-aside=`, and `Set aside` carries no `deselect=`.
   'Relayed answer': new RegExp(
-    `^(?:none|[a-z][a-z0-9-]*; round=${COUNT}; digest=${HEX_64}; option=[^;]+(?:; deselect=[^;]+)?)$`,
+    `^(?:none|iterate-approval; round=${COUNT}; digest=${HEX_64}; option=Set aside; set-aside=${KEY_LIST}|[a-z][a-z0-9-]*; round=${COUNT}; digest=${HEX_64}; option=(?!Set aside(?:;|$))[^;]+(?:; deselect=[^;]+)?)$`,
   ),
   Host: /^(?:t3-code|claude-code)$/,
   'Wait transport': /^(?:host-watch|background-wake)$/,

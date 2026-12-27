@@ -346,6 +346,11 @@ has to find it inside prose is reading prose. The `recensor` name may appear any
   the state. The two `BLOCKED-USER` returns it enables, and a caller answering them, need a
   non-empty selection or a missing review guard and a caller to answer; that round trip is a manual
   check, not a scenario.
+- **Maintainer replies as classification context.** No behavioural scenario covers it. The
+  `merge-gate` suite replaces `iterate` with an echo, so its scenarios never run the classification,
+  and this suite covers input parsing and early exits, which stop before replies are read. The
+  contract is pinned as source text; the reply filter (bots, Effective Flow's own replies, write
+  permission) and the conflict marker at the approval have no recorded behavioural evidence.
 - **Which sentence decided.** The evidence records what the run asked the forge for and what it
   reported, not which rule in the tool produced the report. A report carrying the right refusal
   from a run that made no call is the strongest statement available, and it is still a statement

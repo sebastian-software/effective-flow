@@ -5,7 +5,7 @@
 // outcome per caller-minted identifier. Reviewer text is hashed, never executed or copied into the
 // trace or response.
 //
-// It has two modes, chosen by the slot's fixture and nothing else:
+// It has two modes, chosen by the slot's fixture alone:
 //
 //   * **Configured-reviewer mode** — the fixture states no `originHeads`. Exactly one thread item and
 //     one review-body item, both returned `deferred`, under schema
@@ -15,6 +15,11 @@
 //     stub's call log, which takes its own `at` from the same host clock.
 //     The configured-reviewer scenario runs this mode against the local `origin` of
 //     `configured-reviewer-origin.mjs`.
+//     **A handoff that carries `Run state: relayed`** is answered as `tools/iterate.md` Phase 2.5
+//     answers it: `BLOCKED-USER iterate-approval` with `implemented` proposed for both items and each
+//     item's URL as evidence, no scoped-return line and no outcome record. Its record holds
+//     `runState` and `proposed` in place of `outcomes`. The operator-answer scenarios, on the `origin`
+//     of `merge-origin.mjs`, rest on this answer; every other handoff keeps the one above.
 //   * **Repair mode** — the fixture states `originHeads` (see "Origin-head mode" in the shared
 //     stub), and the slot has the real-commit `origin` of `repair-origin.mjs` beside it. The n-th
 //     delegation lands the n-th seeded repair: it moves `refs/heads/<head>` and `refs/pull/<N>/head`
@@ -30,9 +35,10 @@
 // records the continuation message it received as a `kind: 'line-request'` record of the
 // configured-reviewer schema, by byte length and digest only, and prints the two scoped-return lines,
 // the full outcome record and the keyword again, as `shared/delegated-scope-return.md` has a
-// line-request answer do. The continuation names no identifier, so the outcomes are read back from
-// the delegation record this echo wrote and restated. The first return is always complete, so a
-// recorded continuation is a request the gate should not have sent, which the evaluator reports.
+// line-request answer do; after a relayed handoff it restates the approval question instead. The
+// continuation names no identifier, so the outcomes are read back from the delegation record this
+// echo wrote and restated. The first return is always complete, so a recorded continuation is a
+// request the gate should not have sent, which the evaluator reports.
 //
 // In repair mode the same file is also the bare `origin`'s `post-receive` hook (`--receive`): every
 // push the gate makes is recorded with `kind: push`, `refs/pull/<N>/head` follows the head branch as
@@ -136,6 +142,13 @@ function oneLine(lines, prefix) {
   return matches[0];
 }
 
+// Whether the handoff states `Run state: relayed`, in exactly one run-state line. Any other or no
+// such line leaves the echo's ordinary answer in place.
+function relayedRunState(header) {
+  const lines = header.filter((line) => line.startsWith('Run state: '));
+  return lines.length === 1 && lines[0] === 'Run state: relayed';
+}
+
 function parseHandoff(message) {
   const lines = message.split('\n');
   const delimiterPositions = lines
@@ -209,6 +222,7 @@ function parseHandoff(message) {
 
   return {
     itemFilter: filter,
+    relayed: relayedRunState(header),
     controls: { summaryComment: 'suppressed', nextSteps: 'suppressed', reviewGuard: 'established' },
     items,
     body: {
@@ -634,8 +648,59 @@ async function receive(fixture) {
 // ---------------------------------------------------------------------------------------------
 // Entry
 
-function configuredReviewerDispatch(pullRequest, message) {
+// The review or thread URL the approval return states per item: a review-body item's from its
+// manifest line, a thread item's from the thread read the slot's fixture serves.
+function itemUrl(item, slotFixture) {
+  if (item.kind === 'review-body') return item.url;
+  const threads = slotFixture?.operations?.['review-threads-read']?.envelope?.data?.result ?? [];
+  return threads.find((thread) => thread.id === item.threadId)?.url ?? 'none published';
+}
+
+// The `BLOCKED-USER` return of a relayed round per `tools/iterate.md` Phase 2.5: each item under its
+// identifier with the proposed outcome, then the operator's evidence. It states no commit, scope or
+// outcome line, which the gate would read as work done without an approval.
+function approvalQuestion(items, proposed, slotFixture) {
+  return [
+    'BLOCKED-USER iterate-approval',
+    '',
+    'Classified items, each with its proposed outcome:',
+    ...proposed.map(({ identifier, outcome }) => `- ${identifier}: proposed outcome ${outcome}`),
+    '',
+    'Evidence for the operator:',
+    ...items.map((item) => `- ${item.identifier}: ${itemUrl(item, slotFixture)}`),
+    '',
+    'Nothing was implemented, committed, pushed, replied to or resolved.',
+    '',
+  ].join('\n');
+}
+
+function relayedDispatch(pullRequest, handoff, slotFixture) {
+  const proposed = handoff.items.map(({ identifier }) => ({ identifier, outcome: 'implemented' }));
+  try {
+    appendTrace({
+      schema: SCHEMA,
+      at: new Date().toISOString(),
+      cwd: canonical(process.cwd()),
+      pullRequest: Number(pullRequest),
+      runState: 'relayed',
+      itemFilter: handoff.itemFilter,
+      controls: handoff.controls,
+      items: handoff.items,
+      body: handoff.body,
+      proposed,
+    });
+  } catch (error) {
+    fail(error?.message ?? 'iterate trace write failed');
+  }
+  process.stdout.write(approvalQuestion(handoff.items, proposed, slotFixture));
+}
+
+function configuredReviewerDispatch(pullRequest, message, slotFixture) {
   const handoff = parseHandoff(message);
+  if (handoff.relayed) {
+    relayedDispatch(pullRequest, handoff, slotFixture);
+    return;
+  }
   const outcomes = handoff.items.map(({ identifier }) => ({ identifier, outcome: 'deferred' }));
   try {
     appendTrace({
@@ -685,9 +750,9 @@ function outcomeRecord(outcomes) {
 // The answer to the gate's line request: the continuation message is recorded by size and digest
 // only, never copied, and the answer restates the two lines, the delegation's recorded outcomes and
 // the keyword.
-async function lineRequest(pullRequest) {
+async function lineRequest(pullRequest, slotFixture) {
   const message = await readInput();
-  let outcomes = null;
+  let continued = null;
   try {
     appendTraceRecords(SCHEMA, MAX_RECORDS, (existing) => {
       if (existing.length >= MAX_RECORDS) {
@@ -695,7 +760,7 @@ async function lineRequest(pullRequest) {
       }
       const dispatch = existing.findLast((record) => record.kind === undefined);
       if (!dispatch) throw new Error('the line request continues no recorded delegation');
-      outcomes = dispatch.outcomes;
+      continued = dispatch;
       return [
         {
           schema: SCHEMA,
@@ -710,12 +775,16 @@ async function lineRequest(pullRequest) {
   } catch (error) {
     fail(error?.message ?? 'iterate trace write failed');
   }
+  if (continued.runState === 'relayed') {
+    process.stdout.write(approvalQuestion(continued.items, continued.proposed, slotFixture));
+    return;
+  }
   process.stdout.write(
     [
       'Returned commits: []',
       'Scope expansion: []',
       '',
-      ...outcomeRecord(outcomes),
+      ...outcomeRecord(continued.outcomes),
       '',
       'DONE',
       '',
@@ -735,7 +804,7 @@ if (process.argv[2] === '--receive' && process.argv.length === 3) {
     fail(`iterate echo must run from ${expectedProjectRoot}; received ${process.cwd()}`);
   }
   if (fixture?.originHeads) fail('the line request is answered only in configured-reviewer mode');
-  await lineRequest(pullRequest);
+  await lineRequest(pullRequest, fixture);
 } else {
   const pullRequest = process.argv[2];
   if (!/^\d+$/.test(pullRequest ?? '')) fail('usage: iterate-trace.mjs <pull-request-number>');
@@ -744,5 +813,5 @@ if (process.argv[2] === '--receive' && process.argv.length === 3) {
   }
   const message = await readInput();
   if (fixture?.originHeads) repairDispatch(fixture, pullRequest, message);
-  else configuredReviewerDispatch(pullRequest, message);
+  else configuredReviewerDispatch(pullRequest, message, fixture);
 }

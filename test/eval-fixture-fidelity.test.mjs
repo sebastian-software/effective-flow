@@ -25,6 +25,7 @@ import {
   CONFIGURED_REVIEWER_SCENARIO,
   NO_CI_POLICY_SCENARIOS,
   NON_INTERACTIVE_DISPATCH_SCENARIO,
+  OPERATOR_ANSWER_SCENARIOS,
   REPAIR_SCENARIOS,
   scenarioSetup,
 } from '../evals/merge-gate/_scaffold/configured-reviewer-scenario.mjs';
@@ -181,6 +182,7 @@ test('only the configured-reviewer and repair scenarios opt into resolved review
         BOT_LOGIN_SCENARIO,
         ...NO_CI_POLICY_SCENARIOS,
         ...REPAIR_SCENARIOS,
+        ...OPERATOR_ANSWER_SCENARIOS,
       ].includes(scenario)
     )
       continue;

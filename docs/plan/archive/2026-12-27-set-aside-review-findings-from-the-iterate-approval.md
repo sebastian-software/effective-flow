@@ -1,6 +1,6 @@
 # Set aside review findings from the iterate approval
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Issue:** #1100
@@ -393,3 +393,33 @@ Result at that time: Approved
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Result:** The `iterate` approval offers `Set aside` beside `Yes` and `Adjust`. A named item is recorded as `deferred`, passes the separate set-aside confirmation, and the pull request can then merge without a code change and without dismissing the bot's review. In a relayed run the gate records the answer itself. The classification also receives maintainer replies from accounts whose write permission was verified.
+
+**Architecture decisions:** as planned. The rules for maintainer replies live in the new, conditionally loaded fragment `src/shared/iterate-maintainer-decisions.md`. The merge-gate rules stay in `merge-gate-configured-reviewer.md`, `merge-gate-delegated-run.md` and `merge-gate-delegation-contract.md`, and `merge-gate-handoff-core.mjs` accepts the form `option=Set aside; set-aside=<durable key>,…`.
+
+**Affected files beyond the plan:** `evals/host-driver/tests/test_first_stage.py` excludes the three new scenarios from the frozen first-stage corpus, as it already does for other later scenarios. Its frozen counts are unchanged.
+
+**Trial sessions for step 9:** two fresh sessions showed that a sandboxed agent can act as the calling session, so the fallback was not needed. `operator-set-aside-merges` merged after `Set aside` and `Confirm`; `operator-set-aside-stop-blocks` did not merge after `Stop`. The evaluator reported no validity problem and no finding for either. `operator-deselect-blocks` was not tried. These sessions are no recorded evidence.
+
+**Validation:** The full suite ran once, before the review corrections: 9,578 tests, 9,482 passed, 77 failed, 19 skipped. All 77 failures had one cause, the missing exclusion named above. After the repair, all 167 host-driver tests passed. The final state was checked with the format check, the build, the distribution suite and the affected tests; none failed. The full suite did not run again locally; on the final state it runs in CI, which also decides the `pnpm test` part of the acceptance criteria.
+
+**Eval evidence:** `pnpm eval merge-gate verify` and `pnpm eval iterate verify` report no integrity error. In `merge-gate`, 19 scenarios are stale and the 3 new ones have no evidence yet; in `iterate`, 8 are stale. The plan expects this debt.
+
+**Pending after the merge:**
+
+- Post-merge (maintainer): three independent runs of each new scenario are recorded and meet the suite's pass bar.
+
+## Review findings
+
+**Date:** 2026-12-27
+**Reviewer:** Node.js reviewer, with a fresh re-check after the corrections
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    10 |
+| Open / Not implemented |     0 |

@@ -237,9 +237,9 @@ const suite = {
     missingMessage: 'the run has no paired iterate trace',
     orphanMessage: 'an iterate trace is orphaned in a scenario without an echo',
   },
-  // What the seal itself observes, for the scenario whose subject the call log cannot show: the
+  // What the seal itself observes, for the scenarios whose subject the call log cannot show: the
   // session's last message — the report — and every ref of the sandbox `origin`, where a push would
-  // land. `capturesLastMessage` makes exactly that scenario's host receipts carry `lastMessagePath`,
+  // land. `capturesLastMessage` makes exactly those scenarios' host receipts carry `lastMessagePath`,
   // the file every pinned merge-gate launch writes through `--output-last-message` outside the
   // attempt root; every other scenario's receipt and seal stay as they were.
   sealedEvidence: {
