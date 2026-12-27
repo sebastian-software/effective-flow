@@ -325,6 +325,105 @@ test('the local-merge route proves from the local base first, then its remote-tr
   assert.match(stale.recoveryHint, /fast-forward the local `main`/);
 });
 
+// The reads one proof may share: the object format and reads addressed by a full object ID.
+function proofCommand(call) {
+  return call.args.slice(call.args.indexOf('--literal-pathspecs') + 1);
+}
+
+function isImmutableRead(command) {
+  return (
+    command[0] === 'cat-file' ||
+    command[0] === 'ls-tree' ||
+    (command[0] === 'rev-parse' && command[1] === '--show-object-format')
+  );
+}
+
+async function recordedProof(root) {
+  const configuration = await resolveConfiguration({ cwd: root, tool: 'setup' });
+  const runner = createProcessRunner();
+  const commands = [];
+  const proof = await readActivationProof(configuration, {
+    runner(call) {
+      commands.push(proofCommand(call));
+      return runner(call);
+    },
+  });
+  return { proof, commands };
+}
+
+const LOCAL_MERGE_BASE = [
+  ['delivery.baseBranch', 'origin/main'],
+  ['delivery.completion', 'merge'],
+];
+
+test('one proof reads no immutable Git object twice when the local and remote base are the same commit, and still resolves both refs', async (t) => {
+  const { root } = migrationRepository(t, LOCAL_MERGE_BASE);
+  recordMigration(root, 'pr');
+  setRemoteRef(root);
+  const { proof, commands } = await recordedProof(root);
+  assert.deepEqual(proof, { status: 'proved' });
+  const immutable = commands.filter(isImmutableRead).map((command) => command.join(' '));
+  assert.ok(immutable.length > 0);
+  assert.equal(new Set(immutable).size, immutable.length);
+  const refs = commands
+    .filter((command) => command.includes('--end-of-options'))
+    .map((command) => command.at(-1));
+  assert.deepEqual(refs, ['refs/heads/main^{commit}', 'refs/remotes/origin/main^{commit}']);
+});
+
+test('local and remote base with different activation records share only the object format and each record is judged on its own', async (t) => {
+  const { root } = migrationRepository(t, LOCAL_MERGE_BASE);
+  git(root, 'switch', '-qc', 'remote-side');
+  recordMigration(root, 'pr', (record) => record.replace('origin/main', 'origin/wrong'));
+  const remoteBlob = git(root, 'rev-parse', 'HEAD:docs/system/' + ACTIVATION_RECORD_BASENAME);
+  setRemoteRef(root);
+  git(root, 'switch', '-q', 'main');
+  recordMigration(root, 'pr');
+  const localBlob = git(root, 'rev-parse', 'HEAD:docs/system/' + ACTIVATION_RECORD_BASENAME);
+  assert.notEqual(localBlob, remoteBlob);
+  const { proof, commands } = await recordedProof(root);
+  assert.equal(proof.status, 'absent');
+  assert.equal(proof.reason, 'invalid-record');
+  const text = commands.map((command) => command.join(' '));
+  assert.equal(text.filter((command) => command === 'rev-parse --show-object-format').length, 1);
+  for (const blob of [localBlob, remoteBlob]) {
+    assert.equal(text.filter((command) => command === 'cat-file blob ' + blob).length, 1);
+    assert.equal(text.filter((command) => command === 'cat-file -s ' + blob).length, 1);
+  }
+  assert.equal(text.filter((command) => command.startsWith('ls-tree ')).length >= 2, true);
+});
+
+test('one proof stops as unreadable when its shared budget runs out before a cached read', async (t) => {
+  const { root } = migrationRepository(t, LOCAL_MERGE_BASE);
+  // An invalid record on the same commit: after its ref read, the remote pass needs only cached
+  // answers, so no later runner call can notice the expired budget.
+  recordMigration(root, 'pr', (record) => record.replace('origin/main', 'origin/wrong'));
+  setRemoteRef(root);
+  const configuration = await resolveConfiguration({ cwd: root, tool: 'setup' });
+  const runner = createProcessRunner();
+  let clock = 0;
+  t.mock.method(performance, 'now', () => clock);
+  // Together the steps exceed the shared 3900 ms, but neither pass exceeds its own 3900 ms.
+  const steps = { 'refs/heads/main^{commit}': 2000, 'refs/remotes/origin/main^{commit}': 2500 };
+  const commands = [];
+  const proof = await readActivationProof(configuration, {
+    async runner(call) {
+      const command = proofCommand(call);
+      commands.push(command);
+      const result = await runner({ ...call, timeoutMs: 30_000 });
+      clock += steps[command.at(-1)] ?? 0;
+      return result;
+    },
+  });
+  assert.equal(clock, 4500);
+  assert.equal(commands.at(-1).at(-1), 'refs/remotes/origin/main^{commit}');
+  assert.deepEqual(proof, {
+    status: 'unreadable',
+    reason: 'git-read-budget-exceeded',
+    hint: 'fetch, or unshallow',
+  });
+});
+
 test('a configured activation target takes priority and a deleted target falls back to the delivery base', async (t) => {
   const { root } = migrationRepository(t, [
     ['delivery.baseBranch', 'origin/main'],
