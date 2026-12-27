@@ -181,9 +181,9 @@ Private, never committed: scripts, answer keys, transcripts and per-run tables u
 
     | Measure                             | Condition                      |
     | ----------------------------------- | ------------------------------ |
-    | Read-only steps                     | median change at least -20%    |
-    | All steps                           | median change at least -10%    |
-    | Weighted cost                       | median change at least -5%     |
+    | Read-only steps                     | median change at most -20%     |
+    | All steps                           | median change at most -10%     |
+    | Weighted cost                       | median change at most -5%      |
     | Run time                            | median change at most 0%       |
     | Characters read                     | median change at most +10%     |
     | Quality                             | worse in no pair               |
