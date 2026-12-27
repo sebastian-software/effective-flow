@@ -492,3 +492,109 @@ test('merge freshness checks both histories, reversions and the prospective tree
     'branch-paths-changed',
   );
 });
+
+// The immutable reads a proof may share: the object format and reads addressed by a full object ID.
+function immutableKey({ args }) {
+  const command = args.slice(3);
+  const shared =
+    command[0] === 'cat-file' ||
+    command[0] === 'ls-tree' ||
+    (command[0] === 'rev-parse' && command[1] === '--show-object-format');
+  return shared ? command.join(' ') : null;
+}
+
+function recordingRunner(inner = runner) {
+  const calls = [];
+  return {
+    calls,
+    runner(call) {
+      calls.push(call);
+      return inner(call);
+    },
+    count(key) {
+      return calls.filter((call) => immutableKey(call) === key).length;
+    },
+    immutable() {
+      return calls.map(immutableKey).filter((key) => key !== null);
+    },
+  };
+}
+
+test('a verification without a cache repeats every immutable read, as before the shared proof cache', async (t) => {
+  const { cwd, stamp } = await fixture(t);
+  await stamp();
+  const recorder = recordingRunner();
+  const deps = { runner: recorder.runner };
+  assert.equal((await verify(cwd, 'HEAD', {}, deps)).status, 'proved');
+  const once = recorder.immutable();
+  assert.ok(once.some((key) => key.startsWith('cat-file blob ')));
+  assert.equal(new Set(once).size, once.length);
+  assert.equal((await verify(cwd, 'HEAD', {}, deps)).status, 'proved');
+  assert.deepEqual(recorder.immutable(), [...once, ...once]);
+});
+
+test('a shared proof cache answers a repeated immutable read once and never answers a ref read', async (t) => {
+  const { cwd, stamp } = await fixture(t);
+  await stamp();
+  const recorder = recordingRunner();
+  const deps = { runner: recorder.runner, cache: new Map() };
+  const first = await verify(cwd, 'HEAD', {}, deps);
+  const second = await verify(cwd, 'HEAD', {}, deps);
+  assert.equal(first.status, 'proved');
+  assert.deepEqual(second, first);
+  const keys = recorder.immutable();
+  assert.equal(new Set(keys).size, keys.length);
+  const refReads = recorder.calls.filter(({ args }) => args.includes('--end-of-options'));
+  assert.equal(refReads.length, 2);
+});
+
+test('a failed immutable read is not cached, so the next reader asks again and the proof stays fail-closed', async (t) => {
+  const { cwd, stamp } = await fixture(t);
+  await stamp();
+  const cache = new Map();
+  const failing = recordingRunner((call) =>
+    call.args.slice(3)[0] === 'cat-file' && call.args.slice(3)[1] === '-s'
+      ? { status: 128, stdout: '', stderr: 'fatal: unreadable' }
+      : runner(call),
+  );
+  assert.deepEqual(await verify(cwd, 'HEAD', {}, { runner: failing.runner, cache }), {
+    status: 'unreadable',
+    reason: 'git-objects-unreadable',
+    hint: 'fetch, or unshallow',
+  });
+  assert.ok(failing.immutable().some((key) => key.startsWith('cat-file -s ')));
+  assert.ok([...cache.keys()].every((key) => !key.includes('"cat-file","-s"')));
+  const retry = recordingRunner();
+  assert.equal((await verify(cwd, 'HEAD', {}, { runner: retry.runner, cache })).status, 'proved');
+  assert.ok(retry.immutable().some((key) => key.startsWith('cat-file -s ')));
+  assert.equal(retry.count('rev-parse --show-object-format'), 0);
+});
+
+test('the shared time budget is checked before the proof cache, so an expired deadline never serves a cached answer', async (t) => {
+  const { cwd, stamp } = await fixture(t);
+  await stamp();
+  const cache = new Map();
+  assert.equal((await verify(cwd, 'HEAD', {}, { runner, cache })).status, 'proved');
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  // Every immutable answer is cached, so only the budget check can stop this proof. The shared
+  // deadline passes while the first uncached ref read runs.
+  const recorder = recordingRunner(async (call) => {
+    const result = await runner(call);
+    if (call.args.includes('--end-of-options')) await sleep(150);
+    return result;
+  });
+  const outcome = await verify(
+    cwd,
+    'HEAD',
+    {},
+    { runner: recorder.runner, cache, deadline: performance.now() + 100 },
+  );
+  assert.deepEqual(outcome, {
+    status: 'unreadable',
+    reason: 'git-read-budget-exceeded',
+    hint: 'fetch, or unshallow',
+  });
+  assert.equal(recorder.immutable().length, 0);
+  const expired = await verify(cwd, 'HEAD', {}, { runner, cache, deadline: performance.now() - 1 });
+  assert.equal(expired.reason, 'git-read-budget-exceeded');
+});

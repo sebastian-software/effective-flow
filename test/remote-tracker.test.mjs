@@ -82,6 +82,7 @@ import {
   ISSUE_STATE_READ_TIMEOUT_MS,
   ISSUE_STATE_WAIT_MS,
   supersedeFollowUpAdmissionReceipt,
+  withoutTokenOutput,
 } from '../src/scripts/remote-tracker-core.mjs';
 import {
   emptyThreadLedger,
@@ -24558,4 +24559,342 @@ test('pr-acceptance-sources: prStatement on Gitea writes for a trusted author an
   assert.equal(Object.hasOwn(without.result, 'prStatement'), false);
   assert.equal(without.runner.calls.filter((call) => call.executable === 'gt').length, 1);
   assert.deepEqual(accSnapshotFiles(without.root), []);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Local authentication check of GitHub reads. Invariants protected: a read on gh 2.17.0 or newer
+// checks the credential with the local `gh auth token` and never with the networked `gh auth
+// status`; everything else keeps `gh auth status`; after the local check a rejected credential
+// (exit status 4 or a 401 line on gh's own stderr) ends the operation as AUTH_FAILED, also where a
+// reader swallows errors; and the token on stdout of that check reaches no envelope.
+// ---------------------------------------------------------------------------------------------
+
+const AUTH_SECRET = 'plainsecretvalue123';
+const authOk = (stdout = '') => ({ status: 0, stdout, stderr: '' });
+const authFailure = (stderr, status = 1) => ({ status, stdout: '', stderr });
+const AUTH_REJECTIONS = {
+  'gh api text': authFailure('gh: Bad credentials (HTTP 401)\n'),
+  'porcelain text': authFailure('HTTP 401: Bad credentials (https://api.github.com/graphql)\n'),
+  'graphql text': authFailure('non-200 OK status code: 401 Unauthorized body: "{}"\n'),
+  'exit status 4': authFailure('To get started with GitHub CLI, please run:  gh auth login\n', 4),
+};
+const AUTH_INPUT = { repository: githubRepository, number: 5, cwd: tmpdir() };
+
+// A GitHub CLI that answers `--version` and `auth`; `answer` serves every other call and defaults
+// to a readable pull request (or viewer).
+function authRunner({ version = '2.70.0', auth, answer } = {}) {
+  const calls = [];
+  const runner = async (call) => {
+    calls.push(call);
+    if (call.executable === 'git') {
+      return authOk(
+        call.args[0] === 'rev-parse' ? 'true\n' : 'https://github.com/example/flow.git\n',
+      );
+    }
+    if (call.args[0] === '--version') return authOk(`gh version ${version}\n`);
+    if (call.args[0] === 'auth') {
+      return auth ? auth(call) : authOk(call.args[1] === 'token' ? AUTH_SECRET : '');
+    }
+    if (call.args.at(-1) === '--help') return authOk('  --parent string\n');
+    if (answer) return answer(call);
+    return call.args.at(-1) === 'user'
+      ? authOk('{"login":"alice","type":"User"}')
+      : authOk(`HTTP/2 200\r\n\r\n${JSON.stringify(accPullRequest('x'))}`);
+  };
+  runner.calls = calls;
+  runner.auth = () =>
+    calls.filter((call) => call.args[0] === 'auth').map((call) => call.args.slice(0, 2).join(' '));
+  return runner;
+}
+
+test('pr-read and pr-round-snapshot check locally with one gh auth token from gh 2.17.0 and keep gh auth status below it', async () => {
+  for (const [version, expected] of [
+    ['2.17.0', 'auth token'],
+    ['2.106.0', 'auth token'],
+    ['2.16.9', 'auth status'],
+  ]) {
+    for (const [operation, extra] of [
+      ['pr-read', {}],
+      ['pr-round-snapshot', { parts: ['pr-read', 'viewer-read'] }],
+    ]) {
+      const runner = authRunner({ version });
+      const envelope = await executeOperation(operation, { ...AUTH_INPUT, ...extra }, { runner });
+      assert.equal(envelope.ok, true, `${operation} ${version}: ${JSON.stringify(envelope.error)}`);
+      assert.deepEqual(runner.auth(), [expected], `${operation} ${version}`);
+      const check = runner.calls.find((call) => call.args[0] === 'auth');
+      assert.deepEqual(check.args.slice(2), ['--hostname', 'github.com']);
+      // The environment stays whole: a GH_TOKEN of the caller must keep working.
+      assert.equal(Object.hasOwn(check, 'env'), false, `${operation} ${version}`);
+    }
+  }
+});
+
+test('the full probes, issue-acceptance-criteria and every mutation keep gh auth status and stop at its failure', async () => {
+  const source = readFileSync(
+    new URL('../src/scripts/remote-tracker-core.mjs', import.meta.url),
+    'utf8',
+  );
+  const mutations = [
+    ...source.match(/const MUTATIONS = new Set\(\[([^\]]*)\]/)[1].matchAll(/'([^']+)'/g),
+  ].map((match) => match[1]);
+  assert.ok(mutations.length >= 20, 'the MUTATIONS list was found in the source');
+  const cases = [
+    ['probe', AUTH_INPUT, [{}]],
+    ['merge-gate-entry-snapshot', AUTH_INPUT, [{}]],
+    ['issue-acceptance-criteria', { cwd: tmpdir(), numbers: [5] }, [{}]],
+    ...mutations.map((name) => [name, { ...AUTH_INPUT, payload: {} }, [{ apply: true }, {}]]),
+  ];
+  for (const [operation, extra, optionSets] of cases) {
+    for (const options of optionSets) {
+      // The local check would pass here; only `gh auth status` fails.
+      const runner = authRunner({
+        auth: (call) => (call.args[1] === 'status' ? authFailure('no valid token\n', 1) : authOk()),
+      });
+      const label = `${operation} ${options.apply ? 'applied' : 'dry run'}`;
+      const envelope = await executeOperation(operation, extra, { runner, ...options });
+      assert.equal(envelope.ok, false, label);
+      assert.equal(envelope.error.code, 'AUTH_FAILED', label);
+      assert.deepEqual(runner.auth(), ['auth status'], label);
+      assert.deepEqual(
+        runner.calls.filter((call) => call.executable === 'gh').map((call) => call.args[0]),
+        ['--version', 'auth'],
+        `${label}: no forge call after the failed check`,
+      );
+      assert.notEqual(envelope.error.details?.mutationMayHaveSucceeded, true, label);
+    }
+  }
+});
+
+test('a rejected credential after the local check is AUTH_FAILED and not retryable for every 401 text and exit status 4', async () => {
+  for (const [name, rejection] of Object.entries(AUTH_REJECTIONS)) {
+    const runner = authRunner({
+      answer: (call) => (call.args.includes('api') ? rejection : authOk()),
+    });
+    const envelope = await executeOperation('pr-read', AUTH_INPUT, { runner });
+    assert.equal(envelope.ok, false, name);
+    assert.equal(envelope.error.code, 'AUTH_FAILED', name);
+    assert.equal(envelope.error.retryable, false, name);
+    assert.equal(envelope.error.details.host, 'github.com', name);
+    assert.notEqual(envelope.error.details.mutationMayHaveSucceeded, true, name);
+  }
+});
+
+test('only gh stderr lines of a failed read count as a rejected credential, never other statuses or text', async () => {
+  const cases = {
+    403: authFailure('gh: Resource not accessible by integration (HTTP 403)\n'),
+    404: authFailure('gh: Not Found (HTTP 404)\n'),
+    429: authFailure('gh: API rate limit exceeded (HTTP 429)\n'),
+    '5xx': authFailure('gh: Bad Gateway (HTTP 502)\n'),
+    'connection error': authFailure('error connecting to api.github.com\n'),
+    'stdout text': { status: 1, stdout: 'HTTP 401: Bad credentials\n', stderr: 'boom\n' },
+    'text inside a line': authFailure('note: see gh: Bad credentials (HTTP 401)\n'),
+    'indented text': authFailure('  HTTP 401: Bad credentials\n'),
+    'quoted gateway text': authFailure(
+      'gh: Bad Gateway (HTTP 502) after non-200 OK status code: 401 x\n',
+    ),
+  };
+  for (const [name, answer] of Object.entries(cases)) {
+    const runner = authRunner({
+      answer: (call) => (call.args.includes('api') ? answer : authOk()),
+    });
+    const envelope = await executeOperation('pr-read', AUTH_INPUT, { runner });
+    assert.equal(envelope.ok, false, name);
+    assert.notEqual(envelope.error.code, 'AUTH_FAILED', name);
+  }
+});
+
+test('a 401 after the check keeps its result for entry snapshots, issue criteria, writes, skipProbe and old gh', async () => {
+  const answer = (call) => (call.args.includes('api') ? AUTH_REJECTIONS['gh api text'] : authOk());
+  const run = (operation, input, options = {}, version = '2.70.0') =>
+    executeOperation(operation, input, { runner: authRunner({ answer, version }), ...options });
+
+  // The full probe states `authenticated: true`, so the snapshot keeps the failure in its part.
+  const entry = await run('merge-gate-entry-snapshot', AUTH_INPUT);
+  assert.equal(entry.ok, true);
+  assert.equal(entry.data.pullRequest.ok, false);
+  assert.equal(entry.data.pullRequest.error.code, 'COMMAND_FAILED');
+
+  // A failed issue read stays an `unreadable` entry instead of failing the call.
+  const criteria = await run('issue-acceptance-criteria', { cwd: tmpdir(), numbers: [5] });
+  assert.equal(criteria.ok, true);
+  assert.deepEqual(
+    criteria.data.result.issues.map(({ trust, code }) => ({ trust, code })),
+    [{ trust: 'unreadable', code: 'COMMAND_FAILED' }],
+  );
+
+  const write = await run('issue-close', { ...AUTH_INPUT, number: 5 }, { apply: true });
+  assert.equal(write.error.code, 'COMMAND_FAILED');
+  assert.equal(write.error.details.mutationMayHaveSucceeded, true);
+
+  const skipped = await run('pr-read', AUTH_INPUT, { skipProbe: true });
+  assert.equal(skipped.error.code, 'COMMAND_FAILED');
+  const old = await run('pr-read', AUTH_INPUT, {}, '2.16.9');
+  assert.equal(old.error.code, 'COMMAND_FAILED');
+});
+
+// The acceptance fixture behind the local check: `gh --version` and `gh auth` answer here, and a
+// `gh` call matching `reject` answers with the given failure.
+async function accAuthRun(operation, reject, input = {}) {
+  const root = accStateRepository();
+  const inner = accRunner({
+    passThrough: (call) => realGitRunner(call),
+    body: `${ACC_MARKER_BODY}${accReceiptBody(accForgeReceipt([17]))}`,
+    history: accPlanHistory(),
+    blobs: { [`${accSha(1)}:${ACC_PLAN}`]: ACC_PLAN_TEXT },
+    issues: { 17: { author: 'bob', body: '## Acceptance criteria\n- x\n' } },
+    permissions: { alice: 'write', bob: 'write' },
+  });
+  const runner = async (call) => {
+    if (call.executable === 'gh' && call.args[0] === '--version') {
+      return authOk('gh version 2.70.0\n');
+    }
+    if (call.executable === 'gh' && call.args[0] === 'auth') return authOk();
+    if (call.executable === 'gh' && reject.pattern.test(call.args.join(' '))) return reject.answer;
+    return inner(call);
+  };
+  const envelope = await executeOperation(
+    operation,
+    {
+      repository: githubRepository,
+      number: 5,
+      headSha: ACC_HEAD,
+      cwd: root,
+      snapshotSessionId: ACC_SNAPSHOT_ID,
+      ...input,
+    },
+    { runner },
+  );
+  return { envelope, root };
+}
+
+test('pr-acceptance-sources fails AUTH_FAILED on a 401 in the swallowed author read and leaves no file behind', async () => {
+  // The pull request author is trusted; only the issue author's permission read fails. Without a
+  // rejection that failure is swallowed, the issue stays unverifiable, and the snapshot is written.
+  const author = /collaborators\/bob\/permission/;
+  const swallowed = await accAuthRun('pr-acceptance-sources', {
+    pattern: author,
+    answer: authFailure('gh: Not Found (HTTP 404)\n'),
+  });
+  assert.equal(swallowed.envelope.ok, true, JSON.stringify(swallowed.envelope.error));
+  assert.notDeepEqual(accSnapshotFiles(swallowed.root), []);
+
+  const unauthorized = await accAuthRun('pr-acceptance-sources', {
+    pattern: author,
+    answer: AUTH_REJECTIONS['gh api text'],
+  });
+  assert.equal(unauthorized.envelope.ok, false);
+  assert.equal(unauthorized.envelope.error.code, 'AUTH_FAILED');
+  assert.equal(unauthorized.envelope.error.retryable, false);
+  assert.deepEqual(accSnapshotFiles(unauthorized.root), []);
+});
+
+test('pr-approval-evidence-read fails AUTH_FAILED on a 401 in the swallowed viewer read', async () => {
+  const { envelope } = await accAuthRun('pr-approval-evidence-read', {
+    pattern: /api (--include )?user$/,
+    answer: AUTH_REJECTIONS['porcelain text'],
+  });
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'AUTH_FAILED');
+  assert.equal(envelope.error.retryable, false);
+});
+
+test('a sliced pr-checks-wait ends at a 401 in the watch call and starts no further call', async () => {
+  const runner = authRunner({
+    answer: (call) =>
+      call.args[0] === 'pr' && call.args.includes('--watch')
+        ? AUTH_REJECTIONS['porcelain text']
+        : authOk('[]'),
+  });
+  const envelope = await executeOperation(
+    'pr-checks-wait',
+    { repository: gateRepository, number: 12, cwd: tmpdir(), timeoutMinutes: 5, sliceSeconds: 30 },
+    { runner },
+  );
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'AUTH_FAILED');
+  assert.equal(runner.calls.at(-1).args.includes('--watch'), true, 'the watch is the last call');
+  assert.equal(runner.calls.filter((call) => call.args.includes('--watch')).length, 1);
+});
+
+test('a timed-out gh auth token outside a bounded wait is AUTH_FAILED under the classification bound', async () => {
+  const runner = authRunner({
+    auth: () => ({ status: null, signal: 'SIGTERM', timedOut: true, stdout: '', stderr: '' }),
+  });
+  const envelope = await executeOperation('pr-read', AUTH_INPUT, { runner });
+  assert.equal(envelope.error.code, 'AUTH_FAILED');
+  const check = runner.calls.find((call) => call.args[0] === 'auth');
+  assert.equal(check.timeoutMs, 10_000);
+  assert.equal(runner.calls.filter((call) => call.args[0] !== '--version').length, 1);
+});
+
+test('withoutTokenOutput empties the stdout of gh auth token alone, timed out or not', () => {
+  const token = { executable: 'gh', args: ['auth', 'token', '--hostname', 'github.com'] };
+  for (const result of [
+    { status: 0, stdout: AUTH_SECRET, stderr: '' },
+    { status: 1, stdout: AUTH_SECRET, stderr: 'no oauth token found' },
+    { status: null, signal: 'SIGTERM', timedOut: true, stdout: AUTH_SECRET, stderr: '' },
+  ]) {
+    assert.deepEqual(withoutTokenOutput(token, result), { ...result, stdout: '' });
+  }
+  assert.equal(withoutTokenOutput(token, undefined), undefined);
+
+  const other = { status: 0, stdout: AUTH_SECRET, stderr: '' };
+  for (const call of [
+    { executable: 'gh', args: ['auth', 'status', '--hostname', 'github.com'] },
+    { executable: 'gh', args: ['api', 'user'] },
+    { executable: 'gt', args: ['auth', 'token'] },
+    { executable: 'git', args: ['remote'] },
+  ]) {
+    assert.equal(withoutTokenOutput(call, other), other);
+  }
+});
+
+test('the token on stdout of gh auth token reaches no envelope: success, failure, thrown error and bounded-wait timeout', async () => {
+  const leaks = (envelope) => JSON.stringify(envelope).includes(AUTH_SECRET);
+  const named = (name, envelope) => assert.equal(leaks(envelope), false, `${name} leaked`);
+
+  const success = await executeOperation('pr-read', AUTH_INPUT, { runner: authRunner() });
+  assert.equal(success.ok, true);
+  named('success', success);
+
+  const failed = await executeOperation('pr-read', AUTH_INPUT, {
+    runner: authRunner({
+      auth: () => ({ status: 1, stdout: AUTH_SECRET, stderr: 'gh: no oauth token found\n' }),
+    }),
+  });
+  assert.equal(failed.error.code, 'AUTH_FAILED');
+  named('failure', failed);
+
+  const thrown = await executeOperation('pr-read', AUTH_INPUT, {
+    runner: authRunner({
+      auth: () => {
+        throw Object.assign(new Error(`spawn failed ${AUTH_SECRET}`), {
+          result: { stdout: AUTH_SECRET },
+        });
+      },
+    }),
+  });
+  assert.equal(thrown.ok, false);
+  named('thrown error', thrown);
+
+  const timedOut = await executeOperation('pr-read', AUTH_INPUT, {
+    runner: authRunner({
+      auth: () => ({ status: null, timedOut: true, stdout: AUTH_SECRET, stderr: '' }),
+    }),
+  });
+  assert.equal(timedOut.error.code, 'AUTH_FAILED');
+  named('time-out', timedOut);
+
+  const waiting = await executeOperation(
+    'pr-checks-wait',
+    { repository: gateRepository, number: 12, cwd: tmpdir(), timeoutMinutes: 5, sliceSeconds: 30 },
+    {
+      runner: authRunner({
+        auth: () => ({ status: null, timedOut: true, stdout: AUTH_SECRET, stderr: '' }),
+      }),
+    },
+  );
+  assert.equal(waiting.ok, true, JSON.stringify(waiting.error));
+  assert.ok(waiting.data.commands.some((command) => command.args?.[0] === 'auth'));
+  named('bounded-wait time-out', waiting);
 });

@@ -1263,3 +1263,82 @@ test('an unreadable API description leaves both thread writes unsupported and th
   assert.equal(probe.capabilities.reviewThreadReplies, false);
   assert.equal(probe.capabilities.pullRequestMerge, true);
 });
+
+test('Gitea pr-round-snapshot starts every API part before the first finishes and keeps each part its own code', async () => {
+  const inner = createGt({
+    routes: {
+      'GET user': gtApi(200, { login: 'me' }),
+      'GET repos/team/flow/pulls/12': gtApi(200, pull()),
+      'GET repos/team/flow/issues/12/comments': gtApi(502, '<html>Bad Gateway</html>'),
+    },
+  });
+  // The response of each `gt api` call is held back until all three have started; a sequential
+  // implementation never gets there, so a 500 ms cap fails it instead of hanging. The parts then
+  // finish in the reverse of the requested order.
+  const delays = { comments: 40, user: 20, pulls: 0 };
+  const events = [];
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const runner = async (plan) => {
+    if (plan.executable !== 'gt' || plan.args[0] !== 'api') return inner(plan);
+    const name = ['comments', 'user', 'pulls'].find((word) => plan.args[1].includes(word));
+    events.push(`start ${name}`);
+    if (events.length === 3) release();
+    let timer;
+    await Promise.race([
+      gate,
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, 500);
+      }),
+    ]);
+    clearTimeout(timer);
+    await new Promise((resolve) => setTimeout(resolve, delays[name]));
+    const result = inner(plan);
+    events.push(`end ${name}`);
+    return result;
+  };
+  const parts = ['pr-comments-read', 'pr-reviews-read', 'viewer-read', 'pr-read'];
+  const snapshot = await executeOperation(
+    'pr-round-snapshot',
+    {
+      cwd: process.cwd(),
+      number: 12,
+      repository,
+      parts,
+      probe: { login: INSTANCE, capabilities: { prReviewsRead: false } },
+    },
+    { runner, skipProbe: true },
+  );
+  assertOk(snapshot);
+  assert.deepEqual(
+    events.slice(0, 3).map((event) => event.slice(0, 5)),
+    ['start', 'start', 'start'],
+  );
+  assert.deepEqual(events.slice(3), ['end pulls', 'end user', 'end comments']);
+  assert.deepEqual(Object.keys(snapshot.data.parts), parts);
+  const results = snapshot.data.parts;
+  assert.equal(results['pr-comments-read'].error.code, 'COMMAND_FAILED');
+  assert.equal(results['pr-reviews-read'].error.code, 'UNSUPPORTED_CAPABILITY');
+  assert.equal(results['viewer-read'].ok, true);
+  assert.equal(results['pr-read'].ok, true);
+});
+
+test('a 401 from gt stays a part error of the Gitea snapshot, never AUTH_FAILED', async () => {
+  const runner = createGt({
+    routes: {
+      'GET user': gtApi(401, { message: 'token is required' }),
+      'GET repos/team/flow/pulls/12': gtApi(200, pull()),
+    },
+  });
+  const snapshot = await executeOperation(
+    'pr-round-snapshot',
+    { cwd: process.cwd(), number: 12, repository, parts: ['viewer-read', 'pr-read'] },
+    { runner },
+  );
+  assertOk(snapshot);
+  assert.equal(runner.gt('auth').length, 1, 'the probe ran');
+  assert.equal(snapshot.data.parts['viewer-read'].error.code, 'COMMAND_FAILED');
+  assert.equal(snapshot.data.parts['pr-read'].ok, true);
+});

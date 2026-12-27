@@ -106,6 +106,7 @@ export async function readWorkingLocalTarget(cwd, policy) {
 function gitDependencies(runner, sourceEnv) {
   const deadline = performance.now() + READ_BUDGET_MS;
   return {
+    deadline,
     env: {
       ...gitBaseEnv(sourceEnv),
       GIT_NO_LAZY_FETCH: '1',
@@ -234,7 +235,7 @@ export async function readActivationProof(configuration, { runner, env } = {}) {
     const policy = visiblePolicy({ ...configuration, values });
     if (!policy) return { status: 'unreadable', reason: 'invalid-activation-layout' };
     if (!target && !(await hasWorkingRecord(cwd, policy.recordPath))) return { status: 'absent' };
-    const git = gitDependencies(runner, env);
+    const git = { ...gitDependencies(runner, env), cache: new Map() };
     const localDelivery = configured(values, 'delivery.completion') === 'merge';
     const targetBranch = target?.slice('origin/'.length);
     const targetDeleted = targetBranch && (await readRef(git, cwd, ORIGIN + targetBranch)) === null;

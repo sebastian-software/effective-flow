@@ -3356,6 +3356,37 @@ function assertMinimumVersion(actual, minimum, executable) {
 // stays where it is regardless — the read still needs `--json`.
 const GH_PR_GATE_MINIMUM_VERSION = Object.freeze([2, 50, 0]);
 
+// The first gh release with `gh auth token`; an older one keeps `gh auth status`.
+const GH_AUTH_TOKEN_MINIMUM_VERSION = Object.freeze([2, 17, 0]);
+
+function isGhTokenCheck(call) {
+  return call?.executable === 'gh' && call.args?.[0] === 'auth' && call.args[1] === 'token';
+}
+
+// Empties the stdout of a `gh auth token` result, which is the token: `redact` knows only prefixed
+// tokens. Every other result passes unchanged.
+export function withoutTokenOutput(call, result) {
+  return isGhTokenCheck(call) && result ? { ...result, stdout: '' } : result;
+}
+
+// Whether a failed gh call proves that the forge rejected the credential or that gh found none (exit
+// status 4). Only gh's own stderr lines count, by their exact shape: stdout and quoted text may
+// carry third-party content. A stopped call states no exit status and proves nothing.
+function ghRejectedCredential(call, result) {
+  if (call?.executable !== 'gh' || call.args?.[0] === 'auth') return false;
+  if (!Number.isInteger(result?.status) || result.status === 0) return false;
+  if (result.timedOut === true || result.error?.code === 'ETIMEDOUT') return false;
+  if (result.status === 4) return true;
+  return String(result.stderr ?? '')
+    .split(/\r?\n/)
+    .some(
+      (line) =>
+        (line.startsWith('gh: ') && line.trimEnd().endsWith(' (HTTP 401)')) ||
+        line.startsWith('HTTP 401: ') ||
+        line.startsWith('non-200 OK status code: 401 '),
+    );
+}
+
 // The verified gt release, and the minimum this adapter accepts.
 const GT_MINIMUM_VERSION = Object.freeze([2, 1, 0]);
 
@@ -3415,6 +3446,8 @@ function forgeFlavor(document) {
   return version.includes('+gitea-') ? 'forgejo' : 'gitea';
 }
 
+// `requestedCapabilities.localAuthCheck` replaces the networked `gh auth status` with the local
+// `gh auth token`, bounded by `authTimeoutMs`. Only its exit status is read: its stdout is the token.
 export async function probeProvider(repository, runner, requestedCapabilities) {
   if (typeof runner !== 'function') {
     fail('INVALID_PAYLOAD', 'probeProvider requires an injected process runner');
@@ -3439,9 +3472,14 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
     executable,
   );
   if (repository.provider === 'github') {
+    const localAuthCheck =
+      requestedCapabilities?.localAuthCheck === true &&
+      meetsMinimumVersion(versionTuple, GH_AUTH_TOKEN_MINIMUM_VERSION);
+    const authTimeoutMs = localAuthCheck ? requestedCapabilities.authTimeoutMs : undefined;
     const auth = await runner({
       executable,
-      args: ['auth', 'status', '--hostname', repository.host],
+      args: ['auth', localAuthCheck ? 'token' : 'status', '--hostname', repository.host],
+      ...(authTimeoutMs === undefined ? {} : { timeoutMs: authTimeoutMs }),
     });
     if (!auth || auth.status !== 0) {
       fail('AUTH_FAILED', `gh is not authenticated for ${repository.host}`, {
@@ -11952,11 +11990,11 @@ async function executeGateSnapshot(operation, input, context) {
   const { cwd } = input;
   const number = prNumber(input);
   if (operation === 'pr-round-snapshot') {
-    const parts = {};
-    for (const part of input.parts) {
-      parts[part] = await snapshotPart(part, { cwd, number }, context);
-    }
-    return { parts };
+    // `snapshotPart` never rejects, so no failed part cancels or hides another.
+    const parts = await Promise.all(
+      input.parts.map(async (part) => [part, await snapshotPart(part, { cwd, number }, context)]),
+    );
+    return { parts: Object.fromEntries(parts) };
   }
 
   const data = {
@@ -12028,14 +12066,38 @@ export async function executeOperation(operation, input = {}, options = {}) {
     // Single choke point: every provider CLI resolves its repository from the working directory,
     // so root all of them - repository resolution, probe, command plan, pagination, guards - in
     // the caller's `cwd` rather than in whatever directory the process happens to sit in.
+    // It also ends an operation that used the local token check at the first rejected credential:
+    // several readers swallow a failed call, so the rejection is thrown again for every later one.
+    let locallyCheckedHost;
+    let rejection;
     const runner = async (call) => {
-      const result = await baseRunner(
-        call?.cwd === undefined && input.cwd !== undefined ? { ...call, cwd: input.cwd } : call,
-      );
+      if (rejection !== undefined) throw rejection;
+      const tokenCheck = isGhTokenCheck(call);
+      let result;
+      try {
+        result = await baseRunner(
+          call?.cwd === undefined && input.cwd !== undefined ? { ...call, cwd: input.cwd } : call,
+        );
+      } catch (error) {
+        // The thrown error may carry the token in its message or an attached result.
+        if (tokenCheck) fail('COMMAND_FAILED', 'gh auth token could not be run');
+        throw error;
+      }
+      // Before anything else sees the result.
+      result = withoutTokenOutput(call, result);
       if (result?.error?.code === 'INVALID_CWD') {
         fail('INVALID_PAYLOAD', 'working directory is not an existing directory', {
           cwd: result.error.path,
         });
+      }
+      if (tokenCheck) locallyCheckedHost = repository.host;
+      if (locallyCheckedHost !== undefined && ghRejectedCredential(call, result)) {
+        rejection ??= new RemoteTrackerError(
+          'AUTH_FAILED',
+          `gh has no accepted credential for ${locallyCheckedHost}`,
+          { host: locallyCheckedHost, stderr: redact(String(result.stderr ?? '')) },
+        );
+        throw rejection;
       }
       return result;
     };
@@ -12187,6 +12249,10 @@ export async function executeOperation(operation, input = {}, options = {}) {
     });
     if (slicedWait && now() >= deadline) return finishChecksWait(repository, false);
     const fullProbe = operation === 'probe' || operation === 'merge-gate-entry-snapshot';
+    // Writes must fail before anything is sent, the full probes state `authenticated: true`, and
+    // `issue-acceptance-criteria` reports a failed read as an entry instead of failing.
+    const localAuthCheck =
+      !MUTATIONS.has(operation) && !fullProbe && operation !== 'issue-acceptance-criteria';
     let probe;
     try {
       probe =
@@ -12198,6 +12264,13 @@ export async function executeOperation(operation, input = {}, options = {}) {
           : await probeProvider(repository, probeRunner, {
               issueSubIssueCreate: fullProbe || operation === 'issue-sub-issue-create',
               reviewThreadWrites: fullProbe || THREAD_WRITE_OPERATIONS.has(operation),
+              localAuthCheck,
+              // A bounded wait applies its own deadline; a shorter bound would end the wait early.
+              // An in-process caller whose runner bounds every unbounded call keeps that bound.
+              authTimeoutMs:
+                probeRunner === runner && options.runnerBoundsCalls !== true
+                  ? PROVIDER_CLASSIFICATION_TIMEOUT_MS
+                  : undefined,
             });
     } catch (error) {
       if (wakeSettings && error?.code === 'WAIT_DEADLINE' && !wakeSettings.snapshotOnly) {
@@ -12231,7 +12304,7 @@ export async function executeOperation(operation, input = {}, options = {}) {
         : repository;
     if (boundedChecksWait && now() >= deadline)
       return finishChecksWait(activeRepository, probe.capabilities?.conditionalWrites === true);
-    return await executeProbedOperation(
+    const envelope = await executeProbedOperation(
       operation,
       input,
       { repository, activeRepository, runner, probe, options },
@@ -12253,6 +12326,8 @@ export async function executeOperation(operation, input = {}, options = {}) {
           : undefined,
       },
     );
+    if (rejection !== undefined) throw rejection;
+    return envelope;
   } catch (error) {
     return operationErrorEnvelope(operation, input, error, dryRun);
   }

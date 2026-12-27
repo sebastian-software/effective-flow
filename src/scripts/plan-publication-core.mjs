@@ -2151,7 +2151,7 @@ async function tracker(context, operation, input, { apply = false, observed = {}
   return executeTrackerOperation(
     operation,
     { cwd: context.cwd, remote: context.remoteUrl, ...input },
-    { apply, runner: boundedTrackerRunner(context, observed) },
+    { apply, runner: boundedTrackerRunner(context, observed), runnerBoundsCalls: true },
   );
 }
 

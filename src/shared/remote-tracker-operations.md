@@ -258,8 +258,9 @@ Notes that need more than a phrase:
 - `pr-round-snapshot`: `parts` is a non-empty ordered array of distinct operation names from
   `pr-read`, `pr-status-read`, `review-threads-read`, `pr-comments-read`, `pr-reviews-read` and
   `viewer-read`. The helper resolves and probes the repository once, then runs the named reads
-  sequentially. `data.parts` maps each name to `{ok:true,data}` with the primitive's normalized
+  in parallel. `data.parts` maps each name to `{ok:true,data}` with the primitive's normalized
   data or `{ok:false,error:{code,message}}`. The caller decides which part failures stop its run.
+  On GitHub a rejected credential fails the whole call with `AUTH_FAILED`; on Gitea it stays a part error.
 - `merge-gate-entry-snapshot`: `data.probe` is the public `probe` data, and `data.pullRequest` is
   the per-part envelope for `pr-read` with `receiptContext: {}`. Only an open or merged pull
   request with an absent receipt gets a `data.issueReferences` envelope, for `pr-issue-references`
