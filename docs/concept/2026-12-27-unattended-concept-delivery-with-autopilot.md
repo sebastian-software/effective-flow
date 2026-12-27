@@ -422,7 +422,9 @@ package for `iterate` decides how the tool gets there.
 
 ## Roadmap and work packages
 
-The packages are delivered on `develop`. Package 6 is the first usable version.
+The packages are delivered on the shared branch `effective-flow/concept-autopilot-integration`, and
+every package plan names `origin/effective-flow/concept-autopilot-integration` as its base branch.
+One final PR brings that branch into `develop`. Package 6 is the first usable version.
 
 1. **Probe the T3 behavior.**
    - Goal: every T3 behavior the run relies on is confirmed or refuted before anything builds on it.
