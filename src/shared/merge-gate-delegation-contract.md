@@ -316,7 +316,8 @@ when: the sender is about to remove its delegation message and snapshot
 
 Delete the message file and its snapshot through Merge-gate runtime cleanup once
 `{{SKILL:iterate}}` has returned for good (after any resume or line request below) and
-`check-return` has run on that return, or in the run's final cleanup after a sender stop.
+`check-return` has run on that return, or in the run's final cleanup after a sender stop. Name them
+as one `delegation` item with the `path` and `digest` of the retained `build` response.
 
 **Deferred gate legs.** Under an `eligible` verdict, step 4's handoff lines above the invocation
 line also carry this run's `Host:` line and `Deferred gate: eligible`, in its acceptance form

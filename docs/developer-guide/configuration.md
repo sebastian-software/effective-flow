@@ -169,13 +169,13 @@ naming the literal `skillRoot` count as `current`, and a rule for a realpath ali
 install is listed separately. Wider rules, path-prefix wildcards included, are reported as
 warnings.
 
-Destructive helper operations (`lock break`, `presence prune`, `planning-claim prune`, `command-run prune`, `pr-wake prune`) and `harness allow-rules` itself are never
+Destructive helper operations (`lock break`, `presence prune`, `planning-claim prune`, `command-run prune`, `merge-gate prune-temporary`, `pr-wake prune`) and `harness allow-rules` itself are never
 allowlisted. `commit create` writes Git history and runs the repository's hooks without a prompt;
 it commits only the listed paths and answers `HOOKS_UNTRUSTED` for a fork head or a changed hook
 configuration, which falls back to a prompting commit. Users must not accept Claude Code's "don't ask again" suggestion for a helper call,
 since it widens the rule to `node <helper> *` or `node *`. The rules live below the main checkout;
 whether Claude Code applies them in a session started inside a linked worktree is unverified.
-The step writes 125 rules in all. `pr-watch qualification` only reads the shipped T3 PR-watch qualification record. `command-run eligibility` only reads the shipped qualification table, `command-run register` creates one record below `.effective-flow/command-runs/` (no-clobber, at most 16 KiB), `attach`, `complete` and `release` change only the caller's own token-matched record, and `show` and `list` only read and never return a token; `command-run prune` removes other runs' records and logs and never gets a rule. Codex and the portable build outside Claude Code write nothing. Source:
+The step writes 131 rules in all. `merge-gate delete-temporary` deletes only the calling run's own temporary files below `.effective-flow/`: a wisdom file and its repair checkpoint under a run token that wisdom file holds, a handoff or round-delegation pair under the path and digest its `build` returned, at most 64 items per call, refusing symlinks, multiply linked and changed files. Its proofs guard against wrong targets, not against a local process that reads the runtime directory. `merge-gate prune-temporary` removes other runs' leftovers and never gets a rule. `pr-watch qualification` only reads the shipped T3 PR-watch qualification record. `command-run eligibility` only reads the shipped qualification table, `command-run register` creates one record below `.effective-flow/command-runs/` (no-clobber, at most 16 KiB), `attach`, `complete` and `release` change only the caller's own token-matched record, and `show` and `list` only read and never return a token; `command-run prune` removes other runs' records and logs and never gets a rule. Codex and the portable build outside Claude Code write nothing. Source:
 [`src/shared/setup-allowlist.md`](../../src/shared/setup-allowlist.md); the full rule list
 (`RULE_ENTRIES`) is in
 [`src/scripts/claude-settings-core.mjs`](../../src/scripts/claude-settings-core.mjs).
@@ -227,7 +227,9 @@ changes from pull requests to local merges, and `delivery.completion: pr` restor
 Merge-gate run-presence markers are the same kind of runtime state: one file per gate run below
 `.effective-flow/merge-gate-presence/`, written only through the state helper's `presence` group
 (`register`, `refresh`, `list`, `release`, and cleanup's `prune`, which removes a marker only when
-its run's wisdom file is absent). They add no configuration key.
+its run's wisdom file is absent). For a run whose pull request is merged or closed, cleanup calls
+`presence prune` after `merge-gate prune-temporary` has removed the run's files, including its wisdom
+file. They add no configuration key.
 
 ### Machine-level worktree base
 

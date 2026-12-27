@@ -175,6 +175,7 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'effective-flow-state-ledger-core.mjs',
   'effective-flow-state-memory-core.mjs',
   'effective-flow-state-merge-gate-core.mjs',
+  'effective-flow-state-merge-gate-temp-core.mjs',
   'effective-flow-state-planning-claim-core.mjs',
   'effective-flow-state-pr-wake-core.mjs',
   'effective-flow-state-pr-watch-qualification-core.mjs',

@@ -202,6 +202,7 @@ test('every STATE_OPERATIONS entry is classified and only non-destructive ones a
     'merge-gate run-record read',
     'merge-gate run-record delete',
     'merge-gate render-report',
+    'merge-gate delete-temporary',
     'planning-claim key',
     'planning-claim acquire',
     'planning-claim release',
@@ -237,6 +238,9 @@ test('every STATE_OPERATIONS entry is classified and only non-destructive ones a
   // allowlisted under their bound; `command-run prune` removes other runs' records and logs and
   // stays a confirmed cleanup step.
   assert.equal(STATE_OPERATION_CLASSES['command-run prune'], 'not-allowlisted');
+  // `merge-gate prune-temporary` removes files other runs left behind and stays a confirmed cleanup
+  // step; only the proven own-run deletion is allowlisted.
+  assert.equal(STATE_OPERATION_CLASSES['merge-gate prune-temporary'], 'not-allowlisted');
   // `pr-wake prune` removes orphaned wake result files and stays a confirmed cleanup step.
   assert.equal(STATE_OPERATION_CLASSES['pr-wake prune'], 'not-allowlisted');
   assert.deepEqual(
@@ -248,6 +252,7 @@ test('every STATE_OPERATIONS entry is classified and only non-destructive ones a
       'cleanup apply',
       'presence prune',
       'merge-gate run-record prune',
+      'merge-gate prune-temporary',
       'planning-claim prune',
       'command-run prune',
       'pr-wake prune',

@@ -1175,7 +1175,8 @@ runs change. A marker with no activity for more than 24 hours is shown as possib
 active. The notice only informs: it changes no gate decision, and it is not a message to the other
 session. A run releases its marker when it ends, except when it returns a question to you or
 suspends, so a waiting run stays visible. [`cleanup`](tools-setup.md#effective-flow-cleanup) removes
-a marker only when its run's wisdom file is gone.
+a marker only when its run's wisdom file is gone. That includes a run whose pull request is merged
+or closed, once you confirm the removal of that run's files, wisdom file included.
 
 #### A long combined gate run by the top-level session
 
