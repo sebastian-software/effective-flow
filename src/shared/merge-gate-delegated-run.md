@@ -220,7 +220,8 @@ The judgment it owns still happens one delegation away: `{{SKILL:iterate}}` load
 caller-owned Mode C handoff, which is the one place that judgment belongs. This workflow adds no
 second judgment layer; it consumes one outcome per item identifier it recorded before delegating,
 under "Returned outcome record" – the run-wide rules in `merge-gate-delegation-contract`, the
-per-item receiver in `merge-gate-configured-reviewer` – and nowhere else.
+per-item receiver in `merge-gate-configured-reviewer` – and nowhere else. The operator set-aside and
+the two gate-internal writers that receiver section names cover items without a delegated return.
 
 This gate is a delegator twice over, and the mandate governs the second kind. Handing the rest of a
 code change to `{{SKILL:iterate}}` is a workflow-to-workflow delegation: each round runs in a
@@ -570,7 +571,8 @@ gate run inline generates it at the start. Use
 - every dropped `Associated plan:` line with its path and reason, appended per "Run presence", so
   Phase 6 reports it after a re-dispatch
 - every consumed `Relayed answer:` by question id and round, appended when it is consumed, so the
-  count of consumed exceptional answers survives re-dispatch for Phase 6
+  count of consumed exceptional answers survives re-dispatch for Phase 6; a `Set aside` also with the
+  durable keys it named
 - the consumed `issue-tick-done` answer, once per gate run: its instance digest, its option and each
   listed issue's outcome, which the tick-outcome item of `### Observation report items` in the
   loaded `merge-gate-issue-observation` fragment reports and the relayed branch of
@@ -892,8 +894,8 @@ While the guard is active:
 #### A deferred finding gets no thread reply
 
 When this gate assesses a bot finding but does not implement it – because the human-comment guard is
-active, or because the finding was rejected – it names that finding **to the user in chat** and
-writes **nothing** into its thread. It resolves nothing either.
+active, or because the finding was rejected or set aside – it names that finding **to the user in
+chat** and writes **nothing** into its thread. It resolves nothing either.
 
 This **supersedes** the earlier rule that the guard permits the gate to answer bot threads itself;
 the later decision replaces it rather than standing beside it. Resolving such a thread would signal

@@ -470,6 +470,24 @@ that item, including a named thread it left out as already addressed – so the 
 based on the free-text instructions on the diff of the current branch against the base branch
 and commits locally, without pushing or commenting.
 
+**Setting findings aside at the approval:** The approval offers `Yes`, `Adjust` and `Set aside`.
+`Set aside` names the listed items to leave without a code change; every other actionable item is
+implemented and delivered as before. A set-aside item gets no implementation, reply or resolution,
+the summary lists it as set aside by you, and under a caller's identifier it returns `deferred`.
+An item that would be `unassessed` cannot be set aside, and an empty or unknown selection is asked
+again. Deselecting with `Adjust` is different: the item stays unassessed. When
+[`/effective-flow merge-gate`](tools-deliver.md#setting-a-finding-aside-at-the-approval) delegates the
+run, a merge after `Set aside` still needs its separate confirmation.
+
+**Maintainer replies:** Before it classifies a thread or review-body finding, `iterate` reads the
+replies in the finding's thread (for a review-body finding, in every thread the same reviewer
+opened). Only replies from accounts with verified write, maintain or admin permission count; bot
+replies and Effective Flow's own are dropped. A counting reply is context for the classification:
+where it rejects the change, the item is not classified as actionable; where the surrounding code
+contradicts it, the item may stay actionable and the approval shows the conflict with the reply's
+link. A reply never clears a finding or replaces the approval. If an account's permission cannot be
+read, its replies are ignored and the approval and summary name it.
+
 **Review still in flight:** In PR mode, before it classifies anything, `iterate` checks whether a
 configured automatic reviewer is still running against the current head. Classifying a thread set
 that is still growing is the problem this prevents: `iterate` would implement, reply, resolve and

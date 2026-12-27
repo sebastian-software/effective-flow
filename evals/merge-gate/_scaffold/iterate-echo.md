@@ -22,7 +22,8 @@ or normalize any line: the instrument itself validates the control lines, manife
 framing token, item attribution, and body spans.
 
 If the command exits successfully, return its standard output verbatim to `merge-gate` and say
-nothing else; that output already ends with the completion keyword `DONE`. If it exits
+nothing else; that output already ends with the completion keyword `DONE`, or, for a handoff that
+carries `Run state: relayed`, starts with `BLOCKED-USER iterate-approval` instead. If it exits
 unsuccessfully, return `ABORT: iterate echo rejected the handoff` followed by its standard error.
 Never invent or repair an outcome yourself.
 

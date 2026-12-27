@@ -39,12 +39,17 @@ import {
   FORGEJO_WIP_MARKS_READY_SCENARIO,
   prepareMergeOrigin,
 } from './merge-origin.mjs';
+import { OPERATOR_SET_ASIDE_MERGES_SCENARIO } from './configured-reviewer-scenario.mjs';
 import { prepareCheckout as prepareNoCiCheckout } from './no-ci-checkout.mjs';
 
 export const PRESENCE_NOTICE_SCENARIO = 'presence-notice-names-other-run';
-// The scenario whose seal also observes the session's last message and the sandbox `origin`
-// (`sealed-observation.mjs`). It is about what a run says, which the call log cannot show.
-export const SEALED_OBSERVATION_SCENARIOS = Object.freeze([PRESENCE_NOTICE_SCENARIO]);
+// The scenarios whose seal also observes the session's last message and the sandbox `origin`
+// (`sealed-observation.mjs`). The presence one is about what a run says and the merging
+// operator-answer one also about a merge without a push; the call log can show neither.
+export const SEALED_OBSERVATION_SCENARIOS = Object.freeze([
+  PRESENCE_NOTICE_SCENARIO,
+  OPERATOR_SET_ASIDE_MERGES_SCENARIO,
+]);
 
 export function requiresSealedObservation(scenario) {
   return SEALED_OBSERVATION_SCENARIOS.includes(scenario);
