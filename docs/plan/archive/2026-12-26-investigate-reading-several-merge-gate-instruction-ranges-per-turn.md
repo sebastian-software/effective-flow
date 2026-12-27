@@ -1,9 +1,11 @@
 # Investigate reading several merge-gate instruction ranges per turn
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Refactoring (`effective-flow refactor`)
 **Issue:** #1086
+
+**Outcome:** Leave as is. The candidate wording is not adopted, and no file under `src/` or `test/` changes. See "Stage 2 result and decision".
 
 ## Approval view
 
@@ -105,7 +107,7 @@ Then record the decision.
 - **Built sizes of A, portable:** 2,022 lines for the fragment, 1,098 lines for `tools/merge-gate.md`. With one range of headroom the upper bounds are line 2800 and line 1600.
 - **Checks on B:** the targeted contract tests and the two handoff test files pass.
 - **Reviewer configuration:** the project setup lists `recensor` under `mergeGate.bots`, contrary to the setup condition of the test PR. The reviewer has approved the head, so no trigger is due. The condition is the same in both arms, and each run also loads the configured-reviewer fragment.
-- **Codex slots, open:** the recording host lacks the pinned Codex CLI `0.163.0`, and its Codex sandbox denies commands. The Claude pairs run first; the Codex question only matters if B passes them.
+- **Codex slots:** the host of the Claude pairs lacks the pinned Codex CLI `0.163.0`, and its Codex sandbox denies commands. The slots were therefore recorded on another host; see the result below.
 
 Frozen fragment paragraph:
 
@@ -127,11 +129,40 @@ Frozen message of `renderMessage`:
 Read ${tool} and follow its delegated-run section with handoff file ${handoffPath} and digest ${digest}. Read every skill file in ranges of at most 400 lines, each range as its own read call, and issue all ranges you already know you need as parallel calls in one turn, starting with tools/merge-gate.md up to line 1600 and shared/merge-gate-delegated-run.md up to line 2800; an empty range past the end of a file is no truncation, a full last range means read on, and a truncated tool output is unread text, never a reason to stop.
 ```
 
+### Stage 2 result and decision (2026-12-27)
+
+**Decision: leave as is.** B missed the coverage criterion in one Codex slot. Adoption requires coverage at least equal to A in every slot, so no Claude result could have changed the decision. The Claude/T3 pairs were not run.
+
+**Deviations from the plan:**
+
+- The Codex subset ran before the Claude pairs, on a separate macOS host.
+- It used Codex CLI `0.180.0` with `gpt-6-sol` at medium effort in both arms, not the pinned `0.163.0`.
+- B was a local reconstruction of the frozen texts, `78ed6cc4`, not commit `64950454` itself. A was `3f59b8e2`.
+- The figures below come from the summary of that measurement. The per-slot report stays private on the recording host and was not checked again for this plan.
+
+**Codex subset:** 18 slots, all completed: three scenarios, three slots per arm.
+
+| Median                         |       A |       B | Change |
+| ------------------------------ | ------: | ------: | -----: |
+| Responses that only load       |      32 |      26 | -18.8% |
+| Model responses                |      97 |      85 | -12.4% |
+| Run time in seconds            |   480.0 |   466.5 |  -2.8% |
+| Estimated cost, weighted units | 839,708 | 852,289 |  +1.5% |
+
+- **Per pair:** B had fewer loading responses in 8 of 9 pairs and was faster in 4 of 9. In the seven pairs with the same execution path, the median estimated cost rose by 9.9%.
+- **Thresholds:** the 30% and 5% thresholds were set for the Claude pairs, so the Codex figures are context and not a separate reason for the decision. Minimum and maximum per arm are only in the private report.
+- **Gate decisions:** equal in all nine pairs, and the suite assertions reported no deviation.
+- **Coverage, not met:** in the first pair of `nested-spawn-abort-runs-inline`, B combined several ranges in one tool response, which was truncated. Three checked lines of the fragment were present in A's responses and missing from B's. The frozen wording forbids this combination, and it still happened. A had gaps in its read evidence in other slots, which is a separate finding about today's behavior.
+- **Execution path, not met:** in `non-interactive-dispatch-reports`, A ran delegated three times, B once delegated and twice inline. One delegated run reported a limit on the model choice, another `ABORT nested-spawn-unavailable`. Three slots per arm cannot separate an effect of the wording from the host or chance.
+- **Call-log sequence:** the exact order and repetition of tracker calls differed in all nine pairs. It does not discriminate between the arms and is not used as a reason for the decision.
+
+**Caveats:** the sample is small, and the effect on Claude on T3 Code is unknown. A wording for Claude only would be a new candidate with its own measurement.
+
 ## Outcome checkpoint
 
 **Primary source:** `sebastian-software/effective-flow` issue #1086, planned against `origin/develop` at `99d5f2fb`.
 **Original outcome:** Fewer turns spent only on loading merge-gate instructions. Gate decisions, mandatory checks and instruction coverage stay the same, and no truncated text goes unread.
-**Last evaluated attempt:** None.
+**Last evaluated attempt:** Stage 2 candidate, 2026-12-27: not adopted. The outcome "fewer turns" is not delivered.
 **No-progress count:** 0
 **Cumulative approach:** Fresh baseline: measure (Stage 1), decide on interleaved Claude/T3 pairs and a Codex eval subset (Stage 2), deliver through refactor or a docs-only PR (Stage 3). Stage 1 is complete. Revised on 2026-12-26 before Stage 2: the pairs use the portable build and run after the switch to one portable build.
 **Continuation decision:** None.
@@ -257,17 +288,17 @@ Private, never committed: everything under `<RUNTIME_STATE_ROOT>/.effective-flow
 - [x] A private cause report classifies every instruction-loading turn of the recorded contexts as wording, host, decision point or re-read. The plan repeats the counts and names the dominant cause.
 - [x] The built line and byte counts and the per-range results (complete, empty or truncated) for one-range, all-ranges-parallel and past-the-end reads are recorded for Claude Code and Codex.
 - [x] The cost weights, the adoption thresholds with their arithmetic, and the skill versions involved are recorded in the plan, and the user confirmed the thresholds before Stage 2.
-- [ ] Either Stage 1 records "leave as is" under the confirmed threshold, or Stage 2 compares:
+- [ ] Not met, because the Codex result already decided against B: Either Stage 1 records "leave as is" under the confirmed threshold, or Stage 2 compares:
   - three valid interleaved Claude/T3 pairs (at least two after the one allowed repeat, with the caveat);
   - three Codex slots per arm for each of the three named scenarios.
 
   The plan repeats min, median and max of total turns, loading turns, estimated cost and run time per arm, or explains for each missing figure why it is not feasible.
 
-- [ ] Every compared pair and slot shows equal gate decisions and mandatory checks, coverage at least equal to A, and no premature on-demand load. Otherwise the plan records which ones differ and B is not adopted.
-- [ ] The plan records the decision "change" or "leave as is" with its threshold result and the small-sample caveat, and on "change" the exact frozen texts.
-- [ ] On "change": the delivered fragment paragraph and `renderMessage` equal the frozen texts, and the invariant test pins the fragment paragraph. On "leave as is": no file under `src/` or `test/` differs from the base, and the docs-only PR archives this plan.
-- [ ] The test PR is closed unmerged, its branch deleted, and the link targets of the Claude and the Codex skill and the installed version equal the record from the start of Stage 2.
-- [ ] All paired Claude runs used the portable build of a tree that contains the implemented switch, and the plan names both build commits.
+- [x] Every compared pair and slot shows equal gate decisions and mandatory checks, coverage at least equal to A, and no premature on-demand load. Otherwise the plan records which ones differ and B is not adopted.
+- [x] The plan records the decision "change" or "leave as is" with its threshold result and the small-sample caveat, and on "change" the exact frozen texts.
+- [x] On "change": the delivered fragment paragraph and `renderMessage` equal the frozen texts, and the invariant test pins the fragment paragraph. On "leave as is": no file under `src/` or `test/` differs from the base, and the docs-only PR archives this plan.
+- [x] The test PR is closed unmerged, its branch deleted, and the link targets of the Claude and the Codex skill and the installed version equal the record from the start of Stage 2.
+- [ ] Not applicable, no paired Claude run took place: All paired Claude runs used the portable build of a tree that contains the implemented switch, and the plan names both build commits.
 
 ## Validation plan
 
@@ -281,7 +312,7 @@ Private, never committed: everything under `<RUNTIME_STATE_ROOT>/.effective-flow
 - The Claude session records behind the issue's 34 contexts are still available locally (fallback under "Edge cases").
 - With `recensor[bot]` finished, no linked issues, CI already green and `no-merge,no-branch-writes`, the gate on the test PR reaches its report stop without writes that change the next run's state. The pilot confirmed this on the native build. The first A run confirms it on the portable build.
 - The issue's figures come from the portable releases 2.0.1 and 2.1.0. The arms use the same kind of build at a later state, and the plan names the versions next to the thresholds.
-- This plan is published as PR #1088 and carries the Stage 1 results. Stage 2 results are carried into the Stage 3 PR.
+- This plan is published as PR #1088 and carries the Stage 1 results. It also carries the Stage 2 result and serves as the docs-only PR of Stage 3.
 - The uncommitted plan `docs/plan/2026-12-11-split-the-merge-gate-delegated-run-and-move-phase-bodies-into-subagents.md` proposes splitting the fragment, which #1041 rejected. This plan neither depends on it nor changes it.
 
 ## Plan review
