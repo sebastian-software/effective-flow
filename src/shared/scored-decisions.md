@@ -27,13 +27,20 @@ Anything else — a partial or misplaced line set, `RUN_NOT_OPEN`, another error
 nonzero exit — is a usage error: stop before any write with `RUN_NOT_OPEN` (an unattended planning
 run returns `ABORT: RUN_NOT_OPEN`), never fall back to the behaviour without the lines.
 
+```lazy-include
+concept-run-rules
+when: that `run-check` call returned `data.conceptRun`; read it before any scoring
+```
+
 ### Procedure
 
 1. **Look up the row** of the question in the site table and read its Outcome before its Kind: an
    Outcome that names a condition under which the row is a blocker records that blocker while the
    condition holds, and the Kind applies otherwise. Follow a `fixed` row's answer exactly. A
    `blocker` row records the kind "Records" maps it to; a question without a row records an
-   `unknown-question` blocker. A `scored` row continues here.
+   `unknown-question` blocker. Only in a concept run, S-CRD and S-CRC take the questions
+   and the decisions to add code that `concept-run-rules` "Unclear consent" names. A `scored` row
+   continues here.
 2. **Check the budget.** If `Decision budget:` is 0, record a `decision-cap` blocker instead of
    scoring.
 3. **Score.** Spawn one read-only scoring leaf with the brief below. Classify its scores with
@@ -69,6 +76,8 @@ context. They read only, spawn nothing and return JSON only:
   pairwise distinct integer scores, each with a reason that differentiates it from the other tied
   options. The re-scores rank only the tied options.
 
+In a concept run both briefs also carry the sentence of `concept-run-rules` "Smallest change".
+
 ### Fixed answers
 
 The `fixed` rows answer questions that weigh no alternatives under the autopilot run.
@@ -103,10 +112,14 @@ every value spelled out literally.
   `decision-record` with `{"cwd":"<RUNTIME_STATE_ROOT>","runId","record":<decision>}`. A
   decision about a local-only finding is recorded as `{"site","localOnly":{"reportPath",
 "findingId"},"classification"}` and never carries its question, options or reasons.
+- **Mark:** a decision may carry `needsUserDecision`, one sentence that says why the user must
+  decide. `decision-classify`, `decision-extract` and `decision-record` accept it in every run; it
+  adds visibility and permits nothing. S-CRD and S-CRC require it, a `localOnly` record refuses it.
 - **Blockers:** call `blocker-record` with `{"cwd","runId","kind","summary","site"?}`. `site` is
   the question-site id the blocker arose at: pass it for every blocker that comes from a site row;
   only a blocker without a site (`plan-not-approved`, `appendix-scan`, `post-branch-failure`,
-  `unknown-question`, `worktree-location-conflict`, and a `scoring-failure` from a malformed
+  `unknown-question`, `worktree-location-conflict`, `concept-boundary`, which only a concept run
+  records (`concept-run-rules`), and a `scoring-failure` from a malformed
   `decision-extract` block) omits it. A `security` blocker carries `localOnly` instead of
   `summary`; a `worktree-location-conflict` blocker (`worktree-conflict-stop`) carries neither. Its kinds are the
   `BLOCKER_KINDS` of `autopilot-core.mjs`. A `blocker` row records `site-blocker`, which requires
@@ -207,9 +220,11 @@ The Automation caller renders the pull-request appendix only with `pr-appendix`
 (`{"cwd","runId","planPullRequest"?,"headOid"?}`) and passes the returned `sha256` to `pr` as listed under
 "Before `pr`". The helper does all of the following:
 
-- writes the source reference, the entry gate's `Intent approval:` line or the awaiting-approval
-  note, the close decisions with their alternatives and tie rounds, the
-  count of silent decisions, the blockers and the architecture fit between its marker lines;
+- writes the source reference, the entry gate's `Intent approval:` line (`Observer approval:` in a
+  concept run) or the awaiting-approval note, the decisions marked `needsUserDecision` with their
+  strongest alternative or "no alternative" and the mark's reason, the other close decisions with
+  their alternatives and tie rounds, the count of the other silent decisions, the blockers and the
+  architecture fit between its marker lines;
 - runs the body check's strip rules and the plan-publication content scan with unattended
   strictness on every free-text field;
 - leaves out local-only decisions entirely;
@@ -285,3 +300,5 @@ hand-listed anchors here. A new prose question needs a row before it can run und
 | S-RHC  | src/shared/remote-helper-contract.md     | `AMBIGUOUS_HOST`: obtain an explicit                                   | `blocker` | As S-HOST.                                                                                                                       |
 | S-CTYP | src/tools/pr.md                          | briefly ask the user for the type                                      | `fixed`   | The routed workflow's type (`feat`, `fix`, `refactor`, `docs`); `docs` on the plan-only draft path.                              |
 | S-ACC  | src/shared/top-level-gate-run.md         | header: Acceptance                                                     | `blocker` | The long-gate acceptance run needs the user's own invoking line and is unreachable under autopilot; stop if reached.             |
+| S-CRD  | src/shared/concept-run-rules.md          | an unnamed new required dependency without a workable alternative      | `scored`  | Concept runs only. Options: the workable ways within the effect limits; the decision is marked.                                  |
+| S-CRC  | src/shared/concept-run-rules.md          | a question that asks for the user's agreement and has no row           | `scored`  | As S-CRD; also a decision without its own site to add code with an outside effect.                                               |

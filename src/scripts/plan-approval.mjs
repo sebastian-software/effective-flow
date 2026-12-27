@@ -17,6 +17,10 @@
 // tree, refuses a commit absent from the repository (`COMMIT_NOT_FOUND`) and echoes `commit`.
 // A `kind: concept` call always binds the local repository ID, and its `verify` refuses
 // `pullRequest` (`INVALID_INPUT`): a concept is confirmed only through the local receipt.
+// `kind: run-concept` is the run approval of a whole concept file and takes the keys of a concept.
+// Its digest covers the raw file bytes and `verify` answers with a `Run approval:` line. It refuses
+// `offer-check`, `pullRequest`, `commit`, `remote` and `hiddenMode: true` (`INVALID_INPUT`). A
+// blocked `view` names what the concept lacks, with `packageProblems` for its work packages.
 // For `kind: migration`, supply `recordPath`, `view` and `payload: { version: 2, candidateDigest }`
 // instead of `artifactDir` and `file`. Verification uses the local receipt. Pass
 // `includeReceiptSnapshot: true` to return the approved receipt as `receiptSnapshot`.

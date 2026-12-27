@@ -4,7 +4,8 @@ A plan is implemented only while a person's intent approval verifies (`shared/pl
 "Decision"). The deep plan review ran before the plan was offered for approval, and its result is
 never intent approval. This run never calls `receipt-write` (the helper refuses it with
 `RECEIPT_WRITE_FORBIDDEN`), never prints an `approve-intent` line and reads no text as approval.
-Only the helper decides; never compute a digest or a state by hand.
+Only the helper decides; never compute a digest or a state by hand. In a concept run the observer's
+approval takes the person's place ("Concept run").
 
 ### Gate call
 
@@ -81,6 +82,23 @@ as its remedy the manual `{{SKILL:autopilot}} --plan-pr <N>` rerun, or the plan 
 request, which needs no new approval;
 `delivery-confirm` refuses any other pushed head with
 `HEAD_NOT_VERIFIED`, and on a gated run delivery without this `continue` with `INVALID_STATE`.
+
+### Concept run
+
+When `run-check` returned `data.conceptRun`, make both gate calls with the same fields. The helper
+then verifies the observer approval (`concept-run-rules`) instead of the person's and binds it to
+concept run, package, plan and, at pre-delivery, commit:
+
+- `continue` records `observerApproval`, which `run-check` returns; `intentApproval` stays null, and
+  the appendix shows the `Observer approval:` line. It is never reported as a person's approval.
+- The entry gate also compares the whole plan file, so any edit after the approval stops it.
+- A closed or missing concept run stops as `intent-not-approved` with `approvalBlocker: run-not-open`,
+  never as `material-change`.
+- Every run with `conceptRun` counts as gated: without a forge repository, a held implementation
+  claim and an observer approval it renders no appendix and confirms no delivery.
+- The source is a plan file, never an issue or a plan pull request, and hidden mode is refused.
+- The remedy of a stop is no person's approval of the plan; `concept-run-rules` "Material change"
+  says how the package goes on.
 
 ### Reporting
 

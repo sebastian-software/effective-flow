@@ -197,6 +197,30 @@ what the plan file and the pull request already state, they grant no publication
 is reported without changing the run. The implementation claim itself stays local. See
 [plans only in files](file-only-plans-issue-state-sync.md).
 
+### Amendment 2026-12-27: rules of a concept run
+
+A concept run implements the work packages of one approved concept file unattended
+([concept](../concept/2026-12-27-unattended-concept-delivery-with-autopilot.md)).
+[`concept-run-rules`](../../src/shared/concept-run-rules.md) is the only full statement of its
+rules: the fixed concept copy, the boundary of the concept, effects outside the repository, unclear
+consent, the smallest-change scoring rule, material changes, consent by starting and the observer
+approval. The rules take effect with packages 4 and 6, which open a run and lead it.
+
+For a concept run only, they narrow these sentences above:
+
+- "Autopilot implements a plan only while a person's intent approval verifies": the observer
+  approval takes its place ([human intent approval](human-intent-approval.md)).
+- "resolve questions through scores": this also covers questions that ask for the user's
+  agreement and have no site of their own, unnamed new required dependencies without an alternative,
+  and code with an effect outside the repository. The decision carries the mark `needsUserDecision`,
+  and the pull-request appendix lists it first.
+- "the pull request lists every blocker that no score resolved": the new blocker kind
+  `concept-boundary` is a gate stop that writes nothing to the forge. The observer reports it in the
+  concept run's one draft pull request.
+
+Outside a concept run one thing changes: a decision record may carry the mark. It adds visibility
+and permits nothing.
+
 ## Consequences
 
 - The earlier decisions keep their rules for every tool outside the category. Each one carries

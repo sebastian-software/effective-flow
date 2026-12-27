@@ -72,6 +72,17 @@ contract once; `pr` loads it when the committed `deliver` handoff carries
 The issue's acceptance wording "a pull request against `main`" is restated as "against the
 requested base", since this repository forbids pull requests against `main`.
 
+### Amendment 2026-12-27: starting a concept run requests its threads
+
+Starting a concept run
+([concept](../concept/2026-12-27-unattended-concept-delivery-with-autopilot.md)) is the user's
+request for the run's threads and the consent to them. This narrows "an unattended run cannot
+consent" above: in a concept run the consent was given at the start. The sentence stays true for
+every other unattended run, and this amendment changes no other limit of the transport. The rule
+takes effect with packages 4 and 6, which open a run and lead it.
+[`concept-run-rules`](../../src/shared/concept-run-rules.md), "Consent by starting", is its only
+full statement.
+
 ## Alternatives and tradeoffs
 
 - **Rebind the source thread with `t3_worktree_handoff`.** Rejected: it ends the live session and

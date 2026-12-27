@@ -95,6 +95,33 @@ machine sees `absent`. The approval is independent of the agent's `Elaborated` s
 but cannot be approved until `concept-review` adds it. Package 10 (foundation) reads the decision
 through `verify` with `kind: "concept"` and admits only `approved`.
 
+### Amendment 2026-12-27: run approval and observer approval
+
+An unattended concept run
+([concept](../concept/2026-12-27-unattended-concept-delivery-with-autopilot.md)) implements the work
+packages of one approved concept file. It adds two records beside the intent approval. The helpers
+ship now; the rules take effect with packages 4 and 6, which open a run and lead it.
+[`concept-run-rules`](../../src/shared/concept-run-rules.md) is the only full statement of the run
+rules.
+
+- **Run approval.** `plan-approval.mjs` gains the kind `run-concept`, a person's approval of a whole
+  concept file, work packages included, bound to its raw bytes. It is a local receipt with the same
+  guard as every receipt. This narrows two sentences above: "The helper takes
+  `kind: plan | concept`", and the formatting rule of the view digest, because a formatter run over
+  the file voids a run approval. The concept approval still covers only the view, and neither
+  approval satisfies the other.
+- **Observer approval.** `concept-run-approval.mjs` records that the observer, the session that
+  leads the run, approved one package's plan under its own name. It lives in the run's directory,
+  never among the receipts, and is never reported or accepted as a person's approval. In a concept
+  run it takes the person's place at autopilot's entry and pre-delivery gates. This narrows
+  "Package 2 calls `verify` at autopilot's entry and before delivery and continues only on
+  `approved`". "No unattended run writes a receipt" stays true, since an observer approval is no
+  receipt.
+- **The question for the run approval.** It is added only with package 6, after the concept file is
+  formatted. `concept` and `review <concept>` offer it as a third answer in their existing question:
+  approve the view; approve the view and the whole file for an unattended run; or not now. The third
+  answer writes both receipts. Until then no dialog changes.
+
 ## Consequences
 
 - **Documented limit.** An agent that calls a forge CLI directly with the maintainer's credential

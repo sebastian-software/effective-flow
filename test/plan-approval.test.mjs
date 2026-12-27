@@ -181,6 +181,74 @@ test('cli: the shipped script runs as a process, reads stdin and records a confi
   assert.match(after.envelope.data.line, /^Intent approval: approved \(receipt, [0-9a-f]{12}\)$/);
 });
 
+const CONCEPT_NAME = '2026-12-20-cli-concept';
+const CONCEPT_TEXT = [
+  '# CLI concept',
+  '',
+  '**Concept status:** Elaborated',
+  '',
+  '## Approval view',
+  '',
+  '**Intent:** Approve a whole concept file through the CLI.',
+  '',
+  '## Roadmap and work packages',
+  '',
+  '1. Only package',
+  '   - Dependencies: none',
+  `   - Handoff: \`Work package 1 of ${CONCEPT_NAME}.md\``,
+  '',
+  '## Open points',
+  '',
+  '- No open points.',
+  '',
+].join('\n');
+
+test('cli run-concept: offers, records and verifies with its own line, and refuses foreign inputs', async (t) => {
+  const repo = createRepo(t);
+  const file = `docs/concept/${CONCEPT_NAME}.md`;
+  mkdirSync(join(repo, 'docs/concept'), { recursive: true });
+  writeFileSync(join(repo, file), CONCEPT_TEXT);
+  const concept = (extra = {}) => ({
+    cwd: repo,
+    kind: 'run-concept',
+    artifactDir: 'docs/concept',
+    file,
+    ...extra,
+  });
+
+  const view = await run(['view'], concept());
+  assert.equal(view.exitCode, 0, view.out);
+  assert.equal(view.envelope.data.offer, 'ready');
+  const confirm = { confirmedDigest: view.envelope.data.digest };
+
+  const forbidden = await run(
+    ['receipt-write'],
+    concept({ ...confirm, runState: 'unattended', invocation: 'top-level' }),
+  );
+  assert.equal(forbidden.exitCode, 3);
+  assert.equal(forbidden.envelope.error.code, 'RECEIPT_WRITE_FORBIDDEN');
+
+  for (const [operation, extra] of [
+    ['offer-check', { ...confirm, offerCheckpoint: {} }],
+    ['verify', { pullRequest: 9 }],
+    ['verify', { hiddenMode: true }],
+  ]) {
+    const refused = await run([operation], concept(extra));
+    assert.equal(refused.exitCode, 2, operation);
+    assert.equal(refused.envelope.error.code, 'INVALID_INPUT', operation);
+  }
+
+  const written = await run(
+    ['receipt-write'],
+    concept({ ...confirm, runState: 'interactive', invocation: 'top-level' }),
+  );
+  assert.equal(written.exitCode, 0, written.out);
+  const verified = await run(['verify'], concept());
+  assert.equal(verified.envelope.data.state, 'approved');
+  assert.match(verified.envelope.data.line, /^Run approval: approved \(receipt, [0-9a-f]{12}\)$/);
+  assert.equal(verified.envelope.data.serializationVersion, 'concept-file/v1');
+});
+
 // Invariant: a person is asked to approve only a settled plan. `apply` rejects a plan with open
 // points, so neither caller may collect an approval that the next step cannot use.
 test('plan and review offer the intent approval only without open points or a required revision', () => {
