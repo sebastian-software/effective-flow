@@ -281,6 +281,14 @@ the spawn tool at its depth limit and refuse only the call: the Codex CLI answer
 delegation under the delegation mandate, never a tier-parameter rejection
 ([`model-tiers`](../../src/shared/model-tiers.md), "Host overrides").
 
+A gate run deletes its own temporary files (wisdom file, repair checkpoint, handoff and round
+delegation pairs) only through the state helper's `merge-gate delete-temporary`, on every host; no
+host-native delete operation remains. Leftovers of other runs are cleaned only by
+[`cleanup`](../user-guide/tools-setup.md#effective-flow-cleanup) through `merge-gate
+prune-temporary`, which keeps files younger than 24 hours and offers a possibly suspended run's files
+only once its pull request is merged or closed. The operations and their bounds are in the
+[build system guide](build-system.md).
+
 Every worker carries the leaf contract in its instructions, regardless of its own read/write
 authority. The portable build runs workers in the harness's built-in subagents, which offer no
 per-role tool list, so nothing technical withholds a sub-agent tool and the contract text is the

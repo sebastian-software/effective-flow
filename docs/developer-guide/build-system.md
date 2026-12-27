@@ -1852,13 +1852,15 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   argument. The operations are `lock acquire|release|inspect|break`, `memory
 reserve|set-marker|migrate-directory`, `commit create`, `review open-report`, `review write-report`, `harness
 allow-rules`, `worktree record-init|transition|inspect|resume-check|path-resolve|path-prepare|reuse-facts|remove`, `ledger
-init|append|reconcile`, `cleanup plan|apply`, `presence register|refresh|list|release|prune` and
+init|append|reconcile`, `cleanup plan|apply`, `presence register|refresh|list|release|prune`,
+  `merge-gate delete-temporary|prune-temporary` and
   `planning-claim key|acquire|release|list|prune`. The
   allowlisted ones, `lock acquire`, `lock release`, `lock inspect`, `memory
 reserve`, `memory set-marker`, `memory migrate-directory`, `commit create`, `review
 open-report`, `review write-report`, `worktree record-init`, `worktree transition`, `worktree
 inspect`, `worktree resume-check`, `worktree path-resolve`, `worktree path-prepare`, `worktree reuse-facts`, `cleanup plan`, `ledger init`, `ledger append`, `ledger reconcile`,
-  `presence register`, `presence refresh`, `presence list`, `presence release`, `planning-claim
+  `presence register`, `presence refresh`, `presence list`, `presence release`, `merge-gate
+delete-temporary`, `planning-claim
 key`, `planning-claim acquire`, `planning-claim release` and `planning-claim list`, are non-destructive,
   bounded or read-only (`commit create` writes Git history; see below). The `presence` group
   (`effective-flow-state-presence-core.mjs`) keeps one run-presence marker per merge-gate run below
@@ -1874,7 +1876,19 @@ key`, `planning-claim acquire`, `planning-claim release` and `planning-claim lis
   per-plan claims of approved-plan `autopilot` runs below `.effective-flow/implementation-claims/`,
   whose prune proofs are `run-ledger-closed` and `process-dead`, since implementation runs outlast
   the two-hour staleness age.
-  `lock break`, `worktree remove`, `cleanup apply`, `presence prune` and `planning-claim prune` are
+  The `merge-gate` group (`effective-flow-state-merge-gate-temp-core.mjs`, loaded on first use)
+  adds `delete-temporary` and `prune-temporary` for the merge gate's temporary files: the wisdom
+  file, the repair checkpoint, and the handoff and round-delegation message and snapshot pairs.
+  `delete-temporary` is the only deletion path on every host, and allowlisted for Claude Code: a run removes
+  only its own files, each under a proof (the run token held by its wisdom file, or the path and
+  digest its `build` returned) that guards against wrong targets, not against a local process
+  that reads the runtime directory, and every removal is guarded and verified. `prune-temporary` is
+  never allowlisted: without items it previews leftovers and changes nothing, with items it removes
+  what `cleanup` confirmed, unchanged since the preview and at least 24 hours old; it never removes
+  a presence marker or run record, which stay with `presence prune` and `merge-gate run-record
+prune`.
+  `lock break`, `worktree remove`, `cleanup apply`, `presence prune`, `merge-gate prune-temporary`
+  and `planning-claim prune` are
   destructive and
   `harness allow-rules` writes the settings file that holds the rules; none is ever
   allowlisted, and the orchestrator calls `lock break` only after the user confirmed the break in

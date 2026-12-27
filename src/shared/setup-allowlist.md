@@ -1,6 +1,6 @@
 ## Claude Code allow rules
 
-This fragment is loaded only when the allowlist step of `{{SKILL:setup}}` is offered. It writes 130
+This fragment is loaded only when the allowlist step of `{{SKILL:setup}}` is offered. It writes 131
 Claude Code allow rules into `<RUNTIME_STATE_ROOT>/.claude/settings.local.json`, bound to this
 install's absolute path, so later runs call the helpers without a permission prompt:
 
@@ -11,7 +11,7 @@ install's absolute path, so later runs call the helpers without a permission pro
   `worktree path-prepare`, `worktree reuse-facts`, `cleanup plan`,
   `ledger init`, `ledger append`, `ledger reconcile`, `presence register`, `presence refresh`,
   `presence list`, `presence release`, `merge-gate run-record append`, `merge-gate run-record read`,
-  `merge-gate run-record delete`, `merge-gate render-report`, `planning-claim key`, `planning-claim acquire`,
+  `merge-gate run-record delete`, `merge-gate render-report`, `merge-gate delete-temporary`, `planning-claim key`, `planning-claim acquire`,
   `planning-claim release`, `planning-claim list`, `command-run eligibility`,
   `command-run register`, `command-run attach`, `command-run complete`, `command-run release`,
   `command-run show`, `command-run list`, `pr-wake list` and `pr-watch qualification`;
@@ -77,7 +77,12 @@ and `presence release` rewrite or remove only that marker and only with its toke
 only reads. A merge-gate run record below `.effective-flow/merge-gate-run-records/` is capped at
 1 MiB. `append` creates it no-clobber for the calling run beside its wisdom file, then appends
 one closed-schema event only with its token. `delete` removes only that token-owned file, and
-`read` and `render-report` only read. `planning-claim key` only computes a claim key; `planning-claim acquire` creates one
+`read` and `render-report` only read. `merge-gate delete-temporary` removes only merge-gate
+temporary files below `.effective-flow/`: a wisdom file and its repair checkpoint with a run token
+that wisdom file holds, and a handoff or delegation pair with the path and digest its build
+returned. It refuses symlinks, multiply linked files and files that change before the deletion.
+These proofs guard against wrong targets, not against a local process that reads the runtime
+directory. `planning-claim key` only computes a claim key; `planning-claim acquire` creates one
 claim record below `.effective-flow/planning-claims/`, no-clobber, at most 4 KiB and never over
 another run's claim; `planning-claim release` removes only the record whose `claimId` matches;
 `planning-claim list` only reads and never returns a `claimId`. `command-run eligibility` only
@@ -88,8 +93,8 @@ rewrite only the record whose token and session match, `complete` also capping t
 reads the wake result files and the wisdom files naming them. `pr-watch qualification` only reads
 the shipped record. `lock break`, `harness allow-rules`
 and the destructive `worktree remove` and `cleanup apply` never get a rule, nor do `presence prune`, `merge-gate run-record prune`,
-`planning-claim prune`, `command-run prune` and `pr-wake prune`, which remove other runs' markers,
-claims, records and wake results.
+`merge-gate prune-temporary`, `planning-claim prune`, `command-run prune` and `pr-wake prune`, which
+remove other runs' markers, claims, records, temporary files and wake results.
 Only the helper writes the settings file; never edit it in prose.
 
 ### `setup allowlist`
@@ -116,7 +121,7 @@ Code asks once for each call.
    node <skill-root>/scripts/effective-flow-state.mjs harness allow-rules <<< '{"cwd":"<RUNTIME_STATE_ROOT>","skillRoot":"<skill-root>","mode":"preview"}'
    ```
 
-   Show `result.target` and the 130 `result.rules`, then `result.added`, `result.removed` (rules of
+   Show `result.target` and the 131 `result.rules`, then `result.added`, `result.removed` (rules of
    an install whose helper no longer exists), `result.keptOtherInstalls` as "other install, kept",
    and every `result.warnings[]` entry with its rule and message (a `helper-wildcard` warning also
    covers a path-prefix rule such as `node ~/.claude/skills/*`, and a rule that admits an excluded

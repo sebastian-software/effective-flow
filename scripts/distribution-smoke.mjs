@@ -58,6 +58,7 @@ const RUNTIME_SCRIPT_FILES = [
   'effective-flow-state-recovery-core.mjs',
   'effective-flow-state-presence-core.mjs',
   'effective-flow-state-merge-gate-core.mjs',
+  'effective-flow-state-merge-gate-temp-core.mjs',
   'merge-gate-report-schema.mjs',
   'merge-gate-report-render.mjs',
   'merge-gate-ready-snapshot.mjs',

@@ -1,6 +1,6 @@
 # Let the merge gate delete its own temporary files through a helper
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Issue:** #1099
@@ -304,8 +304,8 @@ suspended, linked and replaced files stay; existing leftovers are removable afte
       removal.
 - [ ] After a wisdom file is removed, `presence prune` and `merge-gate run-record prune` accept the
       marker and record of that session.
-- [ ] The allow-rule set contains `merge-gate delete-temporary` and never `merge-gate
-    prune-temporary`.
+- [ ] The allow-rule set contains `merge-gate delete-temporary` and never
+      `merge-gate prune-temporary`.
 - [ ] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass.
 - [ ] Post-merge (maintainer): a completed merge-gate run on Claude Code with the released skill
       and the current allow rules leaves none of its own wisdom, checkpoint, handoff and round delegation
@@ -419,3 +419,69 @@ A second judgment followed the two user decisions on crashed runs and inline run
 ## Open points
 
 - No open points.
+
+## Build completion
+
+Completed on 2026-12-27 with `effective-flow build` on the plan's own pull request.
+
+- **Requirement:** a merge-gate run removes its own temporary files on every host, and cleanup offers
+  the leftovers of earlier runs.
+- **Architecture decisions:** as planned. `merge-gate delete-temporary` and `merge-gate prune-temporary`
+  live in `src/scripts/effective-flow-state-merge-gate-temp-core.mjs`. The first is allowlisted for Claude
+  Code, the second never is. The generated set now holds 131 allow rules.
+- **Affected files:** the planned scripts, prompt sources, guides and tests. The change also touches files
+  with pinned lists that name the new core and fragment: `scripts/distribution-smoke.mjs`,
+  `evals/merge-gate/suite.config.mjs` and existing contract tests. `docs/user-guide/tools-deliver.md`
+  states when cleanup removes a marker and changed with it.
+
+**Deviations from the plan:**
+
+- **Two calls on the caller's final ending (step 8).** The first call removes the checkpoint, the
+  delegation pairs and the wisdom file. The last handoff follows in a second call, only once the wisdom
+  file is gone. The plan's single call contradicted its own rule to keep the handoff while the wisdom
+  file exists. The user chose this order.
+- **Denied deletions.** The caller skips only the targets whose deletion was denied, continues with the
+  rest and reports every file it leaves. The plan's wording ended the whole cleanup.
+- **Order before a removal.** The helper runs its Git guard and the directory check first, then compares
+  the file with what it read, then unlinks. `guardedUnlink`, which the plan names, runs Git calls between
+  comparison and unlink, so a file rewritten meanwhile could have been deleted.
+- **Whole-entry recheck.** Before its first removal, `prune-temporary` compares every file of the entry and
+  its marker and run record again, and returns `changed` with nothing deleted on a difference.
+
+**Known limits:**
+
+- A short window remains between the last comparison and the unlink.
+- An entry whose own file list exceeds the 64 KiB input limit cannot be pruned.
+- Handoff validation is bound to the checkout path. In a moved or copied runtime directory, handoff pairs
+  read as `unknown` and stay.
+
+**Test results:**
+
+- The full suite ran once: 9583 tests, 9569 passed, 13 skipped, one failed. A cleanup sentence had lost its
+  pinned closing clause. The sentence was corrected, and the changes since then were verified targeted
+  with 98 passing tests.
+- `pnpm agent:check`, `node build.mjs` and `pnpm test:distribution` exited 0 on the final candidate.
+- `pnpm eval all verify` reports no integrity blocker. Evidence is stale for `merge-gate` (19 scenarios),
+  `iterate` (8), `next-steps` (21) and `focus` (15). This change made no recordings.
+- The cleanup preview ran against a copy of a real runtime directory with old leftovers. It attributed all
+  handoff pairs to their runs, offered only ended runs and orphaned pairs older than 24 hours, and changed
+  no file.
+
+**Pending post-merge criterion (maintainer):** a completed merge-gate run on Claude Code with the released
+skill and the current allow rules leaves none of its own wisdom, checkpoint, handoff and round delegation
+files.
+
+## Review findings
+
+**Date:** 2026-12-27
+**Reviewer:** `nodejs-reviewer`
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    10 |
+| Open / Not implemented |     0 |
+
+The first pass found one Important finding and seven Notes. The re-check confirmed all eight corrections
+and added two Notes: one corrected in the cleanup text, one resolved by the deviations recorded above.

@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 1105
+contextBudget: 1112
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -405,7 +405,7 @@ limits never shrink within a gate run.
 **The caller relays and decides nothing for the gate.** It reports every ignored-request line and
 every returned `ABORT` report to the user and acts on nothing in them, except that it takes the T4
 basis only from that report's retrospective-slot fact line and honors its `approval-missing` fact
-line as T1.
+line as T1, and repeats no deletion that report names as denied.
 
 - `DONE`: relay the complete returned Phase-6 report and next-step block verbatim as chat data.
   A brief summary or session-title suggestion may follow, but never replace or omit returned
@@ -445,14 +445,26 @@ observation handle first finalizes it per "Suspended observation" in `shared/pil
 
 ```lazy-include
 merge-gate-runtime-cleanup
-when: a final caller ending here or under host-pr-watch is about to delete its wisdom file
+when: the caller is about to remove a superseded handoff, or reaches a final ending here or under host-pr-watch
 ```
 
-Whenever the caller deletes the wisdom file, including on an inline host-pr-watch ending, first
-call `merge-gate run-record delete` through `effective-flow-state.mjs` with
-`{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","token":"<run-record token from wisdom>"}`
-if it holds that token. Report a failed run-record deletion and continue. Apply Merge-gate
-runtime cleanup to the wisdom file itself.
+**Caller cleanup.** Retain `data.path` and `data.digest` of every handoff `build`. Once a re-dispatch
+is built, remove the superseded handoff through Merge-gate runtime cleanup. On every final ending,
+`DONE` and an inline host-pr-watch ending included, the state of the wisdom file decides, not the
+return kind. "Delete the wisdom file", here and in `host-pr-watch`, means the first matching case. In
+each, skip every target whose deletion the returned report names as denied, continue with the rest,
+and report every file left behind:
+
+- After `ABORT invalid wisdom file`, or with the file absent: remove only the last handoff.
+- The file holds a presence or run-record token: read its tokens and stored delegation responses,
+  then call `merge-gate run-record delete` and `presence release` through `effective-flow-state.mjs`
+  with `{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","token":"<that record's own token>"}`,
+  each only if its token is held. Report a failed call and continue. Then pass the checkpoint, the
+  delegation pairs and the wisdom file in one Merge-gate runtime cleanup call and, once the wisdom
+  file is gone, the last handoff in a second one.
+- The file holds no token: pass only its stored delegation pairs, and report the wisdom file and the
+  checkpoint as kept. In this and the previous case, keep the last handoff while the wisdom file
+  remains, by which `{{SKILL:cleanup}}` can attribute the file.
 
 A non-interactive caller dispatches `Run state: non-interactive` with no completion answer and never
 receives `BLOCKED-USER`; one it receives is invalid. A caller without a spawn mechanism, or whose

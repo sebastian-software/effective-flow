@@ -220,7 +220,7 @@ const DOC_PATTERN = /^docs\/[A-Za-z0-9._/-]{1,240}\.md$/;
 const ANCHOR_PATTERN = /^[a-z0-9][a-z0-9-]{0,127}$/;
 const VERSION_PATTERN = /^(\d+)\.(\d+)\.(\d+)$/;
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
-const RECORD_NAME_PATTERN = /^([a-z][a-z-]{0,31}-[0-9a-f]{16})\.json$/;
+export const RECORD_NAME_PATTERN = /^([a-z][a-z-]{0,31}-[0-9a-f]{16})\.json$/;
 // The temporaries of `createNoClobber` (`.command-run-<16 hex>.tmp`) and `atomicWrite`
 // (`.<RUN_ID>.json.<16 hex>.tmp`); `list` skips them.
 const NO_CLOBBER_PREFIX = '.command-run-';
@@ -775,7 +775,7 @@ function serialize(record) {
 
 // Reads one record without following a symlink: `{ state: 'missing' }`, `{ state: 'valid', read,
 // record }` or `{ state: 'invalid', reason, read? }`.
-async function readRecord(context, target, runId) {
+export async function readRecord(context, target, runId) {
   const read = await readBoundedFile(context.fs, target, MAX_RECORD_BYTES);
   if (read.state === 'missing') return { state: 'missing' };
   if (read.state !== 'ok') return { state: 'invalid', reason: read.state };

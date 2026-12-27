@@ -60,7 +60,7 @@ function requireToken(value) {
   return value;
 }
 
-function pathsFor(context, sessionId) {
+export function pathsFor(context, sessionId) {
   const state = path.join(context.cwd, RUNTIME_STATE_DIR);
   const directory = path.join(state, DIRECTORY);
   return {
@@ -84,7 +84,7 @@ async function prepare(input, deps) {
   return context;
 }
 
-async function readFile(context, paths) {
+export async function readFile(context, paths) {
   if (!(await assertDirectoryChain(context.cwd, paths.directory, { allowMissing: true }))) {
     return { state: 'missing' };
   }
@@ -105,7 +105,7 @@ function decodeOwned(read, sessionId, token) {
   return record;
 }
 
-function owned(read, sessionId, token) {
+export function owned(read, sessionId, token) {
   const record = decodeOwned(read, sessionId, token);
   if (
     Object.keys(record).length !== RECORD_KEYS.length ||

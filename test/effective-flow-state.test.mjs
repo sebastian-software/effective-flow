@@ -225,6 +225,8 @@ test('operations, locks and codes are frozen closed sets', () => {
       'merge-gate run-record delete',
       'merge-gate run-record prune',
       'merge-gate render-report',
+      'merge-gate delete-temporary',
+      'merge-gate prune-temporary',
       'planning-claim key',
       'planning-claim acquire',
       'planning-claim release',
