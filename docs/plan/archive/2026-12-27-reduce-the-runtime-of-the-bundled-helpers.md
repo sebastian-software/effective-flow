@@ -1,6 +1,6 @@
 # Reduce the runtime of the bundled helpers
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
@@ -188,3 +188,51 @@ All findings are incorporated; none is left open.
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Requirement:** Cut the runtime of `pr-round-snapshot`, of the GitHub reads that check authentication first, and of the structure gate, without changing results or error codes beyond the deviations this plan justifies.
+
+**Architecture decisions:** Implemented as planned. One addition: the in-process option `runnerBoundsCalls` of `executeOperation`. Plan publication gives every tracker call its own time bound, and the 10-second limit on `gh auth token` overrode it. The option leaves the bound to that caller; no CLI or JSON input reaches it.
+
+**Affected files:**
+
+- `src/scripts/remote-tracker-core.mjs`
+- `src/scripts/plan-publication-core.mjs` (not in the plan's file list, see above)
+- `src/scripts/flow-upgrade-record-core.mjs`, `src/scripts/flow-upgrade-activation-core.mjs`
+- `src/shared/remote-tracker-operations.md`, `docs/user-guide/remote-tracker.md`
+- `test/remote-tracker.test.mjs`, `test/remote-tracker-gt.test.mjs`, `test/remote-tracker-snapshots.test.mjs`, `test/flow-upgrade-record.test.mjs`, `test/structure-gate.test.mjs`
+
+**Implementation details:**
+
+- Snapshot parts start together; `data.parts` keeps the requested order and each part keeps its own result.
+- GitHub reads check the credential with `gh auth token` on `gh` 2.17.0 or newer. The token is dropped before anything else sees the result. The first rejected credential ends the whole operation with `AUTH_FAILED`.
+- One activation proof shares a cache for immutable Git objects. Refs and history are always read again, and the shared time budget is checked before the cache.
+- `plan-approval` and `requirement-deltas-delivery` set their own longer bounds; there the token check now ends after 10 seconds.
+
+**Measurement** (10 alternating runs each, medians, pull request #1095, same machine):
+
+| Call                            |  Before |  After | Change                |
+| ------------------------------- | ------: | -----: | --------------------- |
+| `pr-round-snapshot`, five parts | 3176 ms | 932 ms | 29 % of the baseline  |
+| `pr-read`                       |  988 ms | 685 ms | 303 ms faster         |
+| `structure-gate preflight`      |  142 ms | 123 ms | 19 → 15 Git processes |
+
+**Test results:**
+
+- Full suite before the review corrections: 9545 of 9553 passed, 4 skipped, 4 failed. Two failures in `test/effective-flow-state-ledger.test.mjs` came from a long temporary path; they also fail on the base with that path and pass with a short one. Two in `test/build-context-evidence-contract.test.mjs` depend on the locally installed Codex CLI and skill inventory and fail with the same messages on the base.
+- Final state, targeted: `pnpm agent:check`, 1386 tracker, publication, upgrade and gate tests, `pnpm test:workflow-contracts`, `node build.mjs` and `pnpm test:distribution` passed.
+- `pnpm eval all verify`: no integrity blocker, only freshness debt.
+- An invalid `GH_TOKEN` returns `AUTH_FAILED` before and after. On a real Gitea pull request a four-part snapshot returned identical output (659 ms → 357 ms, one run each).
+
+## Review findings
+
+**Date:** 2026-12-27
+**Reviewer:** nodejs-reviewer
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     3 |
+| Open / Not implemented |     0 |
