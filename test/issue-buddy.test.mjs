@@ -7,10 +7,10 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer, createConnection } from 'node:net';
 import { EventEmitter, once } from 'node:events';
-import { createHash } from 'node:crypto';
 import {
   executeOperation,
   fingerprint,
+  mutationMutexPort,
   stableAttemptId,
   validatePassReport,
   SKIP_REASONS,
@@ -328,9 +328,7 @@ test('independent logical fixtures collect trust precedence while their native e
     for (const blocker of blockers.values()) await new Promise((resolve) => blocker.close(resolve));
   });
   const beforeAcquire = async (root) => {
-    const port =
-      49152 +
-      (createHash('sha256').update(path.join(root, '.git')).digest().readUInt32BE(0) % 16384);
+    const port = mutationMutexPort(path.join(root, '.git'));
     if (blockers.has(port)) return;
     const blocker = createServer((socket) => socket.destroy());
     blocker.listen({ host: '127.0.0.1', port, exclusive: true });
@@ -3104,6 +3102,33 @@ test('denied loopback bind and an unrelated occupied endpoint fail closed before
     await new Promise((resolve) => blocker.close(resolve));
   }
   assert.equal((await f.run('pass-open')).ok, true);
+});
+
+// The mutex port must stay below the default ephemeral ranges (Linux 32768-60999, macOS and
+// Windows 49152-65535): an unrelated client connection, open or in TIME_WAIT, would otherwise hold it.
+test('mutation lock binds a loopback port below the default ephemeral ranges', async (t) => {
+  const endpoints = [];
+  const capturing = () => {
+    const server = controlledFixtureServer()();
+    const listen = server.listen.bind(server);
+    server.listen = (endpoint) => {
+      endpoints.push(endpoint);
+      return listen(endpoint);
+    };
+    return server;
+  };
+  for (let i = 0; i < 8; i++) {
+    const f = await fixture(t, {}, { createServer: capturing });
+    assert.equal((await f.run('pass-close', { passId: f.passId })).ok, true);
+  }
+  assert.ok(endpoints.length >= 16);
+  for (const endpoint of endpoints) {
+    assert.equal(endpoint.host, '127.0.0.1');
+    assert.ok(
+      endpoint.port >= 1024 && endpoint.port < 32768,
+      `mutex port ${endpoint.port} lies outside 1024..32767`,
+    );
+  }
 });
 
 test('legacy operation and per-write locks retain all bytes and unrelated temporary evidence', async (t) => {
