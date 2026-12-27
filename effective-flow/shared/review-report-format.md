@@ -32,7 +32,7 @@ When applicable, the summary section ends with these lines, each on its own line
 # Code review report
 
 **Date:** YYYY-MM-DD
-**Scope:** [Entire code / Described area]
+**Scope:** [Entire code / Described area / Uncommitted changes / Commit / Range / Branch / Pull request, with short hashes]
 **Project type:** [Frontend / Backend / CLI / Rust / Generic product / Tooling / Mixed]
 
 ## Summary

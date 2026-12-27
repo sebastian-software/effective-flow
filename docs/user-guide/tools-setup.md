@@ -301,7 +301,9 @@ alone without an existing configuration. The rules go into the untracked
 installation. Setup shows a preview of the change and writes it only after your explicit
 confirmation; if the file is not ignored, it asks whether to add it to `.gitignore` (in hidden
 mode or in a linked worktree, to `info/exclude`, so the main checkout's `.gitignore` stays untouched)
-and adds the line only after your yes. Destructive operations such as `lock break`, `worktree remove`, `cleanup apply`, `command-run prune` and `pr-wake prune` never get a rule. In all, the step writes 116 rules.
+and adds the line only after your yes. Destructive operations such as `lock break`, `worktree remove`, `cleanup apply`, `command-run prune`, `merge-gate prune-temporary` and `pr-wake prune` never get a rule. In all, the step writes 131 rules.
+
+A `merge-gate` run deletes its own temporary files (wisdom file, repair checkpoint, handoff and round delegation files) through the `merge-gate delete-temporary` helper operation, on every host. Claude Code gets an allow rule for it. An installation on Claude Code that was set up earlier lacks this rule: run `/effective-flow setup allowlist` once so that these deletions no longer prompt. Without the rule, Claude Code asks for each call.
 
 The `commit create` rule lets `iterate` commit an item, running the repository's own hooks, without a
 prompt. It commits only the item's listed paths. When the head is a fork or the hook configuration
@@ -604,8 +606,7 @@ finalize or reconcile it. An orphaned workflow reservation blocks activation unt
 observation until cleanup removes it once it is older than 24 hours and no wisdom file names it.
 A leftover timing receipt blocks it until the generation is reviewed and discarded with the pilot
 disabled, which loses its evidence; for an orphaned observation that discard is only the last
-resort. Portable (DALO) installations offer the same actions as
-native ones.
+resort. Portable (DALO) installations offer the same actions.
 
 Declining, skipping, or a non-interactive run sends nothing. No action changes the configuration
 row, and the final report names the opt-in value, the stored generation state, and each offered
@@ -682,8 +683,8 @@ worktree is half gone. A file that no record ID names is blocked with `invalid-r
 name is not shown. A worktree that an invalid record names is not also listed as recordless.
 
 Cleanup also lists **stale diff baselines**: the `.effective-flow/runs/<RUN_ID>/diff-baseline/`
-directories that an aborted `build`, `fix`, or `refactor` run left behind (see
-[Implement a change](tools-implement.md)). They can contain working-tree content, including
+directories that an aborted `build`, `fix`, `refactor` or `review` run left behind (see
+[Implement a change](tools-implement.md) and [Ensure quality](tools-quality.md)). They can contain working-tree content, including
 secrets. Each appears in the dry run with its run ID (the run's start timestamp) and a warning that
 a run still in progress needs its directory; its age is never taken as proof that it is abandoned.
 Stale diff baselines get their own confirmation instead of sharing the legacy-remnant question:
@@ -745,7 +746,7 @@ state, not leftovers. It may copy confirmed runtime files into
 `.effective-flow/`, remove a confirmed legacy config from that directory, or remove a confirmed
 stale diff baseline, remove a merge-gate presence marker whose run is provably over, remove a
 finished autopilot ledger, release a confirmed planning claim, autopilot implementation claim, Issue Buddy pass record or
-unlisted trusted issue text, or abandon a confirmed open pilot record; otherwise
+unlisted trusted issue text, remove confirmed leftover merge-gate temporary files, or abandon a confirmed open pilot record; otherwise
 it preserves active runtime state. A true no-op means there are no
 migration actions, no stale diff baselines, and no eligible worktrees, but the remaining-worktree
 report still appears.
@@ -755,7 +756,17 @@ A running or waiting `merge-gate` run keeps a small presence marker below
 Cleanup offers to remove such a marker only when its run's wisdom file
 (`.effective-flow/.wisdom-accumulation-<session>.tmp.md`) is gone, which proves the run is over.
 While that file exists the run may be suspended and its marker stays, however old it is, even one
-reported as possibly stale. This is a third deletion class with its own confirmation.
+reported as possibly stale. This is a third deletion class with its own confirmation. The one
+exception is a run whose pull request is merged or closed, which the next paragraph covers.
+
+A `merge-gate` run deletes its own temporary files (wisdom file, repair checkpoint, handoff and
+round delegation files) when it ends; a run that was interrupted leaves them behind. Cleanup
+previews these leftovers grouped by session, asks once per class (ended runs, orphaned handoff or
+delegation pairs, orphaned repair checkpoints) and keeps everything younger than 24 hours. A
+possibly suspended run, one with a marker, a run record or a wisdom file that points to it, is
+offered only once its pull request is merged or closed, in a class of its own with its own
+confirmation, together with its presence marker and run record; a run still waiting to finish its
+post-merge steps loses that state. If the forge cannot be read, the files stay.
 
 Each [`autopilot`](tools-automation.md) run keeps a private ledger below
 `.effective-flow/autopilot/<run-id>/`. Cleanup offers to remove one only when its run is closed

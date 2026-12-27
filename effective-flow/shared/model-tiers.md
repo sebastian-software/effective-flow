@@ -8,7 +8,7 @@ site names it literally.
 
 ## Tier rules
 
-- Apply the tier through "Harness values" and the role selection rule below; the rendered site line is authoritative, and
+- Apply the tier through "Harness values" below; the rendered site line is authoritative, and
   "Spawn sites" below is its source. A spawn without a rendered line, such as a correction or
   respawn, takes its role default for a named worker, otherwise the tier of the row whose Spawn
   entry describes it; without one, `standard`.

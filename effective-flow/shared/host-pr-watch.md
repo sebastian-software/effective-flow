@@ -240,7 +240,7 @@ kind `checks` or `bot`; the pending check names or bot logins; the observed head
 consecutive-unchanged count; for a stale-verdict re-trigger, its `createdAt`; for an unconfirmed re-trigger, in place of
 `createdAt`, the review-id baseline of its pre-post `pr-reviews-read`; the wait transport,
 `background-wake` for a switched wait, which every "under `background-wake`" rule of this paragraph
-and "Resume" reads; and `unconsumed`. Under either transport, also record every reported check's
+and "Resume" reads; and, on its own line, the literal `Wait state: unconsumed`. Under either transport, also record every reported check's
 status and conclusion from the fresh read that decided the suspension; under `background-wake`, that
 read follows the snapshot taken per "Background wake", with its baseline added to the record. A
 reserved pilot observation also writes its handle per "Suspended observation" of
@@ -258,7 +258,7 @@ use. A condition 11 marker requires kind `checks`, the run's recorded transport 
 observed head SHA and a nonempty list of expected instance identities, each with a full commit
 SHA and nonempty workflow path, job ID and instance name. Reject a
 malformed record through the Entry abort or inline report-and-stop, with no continuation. Mark the
-valid record consumed and decide only from fresh reads; the caller passes no wake content. The
+valid record consumed by replacing its state line with `Wait state: consumed`, and decide only from fresh reads; the caller passes no wake content. The
 fresh entry read comes first: a pull request merged or closed during the suspension takes Phase 0
 step 1's observer-only or closed-PR path instead of any rule below.
 
@@ -396,8 +396,8 @@ the `wait` slot with the Phase-6 renderer and `returnKind: "SUSPENDED host-pr-wa
 caller's wisdom deletion. Relay it as data with any new error code, and relay what the dispatch
 did and every ignored handoff request from the current suspension payload. If the wait append failed or
 the slot is missing or empty, report the failure and relay the current suspension's payload with
-`effective-flow merge-gate <PR>`. Then dispatch nothing more, delete the wisdom file under the merge-gate
-caller rule, and unwatch per "Unwatch". It merges nothing.
+`effective-flow merge-gate <PR>`. Then dispatch nothing more, delete the wisdom file per the
+merge-gate "Caller cleanup", which every caller ending in this section uses, and unwatch per "Unwatch". It merges nothing.
 
 **Inline run.** A top-level inline gate run probes at the caller's Phase 0 point, reads its build
 per "Host build" in place of the line and again on every wake, records the wait as above, takes its own snapshot before the deciding read under `background-wake` and where the

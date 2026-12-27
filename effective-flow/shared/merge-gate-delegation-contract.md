@@ -173,7 +173,14 @@ url=<review URL>`. Below the delimiter stand the bodies themselves and nothing e
   `Approved outcomes:` line `effective-flow iterate` applies in place of that approval, so an item it
   reclassifies comes back `unassessed` before any write; a round that delegates no thread or body
   item passes no `approvedOutcomes`; a returned outcome other than `unassessed` or the approved one
-  is a mismatch that ends the round;
+  is a mismatch that ends the round. A `Set aside` answer is checked the same way, its digest over
+  the full original set first; then the round delegates that set minus every named key, records each
+  named key as `deferred` through the operator set-aside of "Returned outcome record" in
+  `merge-gate-configured-reviewer`, and approves the rest as above. An item whose proposed outcome is
+  `unassessed` cannot be set aside: an answer naming one, naming a key outside that set, or naming
+  none records nothing and is discarded per "Answers and returns". Where no item remains, the round
+  delegates nothing and continues to Phase 4, as after a complete deselection, or as "Early entry"
+  states in an early round;
 - the **language context**, on its own line, in the exact literal form
   `Language context: source=<de|en>; documentation.user=<de|en>; documentation.technical=<de|en>; workflow=<de|en>; forge=<de|en>; git=<de|en>`,
   with the keys in exactly that order and the values this run resolved once. This is mandatory in
@@ -301,7 +308,8 @@ follows the last span. A message with no `Item:` line ends at the delimiter line
 
 Delete the message file and its snapshot through Merge-gate runtime cleanup once
 `effective-flow iterate` has returned for good (after any resume or line request below) and
-`check-return` has run on that return, or in the run's final cleanup after a sender stop.
+`check-return` has run on that return, or in the run's final cleanup after a sender stop. Name them
+as one `delegation` item with the `path` and `digest` of the retained `build` response.
 
 **Deferred gate legs.** Under an `eligible` verdict, step 4's handoff lines above the invocation
 line also carry this run's `Host:` line and `Deferred gate: eligible`, in its acceptance form
@@ -459,7 +467,9 @@ ends the round as a whole-run `ABORT` does. It is no per-item outcome: the round
 as after a whole-run `ABORT`, no outcome is recorded for its identifiers, and this run returns the
 same question id to its caller per "Answers and returns" in `merge-gate-delegated-run`, naming each
 item its evidence lists by durable key, never by per-message identifier, with its proposed outcome,
-which the wisdom file records. Under `Relayed answer: none` it returns nothing and ends the run at
+which the wisdom file records. It relays with them the operator evidence `effective-flow iterate` Phase
+2.5 adds – URLs, the fixed conflict marker and logins, never a rationale or reply text – which is no
+subject key of the digest. Under `Relayed answer: none` it returns nothing and ends the run at
 that delegation site with its report.
 
 **The `check-return` verdict decides first.** `approval-missing` – a relayed round returned a

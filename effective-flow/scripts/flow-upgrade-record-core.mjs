@@ -320,8 +320,10 @@ export function parseActivationRecord(input, policy) {
 
 class ProofReadError extends Error {}
 
-function gitReader(cwd, { runner, env }) {
-  const deadline = performance.now() + READ_TIMEOUT_MS;
+// `cache` is an optional Map shared by readers with the same runner and environment. A cached
+// answer never reaches the runner, so a runner's own time limit must also arrive as `deadline`.
+function gitReader(cwd, { runner, env, cache, deadline: sharedDeadline = Infinity }) {
+  const deadline = Math.min(performance.now() + READ_TIMEOUT_MS, sharedDeadline);
   const context = {
     env: {
       ...gitBaseEnv(env),
@@ -338,9 +340,13 @@ function gitReader(cwd, { runner, env }) {
       });
     },
   };
-  return async (args, { missing = false, stdin, objectEnv } = {}) => {
+  // Set `immutable` only for the object format and for reads addressed by a validated full object
+  // ID, never for a ref or an abbreviation, and never together with another option.
+  return async (args, { missing = false, stdin, objectEnv, immutable = false } = {}) => {
     const timeoutMs = Math.floor(deadline - performance.now());
     if (timeoutMs <= 0) throw new ProofReadError('git-read-budget-exceeded');
+    const key = immutable && cache ? JSON.stringify([cwd, args]) : null;
+    if (key !== null && cache.has(key)) return Buffer.from(cache.get(key));
     const result = await runGit(context, cwd, ['--literal-pathspecs', ...args], {
       timeoutMs,
       stdin,
@@ -352,12 +358,15 @@ function gitReader(cwd, { runner, env }) {
     }
     const output = asBuffer(result.stdout);
     if (output.length > MAX_GIT_OUTPUT) throw new ProofReadError('git-output-too-large');
+    if (key !== null) cache.set(key, Buffer.from(output));
     return output;
   };
 }
 
 async function objectFormat(git) {
-  const format = (await git(['rev-parse', '--show-object-format'])).toString().trim();
+  const format = (await git(['rev-parse', '--show-object-format'], { immutable: true }))
+    .toString()
+    .trim();
   if (!Object.hasOwn(FORMATS, format)) throw new ProofReadError('git-object-format-unreadable');
   return format;
 }
@@ -376,7 +385,9 @@ async function resolveObject(git, ref, type, format) {
 async function treeEntries(git, tree, paths, format) {
   const entries = new Map();
   const wanted = new Set(paths);
-  const raw = await git(['ls-tree', '--full-tree', '-z', tree, '--', ...paths]);
+  const raw = await git(['ls-tree', '--full-tree', '-z', tree, '--', ...paths], {
+    immutable: digestMatches(FORMATS[format], tree),
+  });
   // Git treats a directory pathspec as a prefix and may report extra entries. Only exact
   // names can prove a file. Git never descends into a symlink or submodule.
   for (const line of raw.toString('latin1').split('\0')) {
@@ -407,15 +418,15 @@ function matchesFiles(record, entries) {
 }
 
 async function readRecord(git, entry, policy) {
-  const oid = regularBlob(entry);
+  const oid = regularBlob(entry); // treeEntries accepts only full object IDs.
   requireRecord(oid, 'Activation record must be a regular Git blob');
-  const size = (await git(['cat-file', '-s', oid])).toString().trim();
+  const size = (await git(['cat-file', '-s', oid], { immutable: true })).toString().trim();
   if (!/^\d+$/u.test(size)) throw new ProofReadError('git-blob-size-unreadable');
   requireRecord(
     Number(size) <= ACTIVATION_RECORD_LIMITS.bytes,
     'Activation record exceeds the byte limit',
   );
-  return parseActivationRecord(await git(['cat-file', 'blob', oid]), policy);
+  return parseActivationRecord(await git(['cat-file', 'blob', oid], { immutable: true }), policy);
 }
 
 function historyArgs(limit) {

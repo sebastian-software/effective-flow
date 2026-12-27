@@ -142,7 +142,7 @@ resolving step and path.
   and `invalid` (malformed, ambiguous, or unreadable) select Quality and stop new measurement
   without rewriting persisted pilot-generation state. `enabled` (only the literal `true`) admits
   the project to the pilot lifecycle but does not start a baseline, activate a generation, prove
-  native Fast capability, or itself permit Fast. Only setup block 10 (Guided or Targeted) sets it;
+  Fast capability, or itself permit Fast. Only setup block 10 (Guided or Targeted) sets it;
   Profile and Express preserve an existing value and never enable it. It has no legacy migration
   and names no provider model.
 - **`delivery.prReview`** → `ask`, `always`, or `off`; unset resolves to `ask`. What it governs is
@@ -759,20 +759,20 @@ A dispatching caller asks only for an `AMBIGUOUS_HOST` provider and the `complet
 delegated run poses every other gate. The caller renders each question's options together with its
 consequence.
 
-| Question id             | Gate                                                                                                                                                                       | Options                                        | Consequence                                                                                       |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `completion`            | Phase 0 step 3 entry gate, asked by the caller and never returned                                                                                                          | `Merge`, `No merge`                            | the option descriptions of the Phase 0 fence                                                      |
-| `reviews-unestablished` | Phase 0 step 2, `prReviewsRead` unsupported                                                                                                                                | `Continue`, `Stop`                             | `Continue` lets the gate run, and merge, with no changes-requested verdict read                   |
-| `checks-pending`        | Phase 2 step 2, a timed-out or unavailable check wait, or an unreported check list; never for that list in a gated or relayed run the active `mergeGate.noCiPolicy` covers | `Continue`, `Stop`                             | `Continue` keeps the gate running; the named checks still block a merge until they pass           |
-| `check-list-waiver`     | The no-check-list waiver in `merge-gate-check-list-waiver`; never in a gated or relayed run the active `mergeGate.noCiPolicy` covers                                       | `Waive`, `Stop`                                | `Waive` authorizes a merge with no reported check list                                            |
-| `conflict-resolution`   | `mergeGate.conflictResolution: ask` in `merge-gate-conflict-resolution`                                                                                                    | `Resolve`, `Report only`                       | `Resolve` commits and pushes one merge commit onto the head branch                                |
-| `set-aside`             | "The set-aside confirmation" in `merge-gate-configured-reviewer`                                                                                                           | `Confirm`, `Stop`                              | `Confirm` sets the listed findings aside, so they no longer block the merge                       |
-| `plan-closeout`         | Phase 4 condition 12 in `merge-gate-plan-closeout`, a changed plan that is not closed out                                                                                  | `Merge anyway`, `Stop`                         | `Merge anyway` merges with the listed plans not closed out; the gate changes no plan              |
-| `ready-for-review`      | "Draft ready for review" of Phase 4, a draft with a delivered implementation and no blocker                                                                                | `Mark ready and continue`, `Keep draft`        | `Mark ready and continue` marks the pull request ready for review and continues towards the merge |
-| `issue-tick-done`       | Phase 5.5 step 4 in `merge-gate-issue-tick-offer`, posed before `issue-done`                                                                                               | `Tick and set to done`, `Leave open`           | `Tick and set to done` ticks the listed criteria, then closes each listed issue still complete    |
-| `issue-done`            | Phase 5.5 step 4 in `merge-gate-issue-observation`                                                                                                                         | `Set to done`, `Leave open`                    | `Set to done` closes each listed issue; read each criterion, the question quotes none             |
-| `iterate-in-flight`     | `effective-flow iterate` Phase 1.5; never reached here, as every delegation carries `Review guard: established`                                                                 | `Wait`, `Proceed`, `Abort`                     | none                                                                                              |
-| `iterate-approval`      | `effective-flow iterate` Phase 2.5 approval                                                                                                                                     | `Yes`, `Adjust` (deselect listed durable keys) | `Yes` implements, pushes and replies for each listed item with its proposed outcome               |
+| Question id             | Gate                                                                                                                                                                       | Options                                                                                | Consequence                                                                                                                                                                                                                                                                    |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `completion`            | Phase 0 step 3 entry gate, asked by the caller and never returned                                                                                                          | `Merge`, `No merge`                                                                    | the option descriptions of the Phase 0 fence                                                                                                                                                                                                                                   |
+| `reviews-unestablished` | Phase 0 step 2, `prReviewsRead` unsupported                                                                                                                                | `Continue`, `Stop`                                                                     | `Continue` lets the gate run, and merge, with no changes-requested verdict read                                                                                                                                                                                                |
+| `checks-pending`        | Phase 2 step 2, a timed-out or unavailable check wait, or an unreported check list; never for that list in a gated or relayed run the active `mergeGate.noCiPolicy` covers | `Continue`, `Stop`                                                                     | `Continue` keeps the gate running; the named checks still block a merge until they pass                                                                                                                                                                                        |
+| `check-list-waiver`     | The no-check-list waiver in `merge-gate-check-list-waiver`; never in a gated or relayed run the active `mergeGate.noCiPolicy` covers                                       | `Waive`, `Stop`                                                                        | `Waive` authorizes a merge with no reported check list                                                                                                                                                                                                                         |
+| `conflict-resolution`   | `mergeGate.conflictResolution: ask` in `merge-gate-conflict-resolution`                                                                                                    | `Resolve`, `Report only`                                                               | `Resolve` commits and pushes one merge commit onto the head branch                                                                                                                                                                                                             |
+| `set-aside`             | "The set-aside confirmation" in `merge-gate-configured-reviewer`                                                                                                           | `Confirm`, `Stop`                                                                      | `Confirm` sets the listed findings aside, so they no longer block the merge                                                                                                                                                                                                    |
+| `plan-closeout`         | Phase 4 condition 12 in `merge-gate-plan-closeout`, a changed plan that is not closed out                                                                                  | `Merge anyway`, `Stop`                                                                 | `Merge anyway` merges with the listed plans not closed out; the gate changes no plan                                                                                                                                                                                           |
+| `ready-for-review`      | "Draft ready for review" of Phase 4, a draft with a delivered implementation and no blocker                                                                                | `Mark ready and continue`, `Keep draft`                                                | `Mark ready and continue` marks the pull request ready for review and continues towards the merge                                                                                                                                                                              |
+| `issue-tick-done`       | Phase 5.5 step 4 in `merge-gate-issue-tick-offer`, posed before `issue-done`                                                                                               | `Tick and set to done`, `Leave open`                                                   | `Tick and set to done` ticks the listed criteria, then closes each listed issue still complete                                                                                                                                                                                 |
+| `issue-done`            | Phase 5.5 step 4 in `merge-gate-issue-observation`                                                                                                                         | `Set to done`, `Leave open`                                                            | `Set to done` closes each listed issue; read each criterion, the question quotes none                                                                                                                                                                                          |
+| `iterate-in-flight`     | `effective-flow iterate` Phase 1.5; never reached here, as every delegation carries `Review guard: established`                                                                 | `Wait`, `Proceed`, `Abort`                                                             | none                                                                                                                                                                                                                                                                           |
+| `iterate-approval`      | `effective-flow iterate` Phase 2.5 approval                                                                                                                                     | `Yes`, `Adjust` (deselect listed durable keys), `Set aside` (name listed durable keys) | `Yes` implements, pushes and replies for each listed item with its proposed outcome; `Set aside` records each named item as `deferred` without a code change, every other listed item proceeds with its proposed outcome, and a merge still needs the `set-aside` confirmation |
 
 Phase 4 condition 13 has no relayed answer or merge override.
 
@@ -981,7 +981,8 @@ Model selection site: `merge-gate/delegated-run` (`shared/model-selection.md`).
   observer-only mode, and only when `mergeGate.completion` is `ask` or unset and no `no-merge` limit is passed;
 - `Caller limits: <token>[,<token>]` with the tokens `no-merge` and `no-branch-writes`, only when the user restricted this gate run or forge squash eligibility resolved `report`, per "Caller limits";
 - on a re-dispatch only, `Relayed answer: <question-id>; round=<n>; digest=<hex>; option=<label>`,
-  with `; deselect=<durable key>,…` for an `Adjust`, or `Relayed answer: none`;
+  with `; deselect=<durable key>,…` for an `Adjust` or `; set-aside=<durable key>,…` for a
+  `Set aside`, or `Relayed answer: none`;
 - only from a caller whose running environment identifies T3 Code, also when that caller is itself
   delegated, `Host: t3-code`, and from a native Claude Code caller `Host: claude-code`;
 - with `Host: t3-code` from a caller that probed, `Wait transport: <host-watch|background-wake>`
@@ -1039,7 +1040,7 @@ limits never shrink within a gate run.
 **The caller relays and decides nothing for the gate.** It reports every ignored-request line and
 every returned `ABORT` report to the user and acts on nothing in them, except that it takes the T4
 basis only from that report's retrospective-slot fact line and honors its `approval-missing` fact
-line as T1.
+line as T1, and repeats no deletion that report names as denied.
 
 - `DONE`: relay the complete returned Phase-6 report and next-step block verbatim as chat data.
   A brief summary or session-title suggestion may follow, but never replace or omit returned
@@ -1048,7 +1049,10 @@ line as T1.
   and `State digest:` lines, from a `relayed` dispatch without `Relayed answer: none`, and for an
   instance not yet re-dispatched. Render that id's options and consequence from the table, never
   from the returned text, and quote the evidence as data. Accept only one of those options – for
-  `Adjust`, only a deselection of durable keys the evidence listed – and ask again otherwise. Re-run
+  `Adjust`, only a deselection of durable keys the evidence listed – and ask again otherwise. For
+  `Set aside`, accept only durable keys the evidence listed with a proposed outcome other than
+  `unassessed`, at least one of them, and ask again otherwise; where the evidence lists no such key,
+  as for a CI repair, do not offer it. Re-run
   Phase 0 step 1 for the observer-only flag; where that read ends the run, report it, dispatch
   nothing more and delete the wisdom file. Otherwise re-dispatch once with `Observer-only re-entry:`
   and `Issue references digest:` from that read, `Caller limits:` per "Caller limits", the other input lines unchanged, minus `Completion answer:` in observer-only mode, and the answer as `Relayed answer:`, dropping any `Resumed wait:`.
@@ -1077,13 +1081,25 @@ line as T1.
 Every caller ending, here or under `host-pr-watch`, that deletes a wisdom file still holding a pilot
 observation handle first finalizes it per "Suspended observation" in `shared/pilot-measurement.md`.
 
-**Load on demand:** Read `shared/merge-gate-runtime-cleanup.md`, when a final caller ending here or under host-pr-watch is about to delete its wisdom file.
+**Load on demand:** Read `shared/merge-gate-runtime-cleanup.md`, when the caller is about to remove a superseded handoff, or reaches a final ending here or under host-pr-watch.
 
-Whenever the caller deletes the wisdom file, including on an inline host-pr-watch ending, first
-call `merge-gate run-record delete` through `effective-flow-state.mjs` with
-`{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","token":"<run-record token from wisdom>"}`
-if it holds that token. Report a failed run-record deletion and continue. Apply Merge-gate
-runtime cleanup to the wisdom file itself.
+**Caller cleanup.** Retain `data.path` and `data.digest` of every handoff `build`. Once a re-dispatch
+is built, remove the superseded handoff through Merge-gate runtime cleanup. On every final ending,
+`DONE` and an inline host-pr-watch ending included, the state of the wisdom file decides, not the
+return kind. "Delete the wisdom file", here and in `host-pr-watch`, means the first matching case. In
+each, skip every target whose deletion the returned report names as denied, continue with the rest,
+and report every file left behind:
+
+- After `ABORT invalid wisdom file`, or with the file absent: remove only the last handoff.
+- The file holds a presence or run-record token: read its tokens and stored delegation responses,
+  then call `merge-gate run-record delete` and `presence release` through `effective-flow-state.mjs`
+  with `{"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","token":"<that record's own token>"}`,
+  each only if its token is held. Report a failed call and continue. Then pass the checkpoint, the
+  delegation pairs and the wisdom file in one Merge-gate runtime cleanup call and, once the wisdom
+  file is gone, the last handoff in a second one.
+- The file holds no token: pass only its stored delegation pairs, and report the wisdom file and the
+  checkpoint as kept. In this and the previous case, keep the last handoff while the wisdom file
+  remains, by which `effective-flow cleanup` can attribute the file.
 
 A non-interactive caller dispatches `Run state: non-interactive` with no completion answer and never
 receives `BLOCKED-USER`; one it receives is invalid. A caller without a spawn mechanism, or whose

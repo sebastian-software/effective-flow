@@ -28,7 +28,15 @@
 
 import nodeFs from 'node:fs';
 import path from 'node:path';
-import { conceptFacts } from './concept-facts-core.mjs';
+import {
+  conceptFacts,
+  conceptFile,
+  conceptRootOrNull,
+  confinedConcept,
+  listConceptFiles,
+  readConceptText,
+  relativeInside,
+} from './concept-facts-core.mjs';
 import { isSafeBaseRef } from './config-resolve-core.mjs';
 import { executeOperation as mechanicsOperation } from './effective-flow-mechanics-core.mjs';
 import {
@@ -52,7 +60,12 @@ import { executeOperation as autopilotOperation } from './autopilot-core.mjs';
 import { RUNTIME_STATE_DIR } from './runtime-state-guard.mjs';
 import { isObject, readBoundedFile } from './runtime-file-primitives.mjs';
 
-export { CONCEPT_STATUS, conceptFacts } from './concept-facts-core.mjs';
+export {
+  CONCEPT_STATUS,
+  MAX_CONCEPT_BYTES,
+  conceptFacts,
+  relativeInside,
+} from './concept-facts-core.mjs';
 
 export const OVERVIEW_OPERATIONS = Object.freeze(['collect', 'next-step', 'render-html']);
 export const MAX_STDIN_BYTES = 256 * 1024;
@@ -75,7 +88,6 @@ export const MAX_SESSIONS_PER_ITEM = 30;
 export const MAX_ACTIVITY_ROWS = 6;
 export const MAX_BLOCKERS = 6;
 export const MAX_RECORD_BYTES = 64 * 1024;
-export const MAX_CONCEPT_BYTES = 512 * 1024;
 export const MAX_REFERENCE_CHARS = 512;
 // Row 1: an associated session counts as active when its last activity is at most this old.
 export const ACTIVE_SESSION_MINUTES = 30;
@@ -571,15 +583,6 @@ export function relativeMinutes(minutes) {
   return `${Math.floor(minutes / (60 * 24))}d`;
 }
 
-// A path below `root` as a POSIX relative path, or null when it lies outside `root`.
-export function relativeInside(root, target) {
-  const relative = path.relative(root, target);
-  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
-    return relative === '' ? '.' : null;
-  }
-  return relative.split(path.sep).join('/');
-}
-
 // Escapes the five HTML-significant characters. Every dynamic value in the card, identifiers and
 // file-derived titles included, passes through this before it is interpolated into markup.
 export function escapeHtml(value) {
@@ -890,67 +893,7 @@ async function resolvePlanReference(reference, planRoot, planDir, deps) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Concepts (their status and roadmap parse lives in `concept-facts-core.mjs`)
-
-function conceptRootOrNull(planRoot, conceptDir, fs) {
-  const absolute = path.resolve(planRoot, conceptDir);
-  let real;
-  try {
-    if (!fs.lstatSync(absolute).isDirectory() && !fs.statSync(absolute).isDirectory()) return null;
-    real = fs.realpathSync(absolute);
-  } catch {
-    return null;
-  }
-  return relativeInside(planRoot, real) === null ? null : { real, posix: conceptDir };
-}
-
-function listConceptFiles(root, fs) {
-  if (!root) return [];
-  let names;
-  try {
-    names = fs
-      .readdirSync(root.real)
-      .filter((name) => name.endsWith('.md'))
-      .sort();
-  } catch {
-    return [];
-  }
-  const files = [];
-  for (const name of names) {
-    const file = conceptFile(root, name, fs);
-    if (file) files.push(file);
-  }
-  return files;
-}
-
-// A concept file confined to `<concept.dir>`: a regular file (no symlink) directly inside it.
-function conceptFile(root, name, fs) {
-  if (name.includes('/') || name.includes('\\') || !name.endsWith('.md')) return null;
-  const absolute = path.join(root.real, name);
-  let identity;
-  try {
-    identity = fs.lstatSync(absolute);
-  } catch {
-    return null;
-  }
-  if (!identity.isFile()) return null;
-  return {
-    path: path.posix.join(root.posix, name),
-    real: absolute,
-    name,
-    identity,
-    location: 'top',
-  };
-}
-
-function readConceptText(file, fs) {
-  if (file.identity.size > MAX_CONCEPT_BYTES) return null;
-  try {
-    return readPlanFile(file, fs);
-  } catch {
-    return null;
-  }
-}
+// Concepts (their files and parse live in `concept-facts-core.mjs`)
 
 // Words that make a sentence a dependency or follow-up mention rather than a statement of what the
 // plan itself covers: "Work package 4 keeps only ...", "after work package 2", "depends on ...".
@@ -1135,22 +1078,6 @@ function resolveConceptReference(reference, root, fs) {
   if (bySlug.length === 1) return { outcome: 'resolved', file: bySlug[0] };
   if (bySlug.length > 1) return { outcome: 'ambiguous', candidates: bySlug.map((f) => f.path) };
   return { outcome: 'not-found' };
-}
-
-// Re-reads a concept file confined to `<concept.dir>` by real path (no `..`, no symlink escape).
-function confinedConcept(planRoot, conceptDir, conceptPath, fs) {
-  const root = conceptRootOrNull(planRoot, conceptDir, fs);
-  if (!root || path.posix.dirname(conceptPath) !== path.posix.normalize(conceptDir)) return null;
-  const file = conceptFile(root, path.posix.basename(conceptPath), fs);
-  if (!file) return null;
-  let real;
-  try {
-    real = fs.realpathSync(file.real);
-  } catch {
-    return null;
-  }
-  if (path.dirname(real) !== root.real) return null;
-  return file;
 }
 
 // ---------------------------------------------------------------------------------------------

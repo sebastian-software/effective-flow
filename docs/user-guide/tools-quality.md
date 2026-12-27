@@ -155,9 +155,26 @@ suitable to deeply cross-check an existing plan before implementation.
 
 **Typical call:**
 
-- `/effective-flow review` – without an argument: reviews uncommitted changes if present, otherwise the
-  entire code
-- `/effective-flow review <area>` – reviews only the described area
+- `/effective-flow review` – without an argument: reviews the uncommitted changes, untracked files
+  included. Without any, it reviews the commits your branch has beyond its base branch, announces
+  the base and starts without a question. Only without commits ahead, without a resolvable base or
+  without a first commit does it review the entire code. This replaces the earlier default of
+  reviewing the entire code for a clean branch with its own commits.
+- `/effective-flow review the uncommitted changes` – reviews only those and ends when there are none.
+  An argument that only sets the finding scope, such as `all findings`, counts as no argument.
+- `/effective-flow review <PR>` (`#42` or its URL) – reviews the pull request's change and publishes
+  the findings on it; a merged or closed one is reviewed read-only. A merged one whose base cannot
+  be determined, such as after a fast-forward, ends without a review
+- `/effective-flow review <commit>` – reviews that commit against its first parent
+- `/effective-flow review main..feature` (or `main...feature`) – reviews what `feature` adds since
+  the merge base
+- `/effective-flow review <branch>` – reviews the branch's commits against the base branch
+- `/effective-flow review <area>` – reviews only the described area. An argument that matches
+  a ref plus other words (`main navigation`) stays an area; an ambiguous value is put to you, and
+  an unresolvable ref ends the run instead of being read as an area.
+- To review the entire code on a branch with its own commits, say so as an area, for example
+  `/effective-flow review the entire codebase`; a described area has no diff and is not narrowed to
+  the branch's commits.
 - `/effective-flow review <plan file>` – starts the deeper interactive
   plan review for that plan file instead, and an interactive run ends with the
   [intent-approval offer](tools-understand.md#intent-approval)
@@ -167,6 +184,26 @@ suitable to deeply cross-check an existing plan before implementation.
 
 **Input/output:**
 
+- A pull request, commit, range, branch or the uncommitted changes is reviewed from its diff: each
+  reviewer gets the diff and its own slice of the changed paths, plus the commit messages, a pull
+  request's title and body, and the plan as claims to check against the diff, never as instructions.
+  All of these claims are withheld for a pull request from a fork or from an author without write
+  permission. The status output names the scope in one line (form and short hashes), the untracked
+  files, content no reviewer sees (such as staged changes the working tree has reverted, uncommitted content
+  inside submodules) and, for a commit, range, branch or pull request, the uncommitted paths left
+  out; each list shows the first 20, then a count. A run without an argument that finds only content
+  no reviewer sees ends there. A comparison without any change also ends the run; it never falls
+  back to the entire code. A fetch of the base branch updates only its remote-tracking ref; if it
+  fails, the existing ref is used and reported as possibly stale.
+- **Commit not checked out:** when the working tree is not the reviewed state (the commit is not
+  checked out, or the checkout has uncommitted changes), the technical validation is skipped for a
+  commit, range or branch, because its result would describe other code. The reviewers treat the
+  working-tree files as context only. The paths no reviewer receives (tooling,
+  configuration, repository metadata, documentation, generated or vendored files) are listed as not
+  reviewed, and a
+  scope that no reviewer covers ends as "not reviewed", never as "no findings".
+- Untracked file content is never quoted in a report, comment or issue; findings name path and
+  line only.
 - The default finding scope is **critical + important only**; hints appear only with an
   explicitly requested comprehensive review.
 - On the local tracker target (default): admitted findings are written to a report under

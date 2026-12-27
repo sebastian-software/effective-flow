@@ -167,7 +167,7 @@ only for context.
 - Check every ADR candidate for a conflict with the change.
 - Report no code-quality, style, security or test finding; those belong to other reviewers.
 - Judge no design decision and no recorded autopilot decision; the orchestrator only displays them.
-- Stay read only and run no command that writes.
+- Stay read only: change no files and run no command that writes.
 
 ## No-criteria mode
 

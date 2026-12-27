@@ -3,11 +3,11 @@
 // Thin JSON CLI over effective-flow-mechanics-core.mjs:
 //   node effective-flow-mechanics.mjs <operation>   (one JSON object on stdin)
 // Operations: base-branch-resolve, base-branch-fetch, name-allocate, delivery-branch-name,
-// adr-observe, adr-allocate, plan-reference-resolve. Each operation has its own name, so each is
-// its own command prefix; only `base-branch-fetch` updates refs (through `git fetch`). Writes
-// exactly one JSON envelope line to stdout and exits 2 for invalid input, 3 for an unsafe path,
-// and 1 for any other failure. Input never travels as command-line arguments; only the operation
-// name does.
+// adr-observe, adr-allocate, plan-reference-resolve, review-scope-resolve. Each operation has its
+// own name, so each is its own command prefix; only `base-branch-fetch` updates refs (through
+// `git fetch`). Writes exactly one JSON envelope line to stdout and exits 2 for invalid input, 3 for
+// an unsafe path, and 1 for any other failure. Input never travels as command-line arguments; only
+// the operation name does.
 
 import { realpathSync } from 'node:fs';
 import process from 'node:process';

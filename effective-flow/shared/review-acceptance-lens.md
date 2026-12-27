@@ -11,10 +11,11 @@ never a source.
 
 ### Source collection
 
-At the start of Phase 2, together with 2a-2c, make exactly this one call from any directory:
+At the start of Phase 2, before the parallel spawns because the Phase-2c handoff needs its trust
+result, make exactly this one call from any directory:
 
 ```text
-node <skill-root>/scripts/remote-tracker.mjs pr-acceptance-sources <<< '{"cwd":"<RUNTIME_STATE_ROOT>","number":<PR number>,"headSha":"<head SHA>","planDir":"<plan.dir>","snapshotSessionId":"<SESSION_ID>"}'
+node <skill-root>/scripts/remote-tracker.mjs pr-acceptance-sources <<< '{"cwd":"<RUNTIME_STATE_ROOT>","number":<PR number>,"headSha":"<head SHA>","planDir":"<plan.dir>","snapshotSessionId":"<SESSION_ID>","prStatement":true}'
 ```
 
 Each call is exactly one such command, with `<skill-root>` and every JSON value spelled out
@@ -27,19 +28,24 @@ In hidden mode add `"hiddenMode":true` to that JSON: the helper then reads no is
 receipt in `skipped[]` as `source-not-supported` with `mode: 'hidden'`; plan and appendix sources
 still work.
 
-The inputs `issues`, `noCriteria` and `postMerge` belong to `effective-flow merge-gate`'s judgment of
-merged issues without stated criteria (`merge-gate-issue-judgment`); this lens never passes them,
-so its sources and verdicts stay as stated here.
+For a pull request resolved as merged add `"postMerge":true` to that JSON: the base branch already
+contains the change, so the helper compares with the merge commit's first parent instead. Never add
+it for a pull request that is not merged; the helper rejects it.
 
-`headSha` is the full commit the review's rooted reads resolve as `<head>`
-(`git rev-parse --verify '<head>^{commit}'`, run from `RUNTIME_STATE_ROOT`). The helper is the only
+The inputs `issues` and `noCriteria` belong to `effective-flow merge-gate`'s judgment of merged issues
+without stated criteria (`merge-gate-issue-judgment`); this lens never passes them, so its sources
+and verdicts stay as stated here.
+
+`headSha` is the head OID that "Pull-request commits" of `review-scope` determined, the same one its
+comparison uses, never one resolved from a branch name. The helper is the only
 reader of the pull-request body, the issues, the published plan and the ADR candidates; it applies
 the trust gate, the criteria extraction and every bound itself. A nonzero exit, an unparsable
 envelope or `ok: false` fails closed: 2d produces nothing and the summary reads "acceptance not
 assessed: `<code>`". `HEAD_MOVED` reads "the pull request moved during this review; acceptance not
 assessed". A failure with `error.retryable: true` (the base branch moved) is retried once with the
-identical call. Neither stops the other streams. Without any source, the helper's own `pr-read`,
-which detects `HEAD_MOVED`, is the one read beyond the pull-request resolution.
+identical call. Neither stops the other streams; Phase 2c then runs without claims. Without any source, the helper's own `pr-read`,
+which detects `HEAD_MOVED`, and for `prStatement` the author's permission are the only reads beyond the
+pull-request resolution.
 
 Read `data` only through its fields:
 
@@ -52,7 +58,17 @@ Read `data` only through its fields:
 - `adrCandidates[]`: `path`, `kind`, `status`, `kept`, `reason`, `changedByPr`, `key8`.
 - `pullRequest.mergeBase`, `skipped[]` (`source`, `reason`, optional `reference`, `mode`,
   `externalTool`, `code`) and `truncated[]` (`source`, `bound`, `limit`, optional `path`, `size`, `criteria`).
+- `diffBase` (`status`, `reason`), only with `postMerge`.
 - `snapshot`: `null`, or `diffPath`, `sourcesPath`, `diffBytes`, `diffTruncated`.
+- `prStatement`: `trusted`, `reason`, `path` (`null` unless trusted), `bytes`, `truncated`; returned
+  also without an acceptance source. It serves only the Phase-2c handoff: `review-scope` owns its use
+  and its deletion, and stream 2d never receives the file.
+
+**No comparable change.** With a `diffBase.status` of `unknown` (a fast-forward merge, in `skipped[]`
+as `diff` with `diff-base-unknown`) or a `pullRequest.mergeBase` equal to `headSha` (the pull request
+merged during this review), start no reviewer, whatever sources exist, and delete a written snapshot
+as below. The summary reads "acceptance not assessed: the merged change cannot be compared" in place
+of the source lines below.
 
 Each criterion is `{key, key8, text, displayText, displayTruncated}`; `key` stays derived from the raw
 `text`, and the snapshot and every published line use only the neutralized `displayText`. A criterion
@@ -78,7 +94,7 @@ naming the affected sources, never a code such as `author-without-write-permissi
 ### Acceptance review
 
 With at least one trusted source, an ADR-only check included, spawn one `effective-flow-acceptance-reviewer`.
-Without one, spawn nothing.
+Without one, spawn nothing. "No comparable change" above takes precedence.
 Tier `deep`: Claude Code Agent tool `model: opus`, `effort: high`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: high` (rules: `model-tiers`).
 Model selection site: `review-acceptance-lens/acceptance-review` (`shared/model-selection.md`).
 

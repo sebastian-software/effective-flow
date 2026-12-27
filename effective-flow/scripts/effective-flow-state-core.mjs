@@ -23,8 +23,10 @@
 // in `effective-flow-state-command-run-core.mjs`, and the cleanup view of the background wake
 // result files (`pr-wake list`, `pr-wake prune`) in `effective-flow-state-pr-wake-core.mjs`, and the
 // read-only T3 PR-watch qualification lookup (`pr-watch qualification`) in
-// `effective-flow-state-pr-watch-qualification-core.mjs`; each imports this module and is loaded on
-// first use.
+// `effective-flow-state-pr-watch-qualification-core.mjs`, and the deletion of a merge-gate run's own
+// temporary files and of its confirmed leftovers (`merge-gate delete-temporary`, `merge-gate
+// prune-temporary`) in `effective-flow-state-merge-gate-temp-core.mjs`; each imports this module and
+// is loaded on first use.
 //
 // A lock is named by a closed enum and mapped to a fixed path; no path comes from the caller:
 //
@@ -131,6 +133,8 @@ export const STATE_OPERATIONS = Object.freeze([
   'merge-gate run-record delete',
   'merge-gate run-record prune',
   'merge-gate render-report',
+  'merge-gate delete-temporary',
+  'merge-gate prune-temporary',
   'planning-claim key',
   'planning-claim acquire',
   'planning-claim release',
@@ -203,6 +207,11 @@ export const STATE_OPERATION_CLASSES = Object.freeze({
   'merge-gate run-record delete': 'allowlisted',
   'merge-gate run-record prune': 'not-allowlisted',
   'merge-gate render-report': 'allowlisted',
+  // `delete-temporary` removes only the calling run's own wisdom file, repair checkpoint, handoff and
+  // delegation pairs, each under the proof its core requires. `prune-temporary` removes files other
+  // runs left behind, classified by evidence, and stays a confirmed cleanup step.
+  'merge-gate delete-temporary': 'allowlisted',
+  'merge-gate prune-temporary': 'not-allowlisted',
   // The per-issue planning claims: `key` only computes, `acquire` creates one claim record of at
   // most 4 KiB no-clobber below `.effective-flow/planning-claims/`, `release` removes only the
   // record whose `claimId` matches, and `list` only reads. `prune` removes other runs' claims under
@@ -512,6 +521,8 @@ export const OPERATION_KEYS = Object.freeze({
     'returnKind',
     'invocationPrefix',
   ]),
+  'merge-gate delete-temporary': Object.freeze(['cwd', 'items']),
+  'merge-gate prune-temporary': Object.freeze(['cwd', 'items']),
   'pr-wake list': Object.freeze(['cwd']),
   'pr-wake prune': Object.freeze(['cwd', 'waitIds']),
   'pr-watch qualification': Object.freeze(['cwd', 'host', 'build', 'driver', 'candidate']),
@@ -1399,6 +1410,7 @@ const loadWorktree = () => import('./effective-flow-state-worktree-core.mjs');
 const loadRecovery = () => import('./effective-flow-state-recovery-core.mjs');
 const loadPresence = () => import('./effective-flow-state-presence-core.mjs');
 const loadMergeGate = () => import('./effective-flow-state-merge-gate-core.mjs');
+const loadMergeGateTemp = () => import('./effective-flow-state-merge-gate-temp-core.mjs');
 const loadPlanningClaim = () => import('./effective-flow-state-planning-claim-core.mjs');
 const loadCommandRun = () => import('./effective-flow-state-command-run-core.mjs');
 const loadPrWake = () => import('./effective-flow-state-pr-wake-core.mjs');
@@ -1451,6 +1463,10 @@ const HANDLERS = Object.freeze({
     (await loadMergeGate()).pruneRunRecords(input, deps),
   'merge-gate render-report': async (input, deps) =>
     (await loadMergeGate()).renderReport(input, deps),
+  'merge-gate delete-temporary': async (input, deps) =>
+    (await loadMergeGateTemp()).deleteTemporary(input, deps),
+  'merge-gate prune-temporary': async (input, deps) =>
+    (await loadMergeGateTemp()).pruneTemporary(input, deps),
   'planning-claim key': async (input, deps) =>
     (await loadPlanningClaim()).planningClaimKeyOperation(input, deps),
   'planning-claim acquire': async (input, deps) =>

@@ -40,7 +40,6 @@ const SELECT_KEYS = [
   'reason',
   'retry',
   'failures',
-  'native',
   'panelModel',
 ];
 const HARNESSES = Object.freeze(['codex', 'claude']);
@@ -60,7 +59,6 @@ const TRANSPORT_SELECT_KEYS = [
 export const TRANSPORT_UNAVAILABLE_REASONS = Object.freeze([
   'no-inherited-instance',
   'unknown-driver',
-  'no-t3-pins',
   'model-not-advertised',
   'effort-not-offered',
 ]);
@@ -199,7 +197,7 @@ function validateContract(contract) {
   if (
     !object(contract) ||
     contract.schemaVersion !== 1 ||
-    !['codex', 'claude', 'portable'].includes(contract.target) ||
+    contract.target !== 'portable' ||
     !object(contract.mappings) ||
     !object(contract.panelModels) ||
     !object(contract.roles) ||
@@ -267,51 +265,45 @@ function validateContract(contract) {
     )
       invalid();
   }
-  // Only the portable build pins the T3 catalog ID of every Claude tier and panel alias; a
-  // missing or extra pin fails here, so it never reaches a transport selection.
-  if ((contract.target === 'portable') !== Object.hasOwn(contract, 't3Pins')) invalid();
-  if (contract.t3Pins !== undefined) {
-    const aliases = new Set([
-      ...TIERS.map((tier) => contract.mappings[tier].claude.model),
-      ...contract.panelModels.claude,
-    ]);
-    const pins = contract.t3Pins;
+  // The contract pins the T3 catalog ID of every Claude tier and panel alias; a missing or extra
+  // pin fails here, so it never reaches a transport selection.
+  const aliases = new Set([
+    ...TIERS.map((tier) => contract.mappings[tier].claude.model),
+    ...contract.panelModels.claude,
+  ]);
+  const pins = contract.t3Pins;
+  if (
+    !object(pins) ||
+    Object.keys(pins).length !== aliases.size ||
+    Object.keys(pins).some((alias) => !aliases.has(alias)) ||
+    Object.values(pins).some((value) => !catalogId(value))
+  )
+    invalid();
+  // The build renders a per-spawn Fast tier only at its listed Quality sites.
+  const { fast } = contract;
+  if (!object(fast) || !object(fast.mappings) || !Array.isArray(fast.sites)) invalid();
+  if (Object.keys(fast).some((key) => !['mappings', 'sites'].includes(key))) invalid();
+  if (Object.keys(fast.mappings).some((key) => !HARNESSES.includes(key))) invalid();
+  for (const harness of HARNESSES) {
+    const mapping = fast.mappings[harness];
     if (
-      !object(pins) ||
-      Object.keys(pins).length !== aliases.size ||
-      Object.keys(pins).some((alias) => !aliases.has(alias)) ||
-      Object.values(pins).some((value) => !catalogId(value))
+      !object(mapping) ||
+      Object.keys(mapping).length !== 2 ||
+      !text(mapping.model) ||
+      !text(mapping[EFFORT_KEY[harness]]) ||
+      mapping.model === contract.mappings['deep-fast'][harness].model
     )
       invalid();
   }
-  // Only the portable build renders a per-spawn Fast tier, and only at its listed Quality sites.
-  if ((contract.target === 'portable') !== Object.hasOwn(contract, 'fast')) invalid();
-  if (contract.fast !== undefined) {
-    const { fast } = contract;
-    if (!object(fast) || !object(fast.mappings) || !Array.isArray(fast.sites)) invalid();
-    if (Object.keys(fast).some((key) => !['mappings', 'sites'].includes(key))) invalid();
-    if (Object.keys(fast.mappings).some((key) => !HARNESSES.includes(key))) invalid();
-    for (const harness of HARNESSES) {
-      const mapping = fast.mappings[harness];
-      if (
-        !object(mapping) ||
-        Object.keys(mapping).length !== 2 ||
-        !text(mapping.model) ||
-        !text(mapping[EFFORT_KEY[harness]]) ||
-        mapping.model === contract.mappings['deep-fast'][harness].model
-      )
-        invalid();
-    }
-    if (
-      fast.sites.length === 0 ||
-      new Set(fast.sites).size !== fast.sites.length ||
-      fast.sites.some((id) => {
-        const site = contract.sites.find((entry) => entry.id === id);
-        return !site || site.clauses.some(({ tier }) => tier !== 'deep-fast');
-      })
-    )
-      invalid();
-  }
+  if (
+    fast.sites.length === 0 ||
+    new Set(fast.sites).size !== fast.sites.length ||
+    fast.sites.some((id) => {
+      const site = contract.sites.find((entry) => entry.id === id);
+      return !site || site.clauses.some(({ tier }) => tier !== 'deep-fast');
+    })
+  )
+    invalid();
   return contract;
 }
 
@@ -410,7 +402,7 @@ function selectFields(input) {
       fail('INVALID_INPUT', `${key} must be a bounded non-empty string`);
     }
   }
-  for (const key of ['fallback', 'retry', 'native']) {
+  for (const key of ['fallback', 'retry']) {
     if (Object.hasOwn(input, key) && typeof input[key] !== 'boolean')
       fail('INVALID_INPUT', `${key} must be boolean`);
   }
@@ -431,7 +423,7 @@ function panelPolicy(input, contract, harness) {
 }
 
 // The site, role or fallback default and the requested move under the owning `model-tiers`
-// rules. Native and transport selection share it unchanged; a transport selection passes no
+// rules. Harness and transport selection share it unchanged; a transport selection passes no
 // harness, since it derives one only after this validation, and applies `panelPolicy` then.
 function resolveTier(input, contract, harness) {
   if (input.fallback && (input.site || input.role || !input.reason)) {
@@ -439,9 +431,6 @@ function resolveTier(input, contract, harness) {
       'INVALID_INPUT',
       'Fallback requires a reason and must not specify a spawn site or worker role',
     );
-  }
-  if (input.native && contract.target !== harness) {
-    fail('INVALID_INPUT', 'Native role selection requires the matching native target');
   }
   if (input.role && !Object.hasOwn(contract.roles, input.role))
     fail('INVALID_INPUT', 'Unknown worker role');
@@ -473,8 +462,8 @@ function resolveTier(input, contract, harness) {
     );
   }
   if (panelSite) {
-    if (input.native || input.fallback || Object.hasOwn(input, 'tier'))
-      fail('INVALID_INPUT', 'A panel selection takes no native role, fallback, or tier move');
+    if (input.fallback || Object.hasOwn(input, 'tier'))
+      fail('INVALID_INPUT', 'A panel selection takes no fallback or tier move');
     if (harness) panelPolicy(input, contract, harness);
   }
   const tier = input.tier ?? defaultTier;
@@ -520,22 +509,10 @@ function select(input, contract) {
     model: panelSite ? input.panelModel : mapping.model,
     effort: mapping[input.harness === 'codex' ? 'reasoning_effort' : 'effort'],
   };
-  let spawnRole = role;
-  let parameters =
+  const parameters =
     input.harness === 'codex'
       ? { model: expected.model, reasoning_effort: expected.effort }
       : { model: expected.model, effort: expected.effort };
-  if (input.native) {
-    if (!role) fail('INVALID_INPUT', 'Native selection requires a worker role');
-    spawnRole = `effective-flow-${role}`;
-    if (input.harness === 'codex') {
-      const roleTier = contract.roles[role];
-      if (tier !== roleTier && roleTier !== 'standard' && roleTier !== 'deep-fast')
-        fail('TIER_POLICY', 'No native sidecar exists for this tier move');
-      if (tier !== roleTier) spawnRole += `-tier-${tier}`;
-      parameters = {};
-    }
-  }
   const request = Object.fromEntries(
     SELECT_KEYS.filter((key) => Object.hasOwn(input, key)).map((key) => [key, input[key]]),
   );
@@ -545,7 +522,7 @@ function select(input, contract) {
     defaultTier,
     tier,
     expected,
-    spawn: { role: spawnRole, parameters },
+    spawn: { role, parameters },
   };
 }
 
@@ -632,11 +609,11 @@ function validateCapabilities(capabilities) {
 
 // The T3 delegation transport resolves the spawn site's existing tier for the harness of the
 // inherited provider instance's driver and targets that same instance. Claude aliases resolve
-// through the portable contract's `t3Pins`; Codex model IDs pass through unchanged. It never
+// through the contract's `t3Pins`; Codex model IDs pass through unchanged. It never
 // selects Fast: `fastMode` is set to false wherever the model offers it.
 function selectTransport(input, contract) {
-  if (Object.hasOwn(input, 'harness') || Object.hasOwn(input, 'native'))
-    fail('INVALID_INPUT', 'A transport selection derives its harness and takes no native role');
+  if (Object.hasOwn(input, 'harness'))
+    fail('INVALID_INPUT', 'A transport selection derives its harness and takes none');
   keys(input, TRANSPORT_SELECT_KEYS);
   if (input.transport !== T3_TRANSPORT)
     fail('INVALID_INPUT', `transport must be ${JSON.stringify(T3_TRANSPORT)}`);
@@ -645,7 +622,6 @@ function selectTransport(input, contract) {
   // Harness-independent validation precedes every availability reason, so invalid input is never
   // reported as a missing delegation mechanism.
   const { defaultTier, tier, panelSite } = resolveTier(input, contract, null);
-  if (!contract.t3Pins) transportUnavailable('no-t3-pins', 'This build carries no T3 model pins');
   const { capabilities } = input;
   const instance = capabilities.inheritedProviderInstanceId;
   const provider = capabilities.providers.find((entry) => entry.providerInstanceId === instance);
@@ -693,19 +669,13 @@ function selectTransport(input, contract) {
   };
 }
 
-// The Fast lookup returns only the portable build's per-spawn Fast values for a site that renders
+// The Fast lookup returns only the build's per-spawn Fast values for a site that renders
 // a Fast tier line. It authorizes nothing: the eligibility gate and the pilot helper decide Fast.
 function fastLookup(input, contract) {
   keys(input, ['harness', 'site']);
   if (!HARNESSES.includes(input.harness))
     fail('INVALID_INPUT', 'harness must identify codex or claude');
   if (!text(input.site)) fail('INVALID_INPUT', 'site must be a bounded non-empty string');
-  if (!contract.fast) {
-    fail(
-      'PROFILE_UNAVAILABLE',
-      'This build renders no per-spawn Fast tier; a native build uses its Fast sidecar',
-    );
-  }
   if (!contract.fast.sites.includes(input.site))
     fail('INVALID_INPUT', 'The spawn site renders no Fast tier');
   const mapping = contract.fast.mappings[input.harness];

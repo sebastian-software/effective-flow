@@ -241,7 +241,7 @@ Begin with the audited scope, evidence limits, the reduced-depth notice, and imp
 - prioritize by supported impact, effort, confidence, fix risk, and whether the change unblocks other work
 - separate defects from optional improvements and product-direction choices
 - for excessive file length or complexity, recommend a repository-conformant split rather than compression
-- stay read only and do not change production code, tests, documentation, or configuration
+- stay read only: change no files and run no command that writes
 - report unavailable or unsafe checks as skipped with their concrete reason
 - write finding prose in the review output language supplied by the orchestrator and keep
   identifiers, paths, and severity values language-stable; only a direct invocation resolves the

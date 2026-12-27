@@ -901,7 +901,7 @@ successful merge.
 While a local pilot generation exists in `baseline` or `active`, a non-observer `merge-gate` run
 may create one anonymous period observation. It counts actual CI-repair delegations, configured-
 reviewer implementation delegations, and conflict-resolution attempts, then records the closed
-`merge|report` mode, terminal outcome, harness family, install kind (native or portable), and
+`merge|report` mode, terminal outcome, harness family, install kind (portable; earlier records may say native), and
 required-check summary. This includes a gate run under T3 Code, whose observation is kept across the
 wait suspensions, and a gate run handed up to the top-level thread, and recorded once when the gate run ends. Pending
 waits, ordinary rounds, keyword-less resumes, and Phase-4 returns without implementation are not
@@ -1175,7 +1175,8 @@ runs change. A marker with no activity for more than 24 hours is shown as possib
 active. The notice only informs: it changes no gate decision, and it is not a message to the other
 session. A run releases its marker when it ends, except when it returns a question to you or
 suspends, so a waiting run stays visible. [`cleanup`](tools-setup.md#effective-flow-cleanup) removes
-a marker only when its run's wisdom file is gone.
+a marker only when its run's wisdom file is gone. That includes a run whose pull request is merged
+or closed, once you confirm the removal of that run's files, wisdom file included.
 
 #### A long combined gate run by the top-level session
 
@@ -1448,6 +1449,48 @@ Three things it deliberately does not do:
 A finding the delegated run reports as **implemented** clears on its own, but only where the head
 commit actually moved in that round. That is coarse on purpose – it proves a commit existed, never
 that the commit addressed the finding – and it closes the "claim implemented, change nothing" path.
+
+#### Setting a finding aside at the approval
+
+When the delegated run is about to implement a reviewer finding you do not want changed, you can
+say so at its approval question, `iterate-approval`, instead of at the end. The question offers
+three answers: `Yes`, `Adjust` and `Set aside`. With `Set aside` you name the listed findings to
+leave alone. The gate records each of them as set aside by you, which counts like a `deferred`
+outcome from the delegated run: nothing is implemented, replied to or resolved for it, and every
+other listed item goes ahead with its proposed outcome. The gate does not hand the set-aside items
+to the delegated run again.
+
+It differs from deselecting with `Adjust` in what the gate may do afterwards. A deselected item was
+**never assessed**, so it comes back `unassessed` and blocks the merge until a later round
+assesses it. A set-aside item was assessed by you, so it is cleared by the confirmation above and
+by nothing else.
+
+- **A separate confirmation follows.** `Set aside` never authorizes a merge. The gate reads the pull
+  request again, and in a run allowed to merge it asks the `set-aside` question for the same
+  finding. The list there marks each item you set aside as set aside by you, apart from those the
+  delegated run deferred.
+- **A finding may be asked again when the head moves.** If other items of the same round are
+  implemented, the head commit moves and the set-aside does not carry over: the finding is assessed
+  anew and you can be asked about it again.
+- **Not every item can be set aside.** An item proposed as `unassessed` cannot be; an answer that
+  names such an item, an unlisted one or none at all is ignored and the question is asked again. An
+  answer is either a set-aside list or a deselection, never both. Where nothing in the question
+  qualifies, as for a CI repair, `Set aside` is not offered.
+- **A gated run asks the same question itself.** When the gate runs `iterate` inline, `iterate`
+  poses the approval and returns `deferred` for each set-aside item; the confirmation is the same.
+
+**Maintainer replies as context.** Before it classifies a finding, `iterate` also reads the replies
+in the finding's review thread. A reply counts only when its author is neither a bot nor Effective
+Flow itself and the forge reports write, maintain or admin permission for that account. The
+classification treats such a reply as evidence, never as an outcome: it may stop the finding being
+proposed for implementation, or the approval shows that the code contradicts the reply, with the
+reply's link. It clears nothing by itself.
+
+Two limits apply. In a gate run this helps when the maintainer replied from the account the gate
+itself uses. A reply from any **other** human account activates the human-comment guard, so the
+gate delegates nothing and does not merge. If the permission of a replying account cannot be read
+(Gitea, when the gate's account does not administer the repository, can make that every account),
+its replies count for nothing, the run continues, and the approval and the summary name the account.
 
 #### Repair attempts and when the gate stops repairing
 

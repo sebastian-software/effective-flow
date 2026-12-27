@@ -490,7 +490,7 @@ summary. `fastAttemptConsumed` survives every later entry, and eligibility is ne
 
 2. Start every implementer selected by the canonical routing contract. The Quality selector is the default; the Fast
    reference serves only the first attempted spawn of a packet whose envelope selects `fast`, and `fastAttemptConsumed`
-   is set immediately before that call. The `Tier` line below binds each Quality selector; a Fast reference takes only its own values (portable: the `Fast tier` line):
+   is set immediately before that call. The `Tier` line below binds each Quality selector; a Fast reference takes only the values of its `Fast tier` line:
    Tier `deep-fast`: Claude Code Agent tool `model: opus`, `effort: medium`; Codex spawn `model: gpt-6.2-sol`, `reasoning_effort: medium` (rules: `model-tiers`).
    Fast tier: Claude Code Agent tool `model: sonnet`, `effort: medium`; Codex spawn `model: gpt-6.1-terra`, `reasoning_effort: medium` (rules: `execution-profiles`).
    Model selection site: `fix/initial-implementation` (`shared/model-selection.md`).

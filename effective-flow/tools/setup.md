@@ -408,7 +408,7 @@ resolving step and path.
   and `invalid` (malformed, ambiguous, or unreadable) select Quality and stop new measurement
   without rewriting persisted pilot-generation state. `enabled` (only the literal `true`) admits
   the project to the pilot lifecycle but does not start a baseline, activate a generation, prove
-  native Fast capability, or itself permit Fast. Only setup block 10 (Guided or Targeted) sets it;
+  Fast capability, or itself permit Fast. Only setup block 10 (Guided or Targeted) sets it;
   Profile and Express preserve an existing value and never enable it. It has no legacy migration
   and names no provider model.
 - **`delivery.prReview`** → `ask`, `always`, or `off`; unset resolves to `ask`. What it governs is
@@ -1383,12 +1383,11 @@ user can decide whether to move them into the tracked `plan.dir`, `concept.dir` 
 
 ### Allowlist step (Claude Code only)
 
-Runs after the Step 6 write in every mode but Targeted, and as the whole Allowlist mode. This
-installation is the `portable` build: `claude` always offers the step, `codex` never, and
-`portable` only when you judge from the running environment that this session runs in Claude Code.
+Runs after the Step 6 write in every mode but Targeted, and as the whole Allowlist mode. Offer the
+step only when you judge from the running environment that this session runs in Claude Code.
 Otherwise say in one sentence that the step is specific to Claude Code and write nothing.
 
-**Load on demand:** Read `shared/setup-allowlist.md`, when the allowlist step is offered: the build is `claude`, or `portable` running in Claude Code.
+**Load on demand:** Read `shared/setup-allowlist.md`, when the allowlist step is offered: this session runs in Claude Code.
 
 ### Step 7: Optional decisions
 

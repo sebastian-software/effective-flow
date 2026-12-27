@@ -99,7 +99,7 @@ resolving step and path.
   and `invalid` (malformed, ambiguous, or unreadable) select Quality and stop new measurement
   without rewriting persisted pilot-generation state. `enabled` (only the literal `true`) admits
   the project to the pilot lifecycle but does not start a baseline, activate a generation, prove
-  native Fast capability, or itself permit Fast. Only setup block 10 (Guided or Targeted) sets it;
+  Fast capability, or itself permit Fast. Only setup block 10 (Guided or Targeted) sets it;
   Profile and Express preserve an existing value and never enable it. It has no legacy migration
   and names no provider model.
 - **`delivery.prReview`** → `ask`, `always`, or `off`; unset resolves to `ask`. What it governs is
@@ -292,9 +292,9 @@ Perform these checks in this exact order:
    credential, reachable by unsandboxed model steps; checks are advisory. This is no credential
    isolation or branch-rule guarantee; scheduled publication waits for WP6b/WP7, while scheduled
    implementation of approved plans follows `issue-buddy-scheduled-implementation`.
-10. **Subagent capability.** Require a built-in subagent mechanism. No mechanism or a later
+10. **Subagent capability.** Require a native or T3 subagent route. No route or a later
     declined spawn is a pass-level environment stop, never inline judgment/planning or an issue
-    retry. This deliberately overrides the delegation mandate's inline fallback. For the portable build, resolve this capability before step 7 as an exception to the exact order: use the verified Autopilot caller's route or apply the delegation mandate's route check with shared/t3-delegation-transport.md. With neither, stop naming both checks. Before a publishing pass on t3-delegate, require the flat-planning preflight in shared/issue-buddy-flat-planning.md; include the fixed delegationRoute in pass-open.
+    retry. This deliberately overrides the delegation mandate's inline fallback. Resolve the route before step 7 as an exception to the exact order: use the verified Autopilot caller's route or apply the delegation mandate's route check with shared/t3-delegation-transport.md. A stop for no route names both checks. Before a publishing pass on t3-delegate, require the flat-planning preflight in shared/issue-buddy-flat-planning.md; include the fixed delegationRoute in pass-open.
 
 Before `pass-open` a stop writes nothing except the authorized migration. After it every
 controlled stop reaches Phase 6 with one pass failure, then attempts `pass-close`. Initialize visibility

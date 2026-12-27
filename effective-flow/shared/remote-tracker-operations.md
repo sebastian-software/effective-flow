@@ -58,7 +58,7 @@ and workflow prose names keys only for its own step.
 | `issue-label-remove`                 | forge mutation | `number`, `payload.label`                                                                | —                                                                                                   | provider response                                                                               | —                                                                                    |
 | `sf-label-migrate`                   | forge mutation | `issues`                                                                                 | `marker`                                                                                            | `data:` `steps`, `completedSteps`, `marker`                                                     | legacy `sf-` labels                                                                  |
 | `pr-read`                            | forge read     | `number`                                                                                 | `receiptContext`, `omitBody`                                                                        | pull-request record                                                                             | —                                                                                    |
-| `pr-acceptance-sources`              | forge read     | `number`, `headSha`                                                                      | `planDir`, `hiddenMode`, `snapshotSessionId`, `issues`, `noCriteria`, `postMerge`                   | `pullRequest`, `sources`, `issues`, `plan`, `snapshot`, `diffBase`                              | see list                                                                             |
+| `pr-acceptance-sources`              | forge read     | `number`, `headSha`                                                                      | `planDir`, `hiddenMode`, `snapshotSessionId`, `issues`, `noCriteria`, `postMerge`, `prStatement`    | `pullRequest`, `sources`, `issues`, `plan`, `snapshot`, `diffBase`, `prStatement`               | see list                                                                             |
 | `issue-acceptance-criteria`          | forge read     | `numbers`                                                                                | —                                                                                                   | `issues`, `truncated`; `data.commands`                                                          | read-only; see list                                                                  |
 | `pr-acceptance-verdicts`             | forge read     | `number`, `issues`                                                                       | `headSha`                                                                                           | `pullRequest`, `reviewEvidence`, `issues`, `excludedReviews`, `truncated`                       | read-only; see list                                                                  |
 | `pr-merged-plan-evidence`            | forge read     | `number`, `issues`                                                                       | `planDir`, `hiddenMode`                                                                             | `outcome`, `issues`, `rejected`, `truncated`                                                    | read-only; see list                                                                  |
@@ -211,7 +211,12 @@ Notes that need more than a phrase:
   merge-base of the head and the merge commit's first parent, and a merge commit equal to the head
   is `unknown` with reason `fast-forward`, named in `skipped` as `diff-base-unknown`, and reads no Git.
   `not-read` means no Git read happened, with reason `untrusted-pull-request` for an untrusted pull
-  request.
+  request. `prStatement` (boolean, only with `snapshotSessionId`) adds `prStatement` (`trusted`,
+  `reason`, `path`, `bytes`, `truncated`), also without an acceptance source: for a trusted pull
+  request `path` names a private file with its title and body as written, invisible
+  characters shown as codes, at most 64 KiB; otherwise
+  `trusted` is `false`, `path` is `null` and no file is written. The caller deletes it like the
+  snapshot files.
 - `issue-acceptance-criteria`: `numbers` is a non-empty array of distinct positive integers; only the
   first bound-many are read, and an unreadable number yields its own `unreadable` entry. A kept
   criterion carries its `key8`.
@@ -253,8 +258,9 @@ Notes that need more than a phrase:
 - `pr-round-snapshot`: `parts` is a non-empty ordered array of distinct operation names from
   `pr-read`, `pr-status-read`, `review-threads-read`, `pr-comments-read`, `pr-reviews-read` and
   `viewer-read`. The helper resolves and probes the repository once, then runs the named reads
-  sequentially. `data.parts` maps each name to `{ok:true,data}` with the primitive's normalized
+  in parallel. `data.parts` maps each name to `{ok:true,data}` with the primitive's normalized
   data or `{ok:false,error:{code,message}}`. The caller decides which part failures stop its run.
+  On GitHub a rejected credential fails the whole call with `AUTH_FAILED`; on Gitea it stays a part error.
 - `merge-gate-entry-snapshot`: `data.probe` is the public `probe` data, and `data.pullRequest` is
   the per-part envelope for `pr-read` with `receiptContext: {}`. Only an open or merged pull
   request with an absent receipt gets a `data.issueReferences` envelope, for `pr-issue-references`

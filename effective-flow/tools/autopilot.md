@@ -180,7 +180,7 @@ resolving step and path.
   and `invalid` (malformed, ambiguous, or unreadable) select Quality and stop new measurement
   without rewriting persisted pilot-generation state. `enabled` (only the literal `true`) admits
   the project to the pilot lifecycle but does not start a baseline, activate a generation, prove
-  native Fast capability, or itself permit Fast. Only setup block 10 (Guided or Targeted) sets it;
+  Fast capability, or itself permit Fast. Only setup block 10 (Guided or Targeted) sets it;
   Profile and Express preserve an existing value and never enable it. It has no legacy migration
   and names no provider model.
 - **`delivery.prReview`** → `ask`, `always`, or `off`; unset resolves to `ask`. What it governs is
@@ -303,8 +303,8 @@ Any failure stops with its cause and creates no run. In this order:
    `<plan.dir>`. `plan` is a **plan source**; `issue-reference` is a candidate issue source;
    `none`, `review-report` and `ambiguous` are a usage error. An outcome that would ask the user
    is a usage error here.
-4. **Sub-agents.** Require a built-in sub-agent mechanism, as Issue Buddy's Phase 0 step 10 does.
-   Without one, stop: scored mode never scores inline. A spawn declined later is a blocker. For the portable build, replace the native-only requirement above with the delegation mandate's route check and shared/t3-delegation-transport.md; if neither route is available, stop naming both checks. With t3-delegate, admit an issue source only after the flat-planning preflight in shared/issue-buddy-flat-planning.md succeeds before run-init. Pass the selected delegationRoute to run-init, hold it for all worker leaves including architecture fit, and report the route from run-close in Phase 6.
+4. **Sub-agents.** Require a native or T3 sub-agent route, as Issue Buddy's Phase 0 step 10 does.
+   Scored mode never scores inline, and a spawn declined later is a blocker. Apply the delegation mandate's route check with shared/t3-delegation-transport.md; if neither route is available, stop naming both checks. With t3-delegate, admit an issue source only after the flat-planning preflight in shared/issue-buddy-flat-planning.md succeeds before run-init. Pass the selected delegationRoute to run-init, hold it for all worker leaves including architecture fit, and report the route from run-close in Phase 6.
 5. **Languages.** Resolve the six concrete artifact languages once through `language-rules`
    (`source`, `documentation.user`, `documentation.technical`, `workflow`, `forge`, `git`).
 6. **Repository visibility.** Make the literal `remote-tracker.mjs repository-visibility-read`

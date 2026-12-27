@@ -146,6 +146,11 @@ const ERROR_MESSAGES = Object.freeze({
   PROFILE_UNAVAILABLE: 'the Fast profile is unavailable for this installation and harness',
 });
 
+// The install kinds a new workflow run or gate observation may report. The protocol enum also lists
+// `native`, which only stored records of the removed native installations carry: they stay readable
+// and can be completed and removed, while a new native record is INVALID_PAYLOAD.
+const ADMITTED_INSTALL_KINDS = Object.freeze(['portable']);
+
 const OWNER = Object.freeze({ schema: 1, owner: 'effective-flow-model-tiering-pilot' });
 // Schemas of the current protocol's evidence. A generation bound to a prior protocol keeps the
 // evidence shape of its protocol (EVIDENCE_SHAPES): a 1.1.0 or 1.2.0 generation the legacy shapes,
@@ -1572,8 +1577,8 @@ function qualificationRecord(view, installKind, harnessFamily) {
 }
 
 // Gate row 1 for a portable Fast selection: the harness is `qualified` in the generation snapshot
-// and the snapshot's Fast-mapping identity equals the installed record's. Native installations keep
-// their sidecar rule. The host version is checked per packet in verification, not here.
+// and the snapshot's Fast-mapping identity equals the installed record's. A stored native
+// record needs no qualification. The host version is checked per packet in verification, not here.
 async function assertFastProfileAvailable(state, installKind, harnessFamily, deps) {
   if (installKind !== 'portable') return;
   const snapshotted = qualificationRecord(state.harnessQualification, installKind, harnessFamily);
@@ -2461,7 +2466,7 @@ function fallbackEscalates(fallback) {
 // The model-compliance values a final packet may carry: a Fast spawn that ran reports its
 // verification outcome; a Quality packet, an admission-changed fallback, or a packet that never
 // started has nothing to verify. Only a portable Fast spawn has a per-packet verification
-// adapter; a native Fast spawn's sidecar model is never observed, so it stays `unverified`.
+// adapter; the model of a stored native Fast spawn was never observed, so it stays `unverified`.
 function allowedModelCompliance(selectedProfile, fallback, attempt, installKind) {
   if (selectedProfile !== 'fast' || fallback === 'admission-changed' || attempt === 'not-started') {
     return ['not-applicable'];
@@ -3451,7 +3456,7 @@ async function startWorkflow(input, deps) {
   enumValue(input.configState, ['enabled']);
   enumValue(input.workflow, PILOT_MEASUREMENT_PROTOCOL.enums.workflows);
   enumValue(input.harnessFamily, PILOT_MEASUREMENT_PROTOCOL.enums.harnessFamilies);
-  enumValue(input.installKind, PILOT_MEASUREMENT_PROTOCOL.enums.installKinds);
+  enumValue(input.installKind, ADMITTED_INSTALL_KINDS);
   if (
     !Array.isArray(input.packets) ||
     input.packets.length === 0 ||
@@ -4356,7 +4361,7 @@ async function startGateObservation(input, deps) {
     enumValue(input.generationState, PILOT_MEASUREMENT_POLICY_PROJECTION.generationStates);
     enumValue(input.mode, PILOT_MEASUREMENT_PROTOCOL.enums.observationModes);
     enumValue(input.harnessFamily, PILOT_MEASUREMENT_PROTOCOL.enums.harnessFamilies);
-    enumValue(input.installKind, PILOT_MEASUREMENT_PROTOCOL.enums.installKinds);
+    enumValue(input.installKind, ADMITTED_INSTALL_KINDS);
     const notRecorded = (reason) => ({
       status: 'not-recorded',
       reason,

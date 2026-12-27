@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // Thin JSON CLI over diff-baseline-core.mjs:
-//   node diff-baseline.mjs <capture|render|discard>   (one JSON object on stdin)
+//   node diff-baseline.mjs <capture|render|compare|discard>   (one JSON object on stdin)
 // Writes exactly one JSON envelope line to stdout and exits non-zero on failure. Input never
 // travels as command-line arguments; only the operation name does. Git runs through an injected
 // runner without a shell.

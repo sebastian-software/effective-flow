@@ -15,11 +15,11 @@ single blocking call establish no such support. Host version is optional existin
 probe for it. A background-capable shape requires the same observed joined execution before use;
 never replace a required join with fire-and-forget work or end a turn with pending children.
 
-| Target/execution shape                                                          | Evidence and current policy                                                                                                                                  |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Addressed Codex ordinary analysis leaf during ordinary parent event wait        | #586 observed this shape only; eligible when actual tools and direct recipient still match                                                                   |
-| Native named/generated roles, Claude, portable, or nested workflow/relay shapes | Static contract coverage only until useful pre-terminal delivery and terminal joins are observed in that exact shape; blocked for direct reporting meanwhile |
-| Missing/denied channel, single blocking call, unknown or incompatible mode      | No new probe; last-confirmed-phase fallback, with an explicit coverage gap                                                                                   |
+| Target/execution shape                                                     | Evidence and current policy                                                                                                                                  |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Addressed Codex ordinary analysis leaf during ordinary parent event wait   | #586 observed this shape only; eligible when actual tools and direct recipient still match                                                                   |
+| Named workers, Claude, or nested workflow/relay shapes                     | Static contract coverage only until useful pre-terminal delivery and terminal joins are observed in that exact shape; blocked for direct reporting meanwhile |
+| Missing/denied channel, single blocking call, unknown or incompatible mode | No new probe; last-confirmed-phase fallback, with an explicit coverage gap                                                                                   |
 
 The user accepts measured overhead above 10% and busy-parent delay; neither is a readiness gate.
 One observation establishes possibility, never host-wide reliability or cheaper short tasks.
@@ -32,7 +32,7 @@ instruction from the delegation mandate. A leaf checks its own actual tool and s
 parent; mismatch/denial uses fallback without retries. Send only to that parent: no sibling,
 broadcast, cross-session or ancestor messages, agent start/resume, permission forwarding or
 message-based approval. This is a behavior restriction, not technical recipient isolation; Claude
-SendMessage can address/resume other agents. Agent/Task remain absent from leaf permissions.
+SendMessage can address/resume other agents. Only this contract text forbids a leaf to start agents.
 
 ### Trusted strict context and compatibility
 

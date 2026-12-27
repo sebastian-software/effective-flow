@@ -47,8 +47,8 @@ export const PRUNE_RESULTS = Object.freeze([
   'changed',
 ]);
 
-const WISDOM_PREFIX = '.wisdom-accumulation-';
-const WISDOM_SUFFIX = '.tmp.md';
+export const WISDOM_PREFIX = '.wisdom-accumulation-';
+export const WISDOM_SUFFIX = '.tmp.md';
 // The temporaries `createNoClobber` writes through (`.pr-wake-<16 hex>.tmp`); `list` skips them.
 const TEMPORARY_PATTERN = /^\.pr-wake-[0-9a-f]{16}\.tmp$/;
 

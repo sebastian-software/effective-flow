@@ -129,6 +129,12 @@ export const ALLOWLISTED_OPERATIONS = Object.freeze([
   'merge-gate run-record read',
   'merge-gate run-record delete',
   'merge-gate render-report',
+  // `merge-gate delete-temporary` removes only the calling run's own temporary files: the wisdom file
+  // and repair checkpoint of a session whose wisdom file contains the given run token, and the handoff
+  // and delegation pairs that match the path and digest their `build` returned. It refuses symlinks,
+  // multiply linked and changed files (see `effective-flow-state-merge-gate-temp-core.mjs`). The proofs
+  // guard against wrong targets, not against a local process that reads the runtime directory.
+  'merge-gate delete-temporary',
   // The per-issue planning claims: `planning-claim key` only computes the claim key, `acquire`
   // creates one claim record (at most MAX_CLAIM_BYTES) no-clobber below
   // `.effective-flow/planning-claims/` and never replaces another run's claim, `release` removes
@@ -162,7 +168,8 @@ export const ALLOWLISTED_OPERATIONS = Object.freeze([
 // worktree and branch removal of `worktree remove`, the confirmed removals of `cleanup apply`, the
 // removal of other runs' presence markers by `presence prune`, the removal of other runs' planning
 // claims by `planning-claim prune`, the removal of other runs' command-run records and logs by
-// `command-run prune`, the removal of orphaned wake result files by `pr-wake prune`) or the writer of the rules itself. A rule that would also admit
+// `command-run prune`, the removal of other merge-gate runs' leftover files by `merge-gate
+// prune-temporary`, the removal of orphaned wake result files by `pr-wake prune`) or the writer of the rules itself. A rule that would also admit
 // one of them is widened.
 export const NEVER_ALLOWLISTED_OPERATIONS = Object.freeze([
   'lock break',
@@ -171,6 +178,7 @@ export const NEVER_ALLOWLISTED_OPERATIONS = Object.freeze([
   'cleanup apply',
   'presence prune',
   'merge-gate run-record prune',
+  'merge-gate prune-temporary',
   'planning-claim prune',
   'command-run prune',
   'pr-wake prune',
@@ -232,12 +240,12 @@ export const ISSUE_STATE_SYNC_ALLOWLISTED_OPERATIONS = Object.freeze(['discover'
 // computations, `thread-ledger-lookup`, a local read of runtime state, `merge-proof-local`, a
 // local Git read whose merged objects land only in a temporary private object directory, and
 // `plan-closeout-check`, a local Git read of the merge-base diff and plan blobs. Never a
-// forge mutation. The `pr-acceptance-sources` operation writes a private runtime snapshot under
-// `.effective-flow/`, and `pr-wake-wait` its own no-clobber result file below
-// `.effective-flow/pr-wake/`, which only the local `pr-wake-result` removes again: the one file its
-// call names, through the runtime-state guard, after its record matched the caller's wait. A
-// remote-tracker read may also remove only the input file named by its own guarded `{inputFile}`
-// call below `.effective-flow/remote-tracker/inputs/`.
+// forge mutation. The `pr-acceptance-sources` operation writes a private runtime snapshot, on request
+// with the pull request's title and body, under `.effective-flow/`, and `pr-wake-wait` its own
+// no-clobber result file below `.effective-flow/pr-wake/`, which only the local `pr-wake-result`
+// removes again: the one file its call names, through the runtime-state guard, after its record
+// matched the caller's wait. A remote-tracker read may also remove only the input file named by its
+// own guarded `{inputFile}` call below `.effective-flow/remote-tracker/inputs/`.
 export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'repository-resolve',
   'probe',

@@ -394,4 +394,6 @@ judged by the exit code that contract records; a check returned unrun under that
 top-level deferral is reported as deferred, with no exit code. The result report names each
 check command, its working directory when that is not the project root, and its exit code.
 
-Do not fix findings unless the calling workflow separately authorizes and delegates a change.
+Edit no files yourself; only the checks you run and the fixtures you stage and restore under
+`validation-case-order` may produce files. Do not fix findings unless the calling workflow separately
+authorizes and delegates a change.
