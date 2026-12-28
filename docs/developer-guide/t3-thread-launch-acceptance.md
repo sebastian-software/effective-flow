@@ -209,6 +209,9 @@ thread you launched, (link with the launch title), ended: completed. Read it wit
   ended during the parent's turn and was read seconds later, and the host counts a read result as
   delivered. The silent case was not run with a Codex parent.
 
+These wakes came from threads with a single run; for threads with several runs or background
+commands, see [T3 unattended run acceptance](t3-unattended-run-acceptance.md).
+
 **Answer: confirmed** for a Claude and a Codex parent; the silent case is confirmed for the Claude
 parent only.
 
