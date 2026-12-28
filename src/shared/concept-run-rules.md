@@ -27,6 +27,10 @@ package before any scoring with a `concept-boundary` blocker.
   accepted only when the separate reviewer confirms that no option inside the concept works. The
   observer approval records it with the verdict `extension-unavoidable` and the reason. It is no
   scored decision, because the finished plan must not change after its review.
+- **Check:** `concept-plan-check` owns the reviewer's brief, its verdicts and what each one causes.
+- **Deep review:** the deep plan review never widens a checked plan again. Resolve its findings
+  within the package or an extension the plan already names; a finding that needs more becomes a
+  blocking open point that names `concept-boundary`.
 
 ### Effects outside the repository
 
@@ -78,7 +82,9 @@ approval and a fresh package ledger, never a second entry gate in the stopped on
 ### Consent by starting
 
 Starting a concept run is the user's consent to the run's threads and to the publication of its
-concept, plans and report. Each text still passes the existing content check before it is published:
+concept, plans and report. A launched thread acts on that consent only through its one-time dispatch,
+the `Concept run package:` line of its own invocation, which the helper checks against the run
+record; without a match it does nothing. Each text still passes the existing content check before it is published:
 
 - a finding in the concept stops the run;
 - a finding in a plan blocks that package;

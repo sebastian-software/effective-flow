@@ -12,6 +12,9 @@
 - **Run approval**: A person's approval of the exact bytes of a whole concept file for a concept run. Avoid: concept approval, intent approval.
 - **Observer approval**: The approval that the session leading a concept run records under its own name for one work package's plan. Avoid: intent approval, receipt.
 - **Final confirmation**: A person's one approval of all plans with requirement changes in a concept run's PR, bound to its exact head. Avoid: observer approval, receipt.
+- **Observer**: The session that opened a concept run, leads it and alone writes its record. Avoid: coordinator, autopilot thread.
+- **Concept run record**: The local file with the state of one concept run and its packages. Avoid: run record, which is `merge-gate`'s; ledger.
+- **Package dispatch**: The one-time permission with which the observer hands one stage of a work package to a thread. Avoid: delegation.
 
 ## Delivery terms
 

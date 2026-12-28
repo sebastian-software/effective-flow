@@ -1606,3 +1606,19 @@ test('the acceptance-lens spawn site resolves to the deep acceptance-reviewer an
     1,
   );
 });
+
+// Invariant: the separate reviewer of a concept package's plan is a deep, read-only leaf that never
+// moves down, and both call sites reach it through its one marker.
+test('the check against the concept is one deep site that never moves down', () => {
+  const site = spawnSites().find((entry) => entry.id === 'concept-plan-check/review');
+  assert.ok(site, 'missing spawn site concept-plan-check/review');
+  assert.deepEqual(
+    site.clauses.map(({ tier }) => tier),
+    ['deep'],
+  );
+  assert.equal(site.downAllowed, false);
+  assert.match(
+    readSource('shared/concept-plan-check.md'),
+    /start one new read-only sub-agent[\s\S]{0,700}<!-- spawn-site:concept-plan-check\/review -->/,
+  );
+});

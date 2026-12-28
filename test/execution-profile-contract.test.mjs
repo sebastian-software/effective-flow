@@ -159,6 +159,8 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'concept-facts.mjs',
   'concept-run-approval-core.mjs',
   'concept-run-approval.mjs',
+  'concept-run-core.mjs',
+  'concept-run.mjs',
   'config-resolve-core.mjs',
   'config-resolve.mjs',
   'conflict-validation-core.mjs',

@@ -48,6 +48,7 @@ import {
   MACHINE_BLOCK_END,
   MAX_ATTEMPTS,
   MAX_ATTEMPT_CANDIDATES,
+  RUN_OUTCOMES,
   classifyDecision,
   executeOperation,
   extractDecisions,
@@ -79,6 +80,7 @@ import {
   planningClaimRelease,
 } from '../src/scripts/effective-flow-state-planning-claim-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
+import * as packageRun from './support/concept-run-fixtures.mjs';
 
 const GIT_ENV = {
   ...process.env,
@@ -6816,4 +6818,398 @@ test('concept-boundary is a siteless gate stop that writes nothing to the forge'
     const closed = await closeRun(root, runId);
     assert.equal(closed.data?.gateStop, 'concept-boundary', JSON.stringify(closed));
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Concept packages: the planning run of one work package, its one-time dispatch, the plan record,
+// the two closing outcomes and the retention of its ledger while the concept run is open. The run
+// record, the dispatch and the receipt are the real ones of `concept-run-core.mjs`.
+
+async function openPackageRun(t) {
+  const world = await packageRun.createWorld(t);
+  await world.openRun();
+  return world;
+}
+
+const runCheck = (world, runId) => world.autopilot('run-check', { cwd: world.repo, runId });
+const recordPlan = (world, thread, plan, overrides) =>
+  world.autopilot('package-plan-record', world.recordInput(thread, plan, overrides));
+const planSource = (plan) => ({
+  kind: 'plan',
+  planPath: plan.planPath,
+  planSha256: plan.planSha256,
+  repository: packageRun.REPOSITORY,
+});
+const claimFilesOf = (world) => implementationClaimFiles(world.repo);
+
+// Package 1 planned and collected, with an implement dispatch and a fresh checkout for it.
+async function implementDispatch(t) {
+  const world = await openPackageRun(t);
+  const planning = await world.planThread(1);
+  await world.ok(world.collect(planning));
+  const { dispatchId } = await world.ok(world.dispatch(1, 'implement'));
+  return { world, planning, dispatchId, checkout: world.worktree() };
+}
+
+test('run-init of a concept package consumes the dispatch and sets the concept fields', async (t) => {
+  const world = await openPackageRun(t);
+  const thread = await world.startThread(1);
+  const conceptRun = { conceptRunId: world.conceptRunId, package: 1 };
+  const stored = world.ledger(thread.runId);
+  assert.deepEqual(stored.source, {
+    kind: 'concept-package',
+    repository: packageRun.REPOSITORY,
+  });
+  assert.deepEqual(stored.conceptRun, conceptRun);
+  assert.deepEqual(stored.conceptDispatch, {
+    dispatchId: thread.dispatchId,
+    checkout: thread.checkout,
+  });
+  assert.equal(stored.planningClaim, undefined);
+  assert.equal(stored.implementationClaim, undefined);
+  assert.deepEqual(claimFilesOf(world), []);
+  assert.equal(world.receipt(thread.dispatchId).autopilotRunId, thread.runId);
+  const checked = await world.ok(runCheck(world, thread.runId));
+  assert.deepEqual(checked.conceptRun, conceptRun);
+});
+
+test('run-init refuses a caller conceptRun and a malformed conceptDispatch', async (t) => {
+  const world = await openPackageRun(t);
+  const { dispatchId } = await world.ok(world.dispatch(1));
+  const checkout = world.worktree();
+  const good = world.initInput({ checkout, dispatchId });
+  const { conceptDispatch, ...bare } = good;
+  const cases = {
+    'caller conceptRun': { ...good, conceptRun: { conceptRunId: world.conceptRunId, package: 1 } },
+    'no conceptDispatch': bare,
+    'issue source': {
+      ...good,
+      source: { kind: 'issue', issue: 42, repository: packageRun.REPOSITORY },
+    },
+    'plan path in the source': {
+      ...good,
+      source: { ...good.source, planPath: 'docs/plan/x.md' },
+    },
+    'no repository': { ...good, source: { kind: 'concept-package' } },
+    'extra dispatch key': { ...good, conceptDispatch: { ...conceptDispatch, stage: 'plan' } },
+    'no checkout': { ...good, conceptDispatch: { ...conceptDispatch, checkout: undefined } },
+    'relative checkout': { ...good, conceptDispatch: { ...conceptDispatch, checkout: 'x' } },
+  };
+  for (const [label, input] of Object.entries(cases)) {
+    const refused = await world.autopilot('run-init', input);
+    assert.equal(refused.error?.code, 'INVALID_INPUT', `${label}: ${JSON.stringify(refused)}`);
+  }
+  const foreign = await world.autopilot('run-init', {
+    ...good,
+    source: { kind: 'concept-package', repository: 'github.com/other/project' },
+  });
+  assert.equal(foreign.error?.code, 'DISPATCH_INVALID', JSON.stringify(foreign));
+  assert.deepEqual(world.ledgers(), []);
+  assert.equal(world.receipt(dispatchId), null);
+});
+
+test('run-check is RUN_NOT_OPEN once the concept run no longer accepts the ledger', async (t) => {
+  for (const [label, end] of [
+    ['closed run', (world) => world.ok(world.observe('close'))],
+    ['lost dispatch', (world, thread) => world.ok(world.collect(thread, { threadEnded: true }))],
+    ['unreadable record', (world) => writeFileSync(world.recordPath(), '{ broken')],
+    ['missing record', (world) => rmSync(world.recordPath())],
+  ]) {
+    const world = await openPackageRun(t);
+    const thread = await world.startThread(1);
+    const plan = world.writePlan(thread);
+    await end(world, thread);
+    const checked = await runCheck(world, thread.runId);
+    assert.equal(checked.error?.code, 'RUN_NOT_OPEN', `${label}: ${JSON.stringify(checked)}`);
+    const recorded = await recordPlan(world, thread, plan);
+    assert.equal(recorded.error?.code, 'RUN_NOT_OPEN', `${label}: ${JSON.stringify(recorded)}`);
+    await world.ok(world.close(thread.runId, 'no-pull-request'));
+    assert.equal(world.ledger(thread.runId).status, 'closed', label);
+  }
+});
+
+test('package-plan-record stores the plan it read with the reviewer verdict', async (t) => {
+  for (const verdict of ['within-concept', 'extension-unavoidable']) {
+    const world = await openPackageRun(t);
+    const thread = await world.startThread(1);
+    const plan = world.writePlan(thread);
+    await world.ok(recordPlan(world, thread, plan, { verdict }));
+    const { packagePlan } = world.ledger(thread.runId);
+    assert.equal(packagePlan.path, plan.planPath);
+    assert.equal(packagePlan.sha256, plan.planSha256);
+    assert.equal(packagePlan.verdict, verdict);
+    assert.equal(packagePlan.reason, 'The plan stays inside the package.');
+  }
+});
+
+test('package-plan-record refuses an unfit plan, verdict, checkout or changed file', async (t) => {
+  const world = await openPackageRun(t);
+  const thread = await world.startThread(1);
+  const base = { number: 1 };
+  const variants = {
+    'no package header': { concept: null },
+    'other package': { concept: `${packageRun.CONCEPT}#2` },
+    'other concept': { concept: '2026-12-20-other-concept#1' },
+    'no base header': { base: null },
+    'other base': { base: 'origin/main' },
+    'implemented plan': { status: '**Plan status:** Implemented' },
+    'open points': { openPoints: ['## Open points', '', '- Who pays?'] },
+    'not approved': { review: '**Result:** Revision required' },
+    'no review': { review: null },
+    'no approval view': { view: null },
+    'malformed deltas': { extra: ['## Requirement deltas', '', '### modify BILL-001', ''] },
+  };
+  const refuse = async (label, plan, overrides) => {
+    const refused = await recordPlan(world, thread, plan, overrides);
+    assert.equal(refused.ok, false, label);
+    assert.equal(world.ledger(thread.runId).packagePlan, undefined, label);
+    return refused.error.code;
+  };
+  for (const [label, change] of Object.entries(variants)) {
+    const plan = world.writePlan(thread, { text: packageRun.planText({ ...base, ...change }) });
+    assert.equal(await refuse(label, plan), 'PLAN_REFUSED', label);
+  }
+  const plan = world.writePlan(thread);
+  for (const verdict of ['beyond-concept', 'contradicts-non-goal', 'approved']) {
+    await refuse(verdict, plan, { verdict });
+  }
+  const other = world.worktree();
+  mkdirSync(join(other, packageRun.PLAN_DIR), { recursive: true });
+  writeFileSync(join(other, plan.planPath), packageRun.planText());
+  assert.equal(await refuse('other checkout', plan, { checkout: other }), 'CHECKOUT_INVALID');
+  writeFileSync(join(thread.checkout, plan.planPath), packageRun.planText({ body: 'Later.' }));
+  assert.equal(await refuse('changed after its hash', plan), 'PLAN_CHANGED');
+
+  // None of the refusals lets the run close as planned.
+  const closed = await world.close(thread.runId, 'package-planned');
+  assert.equal(closed.ok, false, JSON.stringify(closed));
+  assert.equal(world.ledger(thread.runId).status, 'open');
+});
+
+test('package-plan-record records a plan with well-formed requirement deltas', async (t) => {
+  const world = await openPackageRun(t);
+  const thread = await world.startThread(1);
+  const extra = ['## Requirement deltas', '', '### remove EXP-001', '', `Base: ${SHA}`, ''];
+  const plan = world.writePlan(thread, { text: packageRun.planText({ extra }) });
+  await world.ok(recordPlan(world, thread, plan));
+});
+
+test('a concept-package source closes only with its two outcomes and without a number', async (t) => {
+  const world = await openPackageRun(t);
+  const thread = await world.startThread(1);
+  await world.ok(recordPlan(world, thread, world.writePlan(thread)));
+  const others = RUN_OUTCOMES.filter(
+    (outcome) => !['package-planned', 'no-pull-request'].includes(outcome),
+  );
+  assert.ok(others.length > 0);
+  for (const outcome of others) {
+    const refused = await world.close(thread.runId, outcome, { pullRequest: 5 });
+    assert.equal(refused.ok, false, outcome);
+  }
+  const numbered = await world.close(thread.runId, 'package-planned', { pullRequest: 5 });
+  assert.equal(numbered.error?.code, 'INVALID_INPUT', JSON.stringify(numbered));
+  await world.ok(world.close(thread.runId, 'package-planned'));
+  const stored = world.ledger(thread.runId);
+  assert.equal(stored.outcome, 'package-planned');
+  assert.equal(Object.hasOwn(stored, 'pullRequest'), false);
+  assert.deepEqual(ledgerRemoval(stored, undefined), {
+    removable: true,
+    reason: 'package-planned',
+  });
+  for (const [label, change] of [
+    ['with a number', { pullRequest: 5 }],
+    ['without a plan', { packagePlan: undefined }],
+    ['with a blocker', { blockers: [{ kind: 'concept-boundary' }] }],
+    ['other source', { source: { kind: 'issue', issue: 1 } }],
+    ['delivered package', { outcome: 'pull-request', pullRequest: 5 }],
+  ]) {
+    assert.equal(ledgerRemoval({ ...stored, ...change }, 'merged').reason, 'ledger-invalid', label);
+  }
+});
+
+test('package-planned is refused with a blocker and for every other source', async (t) => {
+  const world = await openPackageRun(t);
+  const thread = await world.startThread(1);
+  await world.ok(recordPlan(world, thread, world.writePlan(thread)));
+  await world.ok(
+    world.autopilot('blocker-record', {
+      cwd: world.repo,
+      runId: thread.runId,
+      kind: 'concept-boundary',
+      summary: 'Outside the concept.',
+    }),
+  );
+  const blocked = await world.close(thread.runId, 'package-planned');
+  assert.equal(blocked.ok, false, JSON.stringify(blocked));
+  await world.ok(world.close(thread.runId, 'no-pull-request'));
+
+  const root = repository(t);
+  const issue = await init(root);
+  const plan = await init(root, {
+    source: { kind: 'plan', planPath: 'docs/plan/x.md', planSha256: SHA },
+  });
+  for (const runId of [issue, plan]) {
+    const refused = await closeRun(root, runId, 'package-planned');
+    assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify(refused));
+    const record = await op('package-plan-record', {
+      cwd: root,
+      runId,
+      checkout: root,
+      planPath: 'docs/plan/x.md',
+      planSha256: SHA,
+      verdict: 'within-concept',
+      reason: 'x',
+    });
+    assert.equal(record.error?.code, 'INVALID_INPUT', JSON.stringify(record));
+  }
+});
+
+test('an implement dispatch starts only a plan run of the collected plan', async (t) => {
+  const { world, planning, dispatchId, checkout } = await implementDispatch(t);
+  const start = (source) =>
+    world.autopilot('run-init', world.initInput({ checkout, dispatchId, source }));
+  const refusals = {
+    'other plan path': planSource({ ...planning, planPath: 'docs/plan/2026-12-28-other.md' }),
+    'other plan hash': planSource({ ...planning, planSha256: SHA }),
+    'planning source': { kind: 'concept-package', repository: packageRun.REPOSITORY },
+    'issue source': { kind: 'issue', issue: 42, repository: packageRun.REPOSITORY },
+  };
+  for (const [label, source] of Object.entries(refusals)) {
+    const refused = await start(source);
+    assert.equal(refused.ok, false, label);
+    assert.equal(world.receipt(dispatchId), null, label);
+    assert.deepEqual(claimFilesOf(world), [], label);
+    assert.equal(world.ledgers().length, 1, label);
+  }
+  const data = await world.ok(start(planSource(planning)));
+  assert.deepEqual(data.conceptRun, { conceptRunId: world.conceptRunId, package: 1 });
+  assert.equal(claimFilesOf(world).length, 1);
+  assert.equal(world.receipt(dispatchId).autopilotRunId, data.runId);
+  const checked = await world.ok(runCheck(world, data.runId));
+  assert.deepEqual(checked.conceptRun, data.conceptRun);
+
+  // A plan dispatch does not start an implementation.
+  const second = await world.ok(world.dispatch(3));
+  const wrongStage = await world.autopilot(
+    'run-init',
+    world.initInput({
+      checkout: world.worktree(),
+      number: 3,
+      dispatchId: second.dispatchId,
+      source: planSource(planning),
+    }),
+  );
+  assert.equal(wrongStage.error?.code, 'DISPATCH_INVALID', JSON.stringify(wrongStage));
+  assert.equal(world.receipt(second.dispatchId), null);
+});
+
+test('a held implementation claim leaves the dispatch unused', async (t) => {
+  const { world, planning, dispatchId, checkout } = await implementDispatch(t);
+  await init(world.repo, { source: planSource(planning) });
+  const held = await world.autopilot(
+    'run-init',
+    world.initInput({ checkout, dispatchId, source: planSource(planning) }),
+  );
+  assert.equal(held.error?.code, 'IMPLEMENTATION_CLAIMED', JSON.stringify(held));
+  assert.equal(world.receipt(dispatchId), null);
+});
+
+test('a dispatch refused after the claim releases that claim again', async (t) => {
+  const { world, planning, dispatchId, checkout } = await implementDispatch(t);
+  const ledgers = world.ledgers().length;
+  let raced = false;
+  // The observer gives the dispatch up after the check and after the claim: the clock is read
+  // once more right before the receipt is created.
+  const now = () => {
+    if (!raced && claimFilesOf(world).length > 0) {
+      raced = true;
+      mkdirSync(dirname(world.receiptPath(dispatchId)), { recursive: true });
+      writeFileSync(
+        world.receiptPath(dispatchId),
+        `${JSON.stringify({
+          schemaVersion: 1,
+          dispatchId,
+          state: 'revoked',
+          time: '2026-12-28T09:00:00.000Z',
+        })}\n`,
+      );
+    }
+    return world.clock;
+  };
+  const refused = await world.autopilot(
+    'run-init',
+    world.initInput({ checkout, dispatchId, source: planSource(planning) }),
+    { now },
+  );
+  assert.equal(raced, true);
+  assert.equal(refused.error?.code, 'DISPATCH_USED', JSON.stringify(refused));
+  assert.deepEqual(claimFilesOf(world), []);
+  assert.equal(world.ledgers().length, ledgers);
+});
+
+test('run-init and the observer lost call leave one receipt and one valid outcome', async (t) => {
+  for (const delayMs of [0, 0, 5, 20, 60]) {
+    const world = await openPackageRun(t);
+    const { dispatchId } = await world.ok(world.dispatch(1));
+    const input = world.initInput({ checkout: world.worktree(), dispatchId });
+    const [started, collected] = await Promise.all([
+      world.autopilot('run-init', input),
+      new Promise((resolve) => setTimeout(resolve, delayMs)).then(() =>
+        world.collect({ number: 1, dispatchId }, { threadEnded: true }),
+      ),
+    ]);
+    const label = `${delayMs}: ${JSON.stringify([started, collected])}`;
+    assert.equal(collected.ok, true, label);
+    assert.equal(collected.data.result, 'lost', label);
+    assert.deepEqual(readdirSync(dirname(world.receiptPath(dispatchId))), [`${dispatchId}.json`]);
+    const receipt = world.receipt(dispatchId);
+    if (started.ok) {
+      assert.equal(receipt.state, 'used', label);
+      assert.equal(receipt.autopilotRunId, started.data.runId, label);
+      assert.equal((await runCheck(world, started.data.runId)).error?.code, 'RUN_NOT_OPEN', label);
+    } else {
+      assert.equal(started.error.code, 'DISPATCH_USED', label);
+      assert.equal(receipt.state, 'revoked', label);
+      assert.deepEqual(world.ledgers(), [], label);
+    }
+  }
+});
+
+test('ledger-prune keeps the ledger of an open concept run and removes it after close', async (t) => {
+  const world = await openPackageRun(t);
+  const planned = await world.planThread(1);
+  const failed = await world.startThread(3);
+  await world.ok(world.close(failed.runId, 'no-pull-request'));
+  const runs = [{ runId: planned.runId }, { runId: failed.runId }];
+  const retained = async (label) => {
+    const listed = await world.ok(world.autopilot('ledger-list', { cwd: world.repo }));
+    assert.deepEqual(
+      listed.runs.map((run) => run.removal),
+      ['concept-run-open', 'concept-run-open'],
+      label,
+    );
+    const pruned = await world.ok(world.autopilot('ledger-prune', { cwd: world.repo, runs }));
+    assert.deepEqual(
+      pruned.items.map(({ result, reason }) => [result, reason]),
+      [
+        ['retained', 'concept-run-open'],
+        ['retained', 'concept-run-open'],
+      ],
+      label,
+    );
+  };
+  await retained('open run');
+  const record = readFileSync(world.recordPath(), 'utf8');
+  writeFileSync(world.recordPath(), '{ broken');
+  await retained('unreadable record');
+  writeFileSync(world.recordPath(), record);
+  await world.ok(world.observe('close'));
+  const pruned = await world.ok(world.autopilot('ledger-prune', { cwd: world.repo, runs }));
+  assert.deepEqual(
+    pruned.items.map(({ result, reason }) => [result, reason]),
+    [
+      ['removed', 'package-planned'],
+      ['removed', 'no-pull-request'],
+    ],
+  );
 });

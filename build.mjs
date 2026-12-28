@@ -284,6 +284,8 @@ const RUNTIME_SCRIPT_FILES = [
   'concept-facts-core.mjs',
   'concept-run-approval.mjs',
   'concept-run-approval-core.mjs',
+  'concept-run.mjs',
+  'concept-run-core.mjs',
   'requirement-deltas-delivery-core.mjs',
   'requirement-deltas-forge-attempt-core.mjs',
   'requirement-deltas-forge-squash-core.mjs',

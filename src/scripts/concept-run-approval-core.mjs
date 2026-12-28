@@ -58,8 +58,9 @@ export const MAX_REASON_LENGTH = 300;
 const APPROVER = 'observer';
 const APPROVALS_DIR = 'approvals';
 const APPROVAL_SCHEMA_VERSION = 1;
-const MAX_RUN_RECORD_BYTES = 1024 * 1024;
+export const MAX_RUN_RECORD_BYTES = 1024 * 1024;
 const MAX_APPROVAL_BYTES = 8192;
+const MAX_STATE_READS = 5;
 const MAX_CONTENT_PATH_LENGTH = 512;
 const DIGEST = /^[0-9a-f]{64}$/;
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -184,8 +185,11 @@ function requireInput(operation, input) {
 
 // ---------------------------------------------------------------------------------------------
 // Run record
+//
+// `canonicalTime`, `containedPath`, `runRecordValid` and `readConceptRun` are exported for
+// `concept-run-core.mjs`, which writes the record; `planBlocker` for `autopilot-core.mjs`.
 
-function canonicalTime(value) {
+export function canonicalTime(value) {
   return (
     typeof value === 'string' &&
     Number.isFinite(Date.parse(value)) &&
@@ -194,7 +198,7 @@ function canonicalTime(value) {
 }
 
 // A relative POSIX path without `.`, `..` or empty segments, so it stays below the run directory.
-function containedPath(value) {
+export function containedPath(value) {
   return (
     typeof value === 'string' &&
     value.length <= MAX_CONTENT_PATH_LENGTH &&
@@ -205,7 +209,7 @@ function containedPath(value) {
   );
 }
 
-function runRecordValid(record, conceptRunId) {
+export function runRecordValid(record, conceptRunId) {
   const concept = record?.concept;
   return (
     isObject(record) &&
@@ -234,6 +238,18 @@ function parseJson(content) {
   }
 }
 
+// `readGuardedState` for a file the observer replaces or removes while other threads read it without
+// its guard: a read that met such a change is repeated, up to `MAX_STATE_READS` in all. Every other
+// result is final, and the last one stands.
+export async function readChangingState(context, target, maxBytes, fs) {
+  let stored;
+  for (let attempt = 0; attempt < MAX_STATE_READS; attempt += 1) {
+    stored = await readGuardedState(context, target, maxBytes, fs);
+    if (stored.changed !== true) break;
+  }
+  return stored;
+}
+
 function localIdentity(context, cwd) {
   return repositoryIdentity(context, cwd, { kind: 'run-concept' });
 }
@@ -256,7 +272,7 @@ async function readRecordedRun(input, deps) {
     return { ...run, blocker: 'repository-mismatch' };
   }
   const target = path.join(directory, CONCEPT_RUN_FILE);
-  const stored = await readGuardedState(context, target, MAX_RUN_RECORD_BYTES, deps.fsPromises);
+  const stored = await readChangingState(context, target, MAX_RUN_RECORD_BYTES, deps.fsPromises);
   if (stored.state === 'missing') return { ...run, blocker: 'run-not-open' };
   const record = stored.state === 'ok' ? parseJson(stored.content) : undefined;
   if (!runRecordValid(record, input.conceptRunId)) {
@@ -341,7 +357,7 @@ export function observerApprovalLine({ state, conceptRunId, package: packageNumb
 
 // Why the plan cannot be approved for this package, or null: it is an open, reviewed plan of
 // exactly this concept and package without open points, and its approval view is valid.
-function planBlocker(text, view, { concept, packageNumber }) {
+export function planBlocker(text, view, { concept, packageNumber }) {
   const plan = classifyPlanText(text);
   if (
     plan.conceptPackageError !== null ||
@@ -532,7 +548,7 @@ async function verifyOperation(input, deps) {
     : readArtifact(input, deps.fs);
   const { digest } = approvalViewFromText(artifact.text, { kind: 'plan' });
   const target = approvalPath(run.directory, input.package);
-  const file = await readGuardedState(run.context, target, MAX_APPROVAL_BYTES, deps.fsPromises);
+  const file = await readChangingState(run.context, target, MAX_APPROVAL_BYTES, deps.fsPromises);
   // Only a missing file is absent: a file holding the JSON value `null` is malformed.
   const parsed = file.state === 'ok' ? (parseJson(file.content) ?? undefined) : undefined;
   const decision = decideObserverApproval(file.state === 'missing' ? null : parsed, {

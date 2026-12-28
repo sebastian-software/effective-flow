@@ -929,6 +929,28 @@ test('the envelope lists every control and fail-closed abort, and rejects misord
   );
 });
 
+// Invariant: the issue form keeps its five lines; a concept package is the only other form, and
+// both forms share the recognition, the delimiter and the checks this fragment owns.
+test('the envelope has exactly two forms, the issue form and the concept package form', () => {
+  const entry = contractSection(
+    shared('unattended-planning'),
+    '### Entry: `plan`',
+    '### Entry: `plan-review`',
+  );
+  includesLiteral(
+    entry,
+    'A control block with a `Concept package:` line is the second form, for a work package of a concept run',
+  );
+  includesLiteral(entry, 'Exactly one form is valid.');
+  const second = shared('unattended-planning-package').replace(/\s+/g, ' ');
+  includesLiteral(
+    second,
+    'the sites, scoring, deep review, formatting, content check and result lines of that contract apply unchanged',
+  );
+  includesLiteral(second, 'Steps 5 and 6 (issue text) do not apply');
+  assert.doesNotMatch(second, /end of control lines/, 'the shared recognition has no second copy');
+});
+
 test('planning and file review keep distinct entry controls and the exact artifact write boundary', () => {
   const unattended = shared('unattended-planning');
   const planning = contractSection(unattended, '### Entry: `plan`', '### Entry: `plan-review`');

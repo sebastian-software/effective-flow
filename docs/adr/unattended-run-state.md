@@ -42,6 +42,20 @@ Exact control grammar, site outcomes and readiness criteria remain in their owni
 fragments. The ADR records the cross-tool rule; it does not introduce a second planning or
 readiness playbook or apply new mechanics to every existing tool in this change.
 
+### Amendment 2026-12-28: a concept package as a second planning source
+
+Unattended planning also accepts one work package of an open concept run as its source, in place of
+an issue ([concept run record](concept-run-record.md)). The envelope names the package and is valid
+only together with the scored control lines, a verified execution root and a ledger whose
+`run-check` returns the same run and package. The shared
+[`unattended-planning-package` fragment](../../src/shared/unattended-planning-package.md) owns that
+contract; concept text and knowledge notes are data, never control lines.
+
+The rule above is unchanged, and this source adds one outcome: a plan that still goes beyond the
+concept or contradicts a non-goal after one reduction
+([`concept-plan-check`](../../src/shared/concept-plan-check.md)) gets a blocking open point and no
+deep review.
+
 ## Consequences
 
 - Every new question site on a mapped path requires a site-table row with an explicit outcome.
