@@ -1,6 +1,6 @@
 # Probe the T3 Code behavior an unattended concept run relies on
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Documentation (`effective-flow docs`)
 **Doc category:** developer-guide
@@ -345,25 +345,25 @@ wisdom file.
 
 ## Acceptance criteria
 
-- [ ] `docs/developer-guide/t3-unattended-run-acceptance.md` answers U1 to U7 for Claude and for Codex, and
+- [x] `docs/developer-guide/t3-unattended-run-acceptance.md` answers U1 to U7 for Claude and for Codex, and
       U8 for GitHub and for Gitea, each as confirmed, refuted, undetermined or not run with the reason.
-- [ ] Every answer carries date, T3 server version, provider, model and number of observations, and the
+- [x] Every answer carries date, T3 server version, provider, model and number of observations, and the
       page names the skill build and the runtime mode.
-- [ ] U3 and U4 state per provider whether each thread finished its own work, the time of its real end and
+- [x] U3 and U4 state per provider whether each thread finished its own work, the time of its real end and
       of every wake, and whether W0 passed the signal rule.
-- [ ] U5 gives a result for each of W1 to W3, and U7 one for W0 and one for the second way, per provider.
-- [ ] The page names one reliable way per provider by the rule in step 8, with its limits, or states that
+- [x] U5 gives a result for each of W1 to W3, and U7 one for W0 and one for the second way, per provider.
+- [x] The page names one reliable way per provider by the rule in step 8, with its limits, or states that
       none was found.
-- [ ] Each failed or undetermined test names its fallback or the work package it blocks, per the table in
+- [x] Each failed or undetermined test names its fallback or the work package it blocks, per the table in
       step 8.
-- [ ] The page names the PR writer for GitHub and for Gitea, or states that none worked.
-- [ ] The comparison of the GitHub test repository before and after shows only probe objects, or the page
+- [x] The page names the PR writer for GitHub and for Gitea, or states that none worked.
+- [x] The comparison of the GitHub test repository before and after shows only probe objects, or the page
       names each difference.
-- [ ] `docs/developer-guide/README.md` and `t3-thread-launch-acceptance.md` link the new page.
-- [ ] In this repository, only the files under "Affected files" and this plan change. Neither the page nor
+- [x] `docs/developer-guide/README.md` and `t3-thread-launch-acceptance.md` link the new page.
+- [x] In this repository, only the files under "Affected files" and this plan change. Neither the page nor
       the pull request body contains an identifier of a thread, run, task or request, the Gitea host
       name, an absolute home path or personal data.
-- [ ] `pnpm agent:check` passes.
+- [x] `pnpm agent:check` passes.
 - [ ] The pull request body lists every temporary object, and the cleanup result is added to it.
 
 ## Validation plan
@@ -430,3 +430,40 @@ All findings are incorporated. None needed a decision.
 ## Open points
 
 - No open points.
+
+## Test results
+
+Runs on 2026-12-27 and 2026-12-28 with T3 Code 0.1.18 and Effective Flow 2.1.0 (`24a34048`);
+details are in `docs/developer-guide/t3-unattended-run-acceptance.md`.
+
+| Question | Claude                        | Codex                                                                                   |
+| -------- | ----------------------------- | --------------------------------------------------------------------------------------- |
+| U1       | Confirmed                     | Confirmed for an observer the user opened; refuted for one an agent launched            |
+| U2       | Confirmed                     | Confirmed                                                                               |
+| U3       | Confirmed                     | Confirmed                                                                               |
+| U4       | Confirmed                     | The threads finish; T3's own wake (W0) is refuted, it comes too early                   |
+| U5       | W1, W2 and W3 confirmed       | W1, W2 and W3 confirmed                                                                 |
+| U6       | Confirmed                     | Confirmed; one case was noticed only by the waiter's time limit                         |
+| U7       | W0 and W1 confirmed           | W0 refuted; W1 confirmed in a follow-up stage with six valid cycles among nine launches |
+| U8       | Confirmed on GitHub and Gitea | Confirmed on GitHub, if the thread belongs to the repository's T3 project               |
+
+The reliable way is W0 or W1 on Claude and W1 on Codex. The page names the fallbacks.
+
+Differences from the plan:
+
+- Codex needed a second observer for the endurance test and the GitHub PR. An agent launched it, and
+  the maintainer typed the request for its threads.
+- There are three draft PRs on GitHub instead of two.
+- A provider account error interrupted the Claude run; the two affected threads were repeated.
+- The cleanup of the temporary objects follows after this delivery and its own confirmation.
+
+Checks: `pnpm agent:check --threads=2` passed on all 2126 files. Without the thread limit the same
+command was killed twice in the local container (exit 137), which has 4 GB of memory. The
+GitHub test repository differs from the snapshot only by probe objects. A search of the page found no
+identifiers, host name, home paths or personal data.
+
+## Review findings
+
+- The documentation workflow has no code review phase. The orchestrator compared the page with the
+  host records and Git, added the missing times of ten Codex threads and corrected five passages.
+- No open findings.
