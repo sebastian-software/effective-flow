@@ -204,6 +204,14 @@ the #841 decision that no workflow runs a handed-back command; the ADR
 [`top-level-gate-runs.md`](../adr/top-level-gate-runs.md) records the decision and the answer to its
 rejected option "Orchestrator runs it".
 
+Non-interactive sessions are not eligible, with one exception: a top-level thread of an open concept
+run on T3 Code. It passes `autopilotRun` to `command-run eligibility`, which checks the run's ledger
+with `run-check` and answers `eligible` with reason `concept-run` on a `qualified` row. The guard is
+cooperative and no security boundary
+([amendment](../adr/top-level-gate-runs.md#threads-of-a-concept-run-2026-12-28)). A proven refusal to
+start a background gate is retried by the top-level thread that registered it, in interactive
+sessions too.
+
 The mandate also keeps the orchestrator lean: it sends other substantive work to a sub-agent unless
 a tool's in-run rule binds it or the triviality exception applies. Three sites follow from that.
 Judgment for `plan`, `plan-review`, `concept` and `concept-review` runs in one

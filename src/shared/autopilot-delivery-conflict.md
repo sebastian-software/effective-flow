@@ -124,7 +124,9 @@ path-resolve` and `worktree path-prepare` give for purpose `delivery` and `sessi
 
 **Wait exit and re-entry.** Bind `autopilot` to the actual attempt checkout and its owning
 session with gate `delivery-base-resolution` or `delivery-base-verification`. Retain the verifier
-handoff and resolver record locally, with the base and head OIDs; skip steps 9–11 and withdrawal,
+handoff and resolver record locally, with the base and head OIDs. In a concept run first take the
+capacity hold of `concept-run-rules` "Long checks", which repeats the recorded step 7 or 8; the rest
+of this paragraph is its capacity exit. Then skip steps 9–11 and withdrawal,
 including `git merge --abort`. After explicit resume, apply the shared identity checks before
 any action, require the original merge parents and authority, and re-enter only the recorded
 stage using the existing step 7 or 8 dispatch. After verified success, continue through review

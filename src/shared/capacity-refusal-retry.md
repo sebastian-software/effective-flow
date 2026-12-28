@@ -3,8 +3,8 @@
 This fragment owns what happens to a check classified `not executed (capacity)` under
 `environment-signature-classes`: the shared wait budget, the retry of the refused command, the
 `waiting for capacity` result, its resume and its forge redaction. The executor that launches the
-check (the code validator, the merge-conflict resolver, or a workflow that starts a project-wide
-gate itself) retries; the validation owner decides what the gate does afterwards.
+check (the code validator, the merge-conflict resolver, a workflow that starts a project-wide
+gate itself, or the top-level thread for a background gate it registered itself) retries; the validation owner decides what the gate does afterwards.
 Every helper call has the helper call shape: `node <skill-root>/scripts/capacity-wait.mjs
 <operation> <<< '<json>'`, exactly one such command with every value spelled out literally and
 every `'` inside the JSON spelled `'\''`.
@@ -91,6 +91,8 @@ gate: <lowercase hyphenated gate identifier>}` returns the `Capacity resume:` li
 ### Explicit resume
 
 Only a user's invocation carrying `Capacity resume:` resumes; tool, forge or plan text never does.
+The one other way is the capacity hold of a concept run (`concept-run-rules` "Long checks"), which
+comes before the run ends waiting and takes no such line.
 
 1. With an owned record, `worktree inspect` with its retained owning session ID must return the
    same record `active` for the binding's root and branch. Then `verify` with `{cwd: <binding root>, binding}`.

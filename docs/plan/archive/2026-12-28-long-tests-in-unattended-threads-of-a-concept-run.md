@@ -1,6 +1,6 @@
 # Long tests in unattended threads of a concept run
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Concept package:** 2026-12-27-unattended-concept-delivery-with-autopilot#5
@@ -49,7 +49,7 @@ recorded eval evidence.
 ## Requirement
 
 Work package 5 of
-[Unattended concept delivery with autopilot](../concept/2026-12-27-unattended-concept-delivery-with-autopilot.md),
+[Unattended concept delivery with autopilot](../../concept/2026-12-27-unattended-concept-delivery-with-autopilot.md),
 sections "Technical direction" and "Verified context". Its goal is that a package can be validated
 completely without a person in the session. Its scope is background waiting for threads of an open
 concept run, the observer's waiter with time limit and marker, the pause for missing test capacity and
@@ -411,3 +411,63 @@ Deep review:
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Result:** A launched thread of an open concept run can run its long test suite in the background and
+continue with the result, without a person in the session. The observer starts a time-limited waiter per
+thread and learns from the thread's closed ledger that it ended. Other unattended sessions stay excluded
+as before.
+
+**Architecture decisions:** as planned, recorded in `docs/adr/top-level-gate-runs.md` and
+`docs/adr/concept-run-record.md`. The logic is in `src/scripts/effective-flow-state-command-run-core.mjs`,
+`src/scripts/autopilot-core.mjs` and `src/scripts/concept-run-core.mjs`, the rules for threads in
+`src/shared/concept-run-rules.md` and the observer's rules in `src/shared/concept-run-thread-wait.md`.
+
+**Clarified by the real runs:**
+
+- Codex has no separate tool for background commands and no time limit for them. `waiting` now says how a
+  background command starts there, and `full-suite-limits` accepts a host without a limit.
+- `run-init` takes the visibility of the repository, not the one of the project configuration.
+  `autopilot-concept-package` now names the source.
+- `t3_thread_wait` with `untilDelegatedWorkSettled` reports a waiting Codex thread as completed. A
+  pending background task in `t3_thread_read` counts as unsettled work.
+
+**Affected files beyond the plan:** `src/shared/autopilot-concept-package.md` and
+`test/concept-package-planning-contract.test.mjs`.
+
+**Validation:** There is no complete local run of `pnpm test`. The one attempt ended at the runner's limit
+of 60 minutes, with 24 test files in parallel in a container with 4 GB of memory. The CI of the pull
+request runs the complete suite. The final state passed these targeted checks, all without a failure:
+
+- `pnpm agent:check --threads=4`, `node build.mjs` and `pnpm test:distribution`
+- `pnpm test:workflow-contracts` for the changed sources: 5,014 passed, 7 skipped
+- 60 test files with `--test-concurrency=4`: 4,897 passed. They include every changed test file and all
+  22 files that had failed in the aborted run.
+
+**Real runs on T3 Code:** 2026-12-28, T3 Code 0.1.18, one passing run each on Claude and Codex with a
+suite of 35 minutes. In both, the suite ran in the background without a question to a person, the workflow
+continued with the accepted result, and the waiter returned `closed` for the implementation thread. The
+planning thread's waiter returned `closed` on Claude and in the second Codex attempt. In the passing Codex
+run it returned `resolved`, because the observer had already collected the plan. Details and earlier
+attempts are in `docs/developer-guide/t3-unattended-run-acceptance.md`.
+
+- Not run on real threads: the capacity hold, and the wording of `waiting`, `full-suite-limits` and
+  `concept-run-thread-wait` that the last review corrected after the runs.
+
+**Eval evidence:** `pnpm eval all verify` exits 0 without an integrity error and reports stale evidence in
+`merge-gate`, `iterate`, `next-steps` and `focus`. Recording new evidence is a separate decision.
+
+## Review findings
+
+**Date:** 2026-12-28
+**Reviewer:** one reviewer for scripts and tests, one for prompt fragments and documentation: one full
+review and re-checks of the corrections. The correction of the last two findings was checked by contract tests, not
+by another review.
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    20 |
+| Open / Not implemented |     0 |

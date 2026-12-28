@@ -59,6 +59,8 @@ The user confirmed thirteen decisions:
 7. **Sessions:** non-interactive and headless top-level sessions are ineligible. A delegated
    orchestrator with an accepted caller grant uses the issuing top-level session's interactive
    mode as specified in the [shared eligibility rules](../../src/shared/top-level-gate-run.md#eligibility-and-the-line).
+   (amended 2026-12-28, see [below](#threads-of-a-concept-run-2026-12-28)): a top-level thread of an
+   open concept run is the one non-interactive session that is eligible.
 8. **`review`** adopts the change.
 9. **Authority and trust:** the top-level thread re-derives every command and runs it with at most
    the leaf's authority. Deferral requires a trusted head: the pull request author passes the
@@ -196,3 +198,23 @@ This amends decision 11: the row that also covers merge-gate's delegated path un
 `Host: claude-code` is now the portable one. The `Host:` values and the `SUSPENDED` rules of that
 decision are unchanged, and the qualification still relaxes no session, trust, authority or
 transport rule. Codex outside T3 Code still has no row.
+
+## Threads of a concept run (2026-12-28)
+
+This amends decision 7. A launched top-level thread of an open
+[concept run](concept-run-record.md) on T3 Code may hand its long gate to the background, although
+no person is in its session. Its suite must complete there: a package has no pull request of its own
+whose CI could run it.
+
+The thread proves membership instead of claiming it. It names its run in the fact `autopilotRun`, and
+`command-run eligibility` runs `run-check` on that run's ledger; only an open ledger of an open
+concept run returns `conceptRun` and passes the session-mode check (reason `concept-run`). The host
+row, the trust of a pull-request head, the transport rule and the caller grant are judged as before,
+and a `candidate` row stays closed. Every other unattended session stays `ineligible`. The guard is
+cooperative and no security boundary.
+
+A refused start of a background gate is retried by the top-level thread that started it, which is
+then the executor of the
+[capacity retry](../../src/shared/capacity-refusal-retry.md) with a new record on the unchanged tree.
+This applies to interactive sessions too, and to entries the thread registered itself; an entry a
+delegated run handed up keeps the previous handling.

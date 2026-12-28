@@ -12,10 +12,13 @@
 //   package-context    { package, language }
 //   package-reject     { threadId, package, reason }
 //   package-collect    { threadId, package, dispatchId, threadEnded? }
+//   thread-wait        { dispatchId, limitMinutes }
 //   run-read           {}
 //   note-add           { threadId, package, note }
 //   close              { threadId }
-// `start-check`, `dispatch-check`, `package-context` and `run-read` only read. `start-check` returns
+// `start-check`, `dispatch-check`, `package-context`, `thread-wait` and `run-read` only read.
+// `thread-wait` runs until the dispatch's thread has ended or `limitMinutes` (1 to 110) have passed and
+// then exits 0 with that `result`; start it in the background. `start-check` returns
 // `result: ready` or `blocked` with every blocker; `open` fails with `START_BLOCKED` for the same
 // blockers and with `CONCEPT_CLAIMED` while another thread holds the concept. A write by any thread
 // but the recorded observer fails with `NOT_OBSERVER` (exit 3).
@@ -26,8 +29,8 @@ import { realpathSync } from 'node:fs';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { createProcessRunner } from './process-runner.mjs';
-// The autopilot core imports the concept run core, so its ledger reader reaches `package-collect` by
-// injection.
+// The autopilot core imports the concept run core, so its ledger reader reaches `package-collect` and
+// `thread-wait` by injection.
 import { readPackageLedger } from './autopilot-core.mjs';
 import {
   CONCEPT_RUN_OPERATIONS,

@@ -86,7 +86,7 @@ directory. `planning-claim key` only computes a claim key; `planning-claim acqui
 claim record below `.effective-flow/planning-claims/`, no-clobber, at most 4 KiB and never over
 another run's claim; `planning-claim release` removes only the record whose `claimId` matches;
 `planning-claim list` only reads and never returns a `claimId`. `command-run eligibility` only
-reads the shipped table; `command-run register` creates one record below
+reads the shipped table and, for an `autopilotRun`, that run's ledger and concept run records; `command-run register` creates one record below
 `.effective-flow/command-runs/`, no-clobber and at most 16 KiB; `attach`, `complete` and `release`
 rewrite only the record whose token and session match, `complete` also capping that run's own log;
 `command-run show` and `command-run list` only read and never return a token. `pr-wake list` only

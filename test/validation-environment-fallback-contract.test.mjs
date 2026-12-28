@@ -235,3 +235,26 @@ test('merge-gate rules take precedence', () => {
     /A rule handed under step 5 of `iterate-review-fix-validation` governs the signature classes it names instead\./,
   );
 });
+
+// Invariant: in a concept run no lane continues on a promise of CI; every other run keeps its lanes.
+test('a concept run takes no environment lane', () => {
+  const flat = (name) =>
+    readFileSync(new URL(`../src/shared/${name}.md`, import.meta.url), 'utf8').replace(/\s+/g, ' ');
+  const continuation = flat('validation-environment-continuation');
+  assert.match(
+    continuation,
+    /On every other lane the run reports the blocked prerequisite and stops/,
+  );
+  assert.match(
+    continuation,
+    /Exception: in a concept run no lane continues; `concept-run-rules` "Long checks" decides/,
+  );
+  assert.match(
+    flat('build-delegated-run'),
+    /In a concept run a required suite without an accepted result takes no lane: `concept-run-rules` "Long checks" decides\. Otherwise,/,
+  );
+  assert.match(
+    flat('concept-run-rules'),
+    /A required suite without an accepted result, except a capacity refusal, is a `validation-red` blocker/,
+  );
+});

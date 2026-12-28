@@ -47,6 +47,27 @@ source. The limit of 20 decisions stays one per package: the planning ledger tak
 plan's decisions, and `decision-extract` writes them into the implementation ledger, where they use
 up its budget.
 
+**The observer waits for a closed ledger.** Each launched thread gets one time-limited, read-only
+background command, the thread waiter (`concept-run.mjs thread-wait`). It finds the thread's ledger
+through the dispatch receipt, and the closed ledger is the end marker: every thread that got past
+`run-init` closes it, a planning thread without a commit and a blocked thread included. A thread that
+never used its dispatch leaves no receipt, which the waiter reports after 15 minutes. Rejected were a
+message from the thread, which says nothing after an abnormal end; a commit, which not every thread
+makes; T3's status, which also reads `completed` for a waiting Codex thread; and a shell loop, which
+cannot be tested with an injected clock.
+
+**A waiting thread says so in its own ledger.** The wait record (`autopilot.mjs wait-record`) names
+what the thread waits for, a background gate or test capacity, and until when. It lets the observer
+tell a waiting thread from an ended one. The command-run record was rejected for this: it names a
+session and no autopilot run, and it covers no hold.
+
+**Missing test capacity holds the thread instead of ending it.** When the capacity wait window ends,
+the thread keeps its run open and makes one attempt after each hold of 30 minutes. A further hold
+starts at most 12 hours after the first one; then the ledger closes with `no-pull-request` and
+`waitingFor: capacity`. A retry window after each hold was rejected, because it could exceed that
+limit by any length and would keep the thread in long turns. The price is that checks which already
+passed run again after each hold.
+
 The run rules stay with [`concept-run-rules`](../../src/shared/concept-run-rules.md), and the
 helper's operations are described in the
 [build system guide](../developer-guide/build-system.md).

@@ -15,6 +15,8 @@
 - **Observer**: The session that opened a concept run, leads it and alone writes its record. Avoid: coordinator, autopilot thread.
 - **Concept run record**: The local file with the state of one concept run and its packages. Avoid: run record, which is `merge-gate`'s; ledger.
 - **Package dispatch**: The one-time permission with which the observer hands one stage of a work package to a thread. Avoid: delegation.
+- **Thread waiter**: The observer's time-limited background command that looks for the closed ledger of one launched thread. Avoid: wake, poller.
+- **Capacity hold**: The state of a concept-run thread that keeps its run open and tries again later because no test capacity was free. Avoid: blocker, retry, capacity pause.
 
 ## Delivery terms
 

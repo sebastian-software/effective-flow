@@ -48,7 +48,13 @@ import {
   MACHINE_BLOCK_END,
   MAX_ATTEMPTS,
   MAX_ATTEMPT_CANDIDATES,
+  MAX_HOLD_MS,
+  MAX_WAIT_MINUTES,
   RUN_OUTCOMES,
+  WAITING_FOR,
+  WAIT_KINDS,
+  WAIT_RESERVE_MS,
+  readPackageLedger,
   classifyDecision,
   executeOperation,
   extractDecisions,
@@ -7212,4 +7218,226 @@ test('ledger-prune keeps the ledger of an open concept run and removes it after 
       ['removed', 'no-pull-request'],
     ],
   );
+});
+
+// ---------------------------------------------------------------------------------------------
+// Wait record of a concept run thread
+
+const waitRecord = (world, runId, input) =>
+  world.autopilot('wait-record', { cwd: world.repo, runId, ...input });
+const packageLedgerOf = (world, runId) =>
+  readPackageLedger({ cwd: world.repo, runId }, world.deps());
+const isoAt = (ms) => new Date(ms).toISOString();
+
+async function waitingThread(t) {
+  const world = await openPackageRun(t);
+  const thread = await world.startThread(1);
+  return { world, thread };
+}
+
+test('the wait constants keep ten minutes of reserve and twelve hours of holds', () => {
+  assert.deepEqual([...WAIT_KINDS], ['gate', 'capacity', 'none']);
+  assert.deepEqual([...WAITING_FOR], ['capacity']);
+  assert.equal(MAX_WAIT_MINUTES, 120);
+  assert.equal(WAIT_RESERVE_MS, 10 * 60 * 1000);
+  assert.equal(MAX_HOLD_MS, 12 * 60 * 60 * 1000);
+});
+
+// Invariant: the recorded wait ends ten minutes after its stated length, the next call replaces it
+// and `none` removes it, so a waking thread never looks ended and an old wait never stays.
+test('wait-record stores, replaces and removes the wait with its reserve', async (t) => {
+  const { world, thread } = await waitingThread(t);
+  const empty = await packageLedgerOf(world, thread.runId);
+  assert.deepEqual([empty.wait, empty.heldSince, empty.waitingFor], [null, null, null]);
+
+  const start = world.clock;
+  const gateWait = await world.ok(waitRecord(world, thread.runId, { kind: 'gate', minutes: 35 }));
+  assert.deepEqual(gateWait, {
+    recorded: true,
+    wait: { kind: 'gate', since: isoAt(start), until: isoAt(start + 45 * 60 * 1000) },
+    heldSince: null,
+  });
+  assert.deepEqual(world.ledger(thread.runId).wait, gateWait.wait);
+  assert.deepEqual((await packageLedgerOf(world, thread.runId)).wait, gateWait.wait);
+
+  world.clock += 60 * 1000;
+  const held = await world.ok(waitRecord(world, thread.runId, { kind: 'capacity', minutes: 30 }));
+  assert.deepEqual(held.wait, {
+    kind: 'capacity',
+    since: isoAt(world.clock),
+    until: isoAt(world.clock + 40 * 60 * 1000),
+  });
+  assert.equal(held.heldSince, isoAt(world.clock));
+  assert.deepEqual(world.ledger(thread.runId).wait, held.wait);
+
+  const ended = await world.ok(waitRecord(world, thread.runId, { kind: 'none' }));
+  assert.deepEqual(ended, { recorded: true, wait: null, heldSince: held.heldSince });
+  assert.equal(Object.hasOwn(world.ledger(thread.runId), 'wait'), false);
+  assert.equal((await packageLedgerOf(world, thread.runId)).heldSince, held.heldSince);
+});
+
+test('wait-record takes a whole number of minutes from 1 to 120, and none for no wait', async (t) => {
+  const { world, thread } = await waitingThread(t);
+  for (const minutes of [1, 120]) {
+    const data = await world.ok(waitRecord(world, thread.runId, { kind: 'gate', minutes }));
+    assert.equal(
+      Date.parse(data.wait.until) - Date.parse(data.wait.since),
+      minutes * 60 * 1000 + WAIT_RESERVE_MS,
+    );
+  }
+  const before = world.snapshot();
+  const refused = [];
+  for (const kind of ['gate', 'capacity']) {
+    for (const minutes of [undefined, 0, 121, 1.5, -1, '30', null]) {
+      refused.push({ kind, ...(minutes === undefined ? {} : { minutes }) });
+    }
+  }
+  refused.push(
+    { kind: 'none', minutes: 30 },
+    { kind: 'sleep', minutes: 30 },
+    { minutes: 30 },
+    { kind: 'gate', minutes: 30, extra: 1 },
+  );
+  for (const input of refused) {
+    const envelope = await waitRecord(world, thread.runId, input);
+    assert.equal(envelope.error?.code, 'INVALID_INPUT', JSON.stringify([input, envelope]));
+    assert.equal(exitCodeFor(envelope), 2);
+  }
+  assert.deepEqual(world.snapshot(), before);
+});
+
+// Invariant: only the thread of an open concept run records a wait, in its own open ledger.
+test('wait-record is refused without an open concept run', async (t) => {
+  const { world, thread } = await waitingThread(t);
+  const assertCode = async (runId, code, exit, label) => {
+    const before = world.snapshot();
+    for (const input of [{ kind: 'gate', minutes: 5 }, { kind: 'none' }]) {
+      const envelope = await waitRecord(world, runId, input);
+      assert.equal(envelope.error?.code, code, `${label}: ${JSON.stringify(envelope)}`);
+      assert.equal(exitCodeFor(envelope), exit, label);
+    }
+    assert.deepEqual(world.snapshot(), before, label);
+  };
+  const { runId: ordinary } = await world.ok(
+    world.autopilot('run-init', {
+      cwd: world.repo,
+      source: { kind: 'issue', issue: 42, repository: packageRun.REPOSITORY },
+      visibility: 'private',
+      language: 'en',
+    }),
+  );
+  await assertCode(ordinary, 'INVALID_STATE', 1, 'ledger without conceptRun');
+  await assertCode('ap-20261228T090000Z-00000000', 'RUN_NOT_OPEN', 2, 'missing run');
+  await assertCode('../escape', 'RUN_NOT_OPEN', 2, 'bad run id');
+  const second = await world.startThread(3);
+  await world.ok(world.close(second.runId, 'no-pull-request'));
+  await assertCode(second.runId, 'RUN_NOT_OPEN', 2, 'closed ledger');
+  await world.ok(world.observe('close'));
+  await assertCode(thread.runId, 'RUN_NOT_OPEN', 2, 'closed concept run');
+});
+
+// Invariant: the twelve hours count from the run's first hold and nothing resets them.
+test('heldSince never changes and a hold more than twelve hours later is HOLD_LIMIT', async (t) => {
+  const { world, thread } = await waitingThread(t);
+  const first = world.clock;
+  const hold = () => waitRecord(world, thread.runId, { kind: 'capacity', minutes: 30 });
+  assert.equal((await world.ok(hold())).heldSince, isoAt(first));
+  for (const input of [{ kind: 'gate', minutes: 60 }, { kind: 'none' }]) {
+    world.clock += 60 * 1000;
+    assert.equal((await world.ok(waitRecord(world, thread.runId, input))).heldSince, isoAt(first));
+  }
+  world.clock = first + MAX_HOLD_MS;
+  const last = await world.ok(hold());
+  assert.equal(last.heldSince, isoAt(first), 'exactly twelve hours after the first hold');
+
+  world.clock = first + MAX_HOLD_MS + 1;
+  const before = world.snapshot();
+  const refused = await hold();
+  assert.equal(refused.error?.code, 'HOLD_LIMIT', JSON.stringify(refused));
+  assert.equal(refused.error.details.heldSince, isoAt(first));
+  assert.equal(exitCodeFor(refused), 1);
+  assert.deepEqual(world.snapshot(), before, 'nothing is recorded');
+
+  // The limit binds holds only; the thread still records a check and its end.
+  const late = await world.ok(waitRecord(world, thread.runId, { kind: 'gate', minutes: 5 }));
+  assert.equal(late.heldSince, isoAt(first));
+  await world.ok(waitRecord(world, thread.runId, { kind: 'none' }));
+  assert.equal((await hold()).error?.code, 'HOLD_LIMIT');
+});
+
+test('a ledger with a malformed wait field is refused', async (t) => {
+  const { world, thread } = await waitingThread(t);
+  await world.ok(waitRecord(world, thread.runId, { kind: 'gate', minutes: 5 }));
+  const target = join(world.ledgerDir, thread.runId, 'run.json');
+  const good = world.ledger(thread.runId);
+  for (const [label, change] of Object.entries({
+    kind: { wait: { ...good.wait, kind: 'none' } },
+    since: { wait: { ...good.wait, since: 'soon' } },
+    until: { wait: { ...good.wait, until: undefined } },
+    heldSince: { heldSince: 5 },
+    waitingFor: { waitingFor: 'capacity' },
+  })) {
+    writeFileSync(target, JSON.stringify({ ...good, ...change }));
+    const checked = await runCheck(world, thread.runId);
+    assert.equal(checked.error?.code, 'LEDGER_INVALID', `${label}: ${JSON.stringify(checked)}`);
+    assert.equal((await packageLedgerOf(world, thread.runId)).state, 'invalid', label);
+  }
+});
+
+// Invariant: a closed ledger waits for nothing, keeps when it first held, and says that it closed for
+// missing capacity, which only a concept run's thread without a pull request may say.
+test('run-close removes the wait and records waitingFor only for a concept run', async (t) => {
+  const { world, thread } = await waitingThread(t);
+  const { heldSince } = await world.ok(
+    waitRecord(world, thread.runId, { kind: 'capacity', minutes: 30 }),
+  );
+  const closeWith = (runId, outcome, extra) =>
+    world.autopilot('run-close', { cwd: world.repo, runId, outcome, ...extra });
+  // With a recorded plan `package-planned` would close without the guard.
+  const plan = world.writePlan(thread);
+  await world.ok(recordPlan(world, thread, plan));
+  const before = world.snapshot();
+  for (const [outcome, extra, message] of [
+    ['package-planned', {}, /waitingFor is allowed only with no-pull-request/],
+    ['pull-request', { pullRequest: 7 }, /waitingFor is allowed only with no-pull-request/],
+    ['no-pull-request', { waitingFor: 'time' }, /waitingFor/],
+    ['no-pull-request', { waitingFor: null }, /waitingFor/],
+  ]) {
+    const refused = await closeWith(thread.runId, outcome, { waitingFor: 'capacity', ...extra });
+    const label = JSON.stringify([outcome, extra, refused]);
+    assert.equal(refused.error?.code, 'INVALID_INPUT', label);
+    assert.match(refused.error.message, message, label);
+  }
+  assert.deepEqual(world.snapshot(), before, 'nothing closed');
+
+  const closed = await world.ok(
+    closeWith(thread.runId, 'no-pull-request', { waitingFor: 'capacity' }),
+  );
+  assert.equal(closed.waitingFor, 'capacity');
+  assert.equal(Object.hasOwn(world.ledger(thread.runId), 'wait'), false);
+  const read = await packageLedgerOf(world, thread.runId);
+  assert.deepEqual(
+    [read.state, read.wait, read.heldSince, read.waitingFor],
+    ['closed', null, heldSince, 'capacity'],
+  );
+
+  const plain = await world.startThread(3);
+  await world.ok(waitRecord(world, plain.runId, { kind: 'gate', minutes: 30 }));
+  const without = await world.ok(closeWith(plain.runId, 'no-pull-request'));
+  assert.equal(Object.hasOwn(without, 'waitingFor'), false);
+  const plainRead = await packageLedgerOf(world, plain.runId);
+  assert.deepEqual([plainRead.wait, plainRead.waitingFor], [null, null]);
+
+  const { runId: ordinary } = await world.ok(
+    world.autopilot('run-init', {
+      cwd: world.repo,
+      source: { kind: 'issue', issue: 42, repository: packageRun.REPOSITORY },
+      visibility: 'private',
+      language: 'en',
+    }),
+  );
+  const refused = await closeWith(ordinary, 'no-pull-request', { waitingFor: 'capacity' });
+  assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify(refused));
+  assert.match(refused.error.message, /waitingFor is allowed only in a concept run/);
+  assert.equal(world.ledger(ordinary).status, 'open');
 });

@@ -7,13 +7,16 @@
 //                       plan-reviewed|package-plan-record|delivery-record|delivery-confirm|
 //                       consent-check|run-check|pr-appendix|appendix-merge|plan-copy-restore|
 //                       run-close|ledger-list|ledger-prune|implementation-claim-acquire|
-//                       intent-gate|awaiting-approval-record|attempt-order|attempt-record>
+//                       intent-gate|awaiting-approval-record|attempt-order|attempt-record|
+//                       wait-record>
 //   (one JSON object on stdin; `appendix-merge` takes `{cwd, runId, appendixSha256, body}`,
 //   `plan-reviewed` and `plan-copy-restore` take `{cwd, runId, sourceRoot}`,
 //   `package-plan-record` takes `{cwd, runId, checkout, planPath, planSha256, verdict, reason}` for a
 //   `concept-package` source, whose `run-init` needs
 //   `conceptDispatch: {conceptRunId, package, dispatchId, checkout}`,
-//   `delivery-base-check` takes `{cwd, runId, headOid, baseRef}`)
+//   `delivery-base-check` takes `{cwd, runId, headOid, baseRef}`,
+//   `wait-record` takes `{cwd, runId, kind, minutes?}` in a concept run, `kind` `gate`, `capacity` or
+//   `none`, and fails with HOLD_LIMIT once the run's capacity holds exceed their total time)
 // Writes exactly one `{ ok, operation, data | error }` envelope line to stdout and exits non-zero
 // on failure: 2 for a rejected input or score set or a run that is not open, 1 otherwise. Input never travels as
 // command-line arguments; only the operation name does. The ledger operations run their

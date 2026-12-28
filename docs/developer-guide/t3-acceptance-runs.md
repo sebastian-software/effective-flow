@@ -73,7 +73,8 @@ from a requested timeout or an estimate.
 ### Waits for work started during a run
 
 This section covers tests, builds and other work that the thread or its native sub-agents start
-during a run. Launched T3 threads keep `t3_thread_wait`, and PR waits keep the rules in "When a run
+during a run. Launched T3 threads keep `t3_thread_wait` (the observer of a concept run is the
+exception below), and PR waits keep the rules in "When a run
 needs its own thread"; `Monitor` and background waits are not PR waits, with one exception: where
 the host rejects `watch_pull_request`, or a `merge-gate` wait takes the no-wake switch because only
 non-required checks or bots are pending, the owning thread's bounded `pr-wake-wait` background wake
@@ -81,6 +82,14 @@ is the sanctioned PR wake. A further exception applies to the no-wake stop, not 
 waits: on a build and driver the qualification record admits, a `merge-gate` wait of case N1 or N2
 suspends under the ordinary host watch and starts no background wake
 ([ADR](../adr/t3-background-pr-wake.md)).
+
+The observer of a concept run does not rely on `t3_thread_wait` for its package threads. Right after
+`dispatch-launched` it starts one thread waiter per launch in the background, `concept-run.mjs
+thread-wait`, with a limit of 60 minutes for a planning thread and 110 for an implementation thread
+and, where the host takes one, a background timeout five minutes above it. The waiter ends on the
+thread's closed ledger, on a thread that never started or at the limit; every wake is only a hint.
+[`concept-run-thread-wait`](../../src/shared/concept-run-thread-wait.md) owns how its results are
+read, when the thread itself is read and when `threadEnded: true` may be passed.
 
 A native sub-agent brief that the maintainer or the owning thread writes by hand carries the rule
 below. Shipped worker briefs follow their `src/` contracts; a gap there goes to a separate `src/`
@@ -318,7 +327,7 @@ becomes `candidate` through a commit.
 
 **Setup.** Run on a released build in which the row under test is `candidate`, in the host and
 driver of the row, as an interactive top-level session; a non-interactive session is never
-eligible. Request the run by starting the tool with a message that carries the exact line
+eligible for an acceptance run. Request the run by starting the tool with a message that carries the exact line
 `Long-gate acceptance run`; after the first `row-candidate` verdict, confirm the one question that
 names the row. Use a fixture whose mandated combined gate
 outlasts the foreground limit, and a trusted pull request (author passing the author-trust rule,

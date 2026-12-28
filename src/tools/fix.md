@@ -375,6 +375,8 @@ Never reinitialize the record on re-entry. Only this owning run selects full sco
 decisions. Use the first slot only on initial verification and only with a persisted
 `firstFullUsed: false`. Durably write and read back `firstFullUsed: true` before that handoff.
 A blocked write, unknown launch or result, timeout or deferred handoff never frees a slot.
+Only a suite proven `not executed (capacity)` does: a retry or capacity-hold repeat of that
+launch keeps the reservation, and once none follows, durably write its flag back to `false`.
 Resume a deferred run through its existing record and reservation. While a prior full run is
 pending or its launch or termination is unknown, start no other full run.
 

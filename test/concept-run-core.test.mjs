@@ -25,9 +25,13 @@ import {
 } from '../src/scripts/concept-run-approval-core.mjs';
 import {
   CONCEPT_RUN_OPERATIONS,
+  MAX_BAD_READINGS,
   MAX_NOTES,
   MAX_NOTE_LENGTH,
+  MAX_WAIT_LIMIT_MINUTES,
+  NOT_STARTED_MS,
   NO_VERIFIED_MERGE_ROUTE,
+  WAIT_POLL_MS,
   executeOperation,
   exitCodeFor,
 } from '../src/scripts/concept-run-core.mjs';
@@ -639,7 +643,14 @@ const WRITES = [
 test('every writing operation refuses another thread with NOT_OBSERVER', async (t) => {
   const writing = CONCEPT_RUN_OPERATIONS.filter(
     (name) =>
-      !['start-check', 'open', 'dispatch-check', 'package-context', 'run-read'].includes(name),
+      ![
+        'start-check',
+        'open',
+        'dispatch-check',
+        'package-context',
+        'thread-wait',
+        'run-read',
+      ].includes(name),
   );
   assert.deepEqual(WRITES.map(([name]) => name).sort(), [...writing].sort());
   for (const [operation, prepare] of WRITES) {
@@ -1213,4 +1224,558 @@ test('the CLI writes one envelope and reads ledgers for package-collect', async 
   await main(['nope'], io({}));
   assert.equal(lines.length, 2);
   assert.deepEqual(exits, [2]);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Thread waiter
+
+const BROKEN = '{ broken';
+const MINUTE = 60 * 1000;
+// Sleeps of one minute of readings: reading n + 1 follows sleep n, 30 seconds later each.
+const readingsPerMinute = MINUTE / WAIT_POLL_MS;
+
+// Runs a waiter on an injected clock. `steps[n]` changes the world during the n-th sleep. Between two
+// steps, and up to the end, the runtime directory stays byte-identical.
+async function waitFor(world, dispatchId, { limitMinutes = 60, steps = {}, deps = {} } = {}) {
+  const started = world.clock;
+  const sleeps = [];
+  let expected = world.snapshot();
+  const envelope = await world.run(
+    'thread-wait',
+    { dispatchId, limitMinutes },
+    {
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        assert.ok(sleeps.length <= 300, 'the waiter passed every limit');
+        assert.deepEqual(world.snapshot(), expected, 'the waiter wrote');
+        world.clock += ms;
+        await steps[sleeps.length]?.();
+        expected = world.snapshot();
+      },
+      ...deps,
+    },
+  );
+  assert.deepEqual(world.snapshot(), expected, 'the waiter wrote');
+  return { envelope, data: envelope.data, sleeps, elapsed: world.clock - started };
+}
+
+async function waiterWorld(t) {
+  const world = await createWorld(t);
+  await world.openRun();
+  return world;
+}
+
+async function launchedThread(t) {
+  const world = await waiterWorld(t);
+  const thread = await world.startThread(1);
+  return { world, thread };
+}
+
+// A dispatch whose thread never ran `run-init`, so it has no receipt.
+async function silentDispatch(t) {
+  const world = await waiterWorld(t);
+  const { dispatchId } = await world.ok(world.dispatch(1));
+  return { world, thread: { number: 1, dispatchId } };
+}
+
+const ledgerPath = (world, thread) => join(world.ledgerDir, thread.runId, 'run.json');
+const waitOf = (world, thread, kind, minutes) =>
+  world.ok(world.autopilot('wait-record', { cwd: world.repo, runId: thread.runId, kind, minutes }));
+// Damages a file and returns its repair.
+function damage(target) {
+  const content = readFileSync(target, 'utf8');
+  writeFileSync(target, BROKEN);
+  return () => writeFileSync(target, content);
+}
+
+test('the waiter constants bound its interval, limit, start time and bad readings', () => {
+  assert.deepEqual(
+    [WAIT_POLL_MS, MAX_WAIT_LIMIT_MINUTES, NOT_STARTED_MS, MAX_BAD_READINGS],
+    [30_000, 110, 15 * MINUTE, 3],
+  );
+});
+
+describe('thread-wait result', () => {
+  const identity = (world, thread) => ({
+    conceptRunId: world.conceptRunId,
+    package: 1,
+    dispatchId: thread.dispatchId,
+  });
+
+  test('run-closed once the concept run is closed', async (t) => {
+    const { world, thread } = await launchedThread(t);
+    const { data } = await waitFor(world, thread.dispatchId, {
+      steps: { 2: () => world.ok(world.observe('close')) },
+    });
+    assert.deepEqual(data, { ...identity(world, thread), result: 'run-closed' });
+  });
+
+  for (const [label, dispatchResult, settle] of [
+    [
+      'a collected plan',
+      'planned',
+      async (world, thread) => {
+        const plan = world.writePlan(thread);
+        await world.ok(world.autopilot('package-plan-record', world.recordInput(thread, plan)));
+        await world.ok(world.close(thread.runId, 'package-planned'));
+        await world.ok(world.collect(thread));
+      },
+    ],
+    [
+      'a blocked plan',
+      'blocked',
+      async (world, thread) => {
+        await world.ok(world.close(thread.runId, 'no-pull-request'));
+        await world.ok(world.collect(thread));
+      },
+    ],
+    [
+      'a dispatch given up',
+      'lost',
+      (world, thread) => world.ok(world.collect(thread, { threadEnded: true })),
+    ],
+  ]) {
+    test(`resolved with ${dispatchResult} for ${label}`, async (t) => {
+      const { world, thread } = await launchedThread(t);
+      const { data } = await waitFor(world, thread.dispatchId, {
+        steps: { 1: () => settle(world, thread) },
+      });
+      assert.deepEqual(data, { ...identity(world, thread), result: 'resolved', dispatchResult });
+    });
+  }
+
+  test('resolved as lost for a revoked receipt whose record write is missing', async (t) => {
+    const { world, thread } = await silentDispatch(t);
+    const unwritten = readFileSync(world.recordPath(), 'utf8');
+    await world.ok(world.collect(thread, { threadEnded: true }));
+    writeFileSync(world.recordPath(), unwritten);
+    const { data, sleeps } = await waitFor(world, thread.dispatchId);
+    assert.deepEqual([data.result, data.dispatchResult], ['resolved', 'lost']);
+    assert.deepEqual(sleeps, []);
+  });
+
+  test('closed with the outcome of a thread that made no commit', async (t) => {
+    const { world, thread } = await launchedThread(t);
+    const head = git(thread.checkout, 'rev-parse', 'HEAD');
+    const { data, elapsed } = await waitFor(world, thread.dispatchId, {
+      steps: {
+        3: async () => {
+          const plan = world.writePlan(thread);
+          await world.ok(world.autopilot('package-plan-record', world.recordInput(thread, plan)));
+          await world.ok(world.close(thread.runId, 'package-planned'));
+        },
+      },
+    });
+    assert.deepEqual(data, {
+      ...identity(world, thread),
+      result: 'closed',
+      outcome: 'package-planned',
+      blocker: null,
+      waitingFor: null,
+    });
+    assert.equal(git(thread.checkout, 'rev-parse', 'HEAD'), head);
+    assert.equal(elapsed, 3 * WAIT_POLL_MS);
+  });
+
+  test('closed with the blocker of a blocked thread', async (t) => {
+    const { world, thread } = await launchedThread(t);
+    await world.ok(
+      world.autopilot('blocker-record', {
+        cwd: world.repo,
+        runId: thread.runId,
+        kind: 'validation-red',
+        summary: 'The suite stayed red.',
+        site: 'S-GBLD',
+      }),
+    );
+    await world.ok(world.close(thread.runId, 'no-pull-request'));
+    const { data } = await waitFor(world, thread.dispatchId);
+    assert.equal(data.result, 'closed');
+    assert.equal(data.outcome, 'no-pull-request');
+    assert.equal(data.blocker.kind, 'validation-red');
+    assert.equal(data.waitingFor, null);
+  });
+
+  test('closed with waitingFor of a thread that ran out of capacity', async (t) => {
+    const { world, thread } = await launchedThread(t);
+    await waitOf(world, thread, 'capacity', 30);
+    const { data } = await waitFor(world, thread.dispatchId, {
+      steps: {
+        1: () => world.ok(world.close(thread.runId, 'no-pull-request', { waitingFor: 'capacity' })),
+      },
+    });
+    assert.deepEqual(
+      [data.result, data.outcome, data.blocker, data.waitingFor],
+      ['closed', 'no-pull-request', null, 'capacity'],
+    );
+  });
+
+  for (const [unreadable, label, spoil] of [
+    ['record', 'a damaged record', (world) => writeFileSync(world.recordPath(), BROKEN)],
+    [
+      'receipt',
+      'a damaged receipt',
+      (world, thread) => writeFileSync(world.receiptPath(thread.dispatchId), BROKEN),
+    ],
+    [
+      'ledger',
+      'a damaged ledger',
+      (world, thread) => writeFileSync(ledgerPath(world, thread), BROKEN),
+    ],
+    [
+      'ledger',
+      'a used receipt without a ledger',
+      (world, thread) => rmSync(join(world.ledgerDir, thread.runId), { recursive: true }),
+    ],
+  ]) {
+    test(`invalid after three readings of ${label}`, async (t) => {
+      const { world, thread } = await launchedThread(t);
+      const { data, sleeps } = await waitFor(world, thread.dispatchId, {
+        steps: { 1: () => spoil(world, thread) },
+      });
+      assert.deepEqual(data, { ...identity(world, thread), result: 'invalid', unreadable });
+      // The reading after the first sleep is the first bad one.
+      assert.equal(sleeps.length, MAX_BAD_READINGS);
+    });
+  }
+
+  test('one bad reading, or two, a good one and two more, do not end the waiter', async (t) => {
+    for (const target of ['record', 'receipt', 'ledger']) {
+      const { world, thread } = await launchedThread(t);
+      const path = {
+        record: world.recordPath(),
+        receipt: world.receiptPath(thread.dispatchId),
+        ledger: ledgerPath(world, thread),
+      }[target];
+      let repair;
+      const { data, sleeps } = await waitFor(world, thread.dispatchId, {
+        steps: {
+          1: () => (repair = damage(path)),
+          2: () => repair(),
+          3: () => (repair = damage(path)),
+          5: () => repair(),
+          6: () => (repair = damage(path)),
+          8: () => repair(),
+          9: () => world.ok(world.close(thread.runId, 'no-pull-request')),
+        },
+      });
+      assert.equal(data.result, 'closed', target);
+      assert.equal(sleeps.length, 9, target);
+    }
+  });
+
+  // A runner that, while `broken` is true, answers as `process-runner.mjs` does for a Git call that
+  // cannot be started: no status, no output and the `error`.
+  function flakyRunner(world) {
+    const real = world.deps().runner;
+    const flaky = { broken: false, failed: 0 };
+    flaky.runner = (...args) => {
+      if (!flaky.broken) return real(...args);
+      flaky.failed += 1;
+      const error = Object.assign(new Error('spawn git EAGAIN'), { code: 'EAGAIN' });
+      return { status: null, stdout: '', stderr: '', error };
+    };
+    return flaky;
+  }
+
+  test('a Git call that fails once after the first reading does not end the waiter', async (t) => {
+    const { world, thread } = await launchedThread(t);
+    const flaky = flakyRunner(world);
+    const { envelope, sleeps } = await waitFor(world, thread.dispatchId, {
+      deps: { runner: flaky.runner },
+      steps: {
+        1: () => (flaky.broken = true),
+        2: () => (flaky.broken = false),
+        3: () => world.ok(world.close(thread.runId, 'no-pull-request')),
+      },
+    });
+    assert.ok(flaky.failed > 0, 'a reading failed');
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+    assert.equal(envelope.data.result, 'closed');
+    assert.equal(sleeps.length, 3);
+  });
+
+  test('Git calls that fail in three readings in a row end the waiter as invalid', async (t) => {
+    const { world, thread } = await launchedThread(t);
+    const flaky = flakyRunner(world);
+    const { envelope, sleeps } = await waitFor(world, thread.dispatchId, {
+      deps: { runner: flaky.runner },
+      steps: { 1: () => (flaky.broken = true) },
+    });
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+    assert.deepEqual(envelope.data, {
+      ...identity(world, thread),
+      result: 'invalid',
+      unreadable: 'record',
+    });
+    assert.equal(sleeps.length, MAX_BAD_READINGS);
+  });
+
+  test('not-started when no receipt exists 15 minutes after the start', async (t) => {
+    const { world, thread } = await silentDispatch(t);
+    const { data, elapsed } = await waitFor(world, thread.dispatchId);
+    assert.deepEqual(data, { ...identity(world, thread), result: 'not-started' });
+    assert.equal(elapsed, NOT_STARTED_MS);
+  });
+
+  test('a thread that starts just before the 15 minutes is no not-started', async (t) => {
+    const { world, thread } = await silentDispatch(t);
+    const late = NOT_STARTED_MS / WAIT_POLL_MS - 1;
+    const { data } = await waitFor(world, thread.dispatchId, {
+      limitMinutes: 20,
+      steps: {
+        [late]: () =>
+          world.ok(
+            world.autopilot(
+              'run-init',
+              world.initInput({ checkout: world.worktree(), dispatchId: thread.dispatchId }),
+            ),
+          ),
+      },
+    });
+    assert.equal(data.result, 'limit');
+  });
+
+  test('limit with no wait, a current wait or an overdue wait', async (t) => {
+    for (const [label, minutes, limitMinutes, overdue] of [
+      ['no wait', null, 2, null],
+      ['current wait', 30, 2, false],
+      // The wait of one minute ends after eleven minutes with its reserve.
+      ['at its end', 1, 11, false],
+      ['overdue', 1, 12, true],
+    ]) {
+      const { world, thread } = await launchedThread(t);
+      const recorded = minutes === null ? null : await waitOf(world, thread, 'gate', minutes);
+      const { data, elapsed } = await waitFor(world, thread.dispatchId, { limitMinutes });
+      assert.deepEqual(
+        data,
+        {
+          ...identity(world, thread),
+          result: 'limit',
+          wait: recorded === null ? null : { ...recorded.wait, overdue },
+        },
+        label,
+      );
+      assert.equal(elapsed, limitMinutes * MINUTE, label);
+    }
+  });
+
+  test('limit with no wait for a short limit on a thread that has not started', async (t) => {
+    const { world, thread } = await silentDispatch(t);
+    const { data } = await waitFor(world, thread.dispatchId, { limitMinutes: 14 });
+    assert.deepEqual([data.result, data.wait], ['limit', null]);
+  });
+
+  test('the last sleep ends at the limit', async (t) => {
+    const { world, thread } = await launchedThread(t);
+    const { data, sleeps } = await waitFor(world, thread.dispatchId, {
+      limitMinutes: 1,
+      // A slow reading: 15 seconds pass besides the first sleep.
+      steps: { 1: () => (world.clock += 15_000) },
+    });
+    assert.equal(data.result, 'limit');
+    assert.deepEqual(sleeps, [WAIT_POLL_MS, 15_000]);
+  });
+
+  test('the limit is a whole number of minutes from 1 to 110', async (t) => {
+    const { world, thread } = await launchedThread(t);
+    const longest = await waitFor(world, thread.dispatchId, { limitMinutes: 110 });
+    assert.equal(longest.data.result, 'limit');
+    assert.equal(longest.elapsed, 110 * MINUTE);
+    for (const limitMinutes of [0, 111, 1.5, -1, '10', undefined]) {
+      const refused = await world.run('thread-wait', {
+        dispatchId: thread.dispatchId,
+        ...(limitMinutes === undefined ? {} : { limitMinutes }),
+      });
+      assert.equal(refused.error?.code, 'INVALID_INPUT', String(limitMinutes));
+      assert.equal(exitCodeFor(refused), 2);
+    }
+  });
+});
+
+// Invariant: when several results hold at one reading, the first row of the result table wins:
+// run-closed, resolved, closed, invalid, not-started, limit.
+describe('thread-wait precedence', () => {
+  const closeRun = (world) => world.ok(world.observe('close'));
+  const closeLedger = (world, thread) => world.ok(world.close(thread.runId, 'no-pull-request'));
+  const collectBlocked = async (world, thread) => {
+    await closeLedger(world, thread);
+    await world.ok(world.collect(thread));
+  };
+  const spoilReceipt = (world, thread) =>
+    writeFileSync(world.receiptPath(thread.dispatchId), BROKEN);
+  const lastReading = readingsPerMinute;
+
+  async function resultOf(world, thread, options) {
+    const { data, sleeps } = await waitFor(world, thread.dispatchId, options);
+    return { result: data.result, unreadable: data.unreadable, sleeps: sleeps.length };
+  }
+
+  for (const [label, expected, arrange] of [
+    [
+      'run-closed over resolved',
+      'run-closed',
+      async (world, thread) => {
+        await collectBlocked(world, thread);
+        await closeRun(world);
+      },
+    ],
+    [
+      'run-closed over closed',
+      'run-closed',
+      async (world, thread) => {
+        await closeLedger(world, thread);
+        await closeRun(world);
+      },
+    ],
+    [
+      'run-closed over invalid',
+      'run-closed',
+      async (world, thread) => {
+        spoilReceipt(world, thread);
+        await closeRun(world);
+      },
+    ],
+    ['resolved over closed', 'resolved', (world, thread) => collectBlocked(world, thread)],
+    [
+      'resolved over invalid',
+      'resolved',
+      async (world, thread) => {
+        await collectBlocked(world, thread);
+        spoilReceipt(world, thread);
+      },
+    ],
+    [
+      'closed over a damaged record',
+      'closed',
+      async (world, thread) => {
+        await closeLedger(world, thread);
+        writeFileSync(world.recordPath(), BROKEN);
+      },
+    ],
+  ]) {
+    test(`${label} at the first reading`, async (t) => {
+      const { world, thread } = await launchedThread(t);
+      await arrange(world, thread);
+      const found = await resultOf(world, thread);
+      assert.deepEqual([found.result, found.sleeps], [expected, 0]);
+    });
+  }
+
+  for (const [label, expected, change] of [
+    ['run-closed over limit', 'run-closed', (world) => closeRun(world)],
+    ['resolved over limit', 'resolved', collectBlocked],
+    ['closed over limit', 'closed', closeLedger],
+  ]) {
+    test(`${label} at the last reading`, async (t) => {
+      const { world, thread } = await launchedThread(t);
+      const found = await resultOf(world, thread, {
+        limitMinutes: 1,
+        steps: { [lastReading]: () => change(world, thread) },
+      });
+      assert.deepEqual([found.result, found.sleeps], [expected, lastReading]);
+    });
+  }
+
+  test('closed over invalid at the reading that would be the third bad one', async (t) => {
+    const { world, thread } = await launchedThread(t);
+    let repair;
+    const found = await resultOf(world, thread, {
+      steps: {
+        1: () => (repair = damage(ledgerPath(world, thread))),
+        3: async () => {
+          repair();
+          await closeLedger(world, thread);
+        },
+      },
+    });
+    assert.deepEqual([found.result, found.sleeps], ['closed', 3]);
+  });
+
+  test('invalid over limit when the third bad reading is the last one', async (t) => {
+    const { world, thread } = await launchedThread(t);
+    const found = await resultOf(world, thread, {
+      limitMinutes: 1,
+      // The readings at 0, 30 and 60 seconds are bad: the third one is at the limit.
+      deps: {
+        readPackageLedger: async () => ({ state: 'invalid' }),
+      },
+    });
+    assert.deepEqual([found.result, found.unreadable], ['invalid', 'ledger']);
+  });
+
+  test('invalid over not-started for a damaged record without a receipt', async (t) => {
+    const { world, thread } = await silentDispatch(t);
+    const found = await resultOf(world, thread, {
+      steps: {
+        // Three bad readings end at 15 minutes, where the start would be overdue too.
+        [NOT_STARTED_MS / WAIT_POLL_MS - 2]: () => writeFileSync(world.recordPath(), BROKEN),
+      },
+    });
+    assert.deepEqual([found.result, found.unreadable], ['invalid', 'record']);
+    assert.equal(found.sleeps, NOT_STARTED_MS / WAIT_POLL_MS);
+  });
+
+  for (const [label, expected, change] of [
+    ['run-closed over not-started', 'run-closed', (world) => closeRun(world)],
+    [
+      'resolved over not-started',
+      'resolved',
+      (world, thread) => world.ok(world.collect(thread, { threadEnded: true })),
+    ],
+    ['not-started over limit', 'not-started', () => {}],
+  ]) {
+    test(`${label} at 15 minutes`, async (t) => {
+      const { world, thread } = await silentDispatch(t);
+      const at = NOT_STARTED_MS / WAIT_POLL_MS;
+      const found = await resultOf(world, thread, {
+        limitMinutes: 15,
+        steps: { [at]: () => change(world, thread) },
+      });
+      assert.deepEqual([found.result, found.sleeps], [expected, at]);
+    });
+  }
+});
+
+test('thread-wait refuses an unknown run or dispatch and a run of another repository', async (t) => {
+  const { world, thread } = await launchedThread(t);
+  const unknownRun = await world.run('thread-wait', {
+    conceptRunId: 'cr-20261228T090000Z-00000000',
+    dispatchId: thread.dispatchId,
+    limitMinutes: 1,
+  });
+  assert.equal(unknownRun.error?.code, 'RUN_NOT_OPEN', JSON.stringify(unknownRun));
+  assert.equal(exitCodeFor(unknownRun), 1);
+  const { envelope, sleeps } = await waitFor(world, 'pd-00000000000000aa');
+  assert.equal(envelope.error?.code, 'DISPATCH_INVALID', JSON.stringify(envelope));
+  assert.equal(envelope.error.details.reason, 'unknown');
+  assert.equal(exitCodeFor(envelope), 1);
+  assert.deepEqual(sleeps, []);
+  world.editRecord((record) => (record.repository = join(world.container, 'elsewhere')));
+  const foreign = await waitFor(world, thread.dispatchId);
+  assert.equal(foreign.envelope.error?.code, 'RUN_RECORD_INVALID', JSON.stringify(foreign));
+  assert.equal(exitCodeFor(foreign.envelope), 1);
+});
+
+test('the CLI ends a waiter with one envelope and exit 0', async (t) => {
+  const { world, thread } = await launchedThread(t);
+  await world.ok(world.close(thread.runId, 'no-pull-request'));
+  const lines = [];
+  const exits = [];
+  await main(['thread-wait'], {
+    input: {
+      runtimeRoot: world.repo,
+      cwd: world.repo,
+      conceptRunId: world.conceptRunId,
+      dispatchId: thread.dispatchId,
+      limitMinutes: 1,
+    },
+    stdout: { write: (line) => lines.push(line) },
+    stderr: { write: () => {} },
+    setExitCode: (code) => exits.push(code),
+    deps: { now: () => world.clock },
+  });
+  assert.equal(lines.length, 1);
+  assert.equal(JSON.parse(lines[0]).data.result, 'closed', lines[0]);
+  assert.ok(exits.every((code) => code === 0));
 });

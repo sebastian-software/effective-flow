@@ -24,8 +24,9 @@ Any stop here names its cause and creates no ledger. In this order:
    work package 6 of the concept autopilot adds it. Only `plan` continues.
 4. Make the `run-init` call of Phase 1 with
    `source: {kind: "concept-package", repository: <repository>}` and additionally
-   `conceptDispatch: {conceptRunId, package, dispatchId, checkout}`. The helper repeats the check and
-   uses the dispatch up. An error stops; there is no second attempt with the same line.
+   `conceptDispatch: {conceptRunId, package, dispatchId, checkout}`. `visibility` is the repository
+   visibility of preflight step 6 (`public`, `private` or `unknown`), never `data.visibility` of
+   step 1. The helper repeats the check and uses the dispatch up. An error stops; there is no second attempt with the same line.
 
 From here every failure is a blocker, recorded and closed as `autopilot-blockers` "Planning run of a
 concept package" says.

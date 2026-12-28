@@ -11,7 +11,7 @@ loop, poll an output file or a log, or replace a missing supported wait with a b
 | Capacity backoff             | Any position admitted by the site   | Any                                                       | One foreground wait under "Foreground waits", only within the existing retry budget.                                                                                                                 |
 | Post-merge issue observation | Any position admitted by the site   | Any                                                       | Use the bounded foreground grace period in `issue-post-merge-observation`.                                                                                                                           |
 | Long command                 | Top level                           | T3 Code, Claude driver                                    | Start a host background command and await its task with `t3_background_wait`.                                                                                                                        |
-| Long command                 | Top level                           | T3 Code, Codex driver                                     | Start a host background command and end the turn. T3's completion notification resumes the run.                                                                                                      |
+| Long command                 | Top level                           | T3 Code, Codex driver                                     | Start a background command as "Codex under T3 Code" says and end the turn. T3 resumes the run when it exits.                                                                                         |
 | Long command                 | Top level                           | Native Claude Code                                        | Start a background Bash command and end the turn. Its completion notification wakes the run.                                                                                                         |
 | Long command                 | Top level                           | Native Codex or a host without a verified completion wait | Leave it unstarted and hand back to the user as not run.                                                                                                                                             |
 | Long command                 | Delegated orchestrator              | Any                                                       | Leave it unstarted. Hand it up only at a site admitted by `deferred-gate-continuation`; otherwise report it as not run.                                                                              |
@@ -21,7 +21,26 @@ loop, poll an output file or a log, or replace a missing supported wait with a b
 | Child result                 | Top level                           | T3 Code with admitted leaf transport                      | Follow the admitted transport's task continuation.                                                                                                                                                   |
 | Child result                 | Delegated orchestrator              | Native sub-agent transport                                | Claude `Agent` or `Task` in the foreground. Codex native `wait_agent` on the child until terminal. Honour host prohibitions on native agents. T3 delegate transport is unavailable at this position. |
 | Publication thread           | Top level at a publication site     | T3 Code                                                   | Use the bounded thread wait in `pr-publication-thread`.                                                                                                                                              |
+| Launched package thread      | Top-level observer of a concept run | T3 Code                                                   | Start the thread waiter of `concept-run-thread-wait` in the long-command form of this host.                                                                                                          |
+| Capacity hold                | Top-level thread of a concept run   | T3 Code                                                   | One background wait per hold of `concept-run-rules` "Long checks", in the long-command form of this host.                                                                                            |
 | Qualified self-report reply  | Observer at a qualified send site   | Native Claude Code                                        | Use the short foreground receive window in `focus-session-contract`.                                                                                                                                 |
+
+**Codex under T3 Code.** This covers only the top-level "Long command" row and the waits that use its
+form. In a foreground wait, and in every leaf or delegated orchestrator, continuing the same session
+after its yield is the same foreground call. The background command is an ordinary `exec_command` call with a short
+`yield_time_ms`: when it returns a session ID while the command still runs, that session is the
+background command. There is no separate tool and no `t3_background_wait`. End the turn without
+polling the session through `write_stdin`. The host sets no time limit on that session and the call
+takes none, so every rule that asks for a background timeout is met without one and never leaves the
+command unstarted; the command's own limit, such as a runner's `--timeout`, still applies.
+
+State a background timeout above the command's own duration with every background command: Claude
+Code otherwise ends it after 30 minutes.
+
+```lazy-include
+concept-run-thread-wait
+when: the observer of a concept run launched a package thread, or a thread waiter ended
+```
 
 ### Foreground waits
 

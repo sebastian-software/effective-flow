@@ -6,7 +6,7 @@
 //
 //   command-run eligibility {host, harnessFamily, installKind, delegationState, callerGrant,
 //                            sessionMode, forPr, prAuthorTrusted?, headRepoIsBase?,
-//                            acceptanceRun?}
+//                            acceptanceRun?, autopilotRun?: {cwd, runId}}
 //   command-run register    {cwd, sessionId, workflow, round, executionRoot, entries, deferral,
 //                            resume?, previous?}
 //   command-run attach      {cwd, sessionId, runId, token, hostTaskId, start}
@@ -17,10 +17,12 @@
 //   command-run list        {cwd, sessionId?}
 //   command-run prune       {cwd, items: [{runId, hostTask?}]}
 //
-// `eligibility` is a pure lookup: it checks that the caller's environment facts are consistent and
+// `eligibility` only reads: it checks that the caller's environment facts are consistent and
 // looks the host x harness family x install kind row up in `long-check-host-qualification.json`
 // beside this module. It proves nothing about the environment. A transport child and every
-// non-interactive or headless session are `ineligible`; a delegated orchestrator is eligible only
+// non-interactive or headless session are `ineligible`, with one exception: a top-level thread of an
+// open concept run on T3 Code names its run in `autopilotRun`, and `run-check` of `autopilot-core.mjs`
+// must return `conceptRun` for it (reason `concept-run`). A delegated orchestrator is eligible only
 // with its caller's grant (`callerGrant: true`); a pull-request site (`forPr: true`) only with both
 // trust facts literally `true` (`untrusted-head` otherwise). A `qualified` row admits; a
 // `candidate` row admits only an opted-in acceptance run (`acceptanceRun: true`, reason
@@ -194,6 +196,9 @@ export const ELIGIBILITY_REASONS = Object.freeze([
 // The one reason besides `null` that accompanies an `eligible` verdict: a `candidate` row admitting
 // an opted-in acceptance run. It is no refusal reason, so it stays out of ELIGIBILITY_REASONS.
 export const ACCEPTANCE_RUN_REASON = 'acceptance-run';
+// The reason of an admitted thread of an open concept run, which exists only on T3 Code.
+export const CONCEPT_RUN_REASON = 'concept-run';
+const CONCEPT_RUN_HOST = 't3-code';
 export const QUALIFICATION_ROW_KEYS = Object.freeze([
   'host',
   'harnessFamily',
@@ -607,7 +612,8 @@ export function validateLongCheckHostQualification(table, options = {}) {
   return Object.freeze(rows);
 }
 
-// The eligibility verdict for validated environment facts and table rows.
+// The eligibility verdict for validated environment facts and table rows. `facts.conceptRun` is the
+// proven membership in an open concept run.
 export function decideEligibility(facts, rows) {
   const result = (verdict, reason, row) => ({
     verdict,
@@ -630,7 +636,11 @@ export function decideEligibility(facts, rows) {
     return verdict('inconsistent-caller-grant');
   }
   if (facts.delegationState === 'transport-child') return verdict('transport-child');
-  if (facts.sessionMode !== 'interactive') return verdict('session-mode');
+  const conceptRun =
+    facts.sessionMode === 'non-interactive' &&
+    facts.conceptRun === true &&
+    facts.host === CONCEPT_RUN_HOST;
+  if (facts.sessionMode !== 'interactive' && !conceptRun) return verdict('session-mode');
   if (facts.delegationState === 'delegated-orchestrator' && !facts.callerGrant) {
     return verdict('no-caller-grant');
   }
@@ -642,7 +652,7 @@ export function decideEligibility(facts, rows) {
       candidate.installKind === facts.installKind,
   );
   if (!row) return verdict('no-row');
-  if (row.outcome === 'qualified') return admit(null, row);
+  if (row.outcome === 'qualified') return admit(conceptRun ? CONCEPT_RUN_REASON : null, row);
   if (row.outcome === 'candidate' && facts.acceptanceRun) return admit(ACCEPTANCE_RUN_REASON, row);
   return verdict(`row-${row.outcome}`, row);
 }
@@ -895,6 +905,40 @@ export async function capLog(context, target) {
 // ---------------------------------------------------------------------------------------------
 // Operations
 
+// The `autopilotRun` fact, `null` when absent. Only a top-level thread without a person states it.
+function requireAutopilotRun(value, facts) {
+  if (value === undefined) return null;
+  if (
+    !hasExactKeys(value, ['cwd', 'runId']) ||
+    typeof value.cwd !== 'string' ||
+    !path.isAbsolute(value.cwd) ||
+    typeof value.runId !== 'string'
+  ) {
+    fail('INVALID_INPUT', 'autopilotRun must be exactly {cwd, runId} with an absolute cwd');
+  }
+  if (
+    facts.sessionMode !== 'non-interactive' ||
+    facts.delegationState !== 'top-level' ||
+    facts.callerGrant ||
+    facts.acceptanceRun
+  ) {
+    fail(
+      'INVALID_INPUT',
+      'autopilotRun needs sessionMode non-interactive, delegationState top-level, callerGrant false and acceptanceRun false',
+    );
+  }
+  return value;
+}
+
+// Whether `run-check` finds the run open and in an open concept run; every failure is no proof. The
+// import is dynamic so that no other state helper call loads the autopilot core.
+async function conceptRunProven({ cwd, runId }, deps) {
+  const { executeOperation } = await import('./autopilot-core.mjs');
+  const { runner, env, now } = deps;
+  const checked = await executeOperation('run-check', { cwd, runId }, { runner, env, now });
+  return checked.ok && checked.data.conceptRun !== undefined;
+}
+
 // `overlay` is the test-only replacement of the shipped table, a parsed table object. The
 // dispatcher never passes it, so the shipped CLI always reads the shipped table.
 export async function commandRunEligibility(input, deps = {}, overlay) {
@@ -934,6 +978,8 @@ export async function commandRunEligibility(input, deps = {}, overlay) {
       fail('INVALID_INPUT', `${key} belongs only to a pull-request site (forPr: true)`);
     }
   }
+  const autopilotRun = requireAutopilotRun(input.autopilotRun, facts);
+  if (autopilotRun !== null) facts.conceptRun = await conceptRunProven(autopilotRun, deps);
   const rows =
     overlay === undefined
       ? await loadShippedTable(context)

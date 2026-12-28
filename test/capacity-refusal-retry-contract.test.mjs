@@ -624,3 +624,92 @@ test('refactor verified resumes rerun validation without implementation or stale
     'autopilot refactor forwarding',
   );
 });
+
+const classifyOnly = prose(readSource('shared', 'classify-only-validation.md'));
+const gateRun = prose(readSource('shared', 'top-level-gate-run.md'));
+const longChecks = prose(readSource('shared', 'concept-run-rules.md'));
+const refactorRecovery = prose(readSource('shared', 'refactor-capacity-recovery.md'));
+const deliveryConflict = prose(readSource('shared', 'autopilot-delivery-conflict.md'));
+
+// Invariant: a background gate is refused capacity only on the environment's structured launch
+// metadata for that attempt; without the proof the result keeps today's classification.
+test('a background gate is a capacity refusal only with proof of the non-start', () => {
+  includesAll(
+    classifyOnly,
+    [
+      'A command is `not executed (capacity)` only when the log, or a launch record file the handoff names, holds the structured launch metadata `environment-signature-classes` demands for exactly this attempt',
+      'Return that without a retry: the top-level thread is the executor',
+      'Without this proof the command keeps its other classification',
+    ],
+    'classify-only-validation',
+  );
+  includesAll(
+    retry,
+    ['or the top-level thread for a background gate it registered itself'],
+    'capacity-refusal-retry executor',
+  );
+  includesAll(
+    gateRun,
+    [
+      "Retry under the run's `Capacity wait:` line; a run without one resolves the budget once as that fragment says",
+      'a proven capacity refusal is no launch',
+      'is reported `not executed (capacity)`',
+    ],
+    'top-level-gate-run refused start',
+  );
+});
+
+// Invariant: the hold of a concept run is the only other way to resume; without it a run still ends
+// waiting and only a user's `Capacity resume:` line resumes.
+test('the hold is the second way to resume and every other run keeps its capacity exit', () => {
+  includesAll(
+    retry,
+    [
+      "Only a user's invocation carrying `Capacity resume:` resumes",
+      'The one other way is the capacity hold of a concept run (`concept-run-rules` "Long checks"), which comes before the run ends waiting and takes no such line',
+    ],
+    'capacity-refusal-retry explicit resume',
+  );
+  includesAll(
+    longChecks,
+    ['`run-check` still returns `conceptRun`, hold before any capacity exit'],
+    'concept-run-rules',
+  );
+  includesAll(
+    buildRun,
+    [
+      'In a concept run every capacity stop of this workflow first takes the capacity hold of `concept-run-rules` "Long checks"',
+      'A run that ends waiting returns `ABORT: waiting for capacity`',
+    ],
+    'build',
+  );
+  includesAll(
+    refactorRecovery,
+    [
+      'In a concept run the capacity hold of `concept-run-rules` "Long checks" comes next',
+      'the rest of this pause is its capacity exit',
+      'Return `ABORT: waiting for capacity`',
+    ],
+    'refactor',
+  );
+  includesAll(
+    deliveryConflict,
+    [
+      'In a concept run first take the capacity hold of `concept-run-rules` "Long checks", which repeats the recorded step 7 or 8; the rest of this paragraph is its capacity exit',
+    ],
+    'delivery-base attempt',
+  );
+});
+
+// Invariant: autopilot tells the observer a capacity close from a blocker, and never holds a second
+// time after a workflow that already held.
+test('autopilot closes a concept run with waitingFor and holds only once', () => {
+  includesAll(
+    autopilot,
+    [
+      'In a concept run add `waitingFor: "capacity"` to that `run-close`',
+      'a returned `ABORT: waiting for capacity` already has the hold of `concept-run-rules` "Long checks" behind it, so close at once and never hold again',
+    ],
+    'autopilot waiting for capacity',
+  );
+});

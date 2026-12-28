@@ -713,6 +713,11 @@ retried unchanged after 1, 2, 5, then 10 minutes.
   plan; it neither fails nor delivers. Once capacity is back, follow the local report's re-entry
   command with its `Capacity resume:` line; see
   [Troubleshooting](./troubleshooting.md#a-run-stopped-as-waiting-for-capacity).
+- In a concept run (no command starts one yet) the end of the window does not stop the thread at
+  once. It holds and makes one attempt every 30 minutes, for at most 12 hours; `0` means no hold.
+  See [Troubleshooting](./troubleshooting.md#a-run-stopped-as-waiting-for-capacity).
+- A test run that the top-level session runs in the background and the environment refused to start
+  is retried under the same window, in interactive sessions too.
 - Setting it: `/effective-flow setup` asks it in the advanced settings (block 11), or use
   `/effective-flow setup set validation.capacityWaitBudgetMinutes to 30`.
 

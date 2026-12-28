@@ -5,7 +5,7 @@
 // test-only overlay, the deferral trust rule and the qualification-table build guard.
 
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -28,6 +28,7 @@ import {
   validateLongCheckHostQualification,
 } from '../src/scripts/effective-flow-state-command-run-core.mjs';
 import { main } from '../src/scripts/effective-flow-state.mjs';
+import * as packageRun from './support/concept-run-fixtures.mjs';
 import { trustedAuthor } from '../src/scripts/issue-intake-core.mjs';
 import {
   expectError,
@@ -180,6 +181,7 @@ test('the command-run operations have closed key sets', () => {
         'prAuthorTrusted',
         'headRepoIsBase',
         'acceptanceRun',
+        'autopilotRun',
       ],
       register: [
         'cwd',
@@ -969,6 +971,163 @@ test('the CLI renders the command-run outcomes', async (t) => {
     stderr.join(''),
     /NOT_OWNER: the command-run record build-[0-9a-f]{16} is not the caller's/,
   );
+});
+
+// ---------------------------------------------------------------------------------------------
+// Eligibility of a thread of an open concept run
+
+const CONCEPT_FACTS = Object.freeze({
+  host: 't3-code',
+  harnessFamily: 'claude',
+  installKind: 'portable',
+  delegationState: 'top-level',
+  callerGrant: false,
+  sessionMode: 'non-interactive',
+  forPr: false,
+});
+
+// A real open concept run with one launched package thread and its open autopilot ledger.
+async function conceptThread(t) {
+  const world = await packageRun.createWorld(t);
+  await world.openRun();
+  const thread = await world.startThread(1);
+  const autopilotRun = { cwd: world.repo, runId: thread.runId };
+  return { world, thread, autopilotRun };
+}
+
+const askAs = (world, input) =>
+  executeOperation('command-run eligibility', { ...CONCEPT_FACTS, ...input }, world.deps());
+
+async function assertRefused(world, input, reason, label) {
+  const verdict = expectOk(await askAs(world, input));
+  assert.equal(verdict.verdict, 'ineligible', label);
+  assert.equal(verdict.reason, reason, label);
+}
+
+// Invariant: the run's ledger, not a word of the caller, admits an unattended thread: both T3 Code
+// rows, only with the proof of an open concept run.
+test('a thread of an open concept run is eligible on both T3 Code rows with reason concept-run', async (t) => {
+  const { world, autopilotRun } = await conceptThread(t);
+  for (const harnessFamily of ['claude', 'codex']) {
+    const verdict = expectOk(await askAs(world, { harnessFamily, autopilotRun }));
+    assert.equal(verdict.verdict, 'eligible', harnessFamily);
+    assert.equal(verdict.reason, 'concept-run', harnessFamily);
+    assert.equal(verdict.row.outcome, 'qualified', harnessFamily);
+    // Without the fact the same session is refused as today.
+    await assertRefused(world, { harnessFamily }, 'session-mode', `${harnessFamily} no fact`);
+  }
+});
+
+// Invariant: every failed proof leaves the session refused for its mode.
+test('a run that proves no open concept run keeps the session-mode refusal', async (t) => {
+  await t.test('an ordinary autopilot run', async (t) => {
+    const { world } = await conceptThread(t);
+    const { runId } = await world.ok(
+      world.autopilot('run-init', {
+        cwd: world.repo,
+        source: { kind: 'issue', issue: 42, repository: packageRun.REPOSITORY },
+        visibility: 'private',
+        language: 'en',
+      }),
+    );
+    await assertRefused(world, { autopilotRun: { cwd: world.repo, runId } }, 'session-mode');
+  });
+  await t.test('a missing or malformed run id', async (t) => {
+    const { world } = await conceptThread(t);
+    for (const runId of ['ap-20261228T090000Z-00000000', '../escape', '']) {
+      await assertRefused(
+        world,
+        { autopilotRun: { cwd: world.repo, runId } },
+        'session-mode',
+        runId,
+      );
+    }
+  });
+  await t.test('a closed ledger', async (t) => {
+    const { world, thread, autopilotRun } = await conceptThread(t);
+    await world.ok(world.close(thread.runId, 'no-pull-request'));
+    await assertRefused(world, { autopilotRun }, 'session-mode');
+  });
+  await t.test('a removed ledger', async (t) => {
+    const { world, thread, autopilotRun } = await conceptThread(t);
+    rmSync(join(world.ledgerDir, thread.runId), { recursive: true });
+    await assertRefused(world, { autopilotRun }, 'session-mode');
+  });
+  await t.test('a closed concept run', async (t) => {
+    const { world, autopilotRun } = await conceptThread(t);
+    await world.ok(world.observe('close'));
+    await assertRefused(world, { autopilotRun }, 'session-mode');
+  });
+  await t.test('a lost dispatch', async (t) => {
+    const { world, thread, autopilotRun } = await conceptThread(t);
+    const lost = await world.ok(world.collect(thread, { threadEnded: true }));
+    assert.equal(lost.result, 'lost');
+    await assertRefused(world, { autopilotRun }, 'session-mode');
+  });
+  await t.test('a repository the helper cannot read', async (t) => {
+    const { world, thread } = await conceptThread(t);
+    const autopilotRun = { cwd: join(world.container, 'nowhere'), runId: thread.runId };
+    await assertRefused(world, { autopilotRun }, 'session-mode');
+  });
+});
+
+// Invariant: the proof lifts only the session mode. The host, pull-request trust and the host row
+// are judged as for every other session.
+test('a proven concept run lifts neither the host, the head trust nor the row', async (t) => {
+  const { world, autopilotRun } = await conceptThread(t);
+  await assertRefused(world, { host: 'claude-code', autopilotRun }, 'session-mode', 'other host');
+  await assertRefused(
+    world,
+    { autopilotRun, forPr: true, prAuthorTrusted: false, headRepoIsBase: true },
+    'untrusted-head',
+  );
+  const decide = (input, overlay) =>
+    commandRunEligibility({ ...CONCEPT_FACTS, autopilotRun, ...input }, world.deps(), overlay);
+  const noRow = {
+    ...qualifiedOverlay(),
+    records: qualifiedOverlay().records.filter((row) => row.harnessFamily !== 'codex'),
+  };
+  assert.equal((await decide({ harnessFamily: 'codex' }, noRow)).reason, 'no-row');
+  for (const outcome of ['candidate', 'unqualified', 'unproven']) {
+    const verdict = await decide({}, overlayWithOutcome(outcome));
+    assert.equal(verdict.verdict, 'ineligible', outcome);
+    assert.equal(verdict.reason, `row-${outcome}`, outcome);
+  }
+});
+
+// Invariant: only a top-level unattended thread without a grant or an acceptance opt-in states the
+// fact; every other combination and shape is refused input, never a silent verdict.
+test('autopilotRun is refused with every excluded fact and every malformed shape', async (t) => {
+  const { world, autopilotRun } = await conceptThread(t);
+  const facts = {
+    interactive: { sessionMode: 'interactive' },
+    headless: { sessionMode: 'headless' },
+    'delegated orchestrator': { delegationState: 'delegated-orchestrator' },
+    'delegated with grant': { delegationState: 'delegated-orchestrator', callerGrant: true },
+    'transport child': { delegationState: 'transport-child' },
+    'caller grant': { callerGrant: true },
+    'acceptance run': { acceptanceRun: true },
+  };
+  for (const [label, change] of Object.entries(facts)) {
+    const refused = await askAs(world, { autopilotRun, ...change });
+    assert.equal(refused.error?.code, 'INVALID_INPUT', `${label}: ${JSON.stringify(refused)}`);
+  }
+  const shapes = {
+    null: null,
+    string: autopilotRun.runId,
+    array: [autopilotRun.cwd, autopilotRun.runId],
+    empty: {},
+    'no runId': { cwd: autopilotRun.cwd },
+    'no cwd': { runId: autopilotRun.runId },
+    'extra key': { ...autopilotRun, sessionId: SESSION },
+    'relative cwd': { ...autopilotRun, cwd: '.' },
+    'numeric cwd': { ...autopilotRun, cwd: 1 },
+    'numeric runId': { ...autopilotRun, runId: 1 },
+  };
+  for (const [label, value] of Object.entries(shapes)) {
+    const refused = await askAs(world, { autopilotRun: value });
+    assert.equal(refused.error?.code, 'INVALID_INPUT', `${label}: ${JSON.stringify(refused)}`);
+  }
 });
 
 // ---------------------------------------------------------------------------------------------
