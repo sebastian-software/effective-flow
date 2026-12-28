@@ -13,6 +13,8 @@
 // - `package-dispatch`, `dispatch-launched`, `package-collect`, `package-reject`, `note-add`, `close`:
 //   the observer's writes. Any other thread is NOT_OBSERVER.
 // - `dispatch-check`, `package-context`, `run-read` (read only).
+// - `thread-wait` (read only): the observer's background waiter for one launched thread. The end marker
+//   is the thread's closed ledger, found through the dispatch receipt; see `threadWaitOperation`.
 // Module half for `autopilot-core.mjs`: `checkDispatchFor`, `consumeDispatch`, `acceptingConceptRun`
 // and `conceptRunRetainsLedger`.
 //
@@ -27,12 +29,14 @@
 //
 // The record's required fields and `schemaVersion` belong to `concept-run-approval-core.mjs`; its
 // optional `pullRequest` is never set here and survives every write. `autopilot-core.mjs` imports this
-// module, so its ledger reader reaches `package-collect` as `deps.readPackageLedger`.
+// module, so its ledger reader reaches `package-collect` and `thread-wait` as
+// `deps.readPackageLedger`.
 
 import { createHash, randomBytes } from 'node:crypto';
 import nodeFs from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { conceptFacts } from './concept-facts-core.mjs';
 import {
   CONCEPT_RUNS_DIR,
@@ -98,6 +102,7 @@ export const CONCEPT_RUN_OPERATIONS = Object.freeze([
   'package-context',
   'package-reject',
   'package-collect',
+  'thread-wait',
   'run-read',
   'note-add',
   'close',
@@ -124,6 +129,12 @@ export const CONCEPT_RUN_RUNTIME_MODE = 'full-access';
 export const NO_VERIFIED_MERGE_ROUTE = 'no-verified-merge-route';
 export const MAX_NOTES = 20;
 export const MAX_NOTE_LENGTH = 500;
+// `thread-wait`: its interval, its longest limit, which stays below the two hours Claude Code allows a
+// background command, the time a thread has to use its dispatch, and the bad readings that end it.
+export const WAIT_POLL_MS = 30 * 1000;
+export const MAX_WAIT_LIMIT_MINUTES = 110;
+export const NOT_STARTED_MS = 15 * 60 * 1000;
+export const MAX_BAD_READINGS = 3;
 
 const CONCEPT_COPY = 'concept.md';
 const DISPATCHES_DIR = 'dispatches';
@@ -180,6 +191,7 @@ function withDefaults(deps) {
     fs: deps.fs ?? nodeFs,
     fsPromises: deps.fsPromises ?? fsPromises,
     now: deps.now ?? (() => Date.now()),
+    sleep: deps.sleep ?? ((ms) => delay(ms)),
     randomHex: deps.randomHex ?? ((bytes) => randomBytes(bytes).toString('hex')),
   };
 }
@@ -217,6 +229,7 @@ const SCHEMAS = Object.freeze({
     required: [...RUN_INPUT, 'threadId', 'package', 'dispatchId'],
     optional: ['threadEnded'],
   },
+  'thread-wait': { required: [...RUN_INPUT, 'dispatchId', 'limitMinutes'] },
   'run-read': { required: RUN_INPUT },
   'note-add': { required: [...RUN_INPUT, 'threadId', 'package', 'note'] },
   close: { required: [...RUN_INPUT, 'threadId'] },
@@ -248,6 +261,10 @@ const inputFields = () => ({
   reason: [boundedText(MAX_REASON_LENGTH), `a text of at most ${MAX_REASON_LENGTH} characters`],
   note: [filled, 'a non-empty string'],
   threadEnded: [(value) => typeof value === 'boolean', 'a boolean'],
+  limitMinutes: [
+    (value) => Number.isSafeInteger(value) && value >= 1 && value <= MAX_WAIT_LIMIT_MINUTES,
+    `a whole number from 1 to ${MAX_WAIT_LIMIT_MINUTES}`,
+  ],
 });
 
 // The closed input of one operation. IDs are checked here, before any path is built from them.
@@ -878,13 +895,20 @@ function dispatchInvalid(reason) {
   fail('DISPATCH_INVALID', 'the dispatch does not match the run record', { reason });
 }
 
+// The dispatch with this ID and its package, or null.
+function findDispatch(record, id) {
+  for (const entry of record.packages) {
+    const dispatch = entry.dispatches.find((item) => item.dispatchId === id);
+    if (dispatch !== undefined) return { entry, dispatch };
+  }
+  return null;
+}
+
 function dispatchLaunchedOperation(input, deps) {
   return changeRun(input, deps, async ({ record }) => {
-    const entry = record.packages.find(({ dispatches }) =>
-      dispatches.some((dispatch) => dispatch.dispatchId === input.dispatchId),
-    );
-    const dispatch = entry?.dispatches.find((item) => item.dispatchId === input.dispatchId);
-    if (dispatch === undefined) dispatchInvalid('unknown');
+    const found = findDispatch(record, input.dispatchId);
+    if (found === null) dispatchInvalid('unknown');
+    const { entry, dispatch } = found;
     if (dispatch.result !== null) dispatchInvalid('resolved');
     if (dispatch.threadId !== null && dispatch.threadId !== input.launchedThreadId) {
       dispatchInvalid('other-thread');
@@ -1074,14 +1098,15 @@ async function planResult({ record }, entry, ledger, deps) {
 }
 
 // The ledger of a used dispatch, `state` one of `missing`, `open`, `closed` or `invalid`. A ledger
-// that names another package or dispatch is `invalid`.
-async function dispatchLedger(run, entry, dispatch, runId, deps) {
+// that names another run, dispatch or package is `invalid`; a `package` of null, not known to a waiter
+// that never read its record, is not compared.
+async function dispatchLedger(run, named, runId, deps) {
   const ledger = await deps.readPackageLedger({ cwd: run.context.cwd, runId }, deps);
   if (!['open', 'closed'].includes(ledger.state)) return ledger;
   const own =
-    ledger.conceptRun?.conceptRunId === run.record.conceptRunId &&
-    ledger.conceptRun.package === entry.number &&
-    ledger.conceptDispatch?.dispatchId === dispatch.dispatchId;
+    ledger.conceptRun?.conceptRunId === named.conceptRunId &&
+    (named.package === null || ledger.conceptRun.package === named.package) &&
+    ledger.conceptDispatch?.dispatchId === named.dispatchId;
   return own ? ledger : { state: 'invalid' };
 }
 
@@ -1116,7 +1141,7 @@ function packageCollectOperation(input, deps) {
     // A damaged receipt names no ledger. It stays in place, so the lost dispatch is never usable.
     if (receipt.state === 'revoked' || (ended && receipt.state === 'invalid')) return lost();
     if (receipt.state !== 'used') dispatchInvalid(`receipt-${receipt.state}`);
-    const ledger = await dispatchLedger(run, entry, dispatch, receipt.autopilotRunId, deps);
+    const ledger = await dispatchLedger(run, input, receipt.autopilotRunId, deps);
     if (ledger.state !== 'closed') return ended ? lost() : pending(`ledger-${ledger.state}`);
     if (dispatch.stage !== 'plan') {
       fail('STAGE_UNSUPPORTED', 'a finished implementation ledger cannot be collected yet');
@@ -1145,6 +1170,95 @@ function packageRejectOperation(input, deps) {
     const { number, state, blocker } = entry;
     return { data: { conceptRunId, package: number, state, blocker } };
   });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Waiter
+
+// `read()`, or null for state that cannot be read now. A programming error carries no code and passes.
+async function readable(read) {
+  try {
+    return await read();
+  } catch (error) {
+    if (typeof error?.code === 'string') return null;
+    throw error;
+  }
+}
+
+// One reading of a waiter. `known` keeps what earlier readings proved, so a damaged record does not
+// hide the thread's own files. Before a run was read once, a missing run, a foreign repository, an
+// unknown dispatch and unusable roots are errors of the call. Returns `{ end }` with the result and its
+// data, `{ unreadable }` naming the damaged part, or `{ started, wait }`.
+async function threadReading(input, known, deps) {
+  const run =
+    known.run === null ? await readRun(input, deps) : await readable(() => readRun(input, deps));
+  if (!known.read && run !== null && run.blocker !== 'run-record-invalid') {
+    requireRun(run, { open: false });
+  }
+  known.run ??= run;
+  const found = run?.record ? findDispatch(run.record, input.dispatchId) : null;
+  if (run?.record && !known.read) {
+    if (found === null) dispatchInvalid('unknown');
+    known.read = true;
+    known.package = found.entry.number;
+  }
+  if (run?.record?.status === 'closed') return { end: { result: 'run-closed' } };
+  const resolved = (dispatchResult) => ({ end: { result: 'resolved', dispatchResult } });
+  if (found !== null && found.dispatch.result !== null) return resolved(found.dispatch.result);
+  const receipt = await readable(() => readReceipt(known.run, input.dispatchId, deps));
+  if (receipt?.state === 'revoked') return resolved('lost');
+  let ledger = null;
+  if (receipt?.state === 'used') {
+    const named = { ...input, package: known.package };
+    ledger = await readable(() => dispatchLedger(known.run, named, receipt.autopilotRunId, deps));
+    if (ledger?.state === 'closed') {
+      const { outcome, blocker, waitingFor } = ledger;
+      return { end: { result: 'closed', outcome, blocker, waitingFor } };
+    }
+  }
+  if (found === null) return { unreadable: 'record' };
+  if (!['missing', 'used'].includes(receipt?.state)) return { unreadable: 'receipt' };
+  if (receipt.state === 'missing') return { started: false, wait: null };
+  return ledger?.state === 'open' ? { started: true, wait: ledger.wait } : { unreadable: 'ledger' };
+}
+
+// Waits for the end of one launched thread and writes nothing. The first result that holds wins, in the
+// order of the checks. The time is taken before each reading, so the one that decides at the limit is
+// not older than the limit.
+async function threadWaitOperation(input, deps) {
+  const started = deps.now();
+  const limit = input.limitMinutes * 60 * 1000;
+  const known = { read: false, run: null, package: null };
+  let bad = 0;
+  let wait = null;
+  for (;;) {
+    const now = deps.now();
+    const reading = await threadReading(input, known, deps);
+    const answer = (data) => ({
+      conceptRunId: input.conceptRunId,
+      package: known.package,
+      dispatchId: input.dispatchId,
+      ...data,
+    });
+    if (reading.end !== undefined) return answer(reading.end);
+    if (reading.unreadable !== undefined) {
+      bad += 1;
+      if (bad >= MAX_BAD_READINGS) {
+        return answer({ result: 'invalid', unreadable: reading.unreadable });
+      }
+    } else {
+      bad = 0;
+      wait = reading.wait;
+      if (!reading.started && now - started >= NOT_STARTED_MS) {
+        return answer({ result: 'not-started' });
+      }
+    }
+    if (now - started >= limit) {
+      const overdue = wait !== null && now > Date.parse(wait.until);
+      return answer({ result: 'limit', wait: wait === null ? null : { ...wait, overdue } });
+    }
+    await deps.sleep(Math.min(WAIT_POLL_MS, Math.max(0, started + limit - deps.now())));
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1269,6 +1383,7 @@ const HANDLERS = Object.freeze({
   'package-context': packageContextOperation,
   'package-reject': packageRejectOperation,
   'package-collect': packageCollectOperation,
+  'thread-wait': threadWaitOperation,
   'run-read': runReadOperation,
   'note-add': noteAddOperation,
   close: closeOperation,

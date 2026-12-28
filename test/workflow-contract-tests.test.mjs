@@ -46,6 +46,15 @@ const common = [
   'worktree-lifecycle-contract',
 ];
 const expected = {
+  autopilot: [
+    'approved-plan-implementation-contract',
+    'autopilot-hidden-mode',
+    'capacity-refusal-retry-contract',
+    'capture-contract',
+    'concept-package-planning-contract',
+    'scored-decisions-contract',
+    'system-state-contract',
+  ],
   apply: ['capacity-refusal-retry-contract', 'execution-location-contract'],
   'apply-issues': ['backlog-audit-contract', 'capacity-refusal-retry-contract'],
   'apply-review': ['capacity-refusal-retry-contract', 'execution-location-contract'],
@@ -192,11 +201,13 @@ const expectedPaths = {
     'validation-environment-fallback-contract',
     'worker-capabilities',
   ],
+  'src/scripts/autopilot.mjs': [...scriptScans, 'autopilot-core'],
   'src/scripts/autopilot-core.mjs': [
     ...scriptScans,
     'approved-plan-implementation-contract',
     'autopilot-core',
     'autopilot-delivery-base',
+    'command-run-state',
     'concept-run-core',
     'issue-buddy',
     'overview-core',
@@ -235,7 +246,12 @@ const expectedPaths = {
     'concept-run-core',
   ],
   'src/scripts/concept-run.mjs': [...scriptScans, 'concept-run-core'],
-  'src/scripts/concept-run-core.mjs': [...scriptScans, 'autopilot-core', 'concept-run-core'],
+  'src/scripts/concept-run-core.mjs': [
+    ...scriptScans,
+    'autopilot-core',
+    'command-run-state',
+    'concept-run-core',
+  ],
   'src/scripts/config-resolve-core.mjs': [
     ...scriptScans,
     'backlog-audit-core',
@@ -273,6 +289,11 @@ const expectedPaths = {
     'merge-gate-eval',
     'merge-gate-run-record',
     'planning-claim',
+  ],
+  'src/scripts/effective-flow-state-command-run-core.mjs': [
+    ...scriptScans,
+    'command-run-state',
+    'top-level-gate-run-contract',
   ],
   'src/scripts/effective-flow-state-core.mjs': [
     ...scriptScans,
@@ -434,6 +455,12 @@ const expectedPaths = {
     'scored-decisions-contract',
   ],
   'src/shared/autopilot-concept-package.md': [...sharedScans, 'concept-package-planning-contract'],
+  'src/shared/autopilot-delivery-conflict.md': [
+    ...sharedScans,
+    'autopilot-delivery-base',
+    'capacity-refusal-retry-contract',
+    'scored-decisions-contract',
+  ],
   'src/shared/autopilot-intent-gates.md': [...sharedScans, 'approved-plan-implementation-contract'],
   'src/shared/build-delegated-run.md': [
     ...sharedScans,
@@ -453,14 +480,20 @@ const expectedPaths = {
     'session-contracts',
     'validation-environment-fallback-contract',
   ],
+  'src/shared/capacity-refusal-retry.md': [...sharedScans, 'capacity-refusal-retry-contract'],
+  'src/shared/classify-only-validation.md': [...sharedScans, 'capacity-refusal-retry-contract'],
   'src/shared/caller-owned-commit.md': [...sharedScans, 'iterate-quick-validation-contract'],
   'src/shared/concept-delivery.md': [...sharedScans],
   'src/shared/concept-plan-check.md': [...sharedScans, 'concept-package-planning-contract'],
   'src/shared/concept-run-rules.md': [
     ...sharedScans,
+    'capacity-refusal-retry-contract',
     'concept-package-planning-contract',
+    'no-improvised-polling-contract',
     'scored-decisions-contract',
+    'validation-environment-fallback-contract',
   ],
+  'src/shared/concept-run-thread-wait.md': [...sharedScans, 'no-improvised-polling-contract'],
   'src/shared/config-migration.md': [...sharedScans, 'execution-location-contract'],
   'src/shared/deferred-gate-continuation.md': [...sharedScans, 'merge-gate-eval'],
   'src/shared/delegation-mandate.md': [
@@ -521,6 +554,7 @@ const expectedPaths = {
     'scored-decisions-contract',
   ],
   'src/shared/pr-review-integration.md': [...sharedScans, 'scored-decisions-contract'],
+  'src/shared/refactor-capacity-recovery.md': [...sharedScans, 'capacity-refusal-retry-contract'],
   'src/shared/review-scope.md': [...sharedScans],
   'src/shared/scored-decisions.md': [
     ...sharedScans,
@@ -530,6 +564,7 @@ const expectedPaths = {
   'src/shared/setup-allowlist.md': [...sharedScans, 'setup-allowlist-contract'],
   'src/shared/top-level-gate-run.md': [
     ...sharedScans,
+    'capacity-refusal-retry-contract',
     'fix-validation-budget-contract',
     'merge-gate-eval',
   ],
@@ -551,6 +586,11 @@ const expectedPaths = {
     ...sharedScans,
     'build-lib',
     'execution-location-contract',
+  ],
+  'src/shared/validation-environment-continuation.md': [
+    ...sharedScans,
+    'build-validation-budget-contract',
+    'validation-environment-fallback-contract',
   ],
   'src/shared/verification-evidence.md': [...sharedScans, 'build-validation-budget-contract'],
   'src/shared/waiting.md': [...sharedScans, 'merge-gate-eval', 'no-improvised-polling-contract'],

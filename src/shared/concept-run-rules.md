@@ -102,6 +102,61 @@ A planning run writes no runtime state. It records the block as a blocking open 
 `concept-boundary` with its reason, and ends with `Revision required`; the Automation caller then
 records the blocker.
 
+### Long checks
+
+These rules bind `build`, `fix`, `refactor`, `docs` and the delivery-base attempt of autopilot. They
+take precedence over a workflow's own handling of a capacity refusal or an evidence gap. For that
+attempt only the capacity hold and its wait record apply.
+
+**Background gates.** `top-level-gate-run` "Facts" admits this thread. On every wake from
+such a gate, `run-check` must still return `conceptRun`; otherwise stop a command that still runs,
+`release` its `active` record and close the ledger with `no-pull-request`.
+
+**Wait record.** The observer sees a wait only in this thread's ledger:
+
+```sh
+node <skill-root>/scripts/autopilot.mjs wait-record <<< '{"cwd":"<RUNTIME_STATE_ROOT>","runId":"<run-id>","kind":"<gate|capacity|none>","minutes":<1-120>}'
+```
+
+Send `gate` right after `attach`, with the command's background timeout as `minutes`, and `none`,
+which takes no `minutes`, once its result is read. `minutes` is whole and at most 120, and 120 when
+the host states no timeout. After a failed `gate` call the gate still runs and its result counts;
+report the missing record.
+
+**Capacity hold.** Give every validator the run's `Capacity wait:` line. When a gate ends waiting for
+capacity under `capacity-refusal-retry`, not by cancellation, and `run-check` still returns
+`conceptRun`, hold before any capacity exit. A run whose configured budget is `0` never holds.
+
+1. Report `waiting for capacity`, `bind` the gate and keep everything in place, as that fragment's
+   "Waiting for capacity" says. `fix` binds `fix-verification`, `docs` `docs-validation`.
+2. Send `wait-record` with `capacity` and `30`, then start one background `sleep 1800` in the
+   top-level long-command form of `waiting`, with a stated background timeout of 35 minutes.
+3. On the wake make the `run-check` and `verify` calls. After an early wake wait out the rest of the
+   30 minutes in the same form first. With `match: true` send `none` and repeat the interrupted gate
+   from its start with the line `Capacity wait: budget=0m; deadline=unanchored`: one attempt. It
+   continues the same reserved full run in its original scope, spends no full-suite slot, and its
+   result replaces the interrupted run's. The run keeps this line for its remaining checks. A further refusal starts the next hold.
+4. Drift, a failed call, a closed concept run or `HOLD_LIMIT` takes the capacity exit.
+
+The capacity exit is the workflow's own: the work is kept and nothing is published. `fix` and `docs`
+return `ABORT: waiting for capacity`, name the kept work and offer no automatic re-entry. The ledger
+closes with `no-pull-request` and `waitingFor: "capacity"`.
+
+```lazy-include
+capacity-refusal-retry
+when: a check of a concept run is `not executed (capacity)`
+```
+
+```lazy-include
+waiting
+when: a capacity hold is about to start its background wait
+```
+
+**Suite without a result.** A required suite without an accepted result, except a capacity refusal,
+is a `validation-red` blocker at the red-validation site of its workflow (S-GBLD, S-GFIX, S-GRFC,
+S-GDOC). No environment lane or evidence-gap report continues past it: a package has no pull request
+of its own whose CI could run the suite.
+
 ### Observer approval
 
 The observer, the session that leads the concept run, approves a package's plan under its own name.

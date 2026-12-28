@@ -399,3 +399,102 @@ test('only the autopilot helper and the two concept run helpers import the obser
     'concept-run-core.mjs',
   ]);
 });
+
+// Invariant: the rules for long checks bind the four implementing workflows and the delivery-base
+// attempt, rank above their own handling, and live only in a fragment a concept run loads.
+test('rule: long checks bind all four workflows and the delivery-base attempt', () => {
+  states(
+    'Long checks',
+    'These rules bind `build`, `fix`, `refactor`, `docs` and the delivery-base attempt of autopilot',
+    "They take precedence over a workflow's own handling of a capacity refusal or an evidence gap",
+  );
+});
+
+// Invariant: an unattended gate runs on only while the run is still a concept run, and the observer
+// sees every wait in the thread's own ledger.
+test('rule: a background gate is checked on every wake and its wait is recorded', () => {
+  states(
+    'Long checks',
+    'On every wake from such a gate, `run-check` must still return `conceptRun`',
+    'stop a command that still runs, `release` its `active` record and close the ledger with `no-pull-request`',
+    'autopilot.mjs wait-record',
+    "Send `gate` right after `attach`, with the command's background timeout as `minutes`",
+    '`none`, which takes no `minutes`, once its result is read',
+  );
+});
+
+// Invariant: a capacity hold keeps a run open only while `run-check` still proves a concept run, and
+// each hold buys exactly one attempt; drift, failure, a closed run or the total limit end it.
+test('rule: the capacity hold needs a concept run and allows one attempt after each hold', () => {
+  states(
+    'Long checks',
+    'When a gate ends waiting for capacity under `capacity-refusal-retry`, not by cancellation, and `run-check` still returns `conceptRun`, hold before any capacity exit',
+    'A run whose configured budget is `0` never holds',
+    '`wait-record` with `capacity` and `30`, then start one background `sleep 1800`',
+    'On the wake make the `run-check` and `verify` calls',
+    'After an early wake wait out the rest of the 30 minutes',
+    'With `match: true` send `none` and repeat the interrupted gate from its start with the line `Capacity wait: budget=0m; deadline=unanchored`: one attempt',
+    'A further refusal starts the next hold',
+    'Drift, a failed call, a closed concept run or `HOLD_LIMIT` takes the capacity exit',
+    "The capacity exit is the workflow's own: the work is kept and nothing is published",
+    '`fix` and `docs` return `ABORT: waiting for capacity`',
+    'offer no automatic re-entry',
+    'closes with `no-pull-request` and `waitingFor: "capacity"`',
+  );
+});
+
+// Invariant: a package has no pull request of its own, so a required suite without an accepted
+// result blocks it at each workflow's red-validation site instead of being left to CI.
+test('rule: a required suite without a result is a validation-red blocker for all four', () => {
+  states(
+    'Long checks',
+    'A required suite without an accepted result, except a capacity refusal, is a `validation-red` blocker at the red-validation site of its workflow (S-GBLD, S-GFIX, S-GRFC, S-GDOC)',
+    'No environment lane or evidence-gap report continues past it',
+  );
+  const sites = read('shared/scored-decisions.md');
+  for (const [site, source] of [
+    ['S-GBLD', 'src/shared/build-delegated-run.md'],
+    ['S-GFIX', 'src/tools/fix.md'],
+    ['S-GRFC', 'src/tools/refactor.md'],
+    ['S-GDOC', 'src/tools/docs.md'],
+  ]) {
+    const row = sites.split('\n').find((line) => line.startsWith(`| ${site} `));
+    assert.ok(row?.includes(source) && row.includes('`blocker`'), `${site} is a blocker site`);
+  }
+  for (const tool of ['build', 'fix', 'refactor', 'docs']) {
+    assert.match(read(`tools/${tool}.md`), /scored-decisions/, `${tool} reaches the rules`);
+  }
+});
+
+// Invariant: the repeated gate after a hold is the interrupted run resumed, so it costs no further
+// full-suite slot and only its result counts.
+test('rule: the gate repeated after a hold spends no slot and replaces the interrupted result', () => {
+  const body = section('Long checks');
+  assert.match(
+    body,
+    /(spends|uses|takes|consumes) no (new |further |second )?(full[- ]suite )?slot/i,
+  );
+  assert.match(body, /replaces (the )?interrupted|interrupted [^.]{0,60}replaced/i);
+});
+
+// Invariant: `wait-record` refuses more than 120 minutes, so a longer or unstated host timeout must
+// still record the gate.
+test('rule: the recorded gate minutes are capped at 120', () => {
+  const body = section('Long checks');
+  assert.match(body, /(capped at|at most|no more than|never more than|maximum of) `?120/i);
+  assert.match(
+    body,
+    /`?120`? (when|if|where)[^.]{0,60}(no|without a) (stated )?timeout|(no|without a) (stated )?timeout[^.]{0,60}`?120/i,
+  );
+});
+
+// Invariant: the delivery-base attempt is no workflow gate, so only the hold and its wait record
+// bind it.
+test('rule: only the hold and its wait record bind the delivery-base attempt', () => {
+  const body = section('Long checks');
+  assert.match(body, /delivery-base attempt/);
+  assert.match(
+    body,
+    /(that|the delivery-base) attempt,? only the (capacity )?hold and (its )?wait record (apply|bind)/i,
+  );
+});

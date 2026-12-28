@@ -222,7 +222,7 @@ export const STATE_OPERATION_CLASSES = Object.freeze({
   'planning-claim list': 'allowlisted',
   'planning-claim prune': 'not-allowlisted',
   // The owned-run records of deferred gates: `eligibility` only reads the shipped qualification
-  // table, `register` creates one record of at most 16 KiB no-clobber below
+  // table and, for a thread of a concept run, its run ledger and concept run record, `register` creates one record of at most 16 KiB no-clobber below
   // `.effective-flow/command-runs/` (and its empty `logs/` directory), `attach`, `complete` and
   // `release` rewrite only the record whose token and session match (`complete` also caps that
   // run's own log), and `show` (the owner's token-checked read) and `list` only read. `prune` removes other runs' records and logs, or marks
@@ -549,6 +549,7 @@ export const OPERATION_KEYS = Object.freeze({
     'prAuthorTrusted',
     'headRepoIsBase',
     'acceptanceRun',
+    'autopilotRun',
   ]),
   'command-run register': Object.freeze([
     'cwd',

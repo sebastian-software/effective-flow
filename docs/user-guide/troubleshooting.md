@@ -524,6 +524,16 @@ window. If it cannot prove the inputs are unchanged, it revalidates or stops for
 instead of trusting earlier results. Pull request text carries only
 `not executed (capacity); attempts: <n>`; commands and paths stay in the local report.
 
+A long gate that the top-level session started in the background and the environment refused to
+start is retried the same way. Where the tool has no waiting-for-capacity stop (`fix`, `docs`,
+`review`, `maintain`), the gate then counts as not run and is reported as `not executed (capacity)`.
+
+In a concept run (no command starts one yet), the end of the window first starts a capacity hold: the
+thread keeps its run open and makes one attempt every 30 minutes, for at most 12 hours (no hold with a
+budget of `0`). If capacity is still missing, the work is kept, no pull request is opened and the
+report says that capacity was missing, which is not a blocker. `fix` and `docs` offer no automatic
+re-entry here; they name the kept work.
+
 ## DALO reports an ambiguous `effective-flow` slot
 
 Current releases publish exactly one portable candidate at `effective-flow/SKILL.md`. If an

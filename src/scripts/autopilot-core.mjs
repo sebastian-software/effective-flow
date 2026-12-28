@@ -100,7 +100,11 @@
 // - Source `concept-package`: the planning run of one work package. `package-plan-record` checks the
 //   finished plan and stores its hash and the reviewer's verdict; the run closes with
 //   `package-planned` or `no-pull-request` and never touches the forge. `readPackageLedger` is what
-//   the observer's `package-collect` reads of it.
+//   the observer's `package-collect` and `thread-wait` read of it.
+// - `wait-record`: what a thread of a concept run waits for and until when, in the ledger field `wait`
+//   `{kind, since, until}`, which `none` and `run-close` remove. `heldSince` is the start of the run's
+//   first capacity hold and is never reset; a hold after more than MAX_HOLD_MS is HOLD_LIMIT.
+//   `run-close` takes `waitingFor: capacity` with `no-pull-request` in a concept run.
 // - Decision mark. `needsUserDecision` (one sentence) in a decision of any run keeps its strongest
 //   alternative and lists it first in the appendix; it permits nothing. A local-only record refuses
 //   it.
@@ -130,6 +134,7 @@ import {
 import {
   MAX_REASON_LENGTH,
   OBSERVER_VERDICTS,
+  canonicalTime,
   conceptRunReferenceValid,
   executeOperation as observerApprovalOperation,
   observerApprovalLine,
@@ -225,6 +230,7 @@ export const AUTOPILOT_OPERATIONS = Object.freeze([
   'awaiting-approval-record',
   'attempt-order',
   'attempt-record',
+  'wait-record',
 ]);
 
 export const SCORE_MIN = 1;
@@ -379,6 +385,16 @@ export const RUN_OUTCOMES = Object.freeze([
   // source closes only with this outcome or `no-pull-request`.
   'package-planned',
 ]);
+// What a thread of a concept run waits for, `none` ending a wait. A recorded wait ends WAIT_RESERVE_MS
+// after its stated length, so a thread that is just waking does not look ended.
+const STORED_WAIT_KINDS = Object.freeze(['gate', 'capacity']);
+export const WAIT_KINDS = Object.freeze([...STORED_WAIT_KINDS, 'none']);
+export const MAX_WAIT_MINUTES = 120;
+export const WAIT_RESERVE_MS = 10 * 60 * 1000;
+// The time after the first capacity hold of a run in which a further one may start.
+export const MAX_HOLD_MS = 12 * 60 * 60 * 1000;
+// Why a concept run's thread closed without a pull request when no blocker stopped it.
+export const WAITING_FOR = Object.freeze(['capacity']);
 const PACKAGE_OUTCOMES = Object.freeze(['package-planned', 'no-pull-request']);
 
 export const LIMITS = Object.freeze({
@@ -920,7 +936,26 @@ async function readLedger(ctx, runId) {
   if (concept && !conceptRunLedgerValid(ledger)) {
     fail('LEDGER_INVALID', 'the run ledger names a concept run it cannot belong to');
   }
+  if (!waitFieldsValid(ledger)) {
+    fail('LEDGER_INVALID', 'the run ledger holds a malformed wait');
+  }
   return ledger;
+}
+
+// The optional wait fields of a ledger, which only a concept run has.
+function waitFieldsValid({ conceptRun, outcome, wait, heldSince, waitingFor }) {
+  if ([wait, heldSince, waitingFor].every((value) => value === undefined)) return true;
+  return (
+    conceptRun !== undefined &&
+    (wait === undefined ||
+      (isObject(wait) &&
+        STORED_WAIT_KINDS.includes(wait.kind) &&
+        canonicalTime(wait.since) &&
+        canonicalTime(wait.until))) &&
+    (heldSince === undefined || canonicalTime(heldSince)) &&
+    (waitingFor === undefined ||
+      (WAITING_FOR.includes(waitingFor) && outcome === 'no-pull-request'))
+  );
 }
 
 // Whether a ledger with `conceptRun` names it well and can belong to one: never an issue or plan
@@ -2455,7 +2490,8 @@ async function packagePlanRecordOperation(input, deps) {
 
 // What `package-collect` of `concept-run-core.mjs` reads of a package thread's ledger: `state`
 // `missing`, `invalid`, `open` or `closed`, the run and dispatch it names, its outcome, the recorded
-// plan with its checkout, and its last blocker without any local-only reference.
+// plan with its checkout, its last blocker without any local-only reference, and its wait fields,
+// `null` when absent.
 export async function readPackageLedger({ cwd, runId }, deps) {
   const ctx = await rootContext({ cwd }, deps);
   let ledger;
@@ -2476,6 +2512,9 @@ export async function readPackageLedger({ cwd, runId }, deps) {
   const { path: planPath, sha256: planSha256, verdict, reason } = ledger.packagePlan ?? {};
   return {
     state: ledger.status,
+    wait: ledger.wait ?? null,
+    heldSince: ledger.heldSince ?? null,
+    waitingFor: ledger.waitingFor ?? null,
     conceptRun: ledger.conceptRun,
     conceptDispatch: ledger.conceptDispatch,
     outcome: ledger.outcome ?? null,
@@ -2592,14 +2631,7 @@ async function consentCheckOperation(input, deps) {
 // `Autopilot run:` line can fail closed.
 async function runCheckOperation(input, deps) {
   closed(input, ['cwd', 'runId'], [], 'input');
-  if (typeof input.runId !== 'string' || !RUN_ID.test(input.runId)) {
-    fail('RUN_NOT_OPEN', 'runId is not an autopilot run id');
-  }
-  const ctx = await rootContext(input, deps);
-  const ledger = await readLedger(ctx, input.runId);
-  if (ledger === null) fail('RUN_NOT_OPEN', `no ledger for run ${input.runId}`);
-  if (ledger.status !== 'open') fail('RUN_NOT_OPEN', `run ${input.runId} is closed`);
-  if (ledger.conceptRun !== undefined) await requireConceptRun(ctx, ledger, deps);
+  const { ledger } = await acceptedLedger(input, deps);
   return {
     runId: ledger.runId,
     status: 'open',
@@ -2614,6 +2646,52 @@ async function runCheckOperation(input, deps) {
       ? {}
       : { conceptRun: ledger.conceptRun, observerApproval: storedObserverApproval(ledger) }),
   };
+}
+
+// The open ledger behind `run-check` and `wait-record`, with its context.
+async function acceptedLedger(input, deps) {
+  if (typeof input.runId !== 'string' || !RUN_ID.test(input.runId)) {
+    fail('RUN_NOT_OPEN', 'runId is not an autopilot run id');
+  }
+  const ctx = await rootContext(input, deps);
+  const ledger = await readLedger(ctx, input.runId);
+  if (ledger === null) fail('RUN_NOT_OPEN', `no ledger for run ${input.runId}`);
+  if (ledger.status !== 'open') fail('RUN_NOT_OPEN', `run ${input.runId} is closed`);
+  if (ledger.conceptRun !== undefined) await requireConceptRun(ctx, ledger, deps);
+  return { ctx, ledger };
+}
+
+// What the thread of a concept run waits for. Nothing the appendix renders changes, so its digest stays.
+async function waitRecordOperation(input, deps) {
+  closed(input, ['cwd', 'runId', 'kind'], ['minutes'], 'input');
+  const { kind, minutes } = input;
+  oneOf(kind, WAIT_KINDS, 'kind');
+  if (kind === 'none') {
+    if (minutes !== undefined) invalid('minutes is not allowed for kind none');
+  } else if (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > MAX_WAIT_MINUTES) {
+    invalid(`minutes must be a whole number from 1 to ${MAX_WAIT_MINUTES}`);
+  }
+  const { ctx, ledger } = await acceptedLedger(input, deps);
+  if (ledger.conceptRun === undefined) {
+    fail('INVALID_STATE', 'a wait is recorded only in a concept run');
+  }
+  if (kind === 'none') delete ledger.wait;
+  else {
+    const since = timestamp(deps);
+    const start = Date.parse(since);
+    if (kind === 'capacity') {
+      if (ledger.heldSince !== undefined && start - Date.parse(ledger.heldSince) > MAX_HOLD_MS) {
+        fail('HOLD_LIMIT', 'the capacity holds of this run have reached their total time', {
+          heldSince: ledger.heldSince,
+        });
+      }
+      ledger.heldSince ??= since;
+    }
+    const until = new Date(start + minutes * 60 * 1000 + WAIT_RESERVE_MS).toISOString();
+    ledger.wait = { kind, since, until };
+  }
+  await writeLedger(ctx, ledger);
+  return { recorded: true, wait: ledger.wait ?? null, heldSince: ledger.heldSince ?? null };
 }
 
 // The recorded entry-gate decision without its timestamp: `{digest, source, sourceDetail?,
@@ -2665,17 +2743,26 @@ function counts(ledger) {
 }
 
 async function runCloseOperation(input, deps) {
-  closed(input, ['cwd', 'runId', 'outcome'], ['pullRequest', 'headOid'], 'input');
+  closed(input, ['cwd', 'runId', 'outcome'], ['pullRequest', 'headOid', 'waitingFor'], 'input');
   requireRunId(input.runId);
   oneOf(input.outcome, RUN_OUTCOMES, 'outcome');
   const withPr = !PACKAGE_OUTCOMES.includes(input.outcome);
   if (withPr) positiveInteger(input.pullRequest, 'pullRequest');
   else if (input.pullRequest !== undefined)
     invalid('pullRequest is not allowed without a pull request');
+  if (input.waitingFor !== undefined) {
+    oneOf(input.waitingFor, WAITING_FOR, 'waitingFor');
+    if (input.outcome !== 'no-pull-request') {
+      invalid('waitingFor is allowed only with no-pull-request');
+    }
+  }
   if (input.headOid !== undefined) objectId(input.headOid, 'headOid');
   const ctx = await rootContext(input, deps);
   const ledger = await openLedger(ctx, input.runId);
   const { source } = ledger;
+  if (input.waitingFor !== undefined && ledger.conceptRun === undefined) {
+    invalid('waitingFor is allowed only in a concept run');
+  }
   if (input.headOid !== undefined && source.kind !== 'plan-pr') {
     invalid('headOid is allowed only for a plan pull request source');
   }
@@ -2749,6 +2836,8 @@ async function runCloseOperation(input, deps) {
   ledger.closedAt = timestamp(deps);
   ledger.outcome = input.outcome;
   if (withPr) ledger.pullRequest = input.pullRequest;
+  if (input.waitingFor !== undefined) ledger.waitingFor = input.waitingFor;
+  delete ledger.wait;
   await writeLedger(ctx, ledger);
   const planningClaim = await releaseRunClaim(ctx, ledger, deps);
   const implementationClaim = await releaseImplementationClaim(ctx, ledger, deps);
@@ -2756,6 +2845,7 @@ async function runCloseOperation(input, deps) {
   return {
     runId: ledger.runId,
     outcome: ledger.outcome,
+    ...(ledger.waitingFor === undefined ? {} : { waitingFor: ledger.waitingFor }),
     delegationRoute: ledger.delegationRoute ?? 'native',
     counts: counts(ledger),
     fit: storedFit(ledger),
@@ -4717,6 +4807,7 @@ const HANDLERS = Object.freeze({
   'awaiting-approval-record': awaitingApprovalRecordOperation,
   'attempt-order': attemptOrderOperation,
   'attempt-record': attemptRecordOperation,
+  'wait-record': waitRecordOperation,
 });
 
 export async function executeOperation(operation, input = {}, deps = {}) {

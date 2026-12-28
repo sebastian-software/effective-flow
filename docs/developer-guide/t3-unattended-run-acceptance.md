@@ -4,7 +4,8 @@
 concept). The most important result: on Codex, T3's own completion wake arrives too early for a
 thread that waits for a command in the background. A bounded waiter on the observer (W1) passed
 every judged observation on both providers and is the reliable way to notice the end of a thread. On
-Claude, T3's own wake (W0) is reliable too.**
+Claude, T3's own wake (W0) is reliable too. On 2026-12-28 (work package 5) a launched thread on each
+provider ran a 35-minute suite in the background and the thread waiter noticed its closed ledger.**
 
 This page records the T3 Code behavior that an unattended run of
 [the unattended concept delivery concept](../concept/2026-12-27-unattended-concept-delivery-with-autopilot.md)
@@ -411,7 +412,8 @@ no `head` parameter. `head` works, which is one of its review triggers. It needs
 ### Limits
 
 - One observer per provider and one wave per provider show possible, not guaranteed.
-- The probes used small commands, not test suites.
+- The probes used small commands, not test suites. The
+  [long-check run](#2026-12-28-run-long-checks-and-thread-waiter) later ran a 35-minute suite.
 - Six cycles over about two hours stand for hours of repeated wakes, not for a whole night.
 - Only one Gitea server and version was tested.
 - U1 refuted for an agent-launched observer rests on one observation.
@@ -419,8 +421,71 @@ no `head` parameter. `head` works, which is one of its review triggers. It needs
 ### Outstanding
 
 - Approval-required mode, usage limits, a host restart and conversation compaction.
-- A whole night, real test suites and merging.
+- A whole night, a real repository's test suite and merging. The
+  [long-check run](#2026-12-28-run-long-checks-and-thread-waiter) used a 35-minute fixture suite.
 - Settling or archiving on Claude.
 - A systematic check of Codex refusals and prompt wording.
 - A safety net with endurance on Codex.
 - More than one wave per provider and more than one Gitea server.
+
+## 2026-12-28 run: long checks and thread waiter
+
+Work package 5: a launched thread of a concept run runs a long suite in the background, and the
+observer's thread waiter (`concept-run.mjs thread-wait`) notices its closed ledger. Both providers
+passed once.
+
+### Long-check binding
+
+| Item        | Recorded value                                                                                                                                                                                                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Host        | T3 Code server `0.1.18`, Linux x64                                                                                                                                                                                                                                                   |
+| CLIs        | Claude Code `2.1.358`, Codex `0.180.0`                                                                                                                                                                                                                                               |
+| Models      | `claude-opus-5-6`, `gpt-6.2-sol`; `full-access`                                                                                                                                                                                                                                      |
+| Skill build | Effective Flow 2.2.0 plus the then uncommitted work of PR #1120 (its version line read `2.1.0 (c64e68d)`), corrected between attempts. The passing Claude run used the build before the `waiting` and `full-suite-limits` corrections below, the passing Codex run the corrected one |
+| Fixture     | disposable local repository, one concept per provider with one package, a 35-minute suite with a heartbeat. `origin` had a GitHub address served from a local read-only copy, so forge reads failed with 404                                                                         |
+| Observers   | Claude observer launched by the parent thread; Codex observer opened by the maintainer                                                                                                                                                                                               |
+| Route       | The implementation route is not built yet (work package 6), so the launch message named the steps. The implementation thread stopped before the handback; nothing was published                                                                                                      |
+
+### Passing runs
+
+| Event (UTC)                  | Claude, second attempt       | Codex, fifth attempt                                        |
+| ---------------------------- | ---------------------------- | ----------------------------------------------------------- |
+| Planning ledger closed       | 13:49:51, no commit          | 14:49:03                                                    |
+| Planning waiter              | `closed`                     | `resolved`: the observer had collected first on T3's notice |
+| Implementation launched      | 13:50:29                     | 14:49:33                                                    |
+| Suite                        | 13:54:57 to 14:29:57, exit 0 | 14:54:51 to 15:29:51, exit 0                                |
+| Result accepted, review done | yes                          | yes                                                         |
+| Ledger closed                | 14:30:55                     | 15:30:50                                                    |
+| Implementation waiter        | `closed`                     | `closed`                                                    |
+| T3's completion notice       | only after the final turn    | early, at about 14:55, while the suite ran                  |
+
+The second Codex attempt's planning waiter returned `closed`, also without a commit.
+
+No question of a package thread reached a person. In both passing runs the failed lookup of a plan
+pull request became one scored decision.
+
+`t3_thread_wait` with `untilDelegatedWorkSettled` did not recognize the waiting Codex thread: at
+14:55:07 it returned `completed` at once, while `t3_thread_read` listed the suite in
+`pendingBackgroundTasks`. On Claude it was not measured.
+
+### Earlier attempts
+
+All stopped before the suite.
+
+| Attempt  | Cause                                                                                                                                              | Kind                                                                         |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Claude 1 | The fixture's `origin` was a path, so the plan's digest check could not resolve the repository                                                     | fixture                                                                      |
+| Codex 1  | The planning thread passed a wrong `visibility` to `run-init`; the observer did not know how to start a background command on Codex                | skill: unclear text, corrected, and missing guidance, corrected in `waiting` |
+| Codex 2  | The implementation thread passed a wrong `visibility`. The waiter returned `not-started` after 15 minutes and the dispatch was collected as `lost` | launch text                                                                  |
+| Codex 3  | The replacement thread left the suite unstarted, because the skill demanded a background timeout that Codex does not have                          | skill: corrected in `full-suite-limits` and `waiting`                        |
+| Codex 4  | The launch text forbade handling the expected 404                                                                                                  | launch text                                                                  |
+
+### Limits of the long-check run
+
+- One passing run per provider.
+- The capacity hold was not run; only tests cover it.
+- The implementation steps came from the launch message.
+- After the passing runs the wording of `concept-run-thread-wait` about `pendingBackgroundTasks` was
+  refined and not run again.
+- A follow-up sent by an agent made the Codex observer ask the maintainer once for permission to
+  repeat.

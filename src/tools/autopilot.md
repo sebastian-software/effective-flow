@@ -1,7 +1,7 @@
 ---
 description: "Drives one trusted GitHub, Forgejo or Gitea issue or one local plan unattended to a draft pull request, and continues one intent-approved plan pull request (--plan-pr <N> or its URL) on its own branch: Issue Buddy plans and deep-reviews an issue and publishes its plan for a person's intent approval, a plan is implemented only while plan-approval verify reports it approved at entry and before delivery, the plan's recommended workflow implements it, every question is resolved by recorded 1–10 option scores, and the draft pull request documents close decisions, blockers and architecture fit; in hidden mode it takes only a plan file and keeps that record local. Never asks the user, never marks a pull request ready and never merges."
 catalogHint: "Takes one issue or plan unattended to a draft pull request, with decisions recorded."
-contextBudget: 583
+contextBudget: 587
 ---
 
 # Effective Flow Autopilot
@@ -341,11 +341,13 @@ blocker path and is no blocker. A capacity wait from the delivery-base attempt t
 Run no further pre-delivery step, delivery, appendix or plan-only draft and
 write nothing to the forge; keep every worktree as a blocker does, leaving the workflow's retained
 record as it is; close with `no-pull-request`, or `plan-pull-request-unchanged` with the plan pull
-request on a plan pull-request source, which releases the run's claims. Report the workflow's waiting report
-and its re-entry: invoke the routed workflow with the retained plan and its `Capacity resume:`
+request on a plan pull-request source, which releases the run's claims. In a concept run add
+`waitingFor: "capacity"` to that `run-close`; a returned `ABORT: waiting for capacity` already has the
+hold of `concept-run-rules` "Long checks" behind it, so close at once and never hold again. Report the
+workflow's waiting report and its re-entry: invoke the routed workflow with the retained plan and its `Capacity resume:`
 line only, without any scored/Automation lines. This is gated local recovery, not publication
-under the closed ledger. For a delivery-base
-wait, the explicit user invocation `autopilot` with only that `Capacity resume:` line instead
+under the closed ledger. `fix` and `docs` in a concept run have no such re-entry: name only the kept
+work. For a delivery-base wait, the explicit user invocation `autopilot` with only that `Capacity resume:` line instead
 enters the retained delivery-base stage per `autopilot-delivery-conflict`, before normal source
 selection or opening a ledger. Neither case starts a fresh autopilot run.
 

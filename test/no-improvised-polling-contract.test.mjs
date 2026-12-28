@@ -105,3 +105,125 @@ test('only waiting.md owns the wait table and its heading', () => {
     }
   }
 });
+
+const flatSource = (path) => readFileSync(join(sourceRoot, path), 'utf8').replace(/\s+/g, ' ');
+const waiting = flatSource(waitOwner);
+const threadWait = flatSource('shared/concept-run-thread-wait.md');
+const concept = flatSource('shared/concept-run-rules.md');
+
+// Invariant: the two new waits of a concept run have their own rows of the wait table, so neither
+// becomes an improvised loop, and the waiter's use is loaded from the table.
+test('the wait table owns the launched thread and the capacity hold', () => {
+  assert.match(
+    waiting,
+    /\| Launched package thread \| Top-level observer of a concept run \| T3 Code \| Start the thread waiter of `concept-run-thread-wait` in the long-command form of this host\./,
+  );
+  assert.match(
+    waiting,
+    /\| Capacity hold \| Top-level thread of a concept run \| T3 Code \| One background wait per hold of `concept-run-rules` "Long checks", in the long-command form of this host\./,
+  );
+  assert.match(waiting, /```lazy-include concept-run-thread-wait when: /);
+});
+
+// Invariant: a background command without a stated timeout above its duration is ended after 30
+// minutes, so the waiter and the hold each name one above their own.
+test('the waiter and the hold name a background timeout above their duration', () => {
+  assert.match(
+    waiting,
+    /State a background timeout above the command's own duration with every background command/,
+  );
+  const waiter =
+    /`limitMinutes` is (\d+) for a planning thread and (\d+) for an implementation thread\. State a background timeout five minutes above it, (\d+) or (\d+) minutes/.exec(
+      threadWait,
+    );
+  assert.ok(waiter, 'waiter limits and timeouts');
+  const [, planning, implementing, planningTimeout, implementingTimeout] = waiter.map(Number);
+  assert.ok(planningTimeout > planning && implementingTimeout > implementing);
+  const hold = /start one background `sleep (\d+)` .*?background timeout of (\d+) minutes/.exec(
+    concept,
+  );
+  assert.ok(hold, 'hold duration and timeout');
+  assert.ok(Number(hold[2]) * 60 > Number(hold[1]));
+});
+
+// Invariant: the observer declares a thread ended only when it proved all three, since T3's status
+// alone reads `completed` for a waiting Codex thread.
+test('threadEnded is allowed only under the three conditions', () => {
+  assert.match(
+    threadWait,
+    /Pass `threadEnded: true` to `package-collect` only when all three hold: no turn runs, no work is unsettled, and the ledger has no current wait\. When the host cannot say whether work is unsettled, wait one more limit first\./,
+  );
+  assert.equal(threadWait.match(/threadEnded: true/g).length, 1, 'no second route to it');
+  assert.match(threadWait, /T3's status alone proves nothing/);
+});
+
+// Invariant: the fragment names every result the helper can end with, and stops and tidies safely.
+test('the thread waiter reads every result and stops only its own task', () => {
+  for (const result of ['run-closed', 'resolved', 'closed', 'invalid', 'not-started', 'limit']) {
+    assert.match(threadWait, new RegExp(`\\| \`${result}\` \\|`), result);
+  }
+  assert.match(
+    threadWait,
+    /`wait` with `overdue: false`: a new waiter\. Otherwise "Reading the thread"/,
+  );
+  assert.match(
+    threadWait,
+    /Stop a waiter that is no longer needed by its own task handle, never by a label/,
+  );
+  assert.match(
+    threadWait,
+    /Tidy a thread only when its ledger is closed and its last turn has ended/,
+  );
+});
+
+// Invariant: a resolved or closed run has nothing left to collect, and `package-collect` would refuse.
+test('the thread waiter collects nothing after resolved or run-closed', () => {
+  assert.match(
+    threadWait,
+    /(except|unless|not|never|no)\b[^.|]{0,120}`(resolved|run-closed)`[^.|]{0,40}`(resolved|run-closed)`|`(resolved|run-closed)`[^.]{0,80}`(resolved|run-closed)`[^.]{0,120}(no|not|never)\b[^.]{0,60}`package-collect`/i,
+  );
+});
+
+// Invariant: a failed waiter call is repeated once, so a broken input never becomes a restart loop.
+test('a failed thread-wait starts one new waiter and then no further one', () => {
+  assert.match(
+    threadWait,
+    /nonzero exit[^.]{0,120}\b(one|a single) new waiter[^.]{0,80}(if|when) (that|it|this)[^.]{0,40}fails[^.]{0,120}(no further|no other|no more|go to "Reading the thread"|start none)/i,
+  );
+});
+
+// Invariant: Codex under T3 Code has no background tool and takes no timeout, and must still start a
+// long command, or an observer there never starts its waiter.
+test('Codex under T3 Code starts a background command without a timeout', () => {
+  assert.match(
+    waiting,
+    /\| Long command \| Top level \| T3 Code, Codex driver \| [^|]*"Codex under T3 Code"/,
+  );
+  const start = waiting.indexOf('**Codex under T3 Code.**');
+  assert.notEqual(start, -1);
+  const codex = waiting.slice(start, waiting.indexOf('State a background timeout', start));
+  for (const meaning of [
+    /`exec_command` call with a short `yield_time_ms`/,
+    /session is the background command/,
+    /no separate tool and no `t3_background_wait`/,
+    /no time limit/,
+    /never leaves the command unstarted/,
+    /only the top-level "Long command" row.*in every leaf or delegated orchestrator, continuing the same session after its yield is the same foreground call/,
+  ]) {
+    assert.match(codex, meaning);
+  }
+});
+
+// Invariant: an observer never closes a Codex thread as lost while its suite still runs.
+test('a pending background task is unsettled work and a Codex wait proves no absence', () => {
+  assert.match(
+    threadWait,
+    /non-empty `pendingBackgroundTasks`[^.]{0,40}unsettled work/,
+    'pending tasks count',
+  );
+  assert.match(
+    threadWait,
+    /`untilDelegatedWorkSettled`[^.]{0,120}never that a Codex thread has none/,
+    'the wait proves no absence',
+  );
+});

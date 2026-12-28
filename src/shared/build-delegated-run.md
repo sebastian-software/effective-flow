@@ -273,7 +273,8 @@ run's one full-suite point:
    this run's `validation.capacityWaitBudgetMinutes`. A check reported `not executed (capacity)` is
    read first, before the environment result, the run's validity, attribution and step 3's repair:
    it follows `capacity-refusal-retry`, invalidates no full run, spends no slot below and goes to no
-   implementer. A run that ends waiting returns `ABORT: waiting for capacity` and runs no later
+   implementer. In a concept run every capacity stop of this workflow first takes the capacity hold
+   of `concept-run-rules` "Long checks". A run that ends waiting returns `ABORT: waiting for capacity` and runs no later
    phase. A resume reruns the interrupted Phase 5 step 1 or Phase 7 step 1; on drift it
    revalidates from Phase 5 step 1 through Phase 7.
 
@@ -465,7 +466,8 @@ when: this phase reserves, starts or defers a full suite, decides a second full 
    or (b) holds. The `final-validation` receipt `reason` names the targeted scope or the condition
    that applied.
 
-   **Environment lane.** When this final validation reports the suite as
+   **Environment lane.** In a concept run a required suite without an accepted result takes no lane:
+   `concept-run-rules` "Long checks" decides. Otherwise, when this final validation reports the suite as
    `SKIPPED (environment: <prerequisite id>)`, reports a check with an environment signature or a
    host-tool timeout, or follows a Phase 5 one on the cumulative path, record `final-validation` as
    `limited` with that prerequisite id and decide here, before `prepare-completion` and the

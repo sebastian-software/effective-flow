@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
+import { VISIBILITIES } from '../src/scripts/autopilot-core.mjs';
 import { OBSERVER_VERDICTS } from '../src/scripts/concept-run-approval-core.mjs';
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
@@ -279,5 +280,19 @@ test('a blocked planning run always closes its ledger with no-pull-request', () 
     flat(read('shared/cleanup-autopilot-ledgers.md')),
     'while that concept run is open or its record is unreadable (`concept-run-open`)',
     '`package-planned` counts like `no-pull-request`',
+  );
+});
+
+// Invariant: `run-init` takes the repository visibility, not the resolved setting of the same name,
+// whose values it refuses.
+test('a package thread passes run-init the repository visibility', () => {
+  const entry = section(THREAD, 'Entry');
+  assert.match(entry, /`visibility` is the repository visibility of preflight step 6/);
+  assert.match(entry, /never `data\.visibility`/);
+  const [, listed] = /visibility of preflight step 6 \(([^)]*)\)/.exec(entry) ?? [];
+  assert.ok(listed, 'the accepted values are named');
+  assert.deepEqual(
+    [...listed.matchAll(/`(\w+)`/g)].map(([, value]) => value).sort(),
+    [...VISIBILITIES].sort(),
   );
 });

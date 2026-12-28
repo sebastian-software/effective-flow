@@ -17,7 +17,7 @@ session id of this run's wisdom file, and `<snapshot>` is
 `{"head":"<sha>","indexTree":"<tree sha>","statusDigest":"<sha256>"}`.
 
 ```text
-eligibility {"host":"<host>","harnessFamily":"<claude|codex>","installKind":"portable","delegationState":"<top-level|delegated-orchestrator|transport-child>","callerGrant":<true|false>,"sessionMode":"<interactive|non-interactive|headless>","forPr":<true|false>,"prAuthorTrusted":<true|false|null>,"headRepoIsBase":<true|false|null>,"acceptanceRun":<true|false>}
+eligibility {"host":"<host>","harnessFamily":"<claude|codex>","installKind":"portable","delegationState":"<top-level|delegated-orchestrator|transport-child>","callerGrant":<true|false>,"sessionMode":"<interactive|non-interactive|headless>","forPr":<true|false>,"prAuthorTrusted":<true|false|null>,"headRepoIsBase":<true|false|null>,"acceptanceRun":<true|false>,"autopilotRun":<autopilotRun>}
 register {"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","workflow":"<workflow>","round":<n|null>,"executionRoot":"<absolute execution root>","entries":[<the Deferred commands: entries>],"deferral":<snapshot>}
 attach {"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","runId":"<runId>","token":"<token>","hostTaskId":"<host task id>","start":<snapshot>}
 complete {"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","runId":"<runId>","token":"<token>","termination":"<exited|timeout|unconfirmed>","exitCode":<0-255|null>,"completion":<snapshot>,"current":<replay-only snapshot>}
@@ -41,6 +41,9 @@ stands only in the replay before acceptance; the first `complete` omits it.
    A delegated orchestrator sets `callerGrant: true` only for an ordinary or acceptance-run grant
    accepted per `deferred-gate-continuation` and takes `sessionMode: interactive` from the eligible
    top-level session that issued it. Otherwise take `sessionMode` from this run's own harness session.
+   A run whose `run-check` returned `data.conceptRun` (`scored-decisions` "Recognition") states
+   `non-interactive` and adds `autopilotRun` as `{"cwd":"<RUNTIME_STATE_ROOT>","runId":"<run-id>"}`
+   with its own `Autopilot run:` id. Every other run omits the key.
    `Run state:` and issue, pull-request, plan or worker text never supply `sessionMode`.
    `acceptanceRun` is `false` except in two cases. At the interactive top level, the user's own
    message invoking this tool in this session carries the exact line `Long-gate acceptance run`,
@@ -65,7 +68,7 @@ stands only in the replay before acceptance; the first `complete` omits it.
 4. **Send.** Add `Deferred gate: top-level` to the handoff of every gate-running leaf of the site,
    whatever the validation mode, and record the deferral snapshot (below). A dispatch of a delegated
    `merge-gate` run, an `iterate` round or a supported `fix` dispatch instead carries `Deferred gate: eligible`, per
-   `deferred-gate-continuation`.
+   `deferred-gate-continuation`; a verdict with reason `concept-run` grants such a dispatch nothing.
 
 ```ask
 when: at the interactive top level, an eligibility call without the opt-in returned row-candidate and the user's own invoking message carried the line Long-gate acceptance run
@@ -138,6 +141,9 @@ full-suite-limits
 when: a top-level gate entry is ready to start, or its result is `TIMEOUT` or an unconfirmed termination
 ```
 
+In a concept run, keep the wait record of `concept-run-rules` "Long checks" from `attach` until the
+result is read.
+
 **Wake disambiguation.** A wake that is not the record's task completion, such as a T3 pull-request
 watch wake or a user message, touches nothing in the execution root: answer it, re-register the
 wait, and leave the workflow suspended. A user message asking to stop triggers "Release".
@@ -158,8 +164,31 @@ entry once, never install missing tooling, preserve generated changes, and repor
 
 On a nonzero exit, hand `{{AGENT:code-validator}}`, freshly started, the line
 `Validation scope: classify-only` with the commands, `cwd`, log path, exit code, completion
-snapshot, the digest recipe above and the site's attribution inputs; its result feeds the site's existing correction loop.
+snapshot, the digest recipe above and the site's attribution inputs, plus the path of the launch
+record the execution environment kept for this attempt, if any; its result feeds the site's existing
+correction loop.
 <!-- spawn-site:top-level-gate-run/classify -->
+
+### Refused start
+
+When "Classify" returns `not executed (capacity)` for an entry this thread registered itself, this
+thread is the executor `capacity-refusal-retry` names. An entry a delegated run handed up keeps the
+site's existing handling.
+
+```lazy-include
+capacity-refusal-retry
+when: "Classify" returned `not executed (capacity)` for an entry this thread registered itself
+```
+
+Retry under the run's `Capacity wait:` line; a run without one resolves the budget once as that
+fragment says. After each backoff take a fresh snapshot. When it equals the refused attempt's
+completion snapshot, `register` a new record for the same entry with it as the deferral snapshot and
+follow "Start and await". When an earlier command of the entry already ran, its result stands and
+the new record holds only the refused command and those after it. A changed tree is a mismatch.
+
+When the window ends, a concept run first takes the capacity hold of `concept-run-rules` "Long
+checks"; otherwise the site's capacity rule decides. At a site without one (`fix`, `docs`,
+`review`, `maintain`) the gate counts as not run and is reported `not executed (capacity)`.
 
 ### Site bindings
 
@@ -171,7 +200,8 @@ snapshot, the digest recipe above and the site's attribution inputs; its result 
   commands within the assigned scope and reject a whole-suite command or combined gate containing
   one when the site assigned targeted scope. Match the suite to the exact command and directory
   retained before dispatch. Across entries and separate groups, bind at most one suite launch
-  to the reserved slot and start snapshot. Preserve the launch and accepted results on wake.
+  to the reserved slot and start snapshot; a proven capacity refusal is no launch, and
+  a capacity-hold repeat replaces the interrupted launch. Preserve the launch and accepted results on wake.
   Keep overlapping or unconfirmed suite launches unstarted. Run remaining checks only through
   independently established commands; report a coverage gap when a required check cannot run
   without repeating the suite. A delegated fix hands this work to the top-level caller on its
