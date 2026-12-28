@@ -1,6 +1,6 @@
 # Check and repair the squash title at merge-gate entry
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Issue:** #1121
@@ -236,3 +236,37 @@ Deep interactive review:
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Requirement:** as planned: `merge-gate` checks the squash title before the delegated run, repairs an invalid one after consent or, in an unattended run that may merge, on its own, and pins the checked title as the subject of every squash merge.
+
+**Architecture decisions:** unchanged. Two details were settled during implementation:
+
+- In hidden mode a derived title is checked before it is shown, so the user agrees to the exact title that is written.
+- The derived types include `test` for changes limited to tests.
+
+**Affected files:** as listed above, without changes to the GitHub and Forgejo adapter cores. In addition: `evals/merge-gate/_scaffold/merge-origin.mjs` and `configured-reviewer-origin.mjs`, `evals/host-driver/tests/test_first_stage.py` (both new scenarios stay outside its frozen corpus), `test/merge-gate-eval-round.test.mjs` and `test/support/merge-gate-round-fixtures.mjs`. `test/eval-fixture-fidelity.test.mjs` needed no change.
+
+**Implementation details:** `src/shared/pull-request-title.md` owns the title rules and `src/shared/merge-gate-squash-title.md` the repair. `payload.expectedTitle` is implemented in `src/scripts/remote-tracker-core.mjs`.
+
+**Test results:**
+
+- Passed: formatting of the whole tree with two threads, `node build.mjs`, `pnpm test:distribution`, the mapped workflow contract tests and all test files that name a changed path or fragment.
+- Not executed: `pnpm agent:check` was killed in the local container (exit 137); the same check with two threads passed.
+- No valid full `pnpm test` run: the local runner ended it as a hang. It had reported failures by then. Two came from this change and are fixed; the other affected test files passed when run again on their own. The full suite is left to the CI of the pull request, so the last acceptance criterion stays open until it is green.
+- `pnpm eval merge-gate verify` reports no integrity error. The two new scenarios have no evidence and the recorded ones are stale, as planned.
+
+**Review result:** no open findings.
+
+## Review findings
+
+**Date:** 2026-12-28
+**Reviewer:** nodejs-reviewer
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     9 |
+| Open / Not implemented |     0 |

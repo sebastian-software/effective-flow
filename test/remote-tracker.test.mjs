@@ -24898,3 +24898,168 @@ test('the token on stdout of gh auth token reaches no envelope: success, failure
   assert.ok(waiting.data.commands.some((command) => command.args?.[0] === 'auth'));
   named('bounded-wait time-out', waiting);
 });
+
+// `pr-update-title` under `payload.expectedTitle`: the guarded edit both title repairs use.
+const JUDGED_TITLE = 'add the gate';
+const REPAIRED_TITLE = 'feat: add the gate';
+
+function titleAnswer(provider, title, extra = {}) {
+  return provider === 'github'
+    ? { status: 0, stdout: JSON.stringify(githubPlanPull({ title, ...extra })), stderr: '' }
+    : { status: 0, stdout: JSON.stringify(forgejoPlanPull({ title, ...extra })), stderr: GT_OK };
+}
+
+async function guardedTitleUpdate(repository, results, payload = {}, options = { apply: true }) {
+  const runner = fakeRunner(results);
+  const envelope = await executeOperation(
+    'pr-update-title',
+    {
+      repository,
+      number: 7,
+      payload: { title: REPAIRED_TITLE, expectedTitle: JUDGED_TITLE, ...payload },
+    },
+    { skipProbe: true, runner, ...options },
+  );
+  return { envelope, runner };
+}
+
+const GT_EDITED = Object.freeze({ status: 0, stdout: 'edited', stderr: '' });
+const guardedProviders = [githubRepository, forgejoRepository];
+// The answers after the precondition read of a successful edit.
+const editAnswers = (provider, title) =>
+  provider === 'github'
+    ? [titleAnswer(provider, title)]
+    : [GT_EDITED, titleAnswer(provider, title)];
+
+test('pr-update-title with expectedTitle reads, writes and confirms the new title', async () => {
+  for (const repository of guardedProviders) {
+    const { provider } = repository;
+    const { envelope, runner } = await guardedTitleUpdate(repository, [
+      titleAnswer(provider, JUDGED_TITLE),
+      ...editAnswers(provider, REPAIRED_TITLE),
+    ]);
+    assert.equal(envelope.ok, true, JSON.stringify(envelope));
+    assert.equal(envelope.data.result.title, REPAIRED_TITLE);
+    assert.deepEqual(
+      envelope.data.steps.map((step) => step.step),
+      provider === 'github'
+        ? ['title-precondition', 'title-edit']
+        : ['title-precondition', 'title-edit', 'title-read-back'],
+    );
+    assert.equal(runner.calls.length, provider === 'github' ? 2 : 3);
+    assert.deepEqual(envelope.data.command, envelope.data.steps[1].command);
+  }
+  // A dry run stays one planned edit and reads nothing.
+  const { envelope, runner } = await guardedTitleUpdate(githubRepository, [], {}, {});
+  assert.equal(envelope.dryRun, true);
+  assert.equal(runner.calls.length, 0);
+});
+
+// Invariant: a title someone changed since the caller judged it is never overwritten.
+test('pr-update-title refuses a changed title before any write', async () => {
+  for (const repository of guardedProviders) {
+    const { envelope, runner } = await guardedTitleUpdate(repository, [
+      titleAnswer(repository.provider, 'fix: renamed by someone'),
+    ]);
+    assert.equal(envelope.error.code, 'STALE_WRITE');
+    assert.equal(envelope.error.retryable, false);
+    assert.equal(envelope.error.details.actualTitle, 'fix: renamed by someone');
+    assert.equal(runner.calls.length, 1, 'only the precondition read reaches the runner');
+  }
+  // The comparison uses the title as the forge returns it, a Gitea draft prefix included.
+  const { envelope, runner } = await guardedTitleUpdate(forgejoRepository, [
+    titleAnswer('forgejo', `WIP: ${JUDGED_TITLE}`, { draft: true }),
+  ]);
+  assert.equal(envelope.error.code, 'STALE_WRITE');
+  assert.equal(runner.calls.length, 1);
+});
+
+// Invariant: an applied edit that cannot be confirmed says so and is never retryable, so the caller
+// reads again instead of writing twice.
+test('pr-update-title reports an unconfirmed edit as titleEdited', async () => {
+  const unreadable = { status: 1, stdout: '', stderr: 'connection reset' };
+  const cases = [
+    ['GitHub states another title', githubRepository, [titleAnswer('github', JUDGED_TITLE)]],
+    ['GitHub answers garbage', githubRepository, [{ status: 0, stdout: 'not json', stderr: '' }]],
+    [
+      'Gitea states another title',
+      forgejoRepository,
+      [GT_EDITED, titleAnswer('forgejo', JUDGED_TITLE)],
+    ],
+    ['Gitea cannot be read back', forgejoRepository, [GT_EDITED, unreadable]],
+  ];
+  for (const [label, repository, answers] of cases) {
+    const { envelope } = await guardedTitleUpdate(repository, [
+      titleAnswer(repository.provider, JUDGED_TITLE),
+      ...answers,
+    ]);
+    assert.equal(envelope.ok, false, label);
+    assert.equal(envelope.error.details.titleEdited, true, label);
+    assert.equal(envelope.error.retryable, false, label);
+  }
+});
+
+// Invariant: an edit with an unknown result is marked as possibly applied; only GitHub's own stated
+// refusal proves that nothing was written.
+test('pr-update-title separates an unknown edit result from a refused one', async () => {
+  const unknown = { status: 1, stdout: '', stderr: 'connection reset' };
+  const refused = { status: 1, stdout: '', stderr: 'gh: Validation Failed (HTTP 422)' };
+  const timedOut = { ...refused, timedOut: true };
+  for (const [repository, answer, mayHaveSucceeded] of [
+    [githubRepository, unknown, true],
+    [githubRepository, timedOut, true],
+    [githubRepository, refused, false],
+    [forgejoRepository, unknown, true],
+  ]) {
+    const { envelope, runner } = await guardedTitleUpdate(repository, [
+      titleAnswer(repository.provider, JUDGED_TITLE),
+      answer,
+    ]);
+    const label = `${repository.provider} ${answer.stderr}`;
+    assert.equal(envelope.ok, false, label);
+    assert.equal(envelope.error.details.mutationMayHaveSucceeded, mayHaveSucceeded, label);
+    assert.equal(Object.hasOwn(envelope.error.details, 'titleEdited'), false, label);
+    assert.equal(envelope.error.retryable, false, label);
+    assert.equal(runner.calls.length, 2, label);
+  }
+});
+
+// Invariant: a Gitea draft keeps its draft state across the guarded rename: the normalized `WIP: `
+// title the adapter sends is the one confirmed, and a lost draft is stated.
+test('Forgejo pr-update-title with expectedTitle and keepDraft confirms the normalized draft title', async () => {
+  const judged = `[WIP] ${JUDGED_TITLE}`;
+  const written = `WIP: ${REPAIRED_TITLE}`;
+  const run = (readBack) =>
+    guardedTitleUpdate(
+      forgejoRepository,
+      [titleAnswer('forgejo', judged, { draft: true }), GT_EDITED, readBack],
+      { expectedTitle: judged, keepDraft: true },
+    );
+  const kept = await run(titleAnswer('forgejo', written, { draft: true }));
+  assert.equal(kept.envelope.ok, true, JSON.stringify(kept.envelope));
+  assert.equal(kept.runner.calls[1].args.at(-1), written);
+  assert.equal(kept.envelope.data.result.title, written);
+  assert.equal(kept.envelope.data.result.draft, true);
+
+  const unnormalized = await run(
+    titleAnswer('forgejo', `[WIP] ${REPAIRED_TITLE}`, { draft: true }),
+  );
+  assert.equal(unnormalized.envelope.error.details.titleEdited, true);
+
+  const lost = await run(titleAnswer('forgejo', written, { draft: false }));
+  assert.equal(lost.envelope.error.details.step, 'draft-read-back');
+  assert.equal(lost.envelope.error.details.draft, false);
+  assert.equal(lost.envelope.error.details.titleEdited, true);
+  assert.equal(lost.envelope.error.retryable, false);
+});
+
+test('pr-update-title rejects a non-string expectedTitle before any call', async () => {
+  for (const repository of guardedProviders) {
+    for (const expectedTitle of [null, 7, ['x']]) {
+      const { envelope, runner } = await guardedTitleUpdate(repository, [], { expectedTitle });
+      assert.equal(envelope.error.code, 'INVALID_PAYLOAD', JSON.stringify(expectedTitle));
+      assert.equal(envelope.error.details.field, 'payload.expectedTitle');
+      assert.equal(runner.calls.length, 0);
+    }
+  }
+});

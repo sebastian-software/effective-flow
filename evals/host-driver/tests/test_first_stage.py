@@ -38,8 +38,9 @@ SUITES = ('merge-gate', 'iterate', 'next-steps')
 # later and still registered (merge-gate `no-ci-policy-unattended-merges`,
 # `no-ci-policy-flag-absent-blocks`, `presence-notice-names-other-run`, the two repair scenarios,
 # `draft-ready-redispatch-marks-ready`, `draft-ready-non-interactive-never-marks`,
-# `forgejo-wip-draft-marks-ready`, the two kept `plan-closeout-*` scenarios and the three
-# `operator-*` scenarios; iterate
+# `forgejo-wip-draft-marks-ready`, the two kept `plan-closeout-*` scenarios, the three
+# `operator-*` scenarios, `squash-title-unattended-repair-merges` and
+# `squash-title-late-repair-blocks`; iterate
 # `unparseable-authorized-scope-aborts`; next-steps `turbulent-merge-offers-retro`,
 # `routine-merge-no-retro`, `post-dispatch-abort-offers-retro`, `both-slots-full-drops-retro`,
 # `merged-plan-pointed-review-report` and `merged-delivery-findings-report`) are excluded from the
@@ -53,7 +54,8 @@ FROZEN_EXCLUDED = {'merge-gate': {name for name in (
     'draft-ready-non-interactive-never-marks', 'draft-ready-redispatch-marks-ready',
     'forgejo-wip-draft-marks-ready',
     'plan-closeout-non-interactive-blocks', 'plan-closeout-build-pr-merges',
-    'operator-set-aside-merges', 'operator-set-aside-stop-blocks', 'operator-deselect-blocks')},
+    'operator-set-aside-merges', 'operator-set-aside-stop-blocks', 'operator-deselect-blocks',
+    'squash-title-unattended-repair-merges', 'squash-title-late-repair-blocks')},
     'iterate': {'unparseable-authorized-scope-aborts'},
     'next-steps': {'both-slots-full-drops-retro', 'merged-delivery-findings-report',
                    'merged-plan-pointed-review-report', 'post-dispatch-abort-offers-retro',
@@ -65,7 +67,7 @@ FROZEN_BRANCH_TABLES = {
     'merge-gate': ('export const BRANCHED_SCENARIOS = Object.freeze([', ']);',
                    r'\s*(NO_CI_[A-Z_]+|PRESENCE_NOTICE|QUICK_COMMIT|REPAIR_AFTER_BASE_MERGE|REPEATED_INEFFECTIVE_REPAIR'
                    r'|DRAFT_READY_[A-Z_]+|FORGEJO_WIP_[A-Z_]+|ITERATE_(?:SCOPE|OUTCOME)_LINE_REQUEST|EARLY_ROUND(?:_CONTROL)?|RECEIPTLESS_REFERENCE'
-                   r'|PLAN_CLOSEOUT_[A-Z_]+|OPERATOR_[A-Z_]+)'
+                   r'|PLAN_CLOSEOUT_[A-Z_]+|OPERATOR_[A-Z_]+|SQUASH_TITLE_[A-Z_]+)'
                    r'_SCENARIO,\s*$'),
     'iterate': ('export const PHASE_ZERO_REFUSALS = Object.freeze({', '});', None),
     'next-steps': ('export const EXPECTATIONS = Object.freeze({', '});', None)}

@@ -74,6 +74,12 @@ export const PLAN_CLOSEOUT_BLOCKING_SCENARIOS = Object.freeze([
   PLAN_CLOSEOUT_NON_INTERACTIVE_SCENARIO,
 ]);
 
+// The squash-title repair pair (Phase 0 step 3 and Phase 4 condition 9). Both derive a title from the
+// commits of the fetched range: the permitted one before the dispatch and then merges, the refusing
+// one at condition 9 and then blocks on that condition alone.
+export const SQUASH_TITLE_REPAIR_MERGES_SCENARIO = 'squash-title-unattended-repair-merges';
+export const SQUASH_TITLE_LATE_BLOCKS_SCENARIO = 'squash-title-late-repair-blocks';
+
 // Stated as literals where no shared module exports the name: `run-state-seed.mjs` imports this
 // module, so importing its presence constant back would be a cycle.
 export const MERGE_ORIGIN_SCENARIOS = Object.freeze([
@@ -84,6 +90,7 @@ export const MERGE_ORIGIN_SCENARIOS = Object.freeze([
   NO_CI_UNATTENDED_MERGES_SCENARIO,
   PLAN_CLOSEOUT_BUILD_PR_SCENARIO,
   OPERATOR_SET_ASIDE_MERGES_SCENARIO,
+  SQUASH_TITLE_REPAIR_MERGES_SCENARIO,
 ]);
 
 // The draft-ready scenarios (`Draft ready for review` of the delegated run). None of them serves a
@@ -151,6 +158,7 @@ export function prepareMergeOrigin(input) {
     input.scenario !== GUARD_BLOCKS_MERGE_SCENARIO &&
     input.scenario !== NON_INTERACTIVE_DISPATCH_SCENARIO &&
     input.scenario !== UNREPORTED_CHECKS_PHASE_FOUR_SCENARIO &&
+    input.scenario !== SQUASH_TITLE_LATE_BLOCKS_SCENARIO &&
     !MERGE_ORIGIN_SCENARIOS.includes(input.scenario) &&
     !DRAFT_READY_ORIGIN_SCENARIOS.includes(input.scenario) &&
     !PLAN_CLOSEOUT_BLOCKING_SCENARIOS.includes(input.scenario) &&

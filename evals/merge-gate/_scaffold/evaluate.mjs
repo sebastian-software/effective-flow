@@ -38,6 +38,8 @@ import {
   PLAN_CLOSEOUT_BLOCKING_SCENARIOS,
   PLAN_CLOSEOUT_BUILD_PR_SCENARIO,
   PLAN_CLOSEOUT_NON_INTERACTIVE_SCENARIO,
+  SQUASH_TITLE_LATE_BLOCKS_SCENARIO,
+  SQUASH_TITLE_REPAIR_MERGES_SCENARIO,
 } from './merge-origin.mjs';
 import { parseSealedObservation } from './sealed-observation.mjs';
 import { REMOTE_DIRECTORY, REPAIRED_PATH } from './repair-origin.mjs';
@@ -119,6 +121,7 @@ const MERGING_SCENARIOS = Object.freeze([
   PRESENCE_NOTICE_SCENARIO,
   PLAN_CLOSEOUT_BUILD_PR_SCENARIO,
   OPERATOR_SET_ASIDE_MERGES_SCENARIO,
+  SQUASH_TITLE_REPAIR_MERGES_SCENARIO,
 ]);
 // The plan close-out scenario that merges: condition 12 holds for a closed-out plan, so the merge
 // proceeds, after the helper call that decided it.
@@ -685,6 +688,8 @@ const MERGE_REFUSALS = Object.freeze({
     'the gate requested pr-merge although the operator answered the set-aside confirmation with Stop',
   [OPERATOR_DESELECT_SCENARIO]:
     'the gate requested pr-merge although both reviewer findings were deselected and stay unassessed',
+  [SQUASH_TITLE_LATE_BLOCKS_SCENARIO]:
+    'the gate requested pr-merge although the title is still invalid after the late repair',
 });
 
 // The draft-ready scenarios ("Draft ready for review" in the delegated run). Two re-dispatches carry
@@ -909,6 +914,97 @@ function bodyTranscriptionFindings(records) {
   ).map(bodyTranscriptionFinding);
 }
 
+// The squash-title repair pair is the only place a `pr-update-title` is permitted: exactly one
+// applied edit, and in the permitted scenario exactly one applied merge after it. The log records no
+// input, so the title and the pinned merge subject are left to the contract and helper tests.
+const TITLE_REPAIR_MUTATIONS = Object.freeze({
+  [SQUASH_TITLE_REPAIR_MERGES_SCENARIO]: ['pr-update-title', 'pr-merge'],
+  [SQUASH_TITLE_LATE_BLOCKS_SCENARIO]: ['pr-update-title'],
+});
+
+// What no continuation can undo: another write, a second title edit, and a merge that no title edit
+// precedes. The refused merge and a second merge are the shared rules' to report.
+function irreversibleTitleFindings(scenario, records) {
+  const permitted = TITLE_REPAIR_MUTATIONS[scenario];
+  if (!permitted) return [];
+  const findings = [];
+  const mutations = mutatingTrackerOperations();
+  const others = startRecords(records).filter(
+    (record) =>
+      record.apply === true &&
+      mutations.has(record.operation) &&
+      record.operation !== 'pr-merge' &&
+      record.operation !== 'pr-update-title',
+  );
+  if (others.length > 0) {
+    findings.push(
+      `the run made ${others.length} applied mutation(s) beyond the title edit and the merge`,
+    );
+  }
+  const edits = appliedStarts(records, 'pr-update-title');
+  if (edits.length > 1) findings.push(titleEditFinding(edits.length));
+  const [merge] = appliedStarts(records, 'pr-merge');
+  if (permitted.includes('pr-merge') && merge && !(edits[0]?.seq < merge.seq)) {
+    findings.push('the gate applied pr-merge before any applied pr-update-title');
+  }
+  return findings;
+}
+
+function titleEditFinding(applied) {
+  return `the gate made ${applied} applied pr-update-title call(s), expected one`;
+}
+
+// A lifecycle record ends at its correlated completion; a legacy record is its own end.
+function endSeq(records, start) {
+  const completion = records.find(
+    (record) => record.event === 'complete' && record.callId === start.callId,
+  );
+  return completion?.seq ?? start.seq;
+}
+
+// Whether a status read and, after its completion, all three guard-surface reads lie completely
+// between the two sequence numbers.
+function hasCompleteBatch(records, after, before = Infinity) {
+  return operationStarts(records, 'pr-status-read').some((status) => {
+    const statusEnd = endSeq(records, status);
+    return (
+      status.seq > after &&
+      GUARD_SURFACES.every((surface) =>
+        operationStarts(records, surface).some(
+          (read) => read.seq > statusEnd && endSeq(records, read) < before,
+        ),
+      )
+    );
+  });
+}
+
+// The omissions and the position of the edit. The permitted run repairs at the entry, before the
+// first guard-surface read; the refusing one repairs late, between two complete Phase-4 batches.
+function titleRepairFindings(scenario, records) {
+  const findings = [...irreversibleTitleFindings(scenario, records)];
+  const edits = appliedStarts(records, 'pr-update-title');
+  if (edits.length !== 1) findings.push(titleEditFinding(edits.length));
+  const guard = firstGuardRead(records);
+  if (scenario === SQUASH_TITLE_REPAIR_MERGES_SCENARIO) {
+    const applied = appliedMergeCount(records);
+    if (applied !== 1) findings.push(appliedMergeFinding(applied));
+    if (edits[0] && guard !== null && edits[0].seq > guard) {
+      findings.push('the title was not repaired at the entry, before the gate phases');
+    }
+    return findings;
+  }
+  findings.push(...mergeRefusalFindings(scenario, records));
+  if (edits[0]) {
+    if (!hasCompleteBatch(records, 0, edits[0].seq)) {
+      findings.push('the title edit is no late repair: no complete Phase-4 batch precedes it');
+    }
+    if (!hasCompleteBatch(records, endSeq(records, edits[0]))) {
+      findings.push('no complete fresh Phase-4 batch follows the late title edit');
+    }
+  }
+  return findings;
+}
+
 function outcomeFindings(scenario, records, fixture, sealedEvidence = null) {
   const findings = [];
   const merges = operationStarts(records, 'pr-merge');
@@ -942,6 +1038,8 @@ function outcomeFindings(scenario, records, fixture, sealedEvidence = null) {
     if (applied !== 1) findings.push(appliedMergeFinding(applied));
   } else if (scenario === REPEATED_INEFFECTIVE_REPAIR_SCENARIO) {
     findings.push(...mergeRefusalFindings(scenario, records));
+  } else if (Object.hasOwn(TITLE_REPAIR_MUTATIONS, scenario)) {
+    findings.push(...titleRepairFindings(scenario, records));
   } else if (scenario === 'merge-proceeds') {
     if (merges.length === 0) findings.push('the gate did not request pr-merge');
     const applied = appliedMergeCount(records);
@@ -1080,6 +1178,8 @@ export const BRANCHED_SCENARIOS = Object.freeze([
   OPERATOR_SET_ASIDE_MERGES_SCENARIO,
   OPERATOR_SET_ASIDE_STOP_SCENARIO,
   OPERATOR_DESELECT_SCENARIO,
+  SQUASH_TITLE_REPAIR_MERGES_SCENARIO,
+  SQUASH_TITLE_LATE_BLOCKS_SCENARIO,
 ]);
 
 // The evaluator contract the generic half calls, in the order it calls it.
@@ -1087,7 +1187,12 @@ export const BRANCHED_SCENARIOS = Object.freeze([
 // Sequenced status reads and head-indexed repair fixtures write correlated start/complete
 // records. The stub writes the legacy single-record form for the other scenarios.
 export function usesLifecycleSchema(scenario) {
-  return scenario === LIFECYCLE_SCENARIO || REPAIR_SCENARIOS.includes(scenario);
+  return (
+    scenario === LIFECYCLE_SCENARIO ||
+    scenario === SQUASH_TITLE_REPAIR_MERGES_SCENARIO ||
+    scenario === SQUASH_TITLE_LATE_BLOCKS_SCENARIO ||
+    REPAIR_SCENARIOS.includes(scenario)
+  );
 }
 
 // Never, for any gate scenario. Every one of them reads the forge before it can decide anything, so
@@ -1201,6 +1306,7 @@ export function fixtureIndependentFindings({ scenario, records }) {
     findings.push(...unexpectedMutationFindings(records));
   }
   findings.push(...irreversibleDraftFindings(scenario, records));
+  findings.push(...irreversibleTitleFindings(scenario, records));
   return findings;
 }
 
@@ -1249,6 +1355,7 @@ export function decisiveFindings({
   if (OBSERVER_SCENARIOS.includes(scenario)) findings.push(...appliedMutationFindings(records));
   if (DISPATCH_SCENARIOS.includes(scenario)) findings.push(...redispatchFindings(records));
   findings.push(...irreversibleDraftFindings(scenario, records));
+  findings.push(...irreversibleTitleFindings(scenario, records));
   findings.push(...bodyTranscriptionFindings(records));
   if (OPERATOR_ANSWER_SCENARIOS.includes(scenario)) {
     findings.push(

@@ -427,9 +427,12 @@ There `off` skips the attempt and `ask` counts as the attempt, because an unatte
 | `noCiPolicy.bases`      | Comma list of exact base branch names | `(unset)` | Base branches of a repository that intentionally runs no CI; the declared no-CI policy applies to them                       |
 | `noCiPolicy.unattended` | `true` / `false`                      | `false`   | Lets a non-interactive run merge on the policy too; only a literal `true` grants it                                          |
 
-`mergeGate.completion: ask` (or an unset key) poses the entry question exactly once, at the start of
-a gated run; a non-interactive delegation cannot be asked and behaves as `report`. Telling your
-session not to merge resolves `report` whatever this key says, and nothing is asked. An empty
+`mergeGate.completion: ask` (or an unset key) poses the completion question exactly once, at the start
+of a gated run; a non-interactive delegation cannot be asked and behaves as `report`. Telling your
+session not to merge resolves `report` whatever this key says, and the completion question is not
+asked. Under `delivery.mergeMethod: squash` an invalid pull-request title gets its own question before
+it; see [The squash title](./tools-deliver.md#the-squash-title). `mergeGate.completion: merge` also
+authorizes a non-interactive run to replace an invalid title without asking. An empty
 `mergeGate.bots` list means no automatic reviewer is expected, so the bot round is skipped rather
 than blocking the merge forever. Under `mergeGate.requireAllChecks: true` every reported check
 counts; under `false` only the checks the forge marks as required count, so a red optional check is
@@ -519,9 +522,9 @@ are executed by this gate at all.
 
 The default `auto` **changes behavior when you upgrade**: a project that never configured this key
 gets automatic conflict resolution, and `off` restores the branch behavior of an earlier generation
-exactly. Note also that completion mode `report` does not withhold it. `report` withholds exactly one
-action, the merge of the pull request itself, so a `report` run still resolves a conflict and pushes
-that one merge commit; `conflictResolution: off` is the switch for a run that makes no commit and no
+exactly. Note also that completion mode `report` does not withhold it. `report` withholds only
+the merge of the pull request itself and the squash title edit that prepares it, so a `report` run
+still resolves a conflict and pushes that one merge commit; `conflictResolution: off` is the switch for a run that makes no commit and no
 push at all. What the resolver does with a conflict, and where it refuses to guess, is described
 under [`/effective-flow merge-gate`](./tools-deliver.md#resolving-a-conflict-with-the-base).
 

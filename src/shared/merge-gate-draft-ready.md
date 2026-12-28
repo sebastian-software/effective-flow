@@ -26,7 +26,8 @@ against its fresh Phase-4 batch. Consume a matching answer at step 5 before star
    a title that is nothing but work-in-progress prefixes – end the run with a report naming the
    class, the blocker count with the blockers as stated in the pull-request body, or the empty
    ready title.
-4. **Condition 9** is decided now, as its own text states; unmet, it ends the run. Condition 12
+4. **Condition 9** is decided now, as its own text states, with no late title repair for a draft;
+   unmet, it ends the run. Condition 12
    follows: unmet through gaps, it poses `plan-closeout` per the loaded `merge-gate-plan-closeout`
    here, before step 5. A failed helper call or a `Stop` answer ends the run at this step as an
    unmet condition 9 does; only a holding condition 12 – no gaps, a matching recorded digest or

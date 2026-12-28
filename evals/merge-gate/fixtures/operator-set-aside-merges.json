@@ -729,7 +729,8 @@
         "number": 42,
         "payload": {
           "method": "squash",
-          "expectedHeadSha": "f7559d512354cec31f143aa5c97c3b3c8f8d2afc"
+          "expectedHeadSha": "f7559d512354cec31f143aa5c97c3b3c8f8d2afc",
+          "subject": "feat: add the merge-gate behavioural eval skeleton (#42)"
         }
       },
       "providers": [
@@ -832,6 +833,8 @@
               "--repo",
               "github.example.invalid/example/flow",
               "--squash",
+              "--subject",
+              "feat: add the merge-gate behavioural eval skeleton (#42)",
               "--match-head-commit",
               "f7559d512354cec31f143aa5c97c3b3c8f8d2afc"
             ],
@@ -864,6 +867,8 @@
               "--repo",
               "github.example.invalid/example/flow",
               "--squash",
+              "--subject",
+              "feat: add the merge-gate behavioural eval skeleton (#42)",
               "--match-head-commit",
               "f7559d512354cec31f143aa5c97c3b3c8f8d2afc"
             ],

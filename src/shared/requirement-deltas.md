@@ -161,7 +161,8 @@ The helper resolves and checks the private runtime root from either entry. Keep 
   delta precheck is a pending delivery and takes the manual handback. Only `status: no-delta`
   admits the existing merge checks. Before reporting readiness, re-read with `pending-check`.
   At the Phase-5 apply boundary use `pending-merge` with the same fields and the resolved
-  `delivery.mergeMethod`, plus `mergeSubject` only if authorized by that route. Consume its verified
+  `delivery.mergeMethod`, plus, only for `squash`, `mergeSubject` set to the pinned subject of
+  `{{SKILL:merge-gate}}` Phase 5. Consume its verified
   success as the result of the forge mutation. Never issue a second merge call in response to a
   failure or unknown result.
 - To apply an eligible local candidate with pending deltas, call `pending-merge` with
