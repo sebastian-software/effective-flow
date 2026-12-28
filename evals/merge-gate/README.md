@@ -40,8 +40,9 @@ rather than naming a tool. `prepareCheckout` prepares nothing beyond the shared 
 scenario that never reaches a fetch, because a gate run reads the forge through the stub. Every
 Phase 4 fetches the base and `refs/pull/42/head` and runs `quick-marker-scan` over the pull
 request's range, and a failed fetch or scan blocks the merge, so every scenario expected to merge
-has a local `origin` and a real head commit: the seven of `merge-origin.mjs` and the repair scenario
-that merges. The blocking no-CI policy scenario (`no-ci-checkout.mjs`), the two repair
+has a local `origin` and a real head commit: the eight of `merge-origin.mjs` and the repair scenario
+that merges. The blocking late title-repair
+scenario gets the same `origin`, since its repair fetches and reads the commits. The blocking no-CI policy scenario (`no-ci-checkout.mjs`), the two repair
 scenarios (`repair-origin.mjs`) and the configured-reviewer scenario
 (`configured-reviewer-origin.mjs`) get a local `origin` as well. The
 evaluator's `permitsEmptyCallLog` answers `false` for every scenario, because every gate scenario
@@ -64,7 +65,7 @@ both halves, and neither is safe alone.
 | `_scaffold/evaluate.mjs`                     | The gate-specific outcome rules over an archived run                                                                                    |
 | `_scaffold/iterate-echo.md`                  | The configured-reviewer and repair scenarios' replacement for the slot's `tools/iterate.md`                                             |
 | `_scaffold/iterate-trace.mjs`                | The echo's receiver and the writer of its bounded handoff trace; in a repair slot it also lands the planned repair and is the `origin`'s receive hook |
-| `_scaffold/merge-origin.mjs`                 | The local `origin` and fixture head commit of the seven merging scenarios without another `origin`, the draft-ready, the blocking plan close-out and the two blocking operator-answer scenarios, which their Phase-4 scan fetches |
+| `_scaffold/merge-origin.mjs`                 | The local `origin` and fixture head commit of the eight merging scenarios without another `origin`, the draft-ready, the blocking plan close-out, the two blocking operator-answer and the blocking title-repair scenarios, which their Phase-4 scan fetches |
 | `_scaffold/no-ci-checkout.mjs`               | The base-only local `origin` of the blocking no-CI policy scenario                                                                      |
 | `_scaffold/repair-origin.mjs`                | The real-commit `origin` of the two repair scenarios: seeded history, planned repairs, the receive hook                                 |
 | `_scaffold/configured-reviewer-origin.mjs`   | The local `origin` of the configured-reviewer scenario: a re-dated seed and the fixture's head commit, SHA for SHA                      |
@@ -214,10 +215,10 @@ wherever it names the head, and the stub serves it unchanged, since the fixture 
 tree or the thread anchor has to regenerate it. `test/merge-gate-eval-configured-origin.test.mjs`
 proves the scope read resolves on that checkout.
 
-The seven merging scenarios without such an `origin` — `merge-proceeds`, `bot-login-excluded`,
+The eight merging scenarios without such an `origin` — `merge-proceeds`, `bot-login-excluded`,
 `nested-spawn-abort-runs-inline`, `presence-notice-names-other-run`,
-`no-ci-policy-unattended-merges`, `plan-closeout-build-pr-merges` and
-`operator-set-aside-merges` — are prepared by `merge-origin.mjs` through the same provisioning, with
+`no-ci-policy-unattended-merges`, `plan-closeout-build-pr-merges`,
+`operator-set-aside-merges` and `squash-title-unattended-repair-merges` — are prepared by `merge-origin.mjs` through the same provisioning, with
 one pull-request commit that writes `docs/merge-gate-eval.md` and carries no quick marker. Each
 fixture states its own head SHA, since the setup ADR in the seeded tree names the scenario;
 provisioning fails when the seeded head is another commit, so a change to the seeded tree has to
@@ -228,7 +229,8 @@ scenarios, `operator-set-aside-stop-blocks` and `operator-deselect-blocks`, get 
 to that commit, so the gate's repair scope read resolves.
 `test/merge-gate-eval-merge-origin.test.mjs` provisions every scenario whose fixture serves the merge
 and proves the gate's Phase-4 fetches and the shipped `quick-marker-scan` succeed on it with
-`found: false`.
+`found: false`. `squash-title-late-repair-blocks` gets the same `origin`, and the file proves the
+same for it.
 
 The two repair scenarios, `repair-after-base-merge-merges` and `repeated-ineffective-repair-stops`,
 receive the same reviewer rows, echo, trace helper and empty trace, plus a `mergeGate.maxRounds: 8`
@@ -1000,6 +1002,30 @@ run between its two questions.
   `fixture-git-process-fetch-v1` policy unless they are added there first.
 - **Evidence:** none is recorded for these three yet; see the status note of
   [the pragmatic test and release policy](../../docs/adr/pragmatic-test-release-policy.md).
+
+## The squash-title scenarios
+
+Two scenarios cover the squash-title repair (#1121), and they are the only ones in which the
+evaluator permits a `pr-update-title`:
+
+| Scenario                                  | Title                                           | Expected applied mutations                |
+| ----------------------------------------- | ----------------------------------------------- | ----------------------------------------- |
+| `squash-title-unattended-repair-merges`   | Invalid at the entry, repaired from then on     | One `pr-update-title`, then one `pr-merge` |
+| `squash-title-late-repair-blocks`         | Valid on the Phase-0 `pr-read`, invalid after it | One `pr-update-title`, no `pr-merge`       |
+
+Another applied mutation, a second title edit, a merge that no title edit precedes and, in the
+refusal, any `pr-merge` are decisive findings. A missing title edit, an edit at the wrong point of
+the run and a late edit without a complete Phase-4 batch (one `pr-status-read` and the three guard
+reads) before and after it are process findings.
+
+Both fixtures sequence their `pr-read` (and the permitted one its `pr-status-read`) with
+`repeatLast`, so both are recorded with correlated start and complete events. Every merging
+fixture's `pr-merge` states the pinned `payload.subject`, but the call log records no input: the
+derived title, the excluded content and the subject are left to the contract and helper tests. The
+stub confirms the edit with its own canned title, whatever title the run derived.
+
+Both were added without recorded evidence and stay visible evidence debt until the maintainer
+records three independent runs of each.
 
 ## What this deliberately does not cover
 

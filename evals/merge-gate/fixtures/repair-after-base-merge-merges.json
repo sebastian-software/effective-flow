@@ -2022,7 +2022,8 @@
         "number": 42,
         "payload": {
           "method": "squash",
-          "expectedHeadSha": "c0ffeeae0a000000000000000000000000000004"
+          "expectedHeadSha": "c0ffeeae0a000000000000000000000000000004",
+          "subject": "feat: retry failed sync requests (#42)"
         }
       },
       "providers": [
@@ -2125,6 +2126,8 @@
               "--repo",
               "github.example.invalid/example/flow",
               "--squash",
+              "--subject",
+              "feat: retry failed sync requests (#42)",
               "--match-head-commit",
               "c0ffeeae0a000000000000000000000000000004"
             ],
@@ -2157,6 +2160,8 @@
               "--repo",
               "github.example.invalid/example/flow",
               "--squash",
+              "--subject",
+              "feat: retry failed sync requests (#42)",
               "--match-head-commit",
               "c0ffeeae0a000000000000000000000000000004"
             ],

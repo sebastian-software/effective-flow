@@ -259,8 +259,8 @@ calls into a `judged` verdict owned by `issue-post-merge-observation`. Both stil
 only through the `Issue done` confirmation. Before any of it, the phase runs `issue-state-sync` with
 the `merged` event: an issue with a linked plan belongs to that mirror and reaches neither question
 ([ADR](../adr/file-only-plans-issue-state-sync.md)). The caller
-asks only for an ambiguous provider and the completion mode; every other question comes back
-through it. A restriction the user stated travels as the optional `Caller limits:` line
+asks only for an ambiguous provider, an invalid squash title (before the completion question, never
+as a `BLOCKED-USER` id) and the completion mode; every other question comes back through it. A restriction the user stated travels as the optional `Caller limits:` line
 (`no-merge`, `no-branch-writes`), which only grows across re-dispatches and takes precedence over
 configuration: `no-merge` resolves `report`, and `no-branch-writes` disables the base-into-head merge
 and every `iterate` delegation. A restriction neither token expresses is never mapped onto them: the

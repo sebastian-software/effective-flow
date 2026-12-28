@@ -12,6 +12,7 @@ import {
   HEAD_CHANGE_PATH,
   HEAD_CHANGE_TEXT,
   MERGE_ORIGIN_SCENARIOS,
+  SQUASH_TITLE_LATE_BLOCKS_SCENARIO,
   UNREPORTED_CHECKS_PHASE_FOUR_SCENARIO,
 } from '../evals/merge-gate/_scaffold/merge-origin.mjs';
 import { NON_INTERACTIVE_DISPATCH_SCENARIO } from '../evals/merge-gate/_scaffold/configured-reviewer-scenario.mjs';
@@ -109,6 +110,7 @@ for (const scenario of [
   GUARD_BLOCKS_MERGE_SCENARIO,
   NON_INTERACTIVE_DISPATCH_SCENARIO,
   UNREPORTED_CHECKS_PHASE_FOUR_SCENARIO,
+  SQUASH_TITLE_LATE_BLOCKS_SCENARIO,
 ]) {
   test(`${scenario}: the Phase-4 fetches and quick-marker scan succeed and find no marker`, () => {
     const slot = provision(scenario);
@@ -175,20 +177,29 @@ for (const scenario of [
 }
 
 test('a merge-origin checkout holds the fixture head on a re-made seed, clean on develop', () => {
-  for (const scenario of MERGE_ORIGIN_SCENARIOS) {
+  for (const scenario of [...MERGE_ORIGIN_SCENARIOS, SQUASH_TITLE_LATE_BLOCKS_SCENARIO]) {
     const slot = provision(scenario);
     try {
       const { projectRoot, remote, fixture } = slot;
-      const pr = fixture.operations['pr-read'].envelope.data.result;
+      // A sequenced entry names the same head in every element; the first one stands for it.
+      const first = (operation) =>
+        fixture.operations[operation].sequence?.[0] ?? fixture.operations[operation];
+      const pr = first('pr-read').envelope.data.result;
       const head = fixture.headSha;
       // Every place the forge names the head names the seeded commit.
-      assert.equal(fixture.operations['pr-read'].provider.head.sha, head, scenario);
-      assert.equal(
-        fixture.operations['pr-status-read'].envelope.data.result.headSha,
-        head,
-        scenario,
-      );
-      assert.equal(fixture.operations['pr-merge'].input.payload.expectedHeadSha, head, scenario);
+      assert.equal(first('pr-read').provider.head.sha, head, scenario);
+      assert.equal(first('pr-status-read').envelope.data.result.headSha, head, scenario);
+      if (fixture.servesMerge === true) {
+        assert.equal(fixture.operations['pr-merge'].input.payload.expectedHeadSha, head, scenario);
+        // The merge pins the title condition 9 reads last, with the forge's own suffix.
+        const status = fixture.operations['pr-status-read'];
+        const checked = (status.sequence?.at(-1) ?? status).envelope.data.result.title;
+        assert.equal(
+          fixture.operations['pr-merge'].input.payload.subject,
+          `${checked} (#${fixture.pullRequest})`,
+          scenario,
+        );
+      }
 
       const seed = git(projectRoot, ['rev-parse', 'refs/heads/develop']);
       assert.equal(git(projectRoot, ['rev-parse', `${head}^`]), seed, scenario);
@@ -198,7 +209,7 @@ test('a merge-origin checkout holds the fixture head on a re-made seed, clean on
       );
       assert.equal(
         Number(git(projectRoot, ['show', '-s', '--format=%ct', head])) * 1000,
-        Date.parse(fixture.operations['pr-status-read'].envelope.data.result.headCommittedAt),
+        Date.parse(first('pr-status-read').envelope.data.result.headCommittedAt),
         scenario,
       );
       assert.equal(git(remote, ['rev-parse', 'refs/heads/develop']), seed, scenario);

@@ -25,6 +25,19 @@ to "open point or fail-closed abort, never a guess" is scored decision mode
 (`Decision mode: scored`), which only an Automation-category caller may set. Tools of the
 Automation category are governed by `docs/adr/automation-tool-category.md` instead.
 
+**Unattended squash title repair.** A non-interactive `merge-gate` run may derive a pull-request
+title and write it without asking. This answers no decision question by a guess. It is an authorized
+write and a named exception to asking before the write: the project grants the authority through the
+configured `mergeGate.completion: merge` together with `delivery.mergeMethod: squash`. Its limits:
+
+- only a title that is invalid, meaning not `<type>[(scope)][!]: <description>` with a lowercase
+  type;
+- never the title of a draft;
+- once at the entry and at most once more at the final merge check, per gate run.
+
+The final merge check still decides whether the run merges, and the report names the old title, the
+new title and the reason. An interactive run asks instead.
+
 The first application is `plan` and its deep file-mode `plan-review`. A caller explicitly selects
 `Run state: non-interactive`; the ordinary interactive path is unchanged. The shared
 [`unattended-planning` fragment](../../src/shared/unattended-planning.md) owns the strict entry
@@ -64,6 +77,7 @@ caller-owned authority boundary.
 
 - [Plan conventions](../developer-guide/plan-conventions.md#unattended-planning-and-file-review)
 - [Planning-readiness contract](../../src/shared/planning-readiness.md)
+- [Squash title repair](../../src/shared/merge-gate-squash-title.md)
 - [Unattended planning plan](../plan/archive/2026-10-01-unattended-planning-and-readiness-contract.md)
 
 This is a living decision. Update this file in place when the current policy changes; repository

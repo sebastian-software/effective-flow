@@ -71,7 +71,7 @@ options:
   - label: Ask each time
     description: mergeGate.completion = ask (default) — a gated run asks once per pull request
   - label: Merge
-    description: mergeGate.completion = merge — merge as soon as every precondition holds
+    description: mergeGate.completion = merge — merge as soon as every precondition holds; with delivery.mergeMethod = squash an unattended run also replaces an invalid pull-request title without asking
   - label: No merge
     description: mergeGate.completion = report — the gate still repairs failing checks, answers bot threads, and resolves a conflict with the base by pushing one merge commit; it only never merges the pull request. mergeGate.conflictResolution = off is the switch for a run that makes no commit and no push at all
 ```

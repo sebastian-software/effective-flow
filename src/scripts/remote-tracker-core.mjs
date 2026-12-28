@@ -2935,15 +2935,17 @@ function definitiveHttpRefusal(status) {
   return status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
 
+function ghStatedWriteRefusal(plan, label, result) {
+  return (
+    (PR_WRITE_MUTATIONS.has(label) || ISSUE_LABEL_MUTATIONS.has(label)) &&
+    ghStatedRefusal(plan, result)
+  );
+}
+
 // The final HTTP status in gh's own stderr summary can prove a refusal. A status quoted
 // inside an error message must not override the status gh received from the forge.
-function ghStatedWriteRefusal(plan, label, result) {
-  if (
-    plan.executable !== 'gh' ||
-    result?.timedOut === true ||
-    !(PR_WRITE_MUTATIONS.has(label) || ISSUE_LABEL_MUTATIONS.has(label))
-  )
-    return false;
+function ghStatedRefusal(plan, result) {
+  if (plan.executable !== 'gh' || result?.timedOut === true) return false;
   const status = [
     ...(result?.stderr ?? '').matchAll(/^gh:[^\r\n]*\(HTTP (\d{3})\)[ \t]*\r?$/gm),
   ].at(-1)?.[1];
@@ -5832,6 +5834,152 @@ async function executeIssueStateWait(input, repository, runner, options = {}) {
       observedWaitMs: waitedMs,
     },
     commands: [first.command, final.command],
+  };
+}
+
+// `pr-update-title`'s optional `payload.expectedTitle`: the title the caller judged, as the forge
+// returned it. Undefined where the caller sent none, which keeps the unguarded edit.
+function expectedPullRequestTitle(input) {
+  const { expectedTitle } = input.payload ?? input;
+  if (expectedTitle !== undefined && typeof expectedTitle !== 'string') {
+    fail('INVALID_PAYLOAD', 'payload.expectedTitle must be a string', {
+      field: 'payload.expectedTitle',
+    });
+  }
+  return expectedTitle;
+}
+
+// The raw pull request of one `pr-read`, whose `title` and `draft` are the forge's own statement.
+async function readRawPullRequest(plan, runner, label) {
+  const result = await runChecked(runner, plan, label);
+  return isGtApiIncludePlan(plan)
+    ? gtApiSuccess(result, label).body
+    : parseCommandOutput(result, plan, label).raw;
+}
+
+// Fails unless the read-back after a `keepDraft` title edit states the boolean `draft: true`.
+function assertDraftKept(draft, input) {
+  if (draft === true) return;
+  fail(
+    typeof draft === 'boolean' ? 'COMMAND_FAILED' : 'INVALID_PAYLOAD',
+    typeof draft === 'boolean'
+      ? 'pr-update-title edited the title but the pull request is no longer a draft'
+      : 'pr-update-title read-back states no draft flag',
+    {
+      number: prNumber(input),
+      step: 'draft-read-back',
+      titleEdited: true,
+      ...(typeof draft === 'boolean' ? { draft } : {}),
+    },
+    false,
+  );
+}
+
+// `pr-update-title` under `payload.expectedTitle`: read, compare, edit, confirm. Neither forge has a
+// conditional title update, so the window between the read and the edit stays open. A failure after
+// the edit was sent states `titleEdited: true` where the forge applied it, otherwise
+// `mutationMayHaveSucceeded`, and is never retryable: the caller has to read again first.
+async function executeExpectedTitleUpdate(expectedTitle, input, repository, runner, plan) {
+  const operation = 'pr-update-title';
+  const number = prNumber(input);
+  const github = repository.provider === 'github';
+  const keepDraft = !github && (input.payload ?? input).keepDraft === true;
+  // The title the adapter sends, which `keepDraft` normalizes, and not the requested one.
+  const sentTitle = github ? JSON.parse(plan.stdin).title : plan.args.at(-1);
+  const readPlan = buildCommandPlan('pr-read', input, repository);
+
+  const current = await readRawPullRequest(readPlan, runner, `${operation} precondition`);
+  if (typeof current?.title !== 'string') {
+    fail('INVALID_PAYLOAD', 'pr-update-title precondition read states no title', {
+      number,
+      step: 'title-precondition',
+    });
+  }
+  if (current.title !== expectedTitle) {
+    fail('STALE_WRITE', 'pull-request title changed after the caller read it', {
+      number,
+      step: 'title-precondition',
+      expectedTitle: redact(expectedTitle),
+      actualTitle: redact(current.title),
+      conditionalWriteAvailable: false,
+    });
+  }
+
+  let sent;
+  let edited;
+  try {
+    const result = await runChecked(
+      async (command) => {
+        sent = await runner(command);
+        return sent;
+      },
+      plan,
+      operation,
+    );
+    edited = parseCommandOutput(result, plan, operation);
+  } catch (error) {
+    if (!(error instanceof RemoteTrackerError)) throw error;
+    const applied = sent?.status === 0;
+    const refused = error.code === 'CLI_MISSING' || ghStatedRefusal(plan, sent);
+    throw new RemoteTrackerError(
+      error.code,
+      error.message,
+      {
+        ...error.details,
+        number,
+        step: 'title-edit',
+        ...(applied ? { titleEdited: true } : { mutationMayHaveSucceeded: !refused }),
+      },
+      false,
+    );
+  }
+
+  // GitHub answers the edit with the updated record; `gt pr edit` states no title, so it is read.
+  let confirmed = edited.raw;
+  if (!github) {
+    try {
+      confirmed = await readRawPullRequest(readPlan, runner, `${operation} read-back`);
+    } catch (error) {
+      fail(
+        'COMMAND_FAILED',
+        'pr-update-title edited the title but could not read it back',
+        {
+          number,
+          step: 'title-read-back',
+          titleEdited: true,
+          cause: {
+            code: error?.code ?? 'COMMAND_FAILED',
+            message: error?.message ?? 'unexpected failure',
+          },
+        },
+        false,
+      );
+    }
+  }
+  if (keepDraft) assertDraftKept(confirmed?.draft, input);
+  if (confirmed?.title !== sentTitle) {
+    fail(
+      'COMMAND_FAILED',
+      'pr-update-title edited the title but the forge does not state the new title',
+      { number, step: 'title-read-back', titleEdited: true },
+      false,
+    );
+  }
+  const read = redact(readPlan);
+  const command = redact(plan);
+  return {
+    result: {
+      ...normalizeRemoteData(operation, edited.raw, repository, input),
+      ...(github ? {} : { title: redact(sentTitle) }),
+      ...(keepDraft ? { draft: true } : {}),
+    },
+    command,
+    steps: [
+      { step: 'title-precondition', command: read },
+      { step: 'title-edit', command },
+      ...(github ? [] : [{ step: 'title-read-back', command: read }]),
+    ],
+    conditionalWriteAvailable: false,
   };
 }
 
@@ -12598,6 +12746,8 @@ async function executeProbedOperation(
       THREAD_WRITE_OPERATIONS.has(operation) ? { ...input, probe } : input,
       activeRepository,
     );
+    const expectedTitle =
+      operation === 'pr-update-title' ? expectedPullRequestTitle(input) : undefined;
     const preview = redact(plan);
     if (dryRun) {
       return {
@@ -12896,6 +13046,21 @@ async function executeProbedOperation(
         dryRun: false,
       };
     }
+    if (expectedTitle !== undefined) {
+      return {
+        ok: true,
+        operation,
+        provider: activeRepository.provider,
+        data: await executeExpectedTitleUpdate(
+          expectedTitle,
+          input,
+          activeRepository,
+          runner,
+          plan,
+        ),
+        dryRun: false,
+      };
+    }
     // Forgejo's `pr-update-title` under `keepDraft` writes a `WIP: ` title (see the adapter), and a
     // title is not proof that the pull request stayed a draft: an operator may have removed the
     // default from `WORK_IN_PROGRESS_PREFIXES`. So the edit is followed by exactly one `pr-read`,
@@ -12943,21 +13108,7 @@ async function executeProbedOperation(
           false,
         );
       }
-      if (draft !== true) {
-        fail(
-          typeof draft === 'boolean' ? 'COMMAND_FAILED' : 'INVALID_PAYLOAD',
-          typeof draft === 'boolean'
-            ? 'pr-update-title edited the title but the pull request is no longer a draft'
-            : 'pr-update-title read-back states no draft flag',
-          {
-            number: prNumber(input),
-            step: 'draft-read-back',
-            titleEdited: true,
-            ...(typeof draft === 'boolean' ? { draft } : {}),
-          },
-          false,
-        );
-      }
+      assertDraftKept(draft, input);
       return {
         ok: true,
         operation,

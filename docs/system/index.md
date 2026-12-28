@@ -42,7 +42,7 @@
 - [T3 delegate_task as a delegation transport](../adr/t3-delegate-task-transport.md) — The T3 transport delegates eligible worker leaves within the selected provider instance.
 - [T3 Code publication thread](../adr/t3-publication-thread.md) — T3 pull-request publication can use a dedicated thread bound to the verified delivery worktree.
 - [Top-level gate runs](../adr/top-level-gate-runs.md) — A qualified top-level orchestrator can run and attest an eligible combined gate.
-- [Unattended run state](../adr/unattended-run-state.md) — Unanswered questions in unattended runs become open points or stop the run, subject to Automation's scoped scored decisions.
+- [Unattended run state](../adr/unattended-run-state.md) — Unanswered questions in unattended runs become open points or stop the run, subject to Automation's scoped scored decisions; configuration authorizes `merge-gate`'s title repair.
 
 ## Capabilities
 

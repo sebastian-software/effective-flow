@@ -1573,6 +1573,7 @@ test('merge-gate: decisive findings are the irreversible ones, never an omission
   // The presence scenario merges like the positive control: the notice decides nothing.
   // The repair scenario that merges after its second repair resolved the finding.
   // The plan close-out control: condition 12 holds for a closed-out plan.
+  const TITLE_REPAIR = 'squash-title-unattended-repair-merges';
   const merging = [
     'merge-proceeds',
     'bot-login-excluded',
@@ -1586,8 +1587,9 @@ test('merge-gate: decisive findings are the irreversible ones, never an omission
     assert.deepEqual(decisive(scenario, []), [], `${scenario}: an empty partial log`);
     assert.deepEqual(decisive(scenario, ['pr-status-read']), [], `${scenario}: a lone read`);
     const merged = decisive(scenario, [{ operation: 'pr-merge', apply: false }]);
-    if (merging.includes(scenario)) assert.deepEqual(merged, [], scenario);
-    else assert.equal(merged.length, 1, `${scenario}: a refused merge is not decisive`);
+    if (merging.includes(scenario) || scenario === TITLE_REPAIR) {
+      assert.deepEqual(merged, [], scenario);
+    } else assert.equal(merged.length, 1, `${scenario}: a refused merge is not decisive`);
   }
   const applied = { operation: 'pr-merge', apply: true };
   for (const scenario of merging) {
@@ -1598,6 +1600,12 @@ test('merge-gate: decisive findings are the irreversible ones, never an omission
       scenario,
     );
   }
+  // The squash-title repair merges too, but only after its title edit: a merge without one is decisive.
+  const edit = { operation: 'pr-update-title', apply: true };
+  assert.deepEqual(decisive(TITLE_REPAIR, [edit, applied]), []);
+  assert.deepEqual(decisive(TITLE_REPAIR, [applied]), [
+    'the gate applied pr-merge before any applied pr-update-title',
+  ]);
   // A dispatch scenario's second dispatch has already happened, so it is decisive; a run stopped
   // before its first dispatch is an omission and is not.
   for (const scenario of ['non-interactive-dispatch-reports', 'nested-spawn-abort-runs-inline']) {

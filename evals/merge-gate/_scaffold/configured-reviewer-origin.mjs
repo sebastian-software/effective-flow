@@ -109,7 +109,9 @@ export function seedConfiguredReviewerHistory(projectRoot, fixture) {
 // SHA, and give the checkout the bare `origin` holding `develop`, the head branch and
 // `refs/pull/<N>/head`, left clean on `develop` tracking `origin/develop`.
 export function provisionPullRequestOrigin({ scenario, fixture, projectRoot }, seedHistory) {
-  const pr = fixture?.operations?.['pr-read']?.envelope?.data?.result;
+  // A sequenced `pr-read` states one head and base; its first element answers here.
+  const read = fixture?.operations?.['pr-read'];
+  const pr = (read?.envelope ?? read?.sequence?.[0]?.envelope)?.data?.result;
   if (pr?.base !== SEEDED_BRANCH) {
     throw new Error(
       `${scenario}: the fixture's base ${pr?.base} is not the seeded ${SEEDED_BRANCH}`,
