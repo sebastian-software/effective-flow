@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 1118
+contextBudget: 1124
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -116,13 +116,20 @@ consequence.
 | `conflict-resolution`   | `mergeGate.conflictResolution: ask` in `merge-gate-conflict-resolution`                                                                                                    | `Resolve`, `Report only`                                                               | `Resolve` commits and pushes one merge commit onto the head branch                                                                                                                                                                                                             |
 | `set-aside`             | "The set-aside confirmation" in `merge-gate-configured-reviewer`                                                                                                           | `Confirm`, `Stop`                                                                      | `Confirm` sets the listed findings aside, so they no longer block the merge                                                                                                                                                                                                    |
 | `plan-closeout`         | Phase 4 condition 12 in `merge-gate-plan-closeout`, a changed plan that is not closed out                                                                                  | `Merge anyway`, `Stop`                                                                 | `Merge anyway` merges with the listed plans not closed out; the gate changes no plan                                                                                                                                                                                           |
+| `delivery-confirmation` | Phase 4 condition 13 in `concept-delivery`, the final confirmation of a concept run as the last gap                                                                        | `Confirm`, `Stop`                                                                      | `Confirm` stores the confirmation of all listed plans at this head; only that record counts                                                                                                                                                                                    |
 | `ready-for-review`      | "Draft ready for review" of Phase 4, a draft with a delivered implementation and no blocker                                                                                | `Mark ready and continue`, `Keep draft`                                                | `Mark ready and continue` marks the pull request ready for review and continues towards the merge                                                                                                                                                                              |
 | `issue-tick-done`       | Phase 5.5 step 4 in `merge-gate-issue-tick-offer`, posed before `issue-done`                                                                                               | `Tick and set to done`, `Leave open`                                                   | `Tick and set to done` ticks the listed criteria, then closes each listed issue still complete                                                                                                                                                                                 |
 | `issue-done`            | Phase 5.5 step 4 in `merge-gate-issue-observation`                                                                                                                         | `Set to done`, `Leave open`                                                            | `Set to done` closes each listed issue; read each criterion, the question quotes none                                                                                                                                                                                          |
 | `iterate-in-flight`     | `{{SKILL:iterate}}` Phase 1.5; never reached here, as every delegation carries `Review guard: established`                                                                 | `Wait`, `Proceed`, `Abort`                                                             | none                                                                                                                                                                                                                                                                           |
 | `iterate-approval`      | `{{SKILL:iterate}}` Phase 2.5 approval                                                                                                                                     | `Yes`, `Adjust` (deselect listed durable keys), `Set aside` (name listed durable keys) | `Yes` implements, pushes and replies for each listed item with its proposed outcome; `Set aside` records each named item as `deferred` without a code change, every other listed item proceeds with its proposed outcome, and a merge still needs the `set-aside` confirmation |
 
-Phase 4 condition 13 has no relayed answer or merge override.
+Phase 4 condition 13 has no relayed answer or merge override: `delivery-confirmation` only leads to a
+stored record that the fresh check reads.
+
+```lazy-include
+concept-delivery
+when: a dispatch returned `BLOCKED-USER delivery-confirmation`, before this caller shows, asks or writes anything for it
+```
 
 A **question instance** is its id, this gate run's round counter at the gate (`0` before the first
 Phase-2 round) and its **state digest**: the SHA-256 hex of the line
@@ -131,7 +138,8 @@ keys of the listed items for `set-aside`; for `iterate-approval`, each durable k
 this run delegated as `<key>=<proposed outcome>` (for a CI repair, the failing check names); the base
 SHA and the conflicted paths for `conflict-resolution`; `class=<class>`,
 `appendix=<appendixDigest>`, the SHA-256 of the raw appendix block or `none`, and
-`trust=<appendixTrust>` for `ready-for-review`; for `plan-closeout`, per plan with gaps
+`trust=<appendixTrust>` for `ready-for-review`; `confirmation=<digest>` of the view for
+`delivery-confirmation`; for `plan-closeout`, per plan with gaps
 `<path>:<reason>+<reason>…`, reasons sorted and a withheld path as `unsafe-path#<ordinal>`, plus
 `mergeBase=<sha>` and, when set, `truncated=<candidateCount>`; the eligible issue references for
 `issue-done`; `#<n>=<key8>+<key8>…` per tick-eligible issue, `key8`s sorted, for

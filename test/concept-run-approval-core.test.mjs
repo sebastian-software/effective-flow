@@ -622,10 +622,10 @@ test('only a finished, reviewed plan of exactly this concept and package is appr
     ['plan-review-not-approved', { review: '**Result:** Revision required' }],
     ['plan-review-not-approved', { review: null }],
     [
-      'requirement-deltas-unsupported',
+      'requirement-deltas-invalid',
       { extra: ['## Requirement deltas', '', '### modify BILL-001', ''] },
     ],
-    ['requirement-deltas-unsupported', { extra: ['## Requirement deltas', '', 'Broken.', ''] }],
+    ['requirement-deltas-invalid', { extra: ['## Requirement deltas', '', 'Broken.', ''] }],
     ['approval-view-missing', { view: null }],
     ['approval-view-over-budget', { view: overBudget }],
     ['approval-view-ambiguous', { extra: ['## Approval view', '', 'Second.', ''] }],
@@ -637,6 +637,52 @@ test('only a finished, reviewed plan of exactly this concept and package is appr
     assert.equal(envelope.error.details.blocker, blocker, JSON.stringify(change));
   }
   assert.equal(existsSync(world.approvalFile()), false);
+});
+
+test('requirement deltas are approved only after their precheck passes', async (t) => {
+  const world = createWorld(t);
+  world.openRun();
+  const extra = ['## Requirement deltas', '', '### remove EXP-001', ''];
+  writeFileSync(
+    world.planPath,
+    planText({ extra: [...extra, `Base: ${'a'.repeat(64)}`, ''] }).replace(
+      '## Approval view',
+      '**Base branch:** origin/integration\n\n## Approval view',
+    ),
+  );
+  const calls = [];
+  const approveWith = (precheckDeltas) =>
+    executeOperation('approve', world.input('approve'), {
+      runner: world.runner,
+      now: () => world.clock,
+      precheckDeltas,
+    });
+
+  const unchecked = await approveWith(undefined);
+  assert.equal(unchecked.error.code, 'APPROVAL_REFUSED');
+  assert.equal(unchecked.error.details.blocker, 'delta-target-unreadable');
+  const stale = { code: 'delta-stale-base', id: 'EXP-001', repair: 'refresh Base' };
+  const refused = await approveWith(async () => ({
+    passed: false,
+    oid: null,
+    code: stale.code,
+    repair: stale.repair,
+    failures: [stale],
+    inherited: [],
+  }));
+  assert.equal(refused.error.details.blocker, 'delta-stale-base');
+  assert.equal(refused.error.details.repair, 'refresh Base');
+  assert.deepEqual(refused.error.details.failures, [stale]);
+  assert.equal(existsSync(world.approvalFile()), false);
+
+  const approved = await approveWith(async (input) => {
+    calls.push(input);
+    return { passed: true, oid: 'b'.repeat(40), failures: [], inherited: [] };
+  });
+  assert.equal(approved.ok, true, JSON.stringify(approved.error));
+  assert.equal(calls[0].baseBranch, 'origin/integration');
+  assert.equal(calls[0].deltas[0].id, 'EXP-001');
+  assert.equal((await world.verify()).state, 'approved');
 });
 
 test('a package the fixed concept copy does not name exactly once is refused', async (t) => {
@@ -728,6 +774,26 @@ test('the same run ID with a changed concept digest makes the approval stale', a
   await world.approve();
   world.openRun({ content: `${CONCEPT_TEXT}\nMore.\n` });
   assert.equal((await world.verify()).state, 'stale');
+});
+
+test('the publication gate accepts a closed run and a changed concept, never a changed view', async (t) => {
+  const world = createWorld(t);
+  world.openRun();
+  await world.approve();
+  const commit = world.git('rev-parse', 'HEAD');
+  world.openRun({
+    content: `${CONCEPT_TEXT}\nMore.\n`,
+    record: { status: 'closed', pullRequest: 19 },
+  });
+  assert.notEqual((await world.verify({ gate: 'pre-delivery', commit })).state, 'approved');
+  assert.equal((await world.verify({ gate: 'publication', commit })).state, 'approved');
+  writeFileSync(world.planPath, planText({ view: '**Intent:** Something else.' }));
+  const changed = world.commit('docs: change the view');
+  assert.equal((await world.verify({ gate: 'publication', commit: changed })).state, 'stale');
+  world.openRun({ record: { pullRequest: 0 } });
+  assert.notEqual((await world.verify({ gate: 'publication', commit })).state, 'approved');
+  const missing = await world.run('verify', { gate: 'publication' });
+  assert.equal(missing.error.code, 'INVALID_INPUT');
 });
 
 test('commit belongs to pre-delivery alone and must be a full, present object ID', async (t) => {

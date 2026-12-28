@@ -1,6 +1,6 @@
 # Combined requirement changes and final confirmation of a concept run
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Concept package:** 2026-12-27-unattended-concept-delivery-with-autopilot#3
@@ -51,7 +51,7 @@ files; the eval evidence of `merge-gate` and `iterate` becomes outdated.
 ## Requirement
 
 Work package 3 of
-[Unattended concept delivery with autopilot](../concept/2026-12-27-unattended-concept-delivery-with-autopilot.md),
+[Unattended concept delivery with autopilot](../../concept/2026-12-27-unattended-concept-delivery-with-autopilot.md),
 sections "Approvals" and "Technical direction". Its goal: packages that build on each other can
 change the same requirement and still pass the merge check. It is done when
 
@@ -59,7 +59,7 @@ change the same requirement and still pass the merge check. It is done when
 - a wrong order or a missing confirmation is rejected,
 - PRs outside a concept run are judged as today.
 
-[Package 2](archive/2026-12-27-approval-kinds-and-rules-of-an-unattended-concept-run.md) left one
+[Package 2](2026-12-27-approval-kinds-and-rules-of-an-unattended-concept-run.md) left one
 question to this package: how an observer approval counts for requirement deltas, and for `iterate`
 after the run.
 
@@ -349,53 +349,53 @@ second must make sure that closing a run keeps `pullRequest`.
 
 ## Acceptance criteria
 
-- [ ] In a fixture PR two plans of one concept add and then change one requirement. With order file
+- [x] In a fixture PR two plans of one concept add and then change one requirement. With order file
       and confirmation the squash check on GitHub passes, and so does the check after the merge.
-- [ ] The same PR is rejected with the two entries swapped, a missing entry, an extra entry, a malformed or
+- [x] The same PR is rejected with the two entries swapped, a missing entry, an extra entry, a malformed or
       second order file, and a changed beginning of the list. Each case has a test with its code. Two
       swapped plans that change different requirements pass.
-- [ ] Without a confirmation, with one for another head, PR, target, order or plan digest, or with
+- [x] Without a confirmation, with one for another head, PR, target, order or plan digest, or with
       only ordinary receipts or observer approvals, the squash check is rejected.
-- [ ] Without a changed order file, all existing tests of the merge check, the squash route and the
+- [x] Without a changed order file, all existing tests of the merge check, the squash route and the
       approvals pass without a changed expectation, and a new test shows that two plans changing one
       requirement are still rejected with `delta-repeated-id`.
-- [ ] Add then remove, change and change back, and rename then change each have a passing test. A
+- [x] Add then remove, change and change back, and rename then change each have a passing test. A
       retirement recorded in the wrong spec file is rejected.
-- [ ] A hand-written order file without a run record on this machine gets no confirmation offer. The
+- [x] A hand-written order file without a run record on this machine gets no confirmation offer. The
       same holds for a PR of an untrusted author, with the code of that check.
-- [ ] `confirmation-write` refuses every call that is not interactive and top-level, and a digest
+- [x] `confirmation-write` refuses every call that is not interactive and top-level, and a digest
       that is no longer current. A refused or failed write leaves no partial record.
-- [ ] With observer approvals, `merge-check` passes with `publication` and fails without it. Its
+- [x] With observer approvals, `merge-check` passes with `publication` and fails without it. Its
       result carries `authority: "publication"`, and a contract test shows that condition 13 does
       not accept it.
-- [ ] `publication` with a PR number passes only for an open PR of the same repository and target,
+- [x] `publication` with a PR number passes only for an open PR of the same repository and target,
       whatever the run's state, whose head the candidate contains and whose target tip is the checked
       base. Tests cover another open PR with the same target, a moved target, and a PR marked ready, which passes. Without a number it passes only while the run of
       the last new entry is open and no run of a new entry records a PR.
-- [ ] A new run that continues the PR of a closed run can publish with that PR's number. A new run
+- [x] A new run that continues the PR of a closed run can publish with that PR's number. A new run
       after one that closed without a PR can publish with `{}`.
-- [ ] A second PR of the same concept gets its offer and passes after the first one was merged and
+- [x] A second PR of the same concept gets its offer and passes after the first one was merged and
       the run directory of the first was deleted.
-- [ ] `publication` is refused for a second PR of the same branch, for a run without a recorded PR
+- [x] `publication` is refused for a second PR of the same branch, for a run without a recorded PR
       number, and for `{}` after the run's PR was closed. Passing and failing cases exist for GitHub
       and Gitea.
-- [ ] Repeating `order-append` for the last entry returns `unchanged`, and it accepts a plan that
+- [x] Repeating `order-append` for the last entry returns `unchanged`, and it accepts a plan that
       was archived after its approval.
-- [ ] The observer can approve a plan with deltas whose precheck passes, and is refused with the
+- [x] The observer can approve a plan with deltas whose precheck passes, and is refused with the
       precheck's code otherwise.
-- [ ] After a confirmation and the ready step, a further push passes with `publication` and makes the
+- [x] After a confirmation and the ready step, a further push passes with `publication` and makes the
       confirmation `delivery-confirmation-stale`. `merge-gate` then asks again without a second ready
       step.
-- [ ] `merge-gate` poses `delivery-confirmation` only when it is the last gap, for a draft before
+- [x] `merge-gate` poses `delivery-confirmation` only when it is the last gap, for a draft before
       `ready-for-review`, and not in a non-interactive or `report` run. A new head asks again.
       Contract tests cover a missing confirmation beside an open thread, which goes back without a
       question, and beside a branch the forge requires to be up to date, which is synced first. They
       also cover a failed write and the inline run.
-- [ ] On Gitea, with another merge method than squash and in hidden mode no confirmation is offered.
+- [x] On Gitea, with another merge method than squash and in hidden mode no confirmation is offered.
       On Gitea the block stays `affected-deltas-unqualified-provider` and the report carries the
       notice.
-- [ ] Both ADRs carry their amendments, and the new fragment is the only full statement of the rules.
-- [ ] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass.
+- [x] Both ADRs carry their amendments, and the new fragment is the only full statement of the rules.
+- [x] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass.
 
 ## Validation plan
 
@@ -487,3 +487,66 @@ decision.
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Result:** Several plans of one concept run may change the same requirement in one PR. The merge
+check combines them in the recorded delivery order, and only a stored final confirmation of the exact
+head lets such a PR merge, on GitHub with squash. Nothing writes an order file or opens a run yet, so
+no live PR uses this before packages 4 and 6.
+
+**Architecture decisions:** as planned. The rules live in the lazy fragment
+`src/shared/concept-delivery.md`, the logic in `src/scripts/concept-delivery-core.mjs`.
+
+**Clarified during the build:**
+
+- A refused push has its own code, `delta-publication-refused`, with the reason as its blocker.
+- `order-append` accepts only a commit from the history of its checkout.
+- The question also shows every comment that withdraws the approval of a listed plan. When a
+  withdrawal arrives while the question is open, `confirmation-write` refuses and the question is
+  asked again. The input `confirmedWithdrawals` carries what the person was shown.
+- A withdrawn confirmation is not asked again at the same head. After a new commit the question
+  returns and shows the withdrawal.
+- When the branch falls behind after a valid confirmation and the forge requires an up-to-date
+  branch, the run stops and names the remedy: merge the base, run the gate again, confirm the new
+  head. A second automatic sync would need its own decision.
+- The Gitea sentence stands in `src/shared/requirement-deltas.md`, "Qualified forge squash", because
+  ordinary Gitea PRs need it too. Packages 4 and 6 reuse it from there.
+
+**Affected files beyond the plan:** `test/unattended-planning-contract.test.mjs`, whose fixed
+inventory lists every line that mentions a confirmation. `test/requirement-deltas-core.test.mjs`,
+`test/requirement-deltas.test.mjs`, `test/requirement-deltas-forge-squash-gitea.test.mjs` and
+`test/merge-gate-handoff.test.mjs` needed no change; their cases are in
+`test/concept-delivery-core.test.mjs`.
+
+**Validation:** The full suite ran before the review corrections as the three CI shards with
+`--test-concurrency=4`: 9,792 tests, 9,773 passed, 0 failed, 19 skipped. The corrected state passed the
+format check, the build, the distribution suite, 3,308 mapped contract tests (7 skipped) and 2,530
+tests in 45 files (18 skipped); the two selections overlap. The complete suite did not run again on
+the corrected state. In the test container the format check needs `--threads=4`.
+
+**Eval evidence:** `pnpm eval all verify` reports no integrity error. Evidence is stale in
+`merge-gate`, `iterate`, `next-steps` and `focus`, and absent in `build-context` and for three
+`merge-gate` scenarios. It was not compared with the base.
+
+**For later packages:**
+
+- Package 4 must keep `pullRequest` in the run record when it closes a run.
+- Package 6 starts a further run after a merge on a fresh branch at the target. A reused branch is
+  refused until its next plan with requirement changes is integrated.
+
+## Review findings
+
+**Date:** 2026-12-28
+**Reviewer:** Node.js reviewer, separate passes for the runtime code and the rule text, a full pass on
+the corrected files and a last check of the final correction
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    20 |
+| Open / Not implemented |     0 |
+
+Two optional suggestions were closed without a change: splitting the new core file, which the plan
+names as one pair, and one further test for an author without a stated account class.

@@ -107,8 +107,9 @@ first is merged.
 ### Archival
 
 Before the state action, run `apply` with `cwd` `EXECUTION_ROOT` and `approvalDigest` the run's
-verified approval digest: under Autopilot the carried `intentApproval.digest`, otherwise the
-`digest` of `plan-approval verify` in state `approved`, else `null`. States A and C pass the plan's
+verified approval digest: under Autopilot the carried `intentApproval.digest`, or in a concept run,
+which has none, `observerApproval.digest` of `run-check`; otherwise the `digest` of
+`plan-approval verify` in state `approved`, else `null`. States A and C pass the plan's
 top-level path with `planCwd` the checkout the take-over reads it from; State D passes the archived
 path `A` with `planCwd` `EXECUTION_ROOT`. The archived basis applies nothing. The hidden arm follows
 "Hidden delivery". An explicit legacy `apply` call in hidden mode still returns `pending`.
@@ -276,8 +277,8 @@ on a subsequent verified reopen or merge.
 ### Sync gate
 
 On the capability spec surface, run `verify` with `base` the target base OID and, in a plan-backed
-run, the run's plan with the archival `approvalDigest`. A `covered` change is `updated`; `blocked`
-names each uncovered or diverged ID with its code and repair. An `unrealized` delta is no gate
+run, the run's plan with the archival `approvalDigest`, in a concept run the observer approval's. A
+`covered` change is `updated`; `blocked` names each uncovered or diverged ID with its code and repair. An `unrealized` delta is no gate
 failure before archival. A run without a plan file passes none, so every spec hash change is
 `blocked`. In hidden mode the surface keeps its hidden-mode verdict and the report adds
 `Requirement deltas: pending — delta-hidden-pending`. A behavior change without a spec edit stays
@@ -304,6 +305,13 @@ accepts an exact approval receipt as well as verified forge evidence. For `tool:
 supplied code, failures and repair, with both OIDs, and keep the committed branch. The helper
 is read-only. PR body status lines and evidence from earlier evaluations do not authorize a
 later action. Hidden mode uses "Hidden delivery" and does not call `merge-check`.
+
+Plans of a concept run may change one requirement together. The optional input `publication` and a
+result with `data.authority` belong only to a push of such plans, never to a merge boundary.
+`concept-delivery` holds the rules. They apply when a merge check or squash
+precheck returns `data.deliveryOrder` (also `null`), a plan approval with source
+`final-confirmation`, or a `delta-order-*`, `delta-publication-refused` or `delivery-confirmation-*`
+code.
 
 #### Forge merge gate
 
@@ -348,9 +356,8 @@ reachability of the result from the claimed target tip (`targetEvidence: reachab
 GitHub's merge event supplies historical target proof, and no route delivers approved affected
 deltas without it. A Gitea precheck blocked with `affected-deltas-unqualified-provider`, or in
 Hidden Mode with `hidden-deltas-unqualified-provider`, hands back at condition 13 before any
-merge preview or mutation: this forge has no verified merge route for approved requirement
-deltas, and a manual forge merge stays unverified because Gitea supplies no historical target
-proof. In Hidden Mode name the local-merge handover above (`pending-record`, `pending-merge`). At
+merge preview or mutation, and the report carries the **Gitea notice**: "Approved requirement changes
+have no verified merge route on Gitea, so the merge is done by hand and stays unverified." In Hidden Mode name the local-merge handover above (`pending-record`, `pending-merge`). At
 Phase 2 repair and loop exit where behind is the issue, and at condition 13 before any ready
 action, call
 `forge-squash-precheck` with `{cwd, tool: "merge-gate", artifactDir, number, expectedHead, expectedTarget}`.
@@ -367,8 +374,10 @@ affected route before repair or ready actions. The ordinary route may repair a s
 branch only with evidence that its range is unaffected and System-State is absent: if needed,
 use "Publication recheck" on the pinned tips to prove both. A failed affected-delta check
 requires its stated repair before any merge. Overlap or missing approval requires that repair
-before a base sync can authorize delivery. On GitHub, Hidden Mode uses this route for qualified pending deltas and keeps
-`pending-check` / `pending-merge` for the established no-delta route.
+before a base sync can authorize delivery, with one exception: when the final confirmation of a
+concept run is the only failure, `concept-delivery` "The confirmation gap" admits one base sync. On
+GitHub, Hidden Mode uses this route for qualified pending deltas and keeps `pending-check` /
+`pending-merge` for the established no-delta route.
 
 At the Phase-5 boundary call `forge-squash-merge` with the same fields and `mergeSubject` set to
 the current title checked by condition 9. The operation reruns qualification and persists the
@@ -398,7 +407,9 @@ request, a fallback merge, a branch-repair retry after dispatch, or an automatic
 Before a push or handoff, refresh the actual PR target ref and pin its commit and the exact
 candidate head. For a local-only iterate handback, pin the resolved local comparison base and
 the committed result. Use the same object-resolution rules as the forge ancestry proof. When
-the target is an ancestor, run the merge-time check on that pair. For diverged tips, run
+the target is an ancestor, run the merge-time check on that pair. For a push to an existing pull
+request, every check of this section carries `publication: {"pullRequest":<number>}`
+(`concept-delivery`, "Publication evidence"). For diverged tips, run
 `merge-tree --write-tree` on the pinned target and head. For a clean result, use `commit-tree`
 with the target as first parent and the head as second, then check the resulting candidate
 against the actual target. No ref, index or checkout changes. An unaffected result from the

@@ -310,6 +310,19 @@ test('no tool eager core includes the rules', () => {
   }
 });
 
+// Invariant: the observer approves requirement deltas only after their precheck, and its approval
+// outlives the run for exactly one gate, the push to the run's pull request.
+test('rule: plans with requirement deltas need their precheck, and only publication accepts a closed run', () => {
+  states(
+    'Observer approval',
+    'must pass their precheck against its Base branch',
+    "`APPROVAL_REFUSED` carries the precheck's code",
+    "`publication` is `pre-delivery` for a push to the run's pull request",
+    'a closed run and a changed concept still count',
+  );
+  assert.doesNotMatch(RULES, /requirement-deltas-unsupported/);
+});
+
 // The helpers that admit something on a person's approval, with the call each one decides by. The
 // squash check and the merge check live in `plan-approval-core.mjs` and are used by the merge check
 // of the requirement deltas.
@@ -348,9 +361,9 @@ test('person-only consumers cannot read an observer approval', () => {
   }
 });
 
-// Invariant: the only script besides its own pair that reads an observer approval is the autopilot
-// helper, so a new consumer has to be judged here.
-test('only the autopilot helper imports the observer approval', () => {
+// Invariant: besides its own pair, only the autopilot helper and the delivery of a concept run read
+// an observer approval, so a new consumer has to be judged here.
+test('only the autopilot helper and the concept delivery import the observer approval', () => {
   const scripts = join(SRC, 'scripts');
   const importers = readdirSync(scripts)
     .filter((file) => file.endsWith('.mjs'))
@@ -360,5 +373,9 @@ test('only the autopilot helper imports the observer approval', () => {
       ),
     )
     .sort();
-  assert.deepEqual(importers, ['autopilot-core.mjs', 'concept-run-approval.mjs']);
+  assert.deepEqual(importers, [
+    'autopilot-core.mjs',
+    'concept-delivery-core.mjs',
+    'concept-run-approval.mjs',
+  ]);
 });

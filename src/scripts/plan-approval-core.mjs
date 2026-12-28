@@ -164,6 +164,7 @@ const RECEIPT_KEYS = Object.freeze([
   'source',
 ]);
 const RECEIPT_SOURCE = 'interactive';
+const FINAL_CONFIRMATION_SOURCE = 'final-confirmation';
 const MAX_RECEIPT_BYTES = 4096;
 const FETCH_TIMEOUT_MS = 120_000;
 const GIT_TIMEOUT_MS = 30_000;
@@ -944,6 +945,17 @@ export function decideReceipt(receipt, { kind, repository, artifactId, digest })
   return receipt.digest === digest ? { ...base, state: 'approved' } : { ...base, state: 'stale' };
 }
 
+// The decision of one plan's entry of a final confirmation, `{ state, digest, time }`: approved only
+// for the exact view it names, and never with the source of an ordinary receipt.
+function confirmationDecision({ state, digest }, identity) {
+  const approved = state === 'approved' && digest === identity.digest;
+  return {
+    ...identity,
+    state: approved ? 'approved' : state === 'absent' ? 'absent' : 'stale',
+    source: approved ? FINAL_CONFIRMATION_SOURCE : null,
+  };
+}
+
 // One bounded file of the runtime state. It is trusted only from guarded, ignored and untracked
 // state reached through a symlink-free directory chain: a committed or redirected file is no local
 // confirmation. A directory that does not exist yet holds no file. Returns the `readBoundedFile`
@@ -1525,32 +1537,47 @@ async function forgeDecision(input, artifact, identity, view, runner, mergeEvide
   return { ...outcome, evidence };
 }
 
-// What the withdrawals on the pull request do to an approved receipt: `withdrawn` for one naming the
-// current digest, not older than the receipt, by a human with current write permission on GitHub
-// or by the runner's own login on Forgejo; a blocker when such a withdrawal's author class,
-// permission or the runner's login cannot be established; otherwise null.
-function receiptWithdrawal(evidence, digest, receiptTime) {
+// The withdrawals on the pull request naming `digest` and not older than `since` (all with null), by
+// a human with current write permission on GitHub or by the runner's own login on Forgejo:
+// `{ withdrawals, blocker }`. `blocker` is null unless the author class or permission of such a
+// withdrawal, or the runner's login, cannot be established. With `listUnattributed`, one whose author
+// GitHub states as deleted (no login, class `not-human`) is listed with `author: null` instead: nobody
+// can ever establish that author.
+function countedWithdrawals(evidence, digest, since, { listUnattributed = false } = {}) {
   const relevant = evidence.comments.filter(
     (entry) =>
       entry.command.action === 'withdraw' &&
       entry.command.digest === digest &&
-      notOlder(contentTime(entry), receiptTime),
+      notOlder(contentTime(entry), since),
   );
+  const withdrawals = [];
+  const count = (entry) =>
+    withdrawals.push({ author: entry.author.login, time: contentTime(entry) });
   let blocker = null;
   for (const entry of relevant) {
     if (evidence.provider === 'forgejo') {
       if (evidence.viewer === null) blocker ??= 'forge-evidence-missing';
-      else if (sameLogin(entry.author?.login, evidence.viewer.login)) return 'withdrawn';
+      else if (sameLogin(entry.author?.login, evidence.viewer.login)) count(entry);
       continue;
     }
     const author = entry.author ?? {};
-    if (typeof author.login !== 'string' || author.authorType === 'unknown') {
+    if (listUnattributed && typeof author.login !== 'string' && author.authorType === 'not-human') {
+      withdrawals.push({ author: null, time: contentTime(entry) });
+    } else if (typeof author.login !== 'string' || author.authorType === 'unknown') {
       blocker ??= 'forge-evidence-missing';
     } else if (author.authorType === 'human') {
-      if (entry.authorWriteAccess === true) return 'withdrawn';
+      if (entry.authorWriteAccess === true) count(entry);
       if (entry.authorWriteAccess === null) blocker ??= 'approver-permission-unavailable';
     }
   }
+  return { withdrawals, blocker };
+}
+
+// What the withdrawals on the pull request do to an approved receipt: `withdrawn` for a counted one
+// not older than the receipt; a blocker when one cannot be judged; otherwise null.
+function receiptWithdrawal(evidence, digest, receiptTime) {
+  const { withdrawals, blocker } = countedWithdrawals(evidence, digest, receiptTime);
+  if (withdrawals.length > 0) return 'withdrawn';
   if (blocker !== null) return blocker;
   // A comment that may have been edited away from a withdrawal since the receipt: one by a possible
   // withdrawer (any account not stated as a bot or other non-human on GitHub, the runner's login
@@ -1875,8 +1902,12 @@ async function verifyOperation(input, deps) {
   // `forgeOnly` (module callers only, never an input) leaves the receipt out altogether: the issue
   // mirror must compute the same state on every machine.
   let stored = null;
+  // A squash check of a delivery order supplies the plan's entry of the final confirmation instead
+  // of the stored receipt (module callers only). Every check of the pull request stays the same.
+  const confirmation = deps.mergeEvidence?.confirmation;
   try {
-    if (!deps.forgeOnly) {
+    if (confirmation !== undefined) stored = { time: confirmation.time };
+    else if (!deps.forgeOnly) {
       const context = await runtimeContext(input, deps.runner);
       stored = await readReceipt(context, kind, artifact.artifactId, deps.fsPromises);
     }
@@ -1885,13 +1916,21 @@ async function verifyOperation(input, deps) {
     stored = 'unavailable';
   }
   let receiptDecision =
-    stored === 'unavailable'
-      ? { ...identity, state: 'absent', source: null, blocker: 'receipt-unavailable' }
-      : stored === undefined
-        ? { ...identity, state: 'invalid', source: 'receipt', blocker: 'receipt-malformed' }
-        : decideReceipt(stored, identity);
+    confirmation !== undefined
+      ? confirmationDecision(confirmation, identity)
+      : stored === 'unavailable'
+        ? { ...identity, state: 'absent', source: null, blocker: 'receipt-unavailable' }
+        : stored === undefined
+          ? { ...identity, state: 'invalid', source: 'receipt', blocker: 'receipt-malformed' }
+          : decideReceipt(stored, identity);
   let decision = receiptDecision;
-  let diagnostics = [{ source: 'receipt', state: receiptDecision.state }];
+  let withdrawals;
+  let diagnostics = [
+    {
+      source: confirmation === undefined ? 'receipt' : FINAL_CONFIRMATION_SOURCE,
+      state: receiptDecision.state,
+    },
+  ];
   if (input.pullRequest !== undefined) {
     // The receipt is this machine's own evidence and never stands in for an unread forge: with a
     // pull request the forge is always read, a withdrawal there revokes an approved receipt, and a
@@ -1923,6 +1962,17 @@ async function verifyOperation(input, deps) {
         receiptDecision = { ...identity, state: 'blocked', source: null, blocker: withdrawal };
       }
     }
+    // The offer of a new confirmation names every withdrawal of this digest, however old, one by a
+    // deleted account as unattributed; any other that cannot be judged blocks it.
+    if (confirmation?.listWithdrawals === true && forge.evidence !== undefined) {
+      const counted = countedWithdrawals(forge.evidence, view.digest, null, {
+        listUnattributed: true,
+      });
+      if (counted.blocker === null) withdrawals = counted.withdrawals;
+      else {
+        receiptDecision = { ...identity, state: 'blocked', source: null, blocker: counted.blocker };
+      }
+    }
     decision =
       deps.mergeEvidence?.receiptHead === undefined
         ? mergeDecisions(receiptDecision, forge.decision)
@@ -1938,6 +1988,7 @@ async function verifyOperation(input, deps) {
     ...(includeReceiptSnapshot && decision.state === 'approved' && decision.source === 'receipt'
       ? { receiptSnapshot: stored }
       : {}),
+    ...(withdrawals === undefined ? {} : { withdrawals }),
     diagnostics,
   };
 }
@@ -1982,20 +2033,31 @@ export function resolveMergeApprovalRemote(input, { runner }) {
 }
 
 // Squash qualification requires a receipt and uses the named delivery PR to check its scope
-// and withdrawals. A review or approval comment cannot substitute for the receipt.
+// and withdrawals. A review or approval comment cannot substitute for the receipt. With
+// `confirmation`, the plan's entry of a final confirmation, that entry takes the receipt's place and
+// the stored receipt is not read; its `listWithdrawals` adds every counted withdrawal of the digest,
+// and those of deleted accounts with `author: null`, as `withdrawals`, for the offer of a new
+// confirmation.
 export async function verifySquashPlanReceipt(
   input,
-  { planPath, digest, remoteUrl, target },
+  { planPath, digest, remoteUrl, target, confirmation },
   deps,
 ) {
+  const expectedSource = confirmation === undefined ? 'receipt' : FINAL_CONFIRMATION_SOURCE;
   const result = await executeOperation('verify', input, {
     ...deps,
     forgeOnly: false,
-    mergeEvidence: { planPath, remoteUrl, receiptHead: input.commit, receiptTarget: target },
+    mergeEvidence: {
+      planPath,
+      remoteUrl,
+      receiptHead: input.commit,
+      receiptTarget: target,
+      ...(confirmation === undefined ? {} : { confirmation }),
+    },
   });
   if (!result.ok) return { approved: false, blocker: 'plan-approval-read-failed' };
   const data = result.data;
-  if (data.state === 'approved' && data.source === 'receipt') {
+  if (data.state === 'approved' && data.source === expectedSource) {
     if (data.digest !== digest || data.commit !== input.commit) {
       return { approved: false, blocker: 'approval-digest-mismatch' };
     }
@@ -2003,7 +2065,16 @@ export async function verifySquashPlanReceipt(
   }
   return {
     approved: false,
-    blocker: data.blocker ?? (data.state === 'stale' ? 'receipt-stale' : 'receipt-required'),
+    ...(data.withdrawals === undefined ? {} : { withdrawals: data.withdrawals }),
+    blocker:
+      data.blocker ??
+      (confirmation === undefined
+        ? data.state === 'stale'
+          ? 'receipt-stale'
+          : 'receipt-required'
+        : data.state === 'stale'
+          ? 'confirmation-stale'
+          : 'confirmation-required'),
   };
 }
 

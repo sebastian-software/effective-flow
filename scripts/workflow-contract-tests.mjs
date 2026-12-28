@@ -148,12 +148,21 @@ const MAPPING = {
     'setup-status-core',
     'structure-gate',
   ],
+  'src/scripts/concept-delivery.mjs': [...SCRIPT_SCANS, 'concept-delivery-core'],
+  'src/scripts/concept-delivery-core.mjs': [
+    ...SCRIPT_SCANS,
+    'concept-delivery-core',
+    'plan-approval-core',
+    'requirement-deltas',
+    'requirement-deltas-core',
+  ],
   'src/scripts/concept-facts.mjs': [...SCRIPT_SCANS, 'concept-facts-core'],
   'src/scripts/concept-facts-core.mjs': [...SCRIPT_SCANS, 'concept-facts-core'],
   'src/scripts/concept-run-approval.mjs': [...SCRIPT_SCANS, 'concept-run-approval-core'],
   'src/scripts/concept-run-approval-core.mjs': [
     ...SCRIPT_SCANS,
     'autopilot-core',
+    'concept-delivery-core',
     'concept-run-approval-core',
   ],
   'src/scripts/config-resolve-core.mjs': [
@@ -336,6 +345,7 @@ const MAPPING = {
     'remote-tracker',
   ],
   'src/scripts/requirement-deltas-merge-core.mjs': [
+    'concept-delivery-core',
     'concept-run-rules-contract',
     'plan-approval-core',
     'process-runner',
@@ -384,6 +394,7 @@ const MAPPING = {
     'validation-environment-fallback-contract',
   ],
   'src/shared/caller-owned-commit.md': [...SHARED_SCANS, 'iterate-quick-validation-contract'],
+  'src/shared/concept-delivery.md': [...SHARED_SCANS],
   'src/shared/concept-run-rules.md': [...SHARED_SCANS, 'scored-decisions-contract'],
   'src/shared/config-migration.md': [...SHARED_SCANS, 'execution-location-contract'],
   'src/shared/deferred-gate-continuation.md': [...SHARED_SCANS, 'merge-gate-eval'],

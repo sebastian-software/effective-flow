@@ -173,7 +173,8 @@ A consumer calls `verify` with `file` the concept path and `runtimeRoot` `RUNTIM
 repeats none of the readiness checks.
 
 An observer approval (`concept-run-rules`) is no intent approval: no operation here reads, writes or
-returns one.
+returns one. The final confirmation of a concept run's pull request (`concept-delivery`) is no receipt
+of a single plan: neither replaces the other.
 
 ### Forge confirmation
 
