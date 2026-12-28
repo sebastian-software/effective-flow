@@ -45,6 +45,7 @@ import {
   assertQuotedDescription,
   renderBody,
   renderDeprecatedAliasClause,
+  renderToolSynonymClause,
   missingCategoryReadmes,
   README_MANDATORY_CATEGORIES,
   findSelfReferentialContractPhrases,
@@ -490,6 +491,13 @@ const EXPOSED_TOOLS = TOOL_GROUPS.flatMap((group) => group.tools);
 // derived from this list is what makes the old name route at all. An entry is
 // removed with the next deliberate major release.
 const DEPRECATED_TOOL_ALIASES = [{ alias: 'pr-review', replacement: 'merge-gate' }];
+
+// Permanent second names of exposed tools. A synonym was never a tool name of its own: it has no
+// tool source, prints no notice and is not removed with a major release. The rendered dispatch
+// clause sends it straight to the tool file of `replacement`. It stays out of TOOL_GROUPS for the
+// same reason as an alias, and out of the structure-gate and workflow-edge inputs because no tool
+// file exists for it.
+const TOOL_SYNONYMS = [{ alias: 'migrate', replacement: 'maintain' }];
 
 // Declared tool-to-tool workflow edges: `from` runs `to` as part of its own run. The setup-status
 // ownership projection follows exactly these edges (and the deprecated aliases never), so the domain
@@ -1095,13 +1103,27 @@ try {
     }
   }
 
-  // Guard: the resolver's alias map equals DEPRECATED_TOOL_ALIASES in both directions. A forwarding
-  // alias that the resolver did not know would resolve no successor set and lose its target's
-  // retired-row stops; a resolver alias the build no longer declares would outlive its removal.
-  const aliasDivergence = toolAliasDivergence(DEPRECATED_TOOL_ALIASES);
+  // Guard: a synonym is a second name only. A tool source of that name, exposed, internal or
+  // deprecated, would be shadowed by the router clause, and the target must be invocable.
+  for (const { alias, replacement } of TOOL_SYNONYMS) {
+    if (knownTools.has(alias)) {
+      throw new Error(`Tool synonym "${alias}" collides with src/tools/${alias}.md`);
+    }
+    if (!EXPOSED_TOOLS.includes(replacement)) {
+      throw new Error(
+        `Tool synonym "${alias}" names "${replacement}", which is not an exposed tool`,
+      );
+    }
+  }
+
+  // Guard: the resolver's alias map equals DEPRECATED_TOOL_ALIASES plus TOOL_SYNONYMS in both
+  // directions. A name that the resolver did not know would resolve no successor set and lose its
+  // target's retired-row stops; a resolver alias the build no longer declares would outlive its
+  // removal.
+  const aliasDivergence = toolAliasDivergence([...DEPRECATED_TOOL_ALIASES, ...TOOL_SYNONYMS]);
   if (aliasDivergence.length > 0) {
     throw new Error(
-      `config-resolve alias map diverges from DEPRECATED_TOOL_ALIASES: ${aliasDivergence.join('; ')}`,
+      `config-resolve alias map diverges from DEPRECATED_TOOL_ALIASES and TOOL_SYNONYMS: ${aliasDivergence.join('; ')}`,
     );
   }
 
@@ -2202,10 +2224,11 @@ try {
   // Router dispatch clause for the retired names. Rendered from the declared
   // alias list through the same invocation helper as the catalog.
   const deprecatedAliases = renderDeprecatedAliasClause(DEPRECATED_TOOL_ALIASES, skillInvocation);
+  const toolSynonyms = renderToolSynonymClause(TOOL_SYNONYMS, skillInvocation);
 
   // Static autocomplete hint for the `<tool>` argument, kept in sync with
-  // EXPOSED_TOOLS. Deprecated aliases stay out: a user who types the old name is
-  // still routed, but nothing suggests it.
+  // EXPOSED_TOOLS. Deprecated aliases and synonyms stay out: a user who types
+  // such a name is still routed, but nothing suggests it.
   const argumentHint = `[${EXPOSED_TOOLS.join('|')}]`;
 
   // --- Lazy-fragment closure (#99) ---
@@ -2253,6 +2276,7 @@ try {
         // would read `$` sequences (such as the "`$`" chip text) as patterns.
         .replace(/\{\{TOOL_CATALOG\}\}/g, () => toolCatalog)
         .replace(/\{\{DEPRECATED_ALIASES\}\}/g, () => deprecatedAliases)
+        .replace(/\{\{TOOL_SYNONYMS\}\}/g, () => toolSynonyms)
         .replace(/\{\{WORKER_RESOLUTION\}\}/g, () => workerResolution)
         .replace(/\{\{INVOCATION_GUIDANCE\}\}/g, () => INVOCATION_GUIDANCE),
       {
@@ -2287,7 +2311,8 @@ try {
       join(skillDir, 'scripts', SETUP_STATUS_PROJECTION_FILE),
       setupStatusProjectionJson,
     );
-    // The exposed tools and alias -> replacement map the router's typo helper compares against.
+    // The exposed tools and the alias -> replacement map, deprecated aliases and synonyms alike,
+    // that the router's typo helper compares against.
     writeFileSync(
       join(skillDir, 'scripts', ROUTER_TOOL_NAMES_FILE),
       `${JSON.stringify(
@@ -2295,7 +2320,10 @@ try {
           schemaVersion: 1,
           tools: EXPOSED_TOOLS,
           aliases: Object.fromEntries(
-            DEPRECATED_TOOL_ALIASES.map(({ alias, replacement }) => [alias, replacement]),
+            [...DEPRECATED_TOOL_ALIASES, ...TOOL_SYNONYMS].map(({ alias, replacement }) => [
+              alias,
+              replacement,
+            ]),
           ),
         },
         null,

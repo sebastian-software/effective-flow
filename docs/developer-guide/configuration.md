@@ -784,7 +784,8 @@ the pull-request path, which ignores it, running. `iterate` and
 `apply-review` pass their `mode`, because their set depends on it; setup alone may pass
 `mode: "standard"`, which skips step 0 so a hidden-to-standard switch resolves through steps 1–4; and a tool that no set names is
 reported as `unknown-tool` and resolves no successor; the deprecated alias `pr-review` resolves as
-`merge-gate`, so a run forwarded through it receives merge-gate's set. The consumer acts at its first configuration
+`merge-gate` and the synonym `migrate` as `maintain`, so a run started under either name receives
+its target's set. The consumer acts at its first configuration
 read, before any fetch, branch, worktree, commit, push, delegation, or merge: `stop` names the
 retired row, its successor, and setup, and is the one exception to the safe-default rule; `report`
 lets the successor win, reports the inert row once, and points to setup. A delegated non-interactive run returns the

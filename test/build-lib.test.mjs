@@ -67,6 +67,7 @@ import {
   collectIncludeNames,
   assertNoEagerLazyOverlap,
   renderDeprecatedAliasClause,
+  renderToolSynonymClause,
   DOCUMENTATION_SYNC_CONSUMERS,
   findDocumentationSyncViolations,
   findRuntimeStateSafetyViolations,
@@ -3051,6 +3052,42 @@ test('renderDeprecatedAliasClause throws on an entry with a blank replacement', 
   assert.throws(
     () => renderDeprecatedAliasClause([{ alias: 'pr-review', replacement: '' }], skillInvocation),
     /requires a replacement tool name/,
+  );
+});
+
+// --- renderToolSynonymClause ---
+
+const migrateSynonym = [{ alias: 'migrate', replacement: 'maintain' }];
+
+// Invariant: the clause is the only route to a synonym, so it names both invocations and sends the
+// run straight to the canonical tool file, silently and under the canonical name.
+test('renderToolSynonymClause routes the synonym directly to the canonical tool', () => {
+  const clause = renderToolSynonymClause(migrateSynonym, skillInvocation);
+  assert.ok(clause.includes('`effective-flow migrate`'), 'must render the synonym invocation');
+  assert.ok(clause.includes('`effective-flow maintain`'), 'must render the canonical invocation');
+  assert.match(clause, /Read `tools\/maintain\.md` directly with the arguments unchanged/);
+  assert.match(clause, /print no notice/);
+  assert.match(clause, /treat the run as `maintain` throughout/);
+  assert.doesNotMatch(clause, /tools\/migrate\.md/, 'a synonym has no tool file of its own');
+});
+
+test('renderToolSynonymClause returns an empty string for an empty synonym list', () => {
+  assert.equal(renderToolSynonymClause([], skillInvocation), '');
+});
+
+test('renderToolSynonymClause rejects a malformed list, callback or entry', () => {
+  assert.throws(() => renderToolSynonymClause('migrate', skillInvocation), /must be an array/);
+  assert.throws(
+    () => renderToolSynonymClause(migrateSynonym, undefined),
+    /requires a skillInvocation\(name\) function/,
+  );
+  assert.throws(
+    () => renderToolSynonymClause([{ alias: ' ', replacement: 'maintain' }], skillInvocation),
+    /requires an alias name/,
+  );
+  assert.throws(
+    () => renderToolSynonymClause([{ alias: 'migrate', replacement: '' }], skillInvocation),
+    /"migrate" requires a replacement tool name/,
   );
 });
 

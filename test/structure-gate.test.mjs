@@ -891,6 +891,15 @@ test('an alias is gated as the tool it forwards to', async (t) => {
   assert.equal(data.decision, 'stop');
 });
 
+test('a synonym is gated as the tool it runs', async (t) => {
+  const { root } = repository(t);
+  const data = await preflight(root, 'migrate');
+  assert.equal(data.requestedTool, 'migrate');
+  assert.equal(data.tool, 'maintain');
+  assert.equal(data.decision, 'stop');
+  assert.deepEqual({ ...data, requestedTool: 'maintain' }, await preflight(root, 'maintain'));
+});
+
 // Invariant: later packages extend admissions only through allowlist entries of the same shape.
 test('the allowlist extension point admits per outcome and refuses malformed entries', () => {
   const extended = validateAllowlist([

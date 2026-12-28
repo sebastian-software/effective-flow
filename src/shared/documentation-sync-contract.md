@@ -144,6 +144,27 @@ only when that line is absent does the chain rule of the second branch decide (a
   current execution context. If path ownership or authorized scope prevents correction, keep the
   run blocked and return that state to the parent; create no `Action: {{SKILL:docs}}` finding.
 
+### After corrections
+
+A code correction made after this gate (review incorporation, validation repair, regression
+correction) can make a documentation surface stale again. Do not update documentation in each
+correction round:
+
+- **Collect:** from each correction's delta, note the affected surfaces in the wisdom file. When
+  none is affected, start no worker.
+- **Update once:** when no code correction is open, update all collected surfaces in one pass
+  through the workers of "Worker routing", before the render and validation the workflow would next
+  accept as its last. This pass is no correction round. If that validation leads to another code
+  correction, collect and update the same way.
+- **Findings on the documentation itself** stay in their normal correction round; a surface
+  corrected there leaves the collection unless later code makes it stale again.
+- **Check:** compare the updated statements with the final code and record the verdicts again. The
+  update starts no new full review: its paths are no trigger (a) of `review-depth`, while a
+  fixed-floor hit on them still gets its full pass.
+
+Completion waits for a collected surface as for a `blocked` one. A loop that re-enters the gate's
+own phase runs the gate instead.
+
 ### Write boundary
 
 Documentation only: product logic must not change. Documentation-adjacent code changes — comments,

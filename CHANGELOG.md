@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.2.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v2.1.0...effective-flow-v2.2.0) (2026-12-27)
+
+
+### Features
+
+* build and install only the portable skill ([3f59b8e](https://github.com/sebastian-software/effective-flow/commit/3f59b8e22757ba9452f34677c069f79d00b6fed6))
+* **merge-gate:** set aside review findings from the iterate approval ([11b9469](https://github.com/sebastian-software/effective-flow/commit/11b94693eaf2e2f4036a3bf336239aa09b69aa2f))
+* **plan:** link plans to their concept package and check package dependencies ([5c3a59a](https://github.com/sebastian-software/effective-flow/commit/5c3a59ad60e533695e82772d86fe1eaf9172328a))
+* **review:** review files, commits, ranges and branches from their diff ([4118255](https://github.com/sebastian-software/effective-flow/commit/4118255704cf55c9564cff1c14c33430b43cddf0))
+
+
+### Bug Fixes
+
+* **issue-buddy:** keep the mutex port below the ephemeral ranges ([783cbbf](https://github.com/sebastian-software/effective-flow/commit/783cbbf5347dbb471d260c1e1ce0390a28f72d0c))
+* **merge-gate:** delete own temporary files through a helper ([f6d1d0d](https://github.com/sebastian-software/effective-flow/commit/f6d1d0da95e5b90c560dab642acf3ca205e11c7d))
+* reduce the runtime of the bundled helpers ([#1103](https://github.com/sebastian-software/effective-flow/issues/1103)) ([1172339](https://github.com/sebastian-software/effective-flow/commit/11723395ec60a6d0305c6f7399d4c8a6a06e7abd))
+* **review:** check merged pull requests against their real change ([341842e](https://github.com/sebastian-software/effective-flow/commit/341842e9025efc898f47c287862d00881541544f))
+
 ## [2.1.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v2.0.1...effective-flow-v2.1.0) (2026-12-25)
 
 

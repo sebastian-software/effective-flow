@@ -2728,27 +2728,48 @@ test('input: the deprecated pr-review alias resolves exactly as merge-gate', asy
       ['worktree.baseBranch', 'none'],
     ],
   );
-  assert.deepEqual({ ...TOOL_ALIASES }, { 'pr-review': 'merge-gate' });
+  assert.deepEqual({ ...TOOL_ALIASES }, { 'pr-review': 'merge-gate', migrate: 'maintain' });
   for (const alias of Object.keys(TOOL_ALIASES)) {
     assert.ok(!SUCCESSOR_SET_TOOLS.includes(alias), `${alias} carries no successor set of its own`);
   }
 });
 
-// Invariant: the build guard that pins the resolver's alias map to DEPRECATED_TOOL_ALIASES reports
-// a divergence in either direction and stays silent only on an exact match.
+// Invariant: the synonym migrate runs maintain, so it resolves maintain's successor set and keeps
+// its retired-row stops instead of becoming an unknown tool.
+test('input: the synonym migrate resolves exactly as maintain', async (t) => {
+  const { root } = plainDirectory(t);
+  write(root, SETUP_ADR, setupDocument({ 'prReview.maxRounds': '3', 'worktree.baseBranch': 'x' }));
+  const synonym = await resolved({ cwd: root, tool: 'migrate' });
+  const target = await resolved({ cwd: root, tool: 'maintain' });
+  assert.deepEqual(synonym, target);
+  assert.ok(!codes(synonym).includes('unknown-tool'));
+  assert.deepEqual(
+    synonym.retired.map((entry) => [entry.key, entry.action]),
+    [
+      ['prReview.maxRounds', 'none'],
+      ['worktree.baseBranch', 'stop'],
+    ],
+  );
+});
+
+// Invariant: the build guard that pins the resolver's alias map to DEPRECATED_TOOL_ALIASES plus
+// TOOL_SYNONYMS reports a divergence in either direction and stays silent only on an exact match.
 test('input: toolAliasDivergence reports a missing, an extra, and a retargeted alias', () => {
-  assert.deepEqual(toolAliasDivergence([{ alias: 'pr-review', replacement: 'merge-gate' }]), []);
-  assert.equal(toolAliasDivergence([]).length, 1, 'a resolver alias the build no longer declares');
+  const alias = { alias: 'pr-review', replacement: 'merge-gate' };
+  const synonym = { alias: 'migrate', replacement: 'maintain' };
+  assert.deepEqual(toolAliasDivergence([alias, synonym]), []);
   assert.equal(
-    toolAliasDivergence([
-      { alias: 'pr-review', replacement: 'merge-gate' },
-      { alias: 'old-name', replacement: 'build' },
-    ]).length,
+    toolAliasDivergence([alias]).length,
+    1,
+    'a resolver alias the build no longer declares',
+  );
+  assert.equal(
+    toolAliasDivergence([alias, synonym, { alias: 'old-name', replacement: 'build' }]).length,
     1,
     'a declared alias the resolver does not know',
   );
   assert.equal(
-    toolAliasDivergence([{ alias: 'pr-review', replacement: 'iterate' }]).length,
+    toolAliasDivergence([{ alias: 'pr-review', replacement: 'iterate' }, synonym]).length,
     1,
     'an alias forwarding to a different tool',
   );
