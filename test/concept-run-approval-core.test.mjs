@@ -19,6 +19,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -26,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   CONCEPT_RUN_APPROVAL_OPERATIONS,
+  collectedPlanApproval,
   conceptRunReferenceValid,
   executeOperation,
   exitCodeFor,
@@ -394,6 +396,45 @@ test('a renewed approval replaces the file and keeps no history', async (t) => {
   const verified = await world.verify();
   assert.equal(verified.state, 'approved');
   assert.equal(verified.verdict, 'extension-unavoidable');
+});
+
+test('approve with a thread is refused for any thread but the recorded observer', async (t) => {
+  const world = createWorld(t);
+  world.openRun({ record: { observer: { host: 't3-code', threadId: 'thread-new' } } });
+  const refused = await world.run('approve', { threadId: 'thread-old' });
+  assert.equal(refused.error?.code, 'NOT_OBSERVER', JSON.stringify(refused));
+  assert.equal(refused.error.details.observer, 'thread-new');
+  assert.equal(exitCodeFor(refused), 3);
+  assert.equal(existsSync(world.approvalFile()), false);
+  await world.approve({ threadId: 'thread-new' });
+  // A caller that states no thread is judged as before.
+  await world.approve();
+});
+
+// Invariant: the collected hash stands for the plan, so the observer needs no checkout to know
+// whether its approval covers it.
+test('collectedPlanApproval judges the recorded plan without its checkout', async (t) => {
+  const world = createWorld(t);
+  const record = world.openRun();
+  const run = {
+    context: { cwd: world.repo, runner: world.runner, env: process.env },
+    directory: world.runDir(),
+    repository: world.repository,
+    record,
+  };
+  const plan = { path: PLAN_FILE, sha256: sha256(readFileSync(world.planPath)) };
+  const state = async (extra = {}) => {
+    const judged = { ...plan, ...extra };
+    return (await collectedPlanApproval(run, 1, judged, { fsPromises })).state;
+  };
+  assert.equal(await state(), 'absent');
+  await world.approve();
+  rmSync(world.planPath);
+  assert.equal(await state(), 'approved');
+  assert.equal(await state({ sha256: '0'.repeat(64) }), 'stale');
+  assert.equal(await state({ path: `${PLAN_DIR}/2026-12-22-other.md` }), 'invalid');
+  writeFileSync(world.approvalFile(), '{ broken');
+  assert.equal(await state(), 'invalid');
 });
 
 test('the checkout may be a linked worktree while the run lives in the main checkout', async (t) => {

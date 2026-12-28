@@ -99,8 +99,7 @@ through `verify` with `kind: "concept"` and admits only `approved`.
 
 An unattended concept run
 ([concept](../concept/2026-12-27-unattended-concept-delivery-with-autopilot.md)) implements the work
-packages of one approved concept file. It adds two records beside the intent approval. The helpers
-ship now; the rules take effect with packages 4 and 6, which open a run and lead it.
+packages of one approved concept file. It adds two records beside the intent approval.
 [`concept-run-rules`](../../src/shared/concept-run-rules.md) is the only full statement of the run
 rules.
 
@@ -117,10 +116,11 @@ rules.
   "Package 2 calls `verify` at autopilot's entry and before delivery and continues only on
   `approved`". "No unattended run writes a receipt" stays true, since an observer approval is no
   receipt.
-- **The question for the run approval.** It is added only with package 6, after the concept file is
-  formatted. `concept` and `review <concept>` offer it as a third answer in their existing question:
-  approve the view; approve the view and the whole file for an unattended run; or not now. The third
-  answer writes both receipts. Until then no dialog changes.
+- **The question for the run approval.** `concept` and `review <concept>` offer it, after the concept
+  file is formatted, as a third answer in their existing question: approve the view; approve the view
+  and the whole file for an unattended run; or not now. The third answer writes the concept receipt
+  and then the run approval. It is offered only when both views are `ready` and never in hidden mode.
+  An unattended run never writes it.
 
 ### Amendment 2026-12-28: final confirmation of a concept run
 

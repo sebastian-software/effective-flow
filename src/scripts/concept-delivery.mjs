@@ -2,7 +2,8 @@
 
 // Thin JSON CLI over concept-delivery-core.mjs (`shared/concept-delivery.md`):
 //   node concept-delivery.mjs order-append        (stdin: { role, runtimeRoot, cwd, artifactDir,
-//                                                           conceptRunId, package, file, commit })
+//                                                           conceptRunId, threadId, package, file,
+//                                                           commit })
 //   node concept-delivery.mjs confirmation-view   (stdin: { cwd, runtimeRoot, artifactDir, number,
 //                                                           expectedHead, expectedTarget, mode? })
 //   node concept-delivery.mjs confirmation-write  (stdin: the view's input plus { runState,
@@ -10,7 +11,8 @@
 //                                                           confirmedWithdrawals })
 // `order-append` adds the archived plan `file`, as integrated at `commit`, to the delivery order file
 // of its concept in the checkout `cwd`. It fails with `ORDER_APPEND_FORBIDDEN` (exit 3) unless
-// `role` is `observer`, with `COMMIT_NOT_IN_CHECKOUT` unless `commit` is HEAD of `cwd` or an ancestor
+// `role` is `observer`, with `NOT_OBSERVER` (exit 3) unless `threadId` is the run's recorded observer,
+// with `COMMIT_NOT_IN_CHECKOUT` unless `commit` is HEAD of `cwd` or an ancestor
 // of it, and returns `unchanged` when the plan already is the last entry.
 // `confirmation-view` returns all plans of the pull request's delivery order, their combined
 // requirement changes and `offer: ready` with the digest to confirm, or `offer: blocked` with a

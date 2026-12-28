@@ -104,7 +104,7 @@ Call `/effective-flow` without a tool name to list all tools.
 | check code                                                               | `review`      | [review](docs/user-guide/tools-quality.md#effective-flow-review)                      |
 | deliver local changes                                                    | `deliver`     | [deliver](docs/user-guide/tools-deliver.md#effective-flow-deliver)                    |
 | get an open pull request merged                                          | `merge-gate`  | [merge-gate](docs/user-guide/tools-deliver.md#effective-flow-merge-gate-pr-reference) |
-| take an approved plan to a draft pull request unattended                 | `autopilot`   | [autopilot](docs/user-guide/tools-automation.md#effective-flow-autopilot)             |
+| take an approved plan or concept to a draft pull request unattended      | `autopilot`   | [autopilot](docs/user-guide/tools-automation.md#effective-flow-autopilot)             |
 | see where work stands                                                    | `overview`    | [overview](docs/user-guide/tools-understand.md#effective-flow-overview)               |
 
 The [tool reference](docs/user-guide/README.md#recommended-reading-order) covers the rest.

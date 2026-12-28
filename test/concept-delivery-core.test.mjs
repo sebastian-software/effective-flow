@@ -52,6 +52,7 @@ import {
 const CONCEPT = '2026-12-20-demo-concept';
 const RUN_ID = 'cr-20261227T100000Z-0123abcd';
 const NEXT_RUN_ID = 'cr-20261228T100000Z-89abcdef';
+const OBSERVER = 'thread-observer';
 const PLAN_DIR = 'docs/plan';
 const ORDER_FILE = `${PLAN_DIR}/archive/${CONCEPT}.delivery-order.json`;
 const SPEC = 'docs/system/specs/export.md';
@@ -198,6 +199,7 @@ async function world(t, blocks = [add(), modify()], { origin = 'github' } = {}) 
         contentSha256,
         contentPath: `concept/${CONCEPT}.md`,
       },
+      observer: { host: 't3-code', threadId: OBSERVER },
       ...record,
     };
     writeFileSync(join(runDir(runId), 'run.json'), JSON.stringify(value));
@@ -213,6 +215,7 @@ async function world(t, blocks = [add(), modify()], { origin = 'github' } = {}) 
       {
         ...run,
         role: 'observer',
+        threadId: OBSERVER,
         package: number,
         file: `${PLAN_DIR}/archive/2026-12-22-package-${number}.md`,
         commit: commitId,
@@ -665,6 +668,8 @@ for (const origin of ['github', 'gitea']) {
     assert.equal(first.passed, true, JSON.stringify(first));
     assert.equal(first.authority, 'publication');
     assert.equal(first.plans[0].approval.approver, 'observer');
+    // `push` accepts the evidence only for the pull request it was given for.
+    assert.equal(first.plans[0].approval.pullRequest, null);
     assert.equal((await f.mergeCheck()).code, 'delta-order-route-unsupported');
     assert.equal((await f.mergeCheck({ route: 'local' })).code, 'delta-order-route-unsupported');
     await refused('pull-request-not-recorded');
@@ -672,6 +677,7 @@ for (const origin of ['github', 'gitea']) {
     f.openRun({ pullRequest: NUMBER });
     const later = await push(NUMBER);
     assert.equal(later.passed, true, JSON.stringify(later.failures));
+    assert.equal(later.plans[0].approval.pullRequest, NUMBER);
     await refused('pull-request-recorded', null);
     await refused('pull-request-mismatch', 20);
     f.pull.draft = true;
@@ -749,6 +755,10 @@ test('order-append belongs to the observer, repeats its last step and keeps ever
   assert.equal(envelope.error.code, 'ORDER_APPEND_FORBIDDEN');
   assert.equal(exitCodeFor(envelope), 3);
   assert.equal((await f.append(2, f.head)).data.status, 'unchanged');
+  // After a takeover the old observer writes nothing.
+  const old = await f.append(2, f.head, { threadId: 'thread-before' });
+  assert.deepEqual([old.error.code, exitCodeFor(old)], ['NOT_OBSERVER', 3]);
+  assert.equal((await f.append(2, f.head, { threadId: undefined })).error.code, 'INVALID_INPUT');
   assert.equal((await f.append(1, f.head)).error.code, 'ORDER_PLAN_REPEATED');
   assert.equal((await f.append(2, f.base)).error.code, 'NOT_FOUND');
   f.openRun({ status: 'closed' });
@@ -1161,6 +1171,7 @@ test('order-append refuses a file that changed since it was read', async (t) => 
         runtimeRoot: f.root,
         cwd: f.root,
         conceptRunId: RUN_ID,
+        threadId: OBSERVER,
         artifactDir: PLAN_DIR,
         package: 2,
         file: `${PLAN_DIR}/archive/2026-12-22-package-2.md`,

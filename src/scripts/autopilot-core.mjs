@@ -101,6 +101,10 @@
 //   finished plan and stores its hash and the reviewer's verdict; the run closes with
 //   `package-planned` or `no-pull-request` and never touches the forge. `readPackageLedger` is what
 //   the observer's `package-collect` and `thread-wait` read of it.
+// - Implementation thread of a concept run: `package-result-record` stores branch, verified head and
+//   knowledge notes after the pre-delivery gate, and `package-implemented` closes the run without a
+//   push. `settlePackageLedger` is the observer's one write to a package ledger: it closes the open
+//   ledger of a thread that provably ended as `package-lost` and releases its implementation claim.
 // - `wait-record`: what a thread of a concept run waits for and until when, in the ledger field `wait`
 //   `{kind, since, until}`, which `none` and `run-close` remove. `heldSince` is the start of the run's
 //   first capacity hold and is never reset; a hold after more than MAX_HOLD_MS is HOLD_LIMIT.
@@ -143,6 +147,8 @@ import {
 import {
   ConceptRunError,
   DISPATCH_ID,
+  MAX_NOTES,
+  MAX_NOTE_LENGTH,
   acceptingConceptRun,
   checkDispatchFor,
   conceptRunRetainsLedger,
@@ -190,6 +196,7 @@ import {
   runGit,
 } from './runtime-state-guard.mjs';
 import {
+  LEDGER_GRACE_MS,
   LOCAL_REPOSITORY_ID_PATTERN,
   implementationClaimAcquire,
   implementationClaimRelease,
@@ -215,6 +222,7 @@ export const AUTOPILOT_OPERATIONS = Object.freeze([
   'delivery-base-record',
   'plan-reviewed',
   'package-plan-record',
+  'package-result-record',
   'delivery-record',
   'delivery-confirm',
   'consent-check',
@@ -384,6 +392,12 @@ export const RUN_OUTCOMES = Object.freeze([
   // A concept-package source whose plan `package-plan-record` recorded, without a pull request. That
   // source closes only with this outcome or `no-pull-request`.
   'package-planned',
+  // The implementation of a concept run's package whose branch and head `package-result-record`
+  // recorded. A plan source with a dispatch closes only with this outcome or `no-pull-request`.
+  'package-implemented',
+  // Written by `settlePackageLedger` for a thread that ended without closing its ledger; `run-close`
+  // refuses it.
+  'package-lost',
 ]);
 // What a thread of a concept run waits for, `none` ending a wait. A recorded wait ends WAIT_RESERVE_MS
 // after its stated length, so a thread that is just waking does not look ended.
@@ -396,6 +410,14 @@ export const MAX_HOLD_MS = 12 * 60 * 60 * 1000;
 // Why a concept run's thread closed without a pull request when no blocker stopped it.
 export const WAITING_FOR = Object.freeze(['capacity']);
 const PACKAGE_OUTCOMES = Object.freeze(['package-planned', 'no-pull-request']);
+const IMPLEMENTATION_OUTCOMES = Object.freeze(['package-implemented', 'no-pull-request']);
+// The outcomes that name no pull request.
+const LOCAL_OUTCOMES = Object.freeze([
+  'package-planned',
+  'package-implemented',
+  'package-lost',
+  'no-pull-request',
+]);
 
 export const LIMITS = Object.freeze({
   question: 300,
@@ -2488,10 +2510,76 @@ async function packagePlanRecordOperation(input, deps) {
   return { recorded: true, plan: recorded };
 }
 
-// What `package-collect` of `concept-run-core.mjs` reads of a package thread's ledger: `state`
-// `missing`, `invalid`, `open` or `closed`, the run and dispatch it names, its outcome, the recorded
-// plan with its checkout, its last blocker without any local-only reference, and its wait fields,
-// `null` when absent.
+function packageResultValid(result) {
+  return (
+    isObject(result) &&
+    isSafeBaseRef(result.branch) &&
+    typeof result.headOid === 'string' &&
+    OBJECT_ID.test(result.headOid) &&
+    Array.isArray(result.notes) &&
+    result.notes.length <= MAX_NOTES &&
+    result.notes.every(
+      (note) => typeof note === 'string' && note.trim() !== '' && note.length <= MAX_NOTE_LENGTH,
+    )
+  );
+}
+
+// What the implementation thread of a concept run finished: its branch, the head the pre-delivery gate
+// verified and its knowledge notes. The plan must be archived by then. A repeated call replaces it.
+async function packageResultRecordOperation(input, deps) {
+  closed(input, ['cwd', 'runId', 'branch', 'headOid', 'notes'], [], 'input');
+  requireRunId(input.runId);
+  objectId(input.headOid, 'headOid');
+  if (!isSafeBaseRef(input.branch)) invalid('branch must be a branch name');
+  const { branch, headOid, notes } = input;
+  if (!packageResultValid({ branch, headOid, notes })) {
+    invalid(`notes must hold at most ${MAX_NOTES} texts of at most ${MAX_NOTE_LENGTH} characters`);
+  }
+  const ctx = await rootContext(input, deps);
+  const ledger = await openLedger(ctx, input.runId);
+  if (ledger.conceptRun === undefined || ledger.source.kind !== 'plan') {
+    fail('INVALID_STATE', 'a package result belongs to an implementation run of a concept run');
+  }
+  await requireConceptRun(ctx, ledger, deps);
+  requirePreDeliveryContinue(ledger, 'package-result-record');
+  if (ledger.blockers.length > 0) {
+    fail('INVALID_STATE', 'a package with a blocker has no result');
+  }
+  if (typeof ledger.delivery?.archivePath !== 'string') {
+    fail('INVALID_STATE', 'package-result-record needs the archived plan of delivery-record');
+  }
+  if (ledger.intentGate.deliveryHeadOid !== headOid) {
+    fail('HEAD_NOT_VERIFIED', 'headOid is not the head the pre-delivery gate verified', {
+      verifiedHeadOid: ledger.intentGate.deliveryHeadOid,
+      headOid,
+    });
+  }
+  ledger.packageResult = { branch, headOid, notes, recordedAt: timestamp(deps) };
+  await writeLedger(ctx, ledger);
+  return { recorded: true, branch, headOid, notes: notes.length };
+}
+
+// The first security blocker of a ledger as `{ localOnly }`, or null: it stops the whole concept run,
+// whatever blocker followed it.
+function ledgerSecurityStop({ blockers }) {
+  const entry = blockers.find(({ kind }) => kind === 'security');
+  return entry === undefined ? null : { localOnly: entry.localOnly ?? null };
+}
+
+// The blocker the observer records: a security blocker first, otherwise the last one.
+function packageBlocker(ledger) {
+  const shown =
+    ledger.blockers.find(({ kind }) => kind === 'security') ?? ledger.blockers.at(-1) ?? null;
+  if (shown === null) return null;
+  const run = ledger.source?.kind === 'concept-package' ? 'planning' : 'implementation';
+  return { kind: shown.kind, summary: shown.summary ?? `The ${run} run stopped: ${shown.kind}.` };
+}
+
+// What the observer of a concept run reads of a package thread's ledger, for `concept-run-core.mjs`:
+// `state` `missing`, `invalid`, `open` or `closed`, the run and dispatch it names, its outcome, the
+// recorded plan with its checkout, the recorded result, the decisions that are not local-only, one
+// blocker, the wait fields and, whatever the state of a readable ledger, `securityStop` with the
+// local-only reference. Absent values are `null`. Notes and decisions are data of another thread.
 export async function readPackageLedger({ cwd, runId }, deps) {
   const ctx = await rootContext({ cwd }, deps);
   let ledger;
@@ -2502,14 +2590,15 @@ export async function readPackageLedger({ cwd, runId }, deps) {
     return { state: 'invalid' };
   }
   if (ledger === null) return { state: 'missing' };
+  const securityStop = ledgerSecurityStop(ledger);
   if (
     !['open', 'closed'].includes(ledger.status) ||
     (ledger.status === 'closed' && !closedLedgerConsistent(ledger))
   ) {
-    return { state: 'invalid' };
+    return { state: 'invalid', ...(securityStop === null ? {} : { securityStop }) };
   }
-  const last = ledger.blockers.at(-1);
   const { path: planPath, sha256: planSha256, verdict, reason } = ledger.packagePlan ?? {};
+  const { branch, headOid, notes } = ledger.packageResult ?? {};
   return {
     state: ledger.status,
     wait: ledger.wait ?? null,
@@ -2527,11 +2616,80 @@ export async function readPackageLedger({ cwd, runId }, deps) {
           reason,
         }
       : null,
-    blocker:
-      last === undefined
-        ? null
-        : { kind: last.kind, summary: last.summary ?? `The planning run stopped: ${last.kind}.` },
+    result: packageResultValid(ledger.packageResult) ? { branch, headOid, notes } : null,
+    decisions: ledger.decisions.filter((entry) => !entry.localOnly),
+    blocker: packageBlocker(ledger),
+    securityStop,
   };
+}
+
+// Ends what a package thread left behind once the observer has proof that it ended: closes its open
+// ledger as `package-lost`, then releases its implementation claim. The ledger is the one of `runId`
+// (the dispatch receipt) or, without a readable receipt, the one the plan's claim names; it counts only
+// when it names this dispatch. A claim without any ledger is a thread that died in `run-init`: it is
+// released when it is that of `runId`, or was taken since `since` and is older than the grace period
+// (`recent` before that). Every other claim stays. Repeating the call finishes the same change.
+// Returns `{ ledger, claim, securityStop }`; `claim` is `none`, `released`, `other-run`, `recent` or
+// `failed` with `code`.
+export async function settlePackageLedger(
+  { cwd, conceptRunId, package: number, dispatchId, runId, repository, planPath, since },
+  deps,
+) {
+  const ctx = await rootContext({ cwd }, deps);
+  const stored =
+    planPath === undefined
+      ? null
+      : await readImplementationClaimRecord(
+          { cwd: ctx.cwd, target: implementationTargetOf(repository), planPath },
+          deps,
+        );
+  const claim = stored?.claim ?? null;
+  const ledgerId = runId ?? claim?.runId;
+  let ledger = null;
+  let state = 'missing';
+  if (ledgerId !== undefined) {
+    try {
+      ledger = await readLedger(ctx, ledgerId);
+      if (ledger !== null) state = ledger.status;
+    } catch (error) {
+      if (!(error instanceof AutopilotError || error instanceof RuntimeStateError)) throw error;
+      state = 'invalid';
+    }
+  }
+  const own =
+    ledger !== null &&
+    ledger.conceptRun?.conceptRunId === conceptRunId &&
+    ledger.conceptRun.package === number &&
+    ledger.conceptDispatch?.dispatchId === dispatchId;
+  const settled = (result, extra = {}) => ({
+    ledger: own ? ledger.status : state,
+    claim: result,
+    securityStop: own ? ledgerSecurityStop(ledger) : null,
+    ...extra,
+  });
+  if (own && ledger.status === 'open') {
+    ledger.status = 'closed';
+    ledger.closedAt = timestamp(deps);
+    ledger.outcome = 'package-lost';
+    delete ledger.wait;
+    withdrawAppendix(ledger);
+    await writeLedger(ctx, ledger);
+  }
+  if (claim === null) return settled(stored?.state === 'invalid' ? 'other-run' : 'none');
+  if (claim.runId !== ledgerId) return settled('other-run');
+  if (runId === undefined && !own) {
+    const acquired = Date.parse(claim.acquiredAt);
+    if (state !== 'missing' || acquired < Date.parse(since)) return settled('other-run');
+    if (Date.parse(timestamp(deps)) - acquired <= LEDGER_GRACE_MS) return settled('recent');
+  }
+  const released = await releaseImplementationClaim(
+    ctx,
+    { implementationClaim: { ...claim, repository, planPath } },
+    deps,
+  );
+  if (released.released || released.reason === 'missing') return settled('released');
+  if (released.reason === 'not-owner') return settled('other-run');
+  return settled('failed', { code: released.code });
 }
 
 // The archive-path rule lives in `pr-delivery-git-core.mjs`, which the plan-only evidence shares;
@@ -2746,7 +2904,10 @@ async function runCloseOperation(input, deps) {
   closed(input, ['cwd', 'runId', 'outcome'], ['pullRequest', 'headOid', 'waitingFor'], 'input');
   requireRunId(input.runId);
   oneOf(input.outcome, RUN_OUTCOMES, 'outcome');
-  const withPr = !PACKAGE_OUTCOMES.includes(input.outcome);
+  if (input.outcome === 'package-lost') {
+    invalid('package-lost is written only when the observer gives an ended thread up');
+  }
+  const withPr = !LOCAL_OUTCOMES.includes(input.outcome);
   if (withPr) positiveInteger(input.pullRequest, 'pullRequest');
   else if (input.pullRequest !== undefined)
     invalid('pullRequest is not allowed without a pull request');
@@ -2803,6 +2964,18 @@ async function runCloseOperation(input, deps) {
     if (!isObject(ledger.packagePlan) || ledger.blockers.length > 0) {
       invalid('package-planned needs a recorded plan and allows no blocker');
     }
+    await requireConceptRun(ctx, ledger, deps);
+  }
+  const packageRun = source.kind === 'plan' && ledger.conceptDispatch !== undefined;
+  if (packageRun && !IMPLEMENTATION_OUTCOMES.includes(input.outcome)) {
+    invalid(`a dispatched package closes only with ${IMPLEMENTATION_OUTCOMES.join(' or ')}`);
+  }
+  if (input.outcome === 'package-implemented') {
+    if (!packageRun) invalid('package-implemented requires a dispatched implementation');
+    if (!packageResultValid(ledger.packageResult) || ledger.blockers.length > 0) {
+      invalid('package-implemented needs a recorded result and allows no blocker');
+    }
+    requirePreDeliveryContinue(ledger, 'package-implemented');
     await requireConceptRun(ctx, ledger, deps);
   }
   // A gate stop writes nothing to the forge: the run closes with the plan pull request it left
@@ -2873,10 +3046,11 @@ function storedFit(ledger) {
 // ---------------------------------------------------------------------------------------------
 // Ledger cleanup: `cleanup`'s inventory and removal
 
-// Whether a closed ledger's outcome and pull request agree: `no-pull-request` and `package-planned`
-// carry no pull request, every other outcome exactly one positive pull-request number. A
-// concept-package source has only those two, and only it has `package-planned`, with a recorded plan
-// and no blocker.
+// Whether a closed ledger's outcome and pull request agree: LOCAL_OUTCOMES carry no pull request,
+// every other outcome exactly one positive pull-request number. A concept-package source has only
+// `package-planned`, with a recorded plan and no blocker, `package-lost` and `no-pull-request`. Only a
+// dispatched ledger is `package-lost`, and only a dispatched implementation with a recorded result and
+// no blocker `package-implemented`.
 function closedLedgerConsistent(ledger) {
   if (!RUN_OUTCOMES.includes(ledger.outcome)) return false;
   const packageSource = ledger.source?.kind === 'concept-package';
@@ -2888,6 +3062,18 @@ function closedLedgerConsistent(ledger) {
       !Object.hasOwn(ledger, 'pullRequest')
     );
   }
+  if (ledger.outcome === 'package-implemented') {
+    return (
+      ledger.source?.kind === 'plan' &&
+      isObject(ledger.conceptDispatch) &&
+      packageResultValid(ledger.packageResult) &&
+      ledger.blockers.length === 0 &&
+      !Object.hasOwn(ledger, 'pullRequest')
+    );
+  }
+  if (ledger.outcome === 'package-lost') {
+    return isObject(ledger.conceptDispatch) && !Object.hasOwn(ledger, 'pullRequest');
+  }
   if (ledger.outcome === 'no-pull-request') return !Object.hasOwn(ledger, 'pullRequest');
   if (packageSource) return false;
   return Number.isSafeInteger(ledger.pullRequest) && ledger.pullRequest > 0;
@@ -2896,15 +3082,15 @@ function closedLedgerConsistent(ledger) {
 // Whether `cleanup` may remove a ledger, from the ledger and the pull-request state the caller
 // read with `pr-read` (`undefined` when it read none). Returns `{ removable, reason }`: an open run
 // and an open pull request are retained, and so is a pull request whose state is unavailable or
-// was not supplied; a closed run whose outcome is explicitly `no-pull-request` or `package-planned`,
-// or with a merged or closed pull request, is removable. A closed ledger whose outcome and pull
-// request disagree is retained as `ledger-invalid`, and one whose concept run is open or unreadable
-// (`conceptRunOpen`) as `concept-run-open`.
-export function ledgerRemoval(ledger, pullRequestState, { conceptRunOpen = false } = {}) {
+// was not supplied; a closed run with one of LOCAL_OUTCOMES, or with a merged or closed pull request,
+// is removable. A closed ledger whose outcome and pull request disagree is retained as
+// `ledger-invalid`, and one whose concept run still has its record with that run's reason
+// (`conceptRunHold`, see `conceptRunRetainsLedger`).
+export function ledgerRemoval(ledger, pullRequestState, { conceptRunHold = null } = {}) {
   if (ledger.status !== 'closed') return { removable: false, reason: 'run-open' };
   if (!closedLedgerConsistent(ledger)) return { removable: false, reason: 'ledger-invalid' };
-  if (conceptRunOpen) return { removable: false, reason: 'concept-run-open' };
-  if (PACKAGE_OUTCOMES.includes(ledger.outcome)) return { removable: true, reason: ledger.outcome };
+  if (conceptRunHold !== null) return { removable: false, reason: conceptRunHold };
+  if (LOCAL_OUTCOMES.includes(ledger.outcome)) return { removable: true, reason: ledger.outcome };
   if (pullRequestState === 'merged') return { removable: true, reason: 'pull-request-merged' };
   if (pullRequestState === 'closed') return { removable: true, reason: 'pull-request-closed' };
   if (pullRequestState === 'open') return { removable: false, reason: 'pull-request-open' };
@@ -2914,14 +3100,14 @@ export function ledgerRemoval(ledger, pullRequestState, { conceptRunOpen = false
 
 // `ledgerRemoval` with the state of the ledger's concept run, read only for a closed ledger.
 async function readLedgerRemoval(ctx, ledger, pullRequestState, deps) {
-  const conceptRunOpen =
-    ledger.status === 'closed' &&
-    ledger.conceptRun !== undefined &&
-    (await conceptRunRetainsLedger(
-      { runtimeRoot: ctx.cwd, conceptRun: ledger.conceptRun },
-      conceptRunDeps(deps),
-    ));
-  return ledgerRemoval(ledger, pullRequestState, { conceptRunOpen });
+  const conceptRunHold =
+    ledger.status === 'closed' && ledger.conceptRun !== undefined
+      ? await conceptRunRetainsLedger(
+          { runtimeRoot: ctx.cwd, conceptRun: ledger.conceptRun },
+          conceptRunDeps(deps),
+        )
+      : null;
+  return ledgerRemoval(ledger, pullRequestState, { conceptRunHold });
 }
 
 // The run directories below `.effective-flow/autopilot/`, or `null` when that directory is absent.
@@ -4792,6 +4978,7 @@ const HANDLERS = Object.freeze({
   'delivery-base-record': deliveryBaseRecordOperation,
   'plan-reviewed': planReviewedOperation,
   'package-plan-record': packagePlanRecordOperation,
+  'package-result-record': packageResultRecordOperation,
   'delivery-record': deliveryRecordOperation,
   'delivery-confirm': confirmDeliveryOperation,
   'consent-check': consentCheckOperation,

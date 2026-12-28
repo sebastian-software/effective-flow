@@ -314,6 +314,18 @@ const QUESTION_INVENTORY = Object.freeze(
     ],
     'shared/plan-approval.md': [
       [
+        'not-a-site: the run approval belongs to the interactive concept offer, never to a plan',
+        '```ask',
+      ],
+      [
+        'not-a-site: the run approval belongs to the interactive concept offer, never to a plan',
+        'header: Approval',
+      ],
+      [
+        'not-a-site: the run approval belongs to the interactive concept offer, never to a plan',
+        "`offer: ready` admits the question below; with `blocked` name its `blocker` in one line and ask step 2's",
+      ],
+      [
         'not-a-site: the final confirmation of a concept run is asked by merge-gate, never while planning',
         "returns one. The final confirmation of a concept run's pull request (`concept-delivery`) is no receipt",
       ],

@@ -38,6 +38,10 @@ One source tree produces one portable build. The release archive retains it for 
 
 A plan file records intent and acceptance criteria. The agent review records its verdict separately from human intent approval. Delivery verifies the plan and target, runs checks and records completed work in the archive. Eligible published transitions mirror plan state to the issue.
 
+### Concept run
+
+On T3 Code, `autopilot <concept-file>` makes the thread the observer. It launches one thread per work package and stage, one after another. Each implementation ends in a local branch. Only the observer changes the integration branch and keeps one draft pull request. The run record decides every next step ([ADR](../adr/concept-run-record.md), [ADR](../adr/one-integration-branch-per-concept.md)).
+
 ### Capability activation
 
 Existing supported behavior continues under its current contract. Planned-build delegation uses the inline Quality path until the applicable acceptance contract passes. Focus snapshot execution, follow-up and sends have their own activation gates.

@@ -1,26 +1,46 @@
 #!/usr/bin/env node
 
 // Thin JSON CLI over concept-run-core.mjs, the run record of an unattended concept run:
-//   node concept-run.mjs start-check | open   (stdin: { runtimeRoot, cwd, artifactDir, file,
-//                                                       visibility, repository, provider,
-//                                                       integrationBranch,
-//                                                       host: { kind, threadId, runtimeMode } })
+//   node concept-run.mjs start-check | open | continue
+//                                          (stdin: { runtimeRoot, cwd, artifactDir, file,
+//                                                    visibility, repository, provider,
+//                                                    integrationBranch, deliveryBase?,
+//                                                    host: { kind, threadId, runtimeMode } })
+//   continue also takes { previousRunId, pullRequestState?, endedDispatches? }
+//   run-list takes { runtimeRoot, cwd, concept? }
 // Every other operation takes { runtimeRoot, cwd, conceptRunId } and:
-//   package-dispatch   { threadId, package, stage, baseCommit }
-//   dispatch-launched  { threadId, dispatchId, launchedThreadId }
-//   dispatch-check     { package, dispatchId }
-//   package-context    { package, language }
-//   package-reject     { threadId, package, reason }
-//   package-collect    { threadId, package, dispatchId, threadEnded? }
-//   thread-wait        { dispatchId, limitMinutes }
-//   run-read           {}
-//   note-add           { threadId, package, note }
-//   close              { threadId }
-// `start-check`, `dispatch-check`, `package-context`, `thread-wait` and `run-read` only read.
+//   takeover             { threadId, oldObserver: { threadId, runningTurn, unsettledWork } }
+//   run-next             {}
+//   run-resume           { threadId }
+//   package-dispatch     { threadId, package, stage, baseCommit }
+//   dispatch-launched    { threadId, dispatchId, launchedThreadId | declinedThreadId }
+//   dispatch-check       { package, dispatchId }
+//   package-context      { package, language }
+//   package-reject       { threadId, package, reason, kind? }
+//   package-rework       { threadId, package, reason }
+//   package-wait         { threadId, package }
+//   package-collect      { threadId, package, dispatchId, threadEnded?, threadGone?, reason? }
+//   security-stop        { threadId, package?, localOnly?: { reportPath, findingId } }
+//   pull-request-intent  { threadId, reportSha256 }
+//   pull-request-record  { threadId, pullRequest, packages, plans?, reportSha256 | reportEdited }
+//   final-check-record   { threadId, headOid, gaps }
+//   thread-wait          { dispatchId, limitMinutes }
+//   run-read             {}
+//   run-prune            { pullRequest?, pullRequestState?, oldObserver?, endedDispatches? }
+//   close                { threadId }
+// An `endedDispatches` entry is a dispatch ID, { dispatchId, threadId } or { dispatchId, threadGone: true }.
+// A dispatch recorded without a thread that a thread used and whose ledger is open needs one of the
+// objects; its ID alone is `DISPATCH_OPEN` with the reason `thread-unknown`, and `package-collect` with
+// `threadEnded` answers `pending` with that reason. `threadGone: true` is the user's statement that the
+// thread no longer exists; a dispatch with a recorded thread refuses it. `declinedThreadId` takes a
+// recorded thread out again that declined because another one holds the dispatch.
+// `start-check`, `run-next`, `dispatch-check`, `package-context`, `thread-wait`, `run-read` and
+// `run-list` only read.
 // `thread-wait` runs until the dispatch's thread has ended or `limitMinutes` (1 to 110) have passed and
 // then exits 0 with that `result`; start it in the background. `start-check` returns
 // `result: ready` or `blocked` with every blocker; `open` fails with `START_BLOCKED` for the same
-// blockers and with `CONCEPT_CLAIMED` while another thread holds the concept. A write by any thread
+// blockers, with `CONCEPT_CLAIMED` while another thread holds the concept and with `CONTINUE_REQUIRED`
+// while an earlier run has to be continued instead. A write by any thread
 // but the recorded observer fails with `NOT_OBSERVER` (exit 3).
 // Writes exactly one JSON envelope line to stdout and exits non-zero on failure. Input never
 // travels as command-line arguments; only the operation name does.
@@ -29,9 +49,8 @@ import { realpathSync } from 'node:fs';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { createProcessRunner } from './process-runner.mjs';
-// The autopilot core imports the concept run core, so its ledger reader reaches `package-collect` and
-// `thread-wait` by injection.
-import { readPackageLedger } from './autopilot-core.mjs';
+// The autopilot core imports the concept run core, so its ledger functions reach that core by injection.
+import { readPackageLedger, settlePackageLedger } from './autopilot-core.mjs';
 import {
   CONCEPT_RUN_OPERATIONS,
   ConceptRunError,
@@ -82,6 +101,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
     envelope = await executeOperation(operation, input, {
       runner: io.runner ?? createProcessRunner(),
       readPackageLedger,
+      settlePackageLedger,
       ...io.deps,
     });
   } catch (error) {

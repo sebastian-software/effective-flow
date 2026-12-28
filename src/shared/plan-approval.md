@@ -76,6 +76,7 @@ when: `view` reports `requirementDeltas`, `deltaFailures` or a `preOffer[]` entr
 
 2. Ask whether the person approves this view, naming the digest prefix. For a concept ask once
    per digest. For a plan use the plan offer checkpoint's display and reconfirmation rules.
+   When a run approval can be offered ("Run approval"), its question replaces this one.
 
 ```ask
 header: Approval
@@ -159,14 +160,41 @@ by the marker at the approving commit and recompute its approval digest.
 A run approval, `kind: "run-concept"`, is a person's approval of one whole concept file for an
 unattended concept run. Its digest covers the raw file bytes (`concept-file/v1`), so any later byte
 change, a formatter's included, makes it `stale`. It and the concept approval above never satisfy
-each other. This contract defines no offer for it, and only an interactive top-level run can write
-it.
+each other. Only an interactive top-level run can write it.
 
 `view`, `receipt-write` and `verify` take the keys of `kind: "concept"`; `offer-check`,
 `pullRequest`, `commit`, `remote` and `hiddenMode: true` are refused with `INVALID_INPUT`. The
 identity is the local repository ID, and the receipt is
 `<RUNTIME_STATE_ROOT>/.effective-flow/plan-approvals/run-concept-<artifactId>.json`. `view` reports
 `ready` only for an `Elaborated` concept with a valid view, no open points and no package problems.
+
+**Offer.** It is the third answer of the concept offer and has no other site. After step 1 showed the
+view of a `ready` concept, call `view` again with `kind: "run-concept"`, never in hidden mode. Only its
+`offer: ready` admits the question below; with `blocked` name its `blocker` in one line and ask step 2's
+question. A formatter runs before both `view` calls, never between them and the receipts.
+
+```ask
+when: both `view` calls of an interactive top-level concept offer report `ready`
+header: Approval
+question: Approve the intent shown in this approval view (digest <digestPrefix>), or also the whole concept file (file digest <run digestPrefix>) for an unattended run?
+options:
+  - label: Approve
+    description: Record the approval of exactly this view on this machine
+  - label: Approve for an unattended run
+    description: Also approve the whole file; a run you start plans and implements every package without asking you and publishes code no person has read as a draft pull request, together with this concept and the package plans
+  - label: Not now
+    description: Leave the concept unapproved; approve it later
+```
+
+`Approve` continues with step 3 for the concept alone. `Approve for an unattended run` writes two
+receipts with step 3's inputs, each with its own `kind` and its own `confirmedDigest`: first the concept
+receipt, then, only after it succeeded, the run approval. A run that ends between them leaves the smaller
+approval, which the person also gave. After both, run step 4 for each kind and print both lines. When
+either write is refused with `DIGEST_MISMATCH` or `APPROVAL_NOT_OFFERABLE`, write nothing further and
+start again at step 1: the old answer covers no new digest.
+
+A run approval starts nothing. Name `autopilot <concept-file>` as the next command and T3 Code as the
+only host that runs it.
 
 A consumer calls `verify` with `file` the concept path and `runtimeRoot` `RUNTIME_STATE_ROOT`. Only
 `approved` admits it, and the line is `Run approval: <state> (<source>, <digest prefix>)`. `verify`

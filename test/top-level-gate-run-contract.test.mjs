@@ -81,6 +81,7 @@ export const ADOPTION_SITES = Object.freeze([
     source: 'shared/merge-gate-conflict-resolution.md',
     sections: ['#### Resolving a conflict with the base'],
   },
+  { source: 'shared/autopilot-concept-integration.md', sections: ['### Validate'] },
 ]);
 
 const LAZY_INCLUDE = /^```lazy-include\n([^\n]+)\nwhen: ([^\n]+)\n```$/gm;

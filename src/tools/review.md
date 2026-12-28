@@ -402,10 +402,12 @@ If exactly one concept file is found:
 3. Run it with the resolved concept file and the literal line `Next steps: suppressed`.
 4. **Intent approval.** Only in an interactive run of the top-level session, run the concept offer
    of the pointer below on the concept file once `concept-review` returns, its abort option
-   included, whatever the status or review result. This branch changes only the one concept file
+   included, whatever the status or review result. Format only that file before the offer if a formatter
+   for Markdown is clearly configured. This branch changes only the one concept file
    and, on `Approve`, the one receipt
-   `<RUNTIME_STATE_ROOT>/.effective-flow/plan-approvals/concept-<artifactId>.json`. Report its
-   `Intent approval:` line.
+   `<RUNTIME_STATE_ROOT>/.effective-flow/plan-approvals/concept-<artifactId>.json`. Only
+   `Approve for an unattended run` adds `run-concept-<artifactId>.json` in the same directory. Report its
+   `Intent approval:` line and, after that answer, the `Run approval:` line.
 5. Emit the next-step block per `next-steps` for the returned state, then end this `review`
    workflow; do not start a code review.
 

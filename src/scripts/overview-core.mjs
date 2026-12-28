@@ -11,7 +11,8 @@
 // joined with the Effective Flow worktree records, the plans and concepts, the coordination
 // markers, and the branches and worktrees associated with the subject. Plan references resolve
 // through the imported mechanics core (`plan-reference-resolve`), plan files through the plan-lint
-// core, markers and ledgers through the read-only list operations of their owning cores. A missing
+// core, markers, ledgers and concept runs through the read-only operations of their owning cores.
+// The one next step of an open concept run is `run-next`'s answer, never derived here. A missing
 // optional source is an explicit empty fact; only malformed input fails the envelope.
 //
 // `selectNextStep` (operation `next-step`) owns the stage enum and the priority table; no prose copy
@@ -56,7 +57,8 @@ import {
   recordProblem,
 } from './effective-flow-state-worktree-core.mjs';
 import { REVIEW_REPORT_DIR } from './effective-flow-state-review-core.mjs';
-import { executeOperation as autopilotOperation } from './autopilot-core.mjs';
+import { executeOperation as autopilotOperation, readPackageLedger } from './autopilot-core.mjs';
+import { NEXT_ACTIONS, executeOperation as conceptRunOperation } from './concept-run-core.mjs';
 import { RUNTIME_STATE_DIR } from './runtime-state-guard.mjs';
 import { isObject, readBoundedFile } from './runtime-file-primitives.mjs';
 
@@ -79,9 +81,10 @@ export const MAX_INSPECTED_WORKTREES = 5;
 export const MAX_GOAL_CANDIDATES = 10;
 // Project mode: the open pull requests the orchestrator lists (`overview.md`, block 2).
 export const MAX_PROJECT_PRS = 10;
-// The project seed (every listed plan plus the checkout item) leaves room for one item per listed
-// pull request, so the orchestrator never has to drop a seed item.
-export const MAX_NEXT_STEP_ITEMS = MAX_PLAN_ITEMS + 1 + MAX_PROJECT_PRS;
+// The project seed (every listed plan, the checkout item and the open concept runs) leaves room for one
+// item per listed pull request, so the orchestrator never has to drop a seed item.
+export const MAX_CONCEPT_RUN_ITEMS = 5;
+export const MAX_NEXT_STEP_ITEMS = MAX_PLAN_ITEMS + 1 + MAX_CONCEPT_RUN_ITEMS + MAX_PROJECT_PRS;
 // A plan slug shorter than this never associates a branch by itself.
 export const MIN_SLUG_CHARS = 8;
 export const MAX_SESSIONS_PER_ITEM = 30;
@@ -181,6 +184,7 @@ export const STEP_TOOLS = Object.freeze([
   'overview',
   'backlog-audit',
   'capture',
+  'autopilot',
 ]);
 export const FACT_CODES = Object.freeze([
   'session-active',
@@ -200,10 +204,18 @@ export const FACT_CODES = Object.freeze([
   'plan-unreviewed',
   'plan-ready',
   'concept-unplanned-package',
+  'concept-run-open',
+  'concept-run-paused',
+  'concept-run-unfinished',
   'goal-unassociated',
   'goal-candidates',
   'project-idle',
 ]);
+// The steps of an open concept run the card may name. A security stop is not among them: it never
+// reaches `next-step` or the HTML card, whose output can be shared.
+export const CONCEPT_RUN_STEPS = Object.freeze(
+  NEXT_ACTIONS.filter((action) => action !== 'finish-security-stop'),
+);
 export const BLOCKER_CODES = Object.freeze([
   'checks-failing',
   'changes-requested',
@@ -380,6 +392,20 @@ const ITEM_SCHEMA = S.object(
         { workPackages: 0, unplannedPackage: null },
       ),
     ),
+    // The newest concept run of this item's concept. `unfinished`: a work package is not `done`;
+    // `action`: the next step of an open run, null when it only waits for a new start.
+    conceptRun: S.nullable(
+      S.object(
+        {
+          status: S.enumOf(['open', 'closed']),
+          unfinished: S.bool,
+          action: S.nullable(S.enumOf(CONCEPT_RUN_STEPS)),
+          observer: S.nullable(THREAD_ID),
+          pr: S.nullable(NUMBER),
+        },
+        { action: null, observer: null, pr: null },
+      ),
+    ),
     issue: S.nullable(S.object({ number: NUMBER, state: S.enumOf(['open', 'closed']) })),
     pr: S.nullable(PR_SCHEMA),
     // `productLevel`: the goal names a user-facing outcome rather than a code change, so row 9
@@ -405,6 +431,7 @@ const ITEM_SCHEMA = S.object(
     association: 'subject',
     plan: null,
     concept: null,
+    conceptRun: null,
     issue: null,
     pr: null,
     goal: null,
@@ -458,7 +485,7 @@ const STEP_SCHEMA = S.object(
 
 const ACTIVITY_SCHEMA = S.object(
   {
-    kind: S.enumOf(['pr', 'session', 'plan']),
+    kind: S.enumOf(['pr', 'session', 'plan', 'concept-run']),
     number: S.nullable(NUMBER),
     threadId: S.nullable(THREAD_ID),
     path: S.nullable(PLAN_PATH),
@@ -472,6 +499,16 @@ const ACTIVITY_SCHEMA = S.object(
     activity: S.nullable(S.enumOf(SESSION_ACTIVITY)),
     blocked: S.bool,
     partial: S.bool,
+    // Only for a concept run, whose age is `minutesSinceActivity`.
+    packages: S.nullable(
+      S.object({
+        done: S.int(0, 1000),
+        blocked: S.int(0, 1000),
+        paused: S.int(0, 1000),
+        total: S.int(0, 1000),
+      }),
+    ),
+    runStep: S.nullable(S.enumOf(CONCEPT_RUN_STEPS)),
   },
   {
     number: null,
@@ -487,6 +524,8 @@ const ACTIVITY_SCHEMA = S.object(
     activity: null,
     blocked: false,
     partial: false,
+    packages: null,
+    runStep: null,
   },
 );
 
@@ -1260,6 +1299,50 @@ async function listedState(runtimeRoot, deps) {
   };
 }
 
+// The concept runs of this repository with their packages and, for an open run, its next step. A
+// security stop is only a flag: neither its package nor its local report reference is returned.
+async function listedConceptRuns(runtimeRoot, conceptFiles, deps, now) {
+  const { runner, env } = deps;
+  const runDeps = { runner, env, readPackageLedger, now: () => now, ...(deps.stateDeps ?? {}) };
+  const roots = { runtimeRoot, cwd: runtimeRoot };
+  const listed = await conceptRunOperation('run-list', roots, runDeps);
+  if (!listed.ok) return { state: 'error', code: failureCode(listed), runs: [] };
+  const runs = [];
+  for (const run of listed.data.runs) {
+    const { conceptRunId, state, concept = null } = run;
+    const facts = {
+      runId: conceptRunId,
+      state,
+      // An opening that broke off holds its concept like an open run.
+      status: run.status ?? (state === 'unfinished' ? 'open' : null),
+      concept,
+      path: conceptFiles.find(({ name }) => name === `${concept}.md`)?.path ?? null,
+      observer: run.observer ?? null,
+      ageMinutes:
+        run.startedAt === undefined
+          ? null
+          : Math.max(0, Math.floor((now - Date.parse(run.startedAt)) / 60_000)),
+      pr: run.pullRequest ?? null,
+      continuedBy: run.continuedBy ?? null,
+      securityStop: run.securityStop ?? false,
+      packages: run.packages ?? [],
+      skipped: [],
+      next: null,
+    };
+    if (state === 'valid' && run.status === 'open') {
+      const step = await conceptRunOperation('run-next', { ...roots, conceptRunId }, runDeps);
+      if (step.ok) {
+        const { action, package: number = null, reason = null, skipped } = step.data;
+        const stopped = action === 'finish-security-stop';
+        facts.next = { action, package: stopped ? null : number, reason: stopped ? null : reason };
+        facts.skipped = skipped;
+      }
+    }
+    runs.push(facts);
+  }
+  return { state: 'ok', runs };
+}
+
 // The newest `review-report-*.md` name below the verified review directory, or null.
 function newestReviewReport(runtimeRoot, fs) {
   const directory = path.join(runtimeRoot, REVIEW_REPORT_DIR);
@@ -1651,6 +1734,7 @@ export async function collectOverview(input, deps = {}) {
   const markers = runtimeRoot
     ? {
         ...(await listedState(runtimeRoot, inner)),
+        conceptRuns: await listedConceptRuns(runtimeRoot, conceptFiles, inner, now),
         reviewReport: newestReviewReport(runtimeRoot, fs),
       }
     : {
@@ -1658,6 +1742,7 @@ export async function collectOverview(input, deps = {}) {
         planningClaims: { state: 'missing', claims: [] },
         implementationClaims: { state: 'missing', claims: [] },
         autopilot: { state: 'missing', runs: [] },
+        conceptRuns: { state: 'missing', runs: [] },
         reviewReport: { state: 'missing', name: null },
       };
 
@@ -1743,6 +1828,32 @@ function nextStepSeed(data, { openPlans, branches, worktrees, baseBranch }) {
     local: local({ slug: plan.slug, issue: plan.issue }),
     sessions: [],
   });
+  // The run each concept stands at: its open one, else the newest that no other run continues.
+  const { runs } = data.markers.conceptRuns;
+  const currentRun = (matches) => {
+    const candidates = runs.filter(
+      (run) => run.state !== 'invalid' && run.path !== null && run.continuedBy === null,
+    );
+    const found = candidates.filter(matches);
+    return found.findLast(({ status }) => status === 'open') ?? found.at(-1) ?? null;
+  };
+  const runFacts = (run) =>
+    run === null
+      ? null
+      : {
+          status: run.status,
+          unfinished: run.packages.some(({ state }) => state !== 'done'),
+          action: CONCEPT_RUN_STEPS.includes(run.next?.action) ? run.next.action : null,
+          observer: THREAD_ID_PATTERN.test(run.observer ?? '') ? run.observer : null,
+          pr: run.pr,
+        };
+  const runItem = (run, associationKind) => ({
+    association: associationKind,
+    concept: { path: run.path, workPackages: run.packages.length },
+    conceptRun: runFacts(run),
+    local: local({ slug: planSlug(path.posix.basename(run.path)), issue: null }),
+    sessions: [],
+  });
   const base = { mode: data.mode, subjectKind: subject.kind, claimedPrs };
   if (data.mode === 'project') {
     const items = openPlans.slice(0, MAX_PLAN_ITEMS).map((plan) => planItem(plan, 'project'));
@@ -1757,6 +1868,8 @@ function nextStepSeed(data, { openPlans, branches, worktrees, baseBranch }) {
         sessions: [],
       });
     }
+    const openRuns = runs.filter(({ status, path: file }) => status === 'open' && file !== null);
+    items.push(...openRuns.slice(0, MAX_CONCEPT_RUN_ITEMS).map((run) => runItem(run, 'project')));
     return { ...base, items };
   }
   if (subject.resolution !== 'resolved' && subject.resolution !== 'unresolved') {
@@ -1774,6 +1887,7 @@ function nextStepSeed(data, { openPlans, branches, worktrees, baseBranch }) {
             workPackages: subject.concept.workPackages,
             unplannedPackage: subject.concept.unplannedPackage,
           },
+          conceptRun: runFacts(currentRun((run) => run.path === subject.concept.path)),
           local: local({ slug: planSlug(path.posix.basename(subject.concept.path)), issue: null }),
           sessions: [],
         },
@@ -1781,6 +1895,10 @@ function nextStepSeed(data, { openPlans, branches, worktrees, baseBranch }) {
     };
   }
   if (subject.kind === 'ref') {
+    // The pull request of a concept run follows that run.
+    const { refKind, number } = subject.ref;
+    const run = refKind === 'pr' ? currentRun(({ pr }) => pr === number) : null;
+    if (run !== null) return { ...base, items: [runItem(run, 'subject')] };
     // An issue with exactly one linked open plan carries that plan, as the plan's own overview does.
     const linked = subject.ref?.linkedPlans ?? [];
     const linkedPlan =
@@ -1853,7 +1971,7 @@ export function deriveStage(item) {
   if (item.concept) candidates.push('concept');
   if (item.plan) candidates.push(planStage(item.plan));
   if (item.issue?.state === 'closed') candidates.push('implemented');
-  if (item.local?.branch || item.claimed) candidates.push('in-progress');
+  if (item.local?.branch || item.claimed || item.conceptRun) candidates.push('in-progress');
   if (item.pr?.state === 'open') candidates.push('in-review');
   if (item.pr?.state === 'merged') candidates.push('implemented');
   return candidates.reduce((best, stage) => (STAGE_RANK[stage] > STAGE_RANK[best] ? stage : best));
@@ -1884,7 +2002,7 @@ function activeSession(item) {
   const sessions = item.sessions
     .filter(
       (session) =>
-        VERIFIED_VIA.includes(session.via) &&
+        (VERIFIED_VIA.includes(session.via) || session.threadId === item.conceptRun?.observer) &&
         ['running', 'waiting'].includes(session.status) &&
         session.minutesSinceActivity !== null &&
         session.minutesSinceActivity <= ACTIVE_SESSION_MINUTES &&
@@ -1894,6 +2012,22 @@ function activeSession(item) {
   return sessions[0] ?? null;
 }
 
+// A concept run continues only while its pull request is not merged or closed.
+const continuesRun = ({ conceptRun, pr }) =>
+  conceptRun?.status === 'closed' &&
+  conceptRun.unfinished &&
+  !['merged', 'closed'].includes(pr?.state);
+
+const startRun = (row, item, index, code) =>
+  step(row, item, index, {
+    tool: 'autopilot',
+    args: { path: item.concept.path },
+    fact: { code },
+  });
+
+// Work that a running autopilot or concept run holds: only row 1 speaks for it.
+const heldByRun = (item) => item.claimed || item.conceptRun?.status === 'open';
+
 // The priority table, evaluated top-down; each row returns its steps for one item (usually one,
 // row 9 two). The first row with a step decides; the alternative is the next distinct match.
 // Each row is `(item, itemIndex, stage) => step[]`; the numbered comment beside it states its
@@ -1902,9 +2036,26 @@ const ROWS = Object.freeze([
   // 1. An associated session (verified key) is running or waiting and was active within the window;
   //    metadata alone fires it. Continue or watch that thread instead of parallel work. Without such
   //    a session, a plan whose implementation claim a running autopilot run holds only gets looked at
-  //    again later, and `selectNextStep` offers no other row for it.
+  //    again later, and `selectNextStep` offers no other row for it. An open concept run holds its
+  //    concept the same way: its observer thread leads, a new start is the alternative, and a run that
+  //    waits for that start names only it.
   (item, index) => {
     const session = activeSession(item);
+    if (!session && item.concept && item.conceptRun?.status === 'open') {
+      const { action, observer } = item.conceptRun;
+      if (observer === null || [null, 'paused'].includes(action)) {
+        return [startRun(1, item, index, 'concept-run-paused')];
+      }
+      const code = 'concept-run-open';
+      return [
+        step(1, item, index, {
+          action: 'watch-session',
+          args: { threadId: observer },
+          fact: { code },
+        }),
+        startRun(1, item, index, code),
+      ];
+    }
     if (!session) {
       if (!item.claimed) return [];
       return [
@@ -1919,7 +2070,11 @@ const ROWS = Object.freeze([
       step(1, item, index, {
         action: 'watch-session',
         args: { threadId: session.threadId },
-        fact: { code: 'session-active', via: session.via, minutes: session.minutesSinceActivity },
+        fact: {
+          code: 'session-active',
+          via: VERIFIED_VIA.includes(session.via) ? session.via : null,
+          minutes: session.minutesSinceActivity,
+        },
       }),
     ];
   },
@@ -1938,7 +2093,8 @@ const ROWS = Object.freeze([
   },
   // 3. The PR is open without a row-2 fact and its status was read (`unread` fires no row). A draft
   //    of a plan that is not implemented follows the plan's own stage (`DRAFT_PLAN_TOOL`: ready →
-  //    apply, unreviewed → review, blocked or unclear → plan); every other PR, a draft or a
+  //    apply, unreviewed → review, blocked or unclear → plan). The draft of a concept run with
+  //    unfinished packages first continues that run, which a merge would end. Every other PR, a draft or a
   //    merge conflict included, goes to merge-gate, which owns the draft-ready path and the guarded
   //    base-into-head merge, re-reads checks and reviews itself and waits for pending checks. The
   //    fact names what is known: draft, conflict, green, pending, no checks, or a failed read.
@@ -1964,7 +2120,14 @@ const ROWS = Object.freeze([
         : pr.checks === 'unknown' || pr.review === 'unknown'
           ? 'pr-status-unknown'
           : { passing: 'pr-green', pending: 'pr-checks-pending', none: 'pr-no-checks' }[pr.checks];
-    return [step(3, item, index, { tool: 'merge-gate', args: { pr: pr.number }, fact: { code } })];
+    const gate = step(3, item, index, {
+      tool: 'merge-gate',
+      args: { pr: pr.number },
+      fact: { code },
+    });
+    return pr.draft && continuesRun(item)
+      ? [startRun(3, item, index, 'concept-run-unfinished'), gate]
+      : [gate];
   },
   // 4. No PR, and local work in the current checkout, where both tools run: its uncommitted or
   //    unpushed changes on an associated branch go to `deliver`; failing that, with nothing left to
@@ -2030,17 +2193,27 @@ const ROWS = Object.freeze([
           }),
         ]
       : [],
-  // 8. The concept has a work package without a plan: its own handoff line.
-  (item, index) =>
-    item.concept && item.concept.unplannedPackage !== null && !item.plan
-      ? [
-          step(8, item, index, {
-            tool: 'plan',
-            args: { path: item.concept.path, workPackage: item.concept.unplannedPackage },
-            fact: { code: 'concept-unplanned-package' },
-          }),
-        ]
-      : [],
+  // 8. The concept has a work package without a plan: its own handoff line. After a closed concept run
+  //    whose PR is not merged or closed, the plans of its packages lie on the integration branch: the
+  //    run goes on while a package is unfinished, else its unread PR goes to merge-gate.
+  (item, index) => {
+    if (!item.concept || item.plan) return [];
+    if (continuesRun(item)) return [startRun(8, item, index, 'concept-run-unfinished')];
+    const runPr = item.conceptRun?.pr ?? null;
+    if (runPr !== null && !['merged', 'closed'].includes(item.pr?.state)) {
+      if (item.pr) return [];
+      const fact = { code: 'pr-status-unknown' };
+      return [step(8, item, index, { tool: 'merge-gate', args: { pr: runPr }, fact })];
+    }
+    if (item.concept.unplannedPackage === null) return [];
+    return [
+      step(8, item, index, {
+        tool: 'plan',
+        args: { path: item.concept.path, workPackage: item.concept.unplannedPackage },
+        fact: { code: 'concept-unplanned-package' },
+      }),
+    ];
+  },
   // 9. A goal without a verified association: plan it, or conceive it first when `productLevel` is
   //    set. Several candidates first ask which one is meant, with the leading tool as alternative.
   (item, index) => {
@@ -2104,6 +2277,7 @@ export function selectNextStep(input) {
             association: 'subject',
             plan: null,
             concept: null,
+            conceptRun: null,
             issue: null,
             pr: null,
             local: { branch: false, changes: false, checkout: false, checkoutChanges: false },
@@ -2127,7 +2301,7 @@ export function selectNextStep(input) {
   const matches = [];
   for (const row of ROWS) {
     facts.items.forEach((item, index) => {
-      if (row !== ROWS[0] && item.claimed) return;
+      if (row !== ROWS[0] && heldByRun(item)) return;
       for (const candidate of row(item, index, stages[index])) {
         if (!matches.some((existing) => sameStep(existing, candidate))) matches.push(candidate);
       }
@@ -2186,6 +2360,11 @@ const LABELS = Object.freeze({
     goalPlaceholder: '…',
     session: 'Session',
     partial: 'partial',
+    conceptRun: 'Concept run',
+    packagesDone: 'packages done',
+    paused: 'paused',
+    started: 'started {time} ago',
+    next: 'next',
     blocked: 'blocked',
     draft: 'draft',
     checks: 'checks',
@@ -2226,6 +2405,11 @@ const LABELS = Object.freeze({
     goalPlaceholder: '…',
     session: 'Sitzung',
     partial: 'teilweise',
+    conceptRun: 'Konzeptlauf',
+    packagesDone: 'Pakete fertig',
+    paused: 'pausiert',
+    started: 'gestartet vor {time}',
+    next: 'als Nächstes',
     blocked: 'blockiert',
     draft: 'Entwurf',
     checks: 'Checks',
@@ -2277,6 +2461,15 @@ const TERMS = Object.freeze({
     'metadata-only': 'nur Metadaten',
     'unavailable-host': 'auf diesem Host nicht verfügbar',
     'identity-unknown': 'eigener Thread unbekannt',
+    wait: 'warten',
+    'pull-request': 'Pull-Request',
+    integrate: 'integrieren',
+    approve: 'freigeben',
+    implement: 'umsetzen',
+    plan: 'planen',
+    'final-check': 'Abschlussprüfung',
+    paused: 'pausiert',
+    end: 'beenden',
   },
 });
 
@@ -2346,6 +2539,9 @@ const FACT_TEXT = Object.freeze({
     'plan-unreviewed': () => 'the plan has no review result',
     'plan-ready': () => 'the plan is approved and has no branch or pull request',
     'concept-unplanned-package': () => 'a work package has no plan yet',
+    'concept-run-open': () => 'a concept run of this concept is open',
+    'concept-run-paused': () => 'the concept run is open and waits for a new start',
+    'concept-run-unfinished': () => 'the last concept run left work packages unfinished',
     'goal-unassociated': () => 'no plan, concept, issue or session verifiably belongs to this goal',
     'goal-candidates': (f) => `${f.count} candidates match the goal`,
     'project-idle': () => 'nothing is open',
@@ -2378,6 +2574,9 @@ const FACT_TEXT = Object.freeze({
     'plan-unreviewed': () => 'der Plan hat kein Review-Ergebnis',
     'plan-ready': () => 'der Plan ist freigegeben und hat weder Branch noch Pull-Request',
     'concept-unplanned-package': () => 'ein Arbeitspaket hat noch keinen Plan',
+    'concept-run-open': () => 'ein Konzeptlauf dieses Konzepts ist offen',
+    'concept-run-paused': () => 'der Konzeptlauf ist offen und wartet auf einen neuen Start',
+    'concept-run-unfinished': () => 'der letzte Konzeptlauf ließ Arbeitspakete unfertig',
     'goal-unassociated': () =>
       'kein Plan, Konzept, Issue und keine Sitzung gehört nachweislich zu diesem Ziel',
     'goal-candidates': (f) => `${f.count} Kandidaten passen zum Ziel`,
@@ -2500,6 +2699,23 @@ function activityText(row, labels, language) {
     if (row.via && row.via !== 'none') parts.push(`${labels.via} ${t(row.via)}`);
     if (row.blocked) parts.push(labels.blocked);
     if (row.partial) parts.push(labels.partial);
+    return parts.join(' · ');
+  }
+  if (row.kind === 'concept-run') {
+    const parts = [`${labels.conceptRun} ${row.path ?? '?'}`];
+    if (row.status) parts.push(t(row.status));
+    if (row.packages) {
+      const { done, blocked, paused, total } = row.packages;
+      parts.push(`${done}/${total} ${labels.packagesDone}`);
+      if (blocked > 0) parts.push(`${blocked} ${labels.blocked}`);
+      if (paused > 0) parts.push(`${paused} ${labels.paused}`);
+    }
+    if (row.runStep) parts.push(`${labels.next}: ${t(row.runStep)}`);
+    if (row.number !== null) parts.push(`#${row.number}`);
+    if (row.minutesSinceActivity !== null) {
+      const time = relativeMinutes(row.minutesSinceActivity);
+      parts.push(time === 'now' ? labels.now : labels.started.replace('{time}', time));
+    }
     return parts.join(' · ');
   }
   return `${labels.plan} ${row.path ?? '?'}`;

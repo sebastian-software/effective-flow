@@ -132,6 +132,7 @@ const MAPPING = {
     'autopilot-core',
     'autopilot-delivery-base',
     'command-run-state',
+    'concept-integration-core',
     'concept-run-core',
     'issue-buddy',
     'overview-core',
@@ -155,17 +156,26 @@ const MAPPING = {
   'src/scripts/concept-delivery-core.mjs': [
     ...SCRIPT_SCANS,
     'concept-delivery-core',
+    'concept-integration-core',
     'plan-approval-core',
     'requirement-deltas',
     'requirement-deltas-core',
   ],
   'src/scripts/concept-facts.mjs': [...SCRIPT_SCANS, 'concept-facts-core'],
   'src/scripts/concept-facts-core.mjs': [...SCRIPT_SCANS, 'concept-facts-core'],
+  'src/scripts/concept-integration.mjs': [...SCRIPT_SCANS, 'concept-integration-core'],
+  'src/scripts/concept-integration-core.mjs': [
+    ...SCRIPT_SCANS,
+    'concept-integration-core',
+    'concept-run-end-to-end',
+    'concept-run-observer-contract',
+  ],
   'src/scripts/concept-run-approval.mjs': [...SCRIPT_SCANS, 'concept-run-approval-core'],
   'src/scripts/concept-run-approval-core.mjs': [
     ...SCRIPT_SCANS,
     'autopilot-core',
     'concept-delivery-core',
+    'concept-integration-core',
     'concept-package-planning-contract',
     'concept-run-approval-core',
     'concept-run-core',
@@ -175,7 +185,10 @@ const MAPPING = {
     ...SCRIPT_SCANS,
     'autopilot-core',
     'command-run-state',
+    'concept-integration-core',
+    'concept-run-end-to-end',
     'concept-run-core',
+    'concept-run-observer-contract',
   ],
   'src/scripts/config-resolve-core.mjs': [
     ...SCRIPT_SCANS,
@@ -247,6 +260,7 @@ const MAPPING = {
   'src/scripts/effective-flow-state-worktree-core.mjs': [
     ...SCRIPT_SCANS,
     'build-run-handback-ownership',
+    'concept-integration-core',
     'delivery-selection',
     'effective-flow-state-git',
     'effective-flow-state-resume',
@@ -261,6 +275,7 @@ const MAPPING = {
     'issue-buddy-git',
     'issue-buddy-pass',
   ],
+  'src/scripts/overview-core.mjs': [...SCRIPT_SCANS, 'overview-core'],
   'src/scripts/pilot-measurement-core.mjs': [
     ...SCRIPT_SCANS,
     'cleanup-pilot-reservations',
@@ -311,6 +326,7 @@ const MAPPING = {
   ],
   'src/scripts/plan-publication-core.mjs': [
     ...SCRIPT_SCANS,
+    'concept-integration-core',
     'issue-buddy-pass',
     'plan-publication-git',
   ],
@@ -390,11 +406,20 @@ const MAPPING = {
     'concept-package-planning-contract',
     'scored-decisions-contract',
   ],
+  'src/shared/autopilot-concept-end.md': [...SHARED_SCANS, 'concept-run-observer-contract'],
+  'src/shared/autopilot-concept-integration.md': [...SHARED_SCANS, 'concept-run-observer-contract'],
   'src/shared/autopilot-concept-package.md': [...SHARED_SCANS, 'concept-package-planning-contract'],
+  'src/shared/autopilot-concept-restart.md': [...SHARED_SCANS, 'concept-run-observer-contract'],
+  'src/shared/autopilot-concept-run.md': [...SHARED_SCANS, 'concept-run-observer-contract'],
+  'src/shared/autopilot-concept-security-stop.md': [
+    ...SHARED_SCANS,
+    'concept-run-observer-contract',
+  ],
   'src/shared/autopilot-delivery-conflict.md': [
     ...SHARED_SCANS,
     'autopilot-delivery-base',
     'capacity-refusal-retry-contract',
+    'concept-run-observer-contract',
     'scored-decisions-contract',
   ],
   'src/shared/autopilot-intent-gates.md': [
@@ -422,6 +447,12 @@ const MAPPING = {
   'src/shared/capacity-refusal-retry.md': [...SHARED_SCANS, 'capacity-refusal-retry-contract'],
   'src/shared/caller-owned-commit.md': [...SHARED_SCANS, 'iterate-quick-validation-contract'],
   'src/shared/classify-only-validation.md': [...SHARED_SCANS, 'capacity-refusal-retry-contract'],
+  'src/shared/cleanup-autopilot-ledgers.md': [
+    ...SHARED_SCANS,
+    'cleanup-concept-runs-contract',
+    'concept-package-planning-contract',
+  ],
+  'src/shared/cleanup-concept-runs.md': [...SHARED_SCANS, 'cleanup-concept-runs-contract'],
   'src/shared/concept-delivery.md': [...SHARED_SCANS],
   'src/shared/concept-plan-check.md': [...SHARED_SCANS, 'concept-package-planning-contract'],
   'src/shared/concept-run-rules.md': [
@@ -432,7 +463,11 @@ const MAPPING = {
     'scored-decisions-contract',
     'validation-environment-fallback-contract',
   ],
-  'src/shared/concept-run-thread-wait.md': [...SHARED_SCANS, 'no-improvised-polling-contract'],
+  'src/shared/concept-run-thread-wait.md': [
+    ...SHARED_SCANS,
+    'concept-package-planning-contract',
+    'no-improvised-polling-contract',
+  ],
   'src/shared/config-migration.md': [...SHARED_SCANS, 'execution-location-contract'],
   'src/shared/deferred-gate-continuation.md': [...SHARED_SCANS, 'merge-gate-eval'],
   'src/shared/delegation-mandate.md': [
@@ -453,6 +488,7 @@ const MAPPING = {
     'build-validation-budget-contract',
     'execution-profile-rendering',
   ],
+  'src/shared/harness-branch-reuse.md': [...SHARED_SCANS],
   'src/shared/host-pr-watch.md': [...SHARED_SCANS, 'capture-contract'],
   'src/shared/issue-tracker.md': [...SHARED_SCANS],
   'src/shared/material-change-gate.md': [
@@ -485,6 +521,7 @@ const MAPPING = {
   ],
   'src/shared/new-required-dependency.md': [...SHARED_SCANS, 'new-required-dependency-contract'],
   'src/shared/next-steps.md': [...SHARED_SCANS, 'build-lib', 'capture-contract', 'triage-contract'],
+  'src/shared/overview-card.md': [...SHARED_SCANS, 'overview-contracts'],
   'src/shared/plan-approval.md': [...SHARED_SCANS, 'concept-approval-contract', 'plan-approval'],
   'src/shared/plan-concept-package.md': [...SHARED_SCANS],
   'src/shared/pr-review-comments.md': [
@@ -493,6 +530,7 @@ const MAPPING = {
     'scored-decisions-contract',
   ],
   'src/shared/pr-review-integration.md': [...SHARED_SCANS, 'scored-decisions-contract'],
+  'src/shared/pr-thread-bound-writer.md': [...SHARED_SCANS, 'concept-run-observer-contract'],
   'src/shared/refactor-capacity-recovery.md': [...SHARED_SCANS, 'capacity-refusal-retry-contract'],
   'src/shared/review-scope.md': [...SHARED_SCANS],
   'src/shared/scored-decisions.md': [
@@ -504,6 +542,7 @@ const MAPPING = {
   'src/shared/top-level-gate-run.md': [
     ...SHARED_SCANS,
     'capacity-refusal-retry-contract',
+    'concept-run-observer-contract',
     'fix-validation-budget-contract',
     'merge-gate-eval',
   ],
@@ -550,6 +589,7 @@ const MAPPING = {
     'capacity-refusal-retry-contract',
     'capture-contract',
     'concept-package-planning-contract',
+    'concept-run-observer-contract',
     'scored-decisions-contract',
     'system-state-contract',
   ],
@@ -589,6 +629,7 @@ const MAPPING = {
     'merge-gate-helper-calls-contract',
     'merge-gate-report',
   ],
+  'src/tools/overview.md': ['overview-contracts'],
   'src/tools/plan.md': [
     'build-validation-budget-contract',
     'concept-package-planning-contract',

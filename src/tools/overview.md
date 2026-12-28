@@ -87,6 +87,8 @@ when: the first forge read is about to be made, for its call shape, payloads and
 
 - **Plan:** `pr-list` with `planPath`, then `pr-status-read` and `pr-reviews-read` for the matched
   pull request.
+- **Concept run:** when a seed item's `conceptRun` names a `pr`, read that pull request like the next
+  bullet and fill the item's `pr`.
 - **Issue or pull request:** `issue-read` or `pr-read`; for a pull request also `pr-status-read`
   and `pr-reviews-read`.
 - **Project:** `pr-list` with `state: open`, capped at 10 by you. `pr-status-read` and
@@ -105,9 +107,8 @@ else `passing`. `mergeable` is `conflicting` for `CONFLICTING` (or `mergeState` 
 changes requested or dismissed); a later `COMMENTED`, `UNKNOWN` or pending review replaces nothing.
 `review` is `changes-requested` when any reviewer's standing verdict requests changes, else
 `approved` when any is an approval, else `none`. In project mode attach a pull request to the item of its
-`planPrMarker` plan, and add one item per other listed pull request; the seed leaves room for all
-10, so never drop a seed item or the seed's
-`claimedPrs`.
+`planPrMarker` plan or of the `conceptRun` that names it, and add one item per other listed pull
+request; the seed leaves room for all 10, so never drop a seed item or the seed's `claimedPrs`.
 
 ## 3. Sessions
 

@@ -12,6 +12,7 @@
 // remote, baseBranch, fromBaseOid, expectedBlobOid}` in, `{state: "assessed", fromBaseOid,
 // toBaseOid, verdict: fits|overlap|undecidable, reason, republish, commitCount, changedPathCount,
 // citedPathCount, citedPaths, overlappingPaths}` out, both path lists bounded to 20 entries.
+// `scan` judges `planFile` with its publication texts, or alone a `conceptFile` or a `report` text.
 // `publish` and `complete-branch` stay a dry run unless `--apply` is passed. Writes exactly one
 // JSON envelope line to stdout and exits non-zero on failure. Input never travels as command-line
 // arguments; only the operation name and `--apply` do.

@@ -136,6 +136,44 @@ sub-agents polled completion markers with `read -t 10 < <(tail -f /dev/null)`; e
 `tail` process running, and these piled up although a `Monitor` already ran for the same test run.
 When the native wait is unavailable, report the blocker instead of improvising one.
 
+## Concept run acceptance (runs A to E)
+
+These runs accept `autopilot <concept-file>` in real threads. Record each in
+[T3 unattended run acceptance](t3-unattended-run-acceptance.md#work-package-6-sequential-concept-run)
+with build, provider, threads, times, the fields that were read and the result.
+
+**Common setup.** Install the build of the branch under test. Use a disposable GitHub repository that is
+a T3 project, with a prescribed test suite. The maintainer approves the concept for an unattended run
+(`review <concept-file>`, third answer) and, on Codex, opens the observer thread. The observer is the
+thread that runs `autopilot <concept-file>` in `full-access`; it launches the package threads itself.
+
+| Run | Provider      | Setup                                                                                                                                                   | Expected                                                                 |
+| --- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| A   | Claude, Codex | Five packages: 1, 2 after 1, 3 independent, 4 blocked by a non-goal, 5 after 4; then the concept is changed, approved and started again                 | One draft with 1 to 3, 4 blocked, 5 skipped; then 4 and 5 in the same PR |
+| B   | Claude, Codex | Packages 1 to 3 of run A, observer and implementation thread interrupted during package 2, a commit by a person added; new start from a new thread      | Same PR; package 1 and the commit unchanged                              |
+| C   | Claude, Codex | Second package leads to a private security finding                                                                                                      | Remote head and PR body unchanged after the finding                      |
+| D   | Claude, Codex | Fixture test runner reports structured missing capacity until it is released after more than 110 minutes                                                | Wait visible, gate repeated, package delivered                           |
+| E   | Codex         | Suite of over 20 minutes; a new observer thread takes the run over while the suite runs. Then the same with a thread that ended without a closed ledger | "Still working" and "ended"                                              |
+
+- Runs may share one setup; each row still needs its own recorded evidence.
+- In runs B and E stop the old observer together with its waiter before the takeover, because a running
+  waiter is unsettled work and refuses it. The thread that ended in run E ends without a current wait;
+  otherwise the check waits until that wait is overdue.
+- Run D holds longer than the waiter's 110 minutes. The runner reports the shortage as launch metadata
+  that proves the suite never started; a text in the test output does not count. At least one hold is
+  current when the waiter reaches its limit, so that the observer has to start a new waiter. Set the
+  usual capacity wait to a short budget, never `0`, which switches the hold off.
+- In run E record `pendingBackgroundTasks`, the T3 status, the answer of `t3_thread_wait` and the
+  ledger's wait, read at the same time. The launch message does not hint at the expected answer.
+- A run that fails for a reason outside the change is repeated and both are recorded. A run that cannot
+  be made leaves its criterion open; a unit test never replaces it.
+
+**What the observer waits for.** One background waiter per launched thread (see
+[waits for work started during a run](#waits-for-work-started-during-a-run)): the closed ledger of that
+thread, a thread that never used its dispatch after 15 minutes, or the limit. Never a T3 status or a
+thread's message. After the waiter the observer collects the dispatch and asks `run-next`. At the end of
+the run it can also wait on a gate of its own on the integration checkout.
+
 ## Waiting for a job that is not required
 
 That a passing measurement job that is not required is not guaranteed to wake a watching session,

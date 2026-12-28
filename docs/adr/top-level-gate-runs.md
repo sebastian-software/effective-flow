@@ -213,6 +213,11 @@ row, the trust of a pull-request head, the transport rule and the caller grant a
 and a `candidate` row stays closed. Every other unattended session stays `ineligible`. The guard is
 cooperative and no security boundary.
 
+The observer of a concept run is an interactive top-level session with its own session ID and wisdom
+file, so the deviation for the autopilot delivery-conflict site does not apply to it. Its two checks
+on the integration checkout, after a package integration and after the merge of the delivery base,
+may run in the background ([`top-level-gate-run`](../../src/shared/top-level-gate-run.md)).
+
 A refused start of a background gate is retried by the top-level thread that started it, which is
 then the executor of the
 [capacity retry](../../src/shared/capacity-refusal-retry.md) with a new record on the unchanged tree.

@@ -163,7 +163,8 @@ When delivery or worktree is active:
    are not contained in the resolved base ref, point that out. A delivery branch freshly
    created from the base branch does not contain this work. Only continue
    if the user confirms the chosen mode or the workflow creates a safe
-   partial-diff PR by the procedure described below.
+   partial-diff PR by the procedure described below. In a concept run `concept-run-rules`
+   "Implementation checkout" decides this step.
 4. Name the delivery branch with the helper's `delivery-branch-name` (call and fail-closed rule as
    under "Base-branch resolution"): `cwd`, `branchPrefix` (`delivery.branchPrefix`), `skill` (this
    workflow), `text` (the plan title, task description, issue or finding; the literal `change`

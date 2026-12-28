@@ -52,6 +52,7 @@ const expected = {
     'capacity-refusal-retry-contract',
     'capture-contract',
     'concept-package-planning-contract',
+    'concept-run-observer-contract',
     'scored-decisions-contract',
     'system-state-contract',
   ],
@@ -94,6 +95,7 @@ const expected = {
     'merge-gate-helper-calls-contract',
     'merge-gate-report',
   ],
+  overview: ['overview-contracts'],
   plan: [
     'build-validation-budget-contract',
     'concept-package-planning-contract',
@@ -208,6 +210,7 @@ const expectedPaths = {
     'autopilot-core',
     'autopilot-delivery-base',
     'command-run-state',
+    'concept-integration-core',
     'concept-run-core',
     'issue-buddy',
     'overview-core',
@@ -230,17 +233,26 @@ const expectedPaths = {
   'src/scripts/concept-delivery-core.mjs': [
     ...scriptScans,
     'concept-delivery-core',
+    'concept-integration-core',
     'plan-approval-core',
     'requirement-deltas',
     'requirement-deltas-core',
   ],
   'src/scripts/concept-facts.mjs': [...scriptScans, 'concept-facts-core'],
   'src/scripts/concept-facts-core.mjs': [...scriptScans, 'concept-facts-core'],
+  'src/scripts/concept-integration.mjs': [...scriptScans, 'concept-integration-core'],
+  'src/scripts/concept-integration-core.mjs': [
+    ...scriptScans,
+    'concept-integration-core',
+    'concept-run-end-to-end',
+    'concept-run-observer-contract',
+  ],
   'src/scripts/concept-run-approval.mjs': [...scriptScans, 'concept-run-approval-core'],
   'src/scripts/concept-run-approval-core.mjs': [
     ...scriptScans,
     'autopilot-core',
     'concept-delivery-core',
+    'concept-integration-core',
     'concept-package-planning-contract',
     'concept-run-approval-core',
     'concept-run-core',
@@ -250,7 +262,10 @@ const expectedPaths = {
     ...scriptScans,
     'autopilot-core',
     'command-run-state',
+    'concept-integration-core',
+    'concept-run-end-to-end',
     'concept-run-core',
+    'concept-run-observer-contract',
   ],
   'src/scripts/config-resolve-core.mjs': [
     ...scriptScans,
@@ -322,6 +337,7 @@ const expectedPaths = {
   'src/scripts/effective-flow-state-worktree-core.mjs': [
     ...scriptScans,
     'build-run-handback-ownership',
+    'concept-integration-core',
     'delivery-selection',
     'effective-flow-state-git',
     'effective-flow-state-resume',
@@ -336,6 +352,7 @@ const expectedPaths = {
     'issue-buddy-git',
     'issue-buddy-pass',
   ],
+  'src/scripts/overview-core.mjs': [...scriptScans, 'overview-core'],
   'src/scripts/pilot-measurement-core.mjs': [
     ...scriptScans,
     'cleanup-pilot-reservations',
@@ -386,6 +403,7 @@ const expectedPaths = {
   ],
   'src/scripts/plan-publication-core.mjs': [
     ...scriptScans,
+    'concept-integration-core',
     'issue-buddy-pass',
     'plan-publication-git',
   ],
@@ -454,11 +472,20 @@ const expectedPaths = {
     'concept-package-planning-contract',
     'scored-decisions-contract',
   ],
+  'src/shared/autopilot-concept-end.md': [...sharedScans, 'concept-run-observer-contract'],
+  'src/shared/autopilot-concept-integration.md': [...sharedScans, 'concept-run-observer-contract'],
   'src/shared/autopilot-concept-package.md': [...sharedScans, 'concept-package-planning-contract'],
+  'src/shared/autopilot-concept-restart.md': [...sharedScans, 'concept-run-observer-contract'],
+  'src/shared/autopilot-concept-run.md': [...sharedScans, 'concept-run-observer-contract'],
+  'src/shared/autopilot-concept-security-stop.md': [
+    ...sharedScans,
+    'concept-run-observer-contract',
+  ],
   'src/shared/autopilot-delivery-conflict.md': [
     ...sharedScans,
     'autopilot-delivery-base',
     'capacity-refusal-retry-contract',
+    'concept-run-observer-contract',
     'scored-decisions-contract',
   ],
   'src/shared/autopilot-intent-gates.md': [...sharedScans, 'approved-plan-implementation-contract'],
@@ -483,6 +510,12 @@ const expectedPaths = {
   'src/shared/capacity-refusal-retry.md': [...sharedScans, 'capacity-refusal-retry-contract'],
   'src/shared/classify-only-validation.md': [...sharedScans, 'capacity-refusal-retry-contract'],
   'src/shared/caller-owned-commit.md': [...sharedScans, 'iterate-quick-validation-contract'],
+  'src/shared/cleanup-autopilot-ledgers.md': [
+    ...sharedScans,
+    'cleanup-concept-runs-contract',
+    'concept-package-planning-contract',
+  ],
+  'src/shared/cleanup-concept-runs.md': [...sharedScans, 'cleanup-concept-runs-contract'],
   'src/shared/concept-delivery.md': [...sharedScans],
   'src/shared/concept-plan-check.md': [...sharedScans, 'concept-package-planning-contract'],
   'src/shared/concept-run-rules.md': [
@@ -493,7 +526,11 @@ const expectedPaths = {
     'scored-decisions-contract',
     'validation-environment-fallback-contract',
   ],
-  'src/shared/concept-run-thread-wait.md': [...sharedScans, 'no-improvised-polling-contract'],
+  'src/shared/concept-run-thread-wait.md': [
+    ...sharedScans,
+    'concept-package-planning-contract',
+    'no-improvised-polling-contract',
+  ],
   'src/shared/config-migration.md': [...sharedScans, 'execution-location-contract'],
   'src/shared/deferred-gate-continuation.md': [...sharedScans, 'merge-gate-eval'],
   'src/shared/delegation-mandate.md': [
@@ -514,6 +551,7 @@ const expectedPaths = {
     'build-validation-budget-contract',
     'execution-profile-rendering',
   ],
+  'src/shared/harness-branch-reuse.md': [...sharedScans],
   'src/shared/host-pr-watch.md': [...sharedScans, 'capture-contract'],
   'src/shared/issue-tracker.md': [...sharedScans],
   'src/shared/material-change-gate.md': [
@@ -546,6 +584,7 @@ const expectedPaths = {
   ],
   'src/shared/new-required-dependency.md': [...sharedScans, 'new-required-dependency-contract'],
   'src/shared/next-steps.md': [...sharedScans, 'build-lib', 'capture-contract', 'triage-contract'],
+  'src/shared/overview-card.md': [...sharedScans, 'overview-contracts'],
   'src/shared/plan-approval.md': [...sharedScans, 'concept-approval-contract', 'plan-approval'],
   'src/shared/plan-concept-package.md': [...sharedScans],
   'src/shared/pr-review-comments.md': [
@@ -554,6 +593,7 @@ const expectedPaths = {
     'scored-decisions-contract',
   ],
   'src/shared/pr-review-integration.md': [...sharedScans, 'scored-decisions-contract'],
+  'src/shared/pr-thread-bound-writer.md': [...sharedScans, 'concept-run-observer-contract'],
   'src/shared/refactor-capacity-recovery.md': [...sharedScans, 'capacity-refusal-retry-contract'],
   'src/shared/review-scope.md': [...sharedScans],
   'src/shared/scored-decisions.md': [
@@ -565,6 +605,7 @@ const expectedPaths = {
   'src/shared/top-level-gate-run.md': [
     ...sharedScans,
     'capacity-refusal-retry-contract',
+    'concept-run-observer-contract',
     'fix-validation-budget-contract',
     'merge-gate-eval',
   ],

@@ -3,7 +3,8 @@
 // Seven operations, each with a closed input schema and one JSON envelope:
 // - `scan` (read-only, no network): the one content scan of a plan file and the texts published
 //   with it. Interactive publication (`shared/plan-publication.md`) and the unattended path share
-//   it, so both apply one class table.
+//   it, so both apply one class table. In place of `planFile` it judges a concept (`conceptFile`) or
+//   the report of a concept run (`report`, a text), each alone.
 // - `branch-name` (read-only): the plan branch `<branchPrefix>/plan/issue-<N>`.
 // - `assert-changeset` (read-only): a commit adds exactly one plan file and nothing else.
 // - `inspect-branch` (read-only): bounded recovery metadata from a verified plan branch.
@@ -128,9 +129,18 @@ function fail(code, message, details = {}) {
 // Input validation
 
 const SCHEMAS = Object.freeze({
+  // Exactly one subject: `planFile`, or alone `conceptFile` or `report` (`scanOperation`).
   scan: {
-    required: ['cwd', 'runState', 'planFile'],
-    optional: ['title', 'body', 'commitMessage', 'firstPublication'],
+    required: ['cwd', 'runState'],
+    optional: [
+      'planFile',
+      'conceptFile',
+      'report',
+      'title',
+      'body',
+      'commitMessage',
+      'firstPublication',
+    ],
   },
   'branch-name': { required: ['cwd', 'branchPrefix'], optional: ['planFile', 'issue'] },
   'assert-changeset': {
@@ -232,6 +242,7 @@ function requireText(value, field, { allowEmpty = false } = {}) {
 const TEXT_LIMITS = Object.freeze({
   title: { limit: MAX_TITLE_CHARS, unit: 'characters', measure: (value) => value.length },
   body: { limit: MAX_BODY_CHARS, unit: 'characters', measure: (value) => value.length },
+  report: { limit: MAX_BODY_CHARS, unit: 'characters', measure: (value) => value.length },
   commitMessage: {
     limit: MAX_COMMIT_MESSAGE_BYTES,
     unit: 'bytes',
@@ -498,7 +509,14 @@ export const SCAN_CLASSES = Object.freeze([
 
 const CONFIDENCE = new Map(SCAN_CLASSES.map((entry) => [entry.class, entry.confidence]));
 const CLASS_ORDER = new Map(SCAN_CLASSES.map((entry, index) => [entry.class, index]));
-export const SCAN_FIELDS = Object.freeze(['plan', 'title', 'body', 'commitMessage']);
+export const SCAN_FIELDS = Object.freeze([
+  'plan',
+  'concept',
+  'report',
+  'title',
+  'body',
+  'commitMessage',
+]);
 
 // A value that only stands for a secret: `<token>`, `***`, `[REDACTED]`, `${VAR}`, `$VAR`, `{{x}}`,
 // a GitHub Actions expression `${{ secrets.X }}`, or one of the generic words below.
@@ -2314,6 +2332,25 @@ async function openDraftPullRequest(context, request, state) {
 // ---------------------------------------------------------------------------------------------
 // Operations
 
+// A concept or a report has no publication texts of its own, so each is scanned alone.
+function scanAlone(input, context) {
+  const extra = Object.keys(input).filter(
+    (key) => !['cwd', 'runState', 'conceptFile', 'report'].includes(key),
+  );
+  if (extra.length > 0 || (input.conceptFile !== undefined && input.report !== undefined)) {
+    fail('INVALID_INPUT', 'conceptFile and report are each scanned alone', { keys: extra });
+  }
+  const cwdReal = resolveCwd(input.cwd, context.fs);
+  const { runState } = input;
+  if (input.report !== undefined) {
+    const text = requireText(requireBounded(input.report, 'report'), 'report');
+    return { runState, ...scanEntries([{ field: 'report', text }], runState) };
+  }
+  const concept = readPlanFile(context.fs, cwdReal, input.conceptFile);
+  const entries = [{ field: 'concept', bytes: concept.bytes }];
+  return { conceptFile: concept.path, runState, ...scanEntries(entries, runState) };
+}
+
 function scanOperation(input, context) {
   closedSchema('scan', input);
   requireEnum(input.runState, 'runState', RUN_STATES);
@@ -2324,6 +2361,12 @@ function scanOperation(input, context) {
     fail('INVALID_INPUT', 'firstPublication must be true on an interactive scan only', {
       field: 'firstPublication',
     });
+  }
+  if (input.conceptFile !== undefined || input.report !== undefined) {
+    return scanAlone(input, context);
+  }
+  if (input.planFile === undefined) {
+    fail('INVALID_INPUT', 'missing input key: planFile', { keys: ['planFile'] });
   }
   const cwdReal = resolveCwd(input.cwd, context.fs);
   const plan = readPlanFile(context.fs, cwdReal, input.planFile);

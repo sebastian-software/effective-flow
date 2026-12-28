@@ -489,3 +489,17 @@ All stopped before the suite.
   refined and not run again.
 - A follow-up sent by an agent made the Codex observer ask the maintainer once for permission to
   repeat.
+
+## Work package 6: sequential concept run
+
+Runs A to E as [T3 acceptance runs](t3-acceptance-runs.md#concept-run-acceptance-runs-a-to-e) sets them
+up. No run has been made yet; the build of work package 6 is not accepted in real threads. The setup of
+run E names Codex only.
+
+| Run | Covers                                                | Claude      | Codex       |
+| --- | ----------------------------------------------------- | ----------- | ----------- |
+| A   | Dependent, blocked and skipped packages, one draft PR | not run yet | not run yet |
+| B   | Interrupted run continues in the same PR              | not run yet | not run yet |
+| C   | A private security finding pushes nothing further     | not run yet | not run yet |
+| D   | Wait for test capacity in a package thread            | not run yet | not run yet |
+| E   | A Codex thread that still works and one that ended    | not run yet | not run yet |

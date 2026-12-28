@@ -174,7 +174,11 @@ test('the fixed-answer rows keep approval, completion, review publication and di
       ['fixed', true],
     );
   }
-  assert.match(rows.get('S-CMP').outcome, /`pr` \+ `Draft: requested`/);
+  assert.match(
+    rows.get('S-CMP').outcome,
+    /`pr` \+ `Draft: requested` directive; in a concept run `Branch only`\.$/,
+  );
+  assert.match(rows.get('S-DCH').outcome, /^`pr`, .*; in a concept run `branch`\.$/);
   assert.equal(rows.get('S-PRR').outcome, 'No.');
   assert.match(rows.get('S-SEC').outcome, /^Keep local; record a `security` blocker/);
   assert.match(FRAGMENT, /even under `delivery\.prReview: always`/);
@@ -458,6 +462,11 @@ test('the fixed answers hold at their downstream sites', () => {
     /record `pr` as the explicit action in `worktree-integration`'s "Determine mode" slot/,
   );
   assert.match(implementing, /A configured `merge` or `branch` never applies/);
+  // The one exception is the concept run, whose rules only `data.conceptRun` turns on.
+  assert.match(
+    implementing,
+    /In a concept run record `branch` the same way; "Before `pr`" below then does not apply/,
+  );
   assert.match(
     flat(read('shared/worktree-integration.md')),
     /Use the unambiguous affirmative current-run action recorded during setup first\. If it overrides a valid `delivery\.completion`/,
@@ -777,7 +786,7 @@ test('local-change and partial-diff confirmations have rows with single-line anc
   }
   assert.match(
     rows.get('S-LOC').outcome,
-    /^Continue and leave other changes untouched; an overlapping change or a local commit ahead of the resolved base ref is a blocker\.$/,
+    /^Continue and leave other changes untouched; an overlapping change or a local commit ahead of the resolved base ref is a blocker; `concept-run-rules` "Implementation checkout" admits one commit\.$/,
   );
   assert.equal(
     rows.get('S-PDCF').outcome,

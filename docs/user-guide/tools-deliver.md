@@ -697,8 +697,8 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    exact candidate and updates the target only if it still points to the checked commit. [Merge guarantee](../adr/merging-requirement-deltas-in-the-delivery-branch.md)
 
    **Final confirmation of a concept run.** A concept run implements the work packages of one
-   approved concept file in one pull request. No workflow opens such a run yet, so this question
-   does not appear today. In that pull request several plans may change the same requirement; the
+   approved concept file in one pull request;
+   [`autopilot <concept-file>`](tools-automation.md#concept-runs) opens it. In that pull request several plans may change the same requirement; the
    delivery order file lists them in the order the check applies them. The gate then asks
    `delivery-confirmation` with `Confirm` or `Stop`. It asks last, when this confirmation is the only
    thing missing: before it marks a draft ready, or, on a pull request that is already ready, when
