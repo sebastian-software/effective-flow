@@ -120,9 +120,13 @@ Codex threads (B2, C3, D3, D5, F3, F6) and 1 of 4 delegated children (in A2) ref
 words like "The request came from another agent. I need your authorization." They ended after a few
 seconds as `completed`, without a result. Each first repeat ran. For the launched threads the repeat
 sent the same message except for the label, so the refusal is not deterministic. No Claude thread
-refused (18 launches). A concept run must treat a quick end without a result as a refusal and
-repeat the launch. Its launch prompt should name the user's request. Neither wording was tested
-systematically.
+refused (18 launches).
+
+A quick `completed` without a result does not prove a refusal: a Codex thread reports the same while
+its background command still runs ([U4](#u4-wake-after-a-long-command)). A concept run may
+repeat the launch only if the thread's last message declines the task and no background command or
+delegated child of the thread is still running. Otherwise it keeps waiting with W1. Its launch prompt
+should name the user's request. Neither wording was tested systematically.
 
 **Answer: confirmed for Claude (18 launches). Confirmed for a Codex observer the user opened (20
 launches); refuted for a Codex observer launched by an agent (1 observation).**

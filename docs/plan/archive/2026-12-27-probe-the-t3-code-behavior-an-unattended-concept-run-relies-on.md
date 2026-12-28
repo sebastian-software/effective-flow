@@ -364,7 +364,7 @@ wisdom file.
       the pull request body contains an identifier of a thread, run, task or request, the Gitea host
       name, an absolute home path or personal data.
 - [x] `pnpm agent:check` passes.
-- [ ] The pull request body lists every temporary object, and the cleanup result is added to it.
+- [x] The pull request body lists every temporary object, and the cleanup result is added to it.
 
 ## Validation plan
 
@@ -455,7 +455,8 @@ Differences from the plan:
   the maintainer typed the request for its threads.
 - There are three draft PRs on GitHub instead of two.
 - A provider account error interrupted the Claude run; the two affected threads were repeated.
-- The cleanup of the temporary objects follows after this delivery and its own confirmation.
+- The temporary objects were removed on 2026-12-28 after the maintainer confirmed the list. One
+  thread lies in another T3 project and is archived instead.
 
 Checks: `pnpm agent:check --threads=2` passed on all 2126 files. Without the thread limit the same
 command was killed twice in the local container (exit 137), which has 4 GB of memory. The
@@ -466,4 +467,6 @@ identifiers, host name, home paths or personal data.
 
 - The documentation workflow has no code review phase. The orchestrator compared the page with the
   host records and Git, added the missing times of ten Codex threads and corrected five passages.
+- The pull request review found that the relaunch advice could start duplicate work while a Codex
+  thread's background command still runs. The page now requires an explicit refusal and ended work.
 - No open findings.
