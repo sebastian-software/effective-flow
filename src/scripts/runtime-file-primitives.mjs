@@ -34,6 +34,9 @@ export function setOwn(target, key, value) {
 //   { state: 'oversized', detail }            larger than `maxBytes`
 //   { state: 'unreadable', stage, detail }    `stage` is `inspect` (lstat) or `read` (open/read)
 //
+// `changed: true` is added when the file was replaced by another regular file or removed between
+// `lstat` and `open`, so a caller whose file is replaced atomically may read again.
+//
 // It never throws for a filesystem failure; the caller maps each state to its own codes.
 export async function readBoundedFile(fs, target, maxBytes) {
   let info;
@@ -52,7 +55,11 @@ export async function readBoundedFile(fs, target, maxBytes) {
     handle = await fs.open(target, READ_FLAGS);
     const opened = await handle.stat({ bigint: true });
     if (!opened.isFile() || opened.ino !== info.ino || opened.dev !== info.dev) {
-      return { state: 'not-regular', detail: 'changed while it was opened' };
+      return {
+        state: 'not-regular',
+        detail: 'changed while it was opened',
+        ...(opened.isFile() ? { changed: true } : {}),
+      };
     }
     const content = await handle.readFile();
     if (content.length > maxBytes) {
@@ -70,7 +77,12 @@ export async function readBoundedFile(fs, target, maxBytes) {
       content,
     };
   } catch (error) {
-    return { state: 'unreadable', stage: 'read', detail: error?.code ?? error?.message };
+    return {
+      state: 'unreadable',
+      stage: 'read',
+      detail: error?.code ?? error?.message,
+      ...(error?.code === 'ENOENT' ? { changed: true } : {}),
+    };
   } finally {
     await handle?.close().catch(() => {});
   }

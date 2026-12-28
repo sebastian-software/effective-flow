@@ -557,7 +557,15 @@ test('the deep review is mandatory in unattended runs', () => {
   assert.match(flat(unattended), /P-DPR stays Yes, so the deep review always runs/);
   assert.ok(tool('plan').includes(PLAN_REVIEW_HANDOFF));
   const row = siteRows().find((entry) => entry.site === 'S-DPR');
-  assert.deepEqual([row.kind, row.outcome], ['fixed', 'Yes; the deep plan review always runs.']);
+  // The one exception belongs to concept packages and is owned by the P-DPR row.
+  assert.match(review, /One exception: a concept package whose plan still fails/);
+  assert.deepEqual(
+    [row.kind, row.outcome],
+    [
+      'fixed',
+      'Yes; the deep plan review always runs, except in the one case row P-DPR of `unattended-planning` names.',
+    ],
+  );
 });
 
 // Invariant: under scored mode every implementing workflow classifies its admitted residual

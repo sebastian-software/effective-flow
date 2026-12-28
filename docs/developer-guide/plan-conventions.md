@@ -19,7 +19,7 @@ New plan files no longer carry a running number prefix. The file name is
 
 The source of truth for the name is the shipped mechanics helper, not this description: hosts call
 `effective-flow-mechanics.mjs name-allocate` with family `plan`, or `unattended-plan` for
-unattended planning, and write to the returned path. The helper owns the date, the slug
+unattended planning from an issue, and write to the returned path. The helper owns the date, the slug
 transliteration and the collision suffix, and its fixtures pin them
 ([build system: Runtime scripts](build-system.md#runtime-scripts)).
 
@@ -91,7 +91,9 @@ A plan started from a concept's work-package handoff may carry the optional head
 `**Concept package:** <concept name>#<N>`, where `<concept name>` is the concept file name without
 `.md` and `<N>` the package number. The label is identical in German and English and counts as no
 language evidence. It stands after the doc fields and before Base branch and Issue. `plan` writes
-it only as `concept-facts.mjs resolve` returns it; plan-lint reports `conceptPackageError`
+it only as `concept-facts.mjs resolve` returns it, or, for a
+[concept package](#a-concept-package-as-the-planning-source), as `concept-run.mjs package-context`
+returns it; plan-lint reports `conceptPackageError`
 (`invalid` or `ambiguous`) as a finding. Plans without the header stay valid. The field contract is
 canonical in [`plan-contract.md`](../../src/shared/plan-contract.md).
 
@@ -99,8 +101,8 @@ A plan associated with one issue may carry the optional header `**Issue:** #<N>`
 a positive integer. Both the label and the issue-reference form stay identical in German and
 English; they do not count as evidence for either artifact language. Put this field last in the
 header, after any Doc category and Target path fields and before the first `##` heading.
-Unattended planning and interactive `plan` with **Local plan file** from an issue write it
-automatically. For other interactive inputs, it may be supplied manually.
+Unattended planning from an issue and interactive `plan` with **Local plan file** from an issue write
+it automatically. For other interactive inputs, it may be supplied manually.
 
 For a new plan, an explicit user instruction wins, followed by `language.workflow`,
 `language.project`, and finally `en`. When editing a plan, its recognizable existing language
@@ -146,6 +148,9 @@ Buddy recognize the open plan PR without closing the issue. The PR keeps its pla
 
 ## Unattended planning and file review
 
+Unattended planning has two sources: one issue, described here, and one
+[work package of a concept run](#a-concept-package-as-the-planning-source).
+
 The caller selects the non-interactive planning path through the strict envelope owned by
 [`unattended-planning.md`](../../src/shared/unattended-planning.md). With placeholders for the
 issue and verified runtime root, its shape is:
@@ -180,7 +185,7 @@ caller consent. Later publication belongs to the caller.
 Every unanswered question becomes an open point or a fail-closed abort, never a guess. The
 fragment maps clarification, judgment fallback, retries and review decisions to explicit outcomes.
 Blocking open points force `Revision required`. The deep file review always runs, including when
-critical findings remain; review decisions take “Decide later” and retain the options and
+critical findings remain (the one exception belongs to the concept package source below); review decisions take “Decide later” and retain the options and
 recommendation. Its separate entry contract carries the exact generated plan reference,
 `Run state: non-interactive`, `Next steps: suppressed`, the six-key language context, and the
 parent's verified roots and artifact identity. It does not require the planning envelope or issue
@@ -219,6 +224,23 @@ planning child and formats in the parent (`issue-buddy` Phase 4). Interactive fo
 results, the provisioning boundary and the write check; unattended and Issue Buddy runs stay as
 described. The formatter-stable form of
 nested checklist items is a rule of [`plan-contract.md`](../../src/shared/plan-contract.md).
+
+### A concept package as the planning source
+
+A launched package thread of a [concept run](../adr/concept-run-record.md) plans with the same
+non-interactive path. Its envelope names the package as `Concept package: <conceptRunId>#<N>` in place
+of the `Issue:` and `Issue text:` lines and requires the scored control lines and a verified execution
+root; exactly one of the two forms is valid.
+[`unattended-planning-package.md`](../../src/shared/unattended-planning-package.md) owns that form.
+
+The plan is named like any interactive plan (`plan` family), carries the `**Concept package:**` and
+`**Base branch:**` lines, the latter naming the run's integration branch, and no issue header. A
+separate read-only reviewer compares it with its package and the concept's scope and non-goals before
+the deep review and again on the finished plan
+([`concept-plan-check.md`](../../src/shared/concept-plan-check.md)). A plan that still goes too far
+after one reduction gets a blocking open point and no deep review.
+
+No workflow starts such a thread for users yet.
 
 ### Planning readiness
 

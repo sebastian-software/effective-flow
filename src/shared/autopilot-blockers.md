@@ -7,8 +7,8 @@ clarity gate, the decision cap, a local-only security finding), a plan that did 
 `Approved` with zero open points (`plan-not-approved`), an appendix scan finding
 (`appendix-scan`), a failure after branch creation (`post-branch-failure`) and a worktree path a
 loaded instruction forbids (`worktree-location-conflict`, `worktree-conflict-stop`), and the gate
-stops below. In a concept run, a blocking open point of the plan that names `concept-boundary` is
-recorded as that kind instead of `plan-not-approved`. Record each one with `blocker-record` as `scored-decisions` "Records" defines, unless
+stops below. In a concept run, a blocking open point of the plan or a planning `ABORT` that names
+`concept-boundary` is recorded as that kind instead of `plan-not-approved`. Record each one with `blocker-record` as `scored-decisions` "Records" defines, unless
 the helper already recorded it.
 
 ```lazy-include
@@ -45,6 +45,14 @@ with `plan-pull-request-unchanged` and its number on a plan pull-request source,
 `no-pull-request`; `run-close` refuses any other outcome. Report as `autopilot-intent-gates`
 "Reporting" says; `implementation-claimed` names the holder, and `{{SKILL:cleanup}}` prunes the
 claim of a dead holder or closed ledger.
+
+### Planning run of a concept package
+
+On a `concept-package` source this ending replaces every other one, whatever the kind. Record the
+blocker, then make no `pr-appendix` call, no plan-only draft, no push and no other forge write, and
+leave the checkout and a plan file in it as they are. Close with `no-pull-request`. That call still
+works after the concept run was closed or gave the dispatch up as lost, when `run-check` already
+returns `RUN_NOT_OPEN`; a blocker that cannot be recorded never keeps the ledger open.
 
 ### Worktree location conflict
 

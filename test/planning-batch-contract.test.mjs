@@ -300,6 +300,6 @@ test('unattended planning converts the batch into blocking open points before P-
     file: 'src/tools/plan.md',
     anchor: 'header: Plan review',
     outcome:
-      'Always take Yes, regardless of the no-critical-findings precondition, after P-CRT records open points. Delegate the exact generated file with the file-review payload and verified roots, never the planning envelope.',
+      'Always take Yes, regardless of the no-critical-findings precondition, after P-CRT records open points. Delegate the exact generated file with the file-review payload and verified roots, never the planning envelope. One exception: a concept package whose plan still fails the fresh check of `concept-plan-check` gets no deep review.',
   });
 });

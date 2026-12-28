@@ -71,6 +71,17 @@ test('rule: an extension is reduced once and confirmed by the separate reviewer'
   );
 });
 
+// Invariant: the check itself has one owner, and the deep review, whose payload names no concept,
+// gets its limit from the rules that a concept run loads.
+test('rule: the check has its own owner and the deep review never widens the plan', () => {
+  states(
+    'Boundary and extension',
+    "`concept-plan-check` owns the reviewer's brief, its verdicts and what each one causes",
+    'the deep plan review never widens a checked plan again',
+    'becomes a blocking open point that names `concept-boundary`',
+  );
+});
+
 // Invariant: effects outside the repository are never started without the concept naming them.
 test('rule: effects are never started, tests and CI included', () => {
   states(
@@ -129,6 +140,14 @@ test('rule: starting a concept run is the consent to threads and publication', (
     'Consent by starting',
     "the user's consent to the run's threads and to the publication of its concept, plans and report",
     'Each text still passes the existing content check',
+  );
+});
+
+test('rule: a launched thread acts only through its one-time dispatch', () => {
+  states(
+    'Consent by starting',
+    'only through its one-time dispatch, the `Concept run package:` line of its own invocation',
+    'without a match it does nothing',
   );
 });
 
@@ -361,9 +380,9 @@ test('person-only consumers cannot read an observer approval', () => {
   }
 });
 
-// Invariant: besides its own pair, only the autopilot helper and the delivery of a concept run read
-// an observer approval, so a new consumer has to be judged here.
-test('only the autopilot helper and the concept delivery import the observer approval', () => {
+// Invariant: besides its own pair, only the autopilot helper, the delivery of a concept run and the
+// helper that writes its record import the observer approval, so a new consumer has to be judged here.
+test('only the autopilot helper and the two concept run helpers import the observer approval', () => {
   const scripts = join(SRC, 'scripts');
   const importers = readdirSync(scripts)
     .filter((file) => file.endsWith('.mjs'))
@@ -377,5 +396,6 @@ test('only the autopilot helper and the concept delivery import the observer app
     'autopilot-core.mjs',
     'concept-delivery-core.mjs',
     'concept-run-approval.mjs',
+    'concept-run-core.mjs',
   ]);
 });

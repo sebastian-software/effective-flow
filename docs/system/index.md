@@ -15,6 +15,7 @@
 
 - [Automation tool category](../adr/automation-tool-category.md) — Automation can work unattended from an issue or plan to a draft pull request.
 - [Compose the README with mdtheme](../adr/compose-readme-with-mdtheme.md) — mdtheme composes the repository README and the release stage owns its delivery adaptations.
+- [Concept run record](../adr/concept-run-record.md) — One observer thread alone writes the run record and hands out each package with a one-time dispatch.
 - [Effective Flow project setup](../adr/effective-flow-project-setup.md) — The setup ADR owns tracked configuration and the source, delivery and 2.0 integration branch rules.
 - [Plans only in files, issue state mirrored one way](../adr/file-only-plans-issue-state-sync.md) — Plans live in files and verified publication and delivery transitions mirror state to issues.
 - [Focus cross-session messages](../adr/focus-cross-session-messages.md) — Focus messaging is governed by host qualification and confirmation, with current activation governed by the test and release policy.

@@ -30,7 +30,13 @@ const flatPlanning = readFileSync(
 );
 
 test('flat Phase 4 assigns every reachable unattended spawn site', () => {
-  const visited = new Set();
+  // Phase 4 always sends the issue form of the planning envelope, so the fragment that `plan` loads
+  // only for a `Concept package:` line, and the site behind it, stay out of its reach.
+  assert.match(
+    readFileSync(new URL('../src/tools/plan.md', import.meta.url), 'utf8'),
+    /```lazy-include\nunattended-planning-package\nwhen: [^\n]*`Concept package:` line\n```/,
+  );
+  const visited = new Set(['shared/unattended-planning-package.md']);
   const reachable = [];
   const visit = (file) => {
     if (visited.has(file)) return;

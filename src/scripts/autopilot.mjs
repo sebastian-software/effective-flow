@@ -4,12 +4,15 @@
 //   node autopilot.mjs <run-init|decision-classify|decision-extract|decision-record|blocker-record|
 //                       fit-record|base-move-record|base-move-carry|comments-dropped-record|
 //                       delivery-base-check|delivery-base-record|
-//                       plan-reviewed|delivery-record|delivery-confirm|consent-check|run-check|
-//                       pr-appendix|appendix-merge|plan-copy-restore|run-close|ledger-list|
-//                       ledger-prune|implementation-claim-acquire|intent-gate|
-//                       awaiting-approval-record|attempt-order|attempt-record>
+//                       plan-reviewed|package-plan-record|delivery-record|delivery-confirm|
+//                       consent-check|run-check|pr-appendix|appendix-merge|plan-copy-restore|
+//                       run-close|ledger-list|ledger-prune|implementation-claim-acquire|
+//                       intent-gate|awaiting-approval-record|attempt-order|attempt-record>
 //   (one JSON object on stdin; `appendix-merge` takes `{cwd, runId, appendixSha256, body}`,
 //   `plan-reviewed` and `plan-copy-restore` take `{cwd, runId, sourceRoot}`,
+//   `package-plan-record` takes `{cwd, runId, checkout, planPath, planSha256, verdict, reason}` for a
+//   `concept-package` source, whose `run-init` needs
+//   `conceptDispatch: {conceptRunId, package, dispatchId, checkout}`,
 //   `delivery-base-check` takes `{cwd, runId, headOid, baseRef}`)
 // Writes exactly one `{ ok, operation, data | error }` envelope line to stdout and exits non-zero
 // on failure: 2 for a rejected input or score set or a run that is not open, 1 otherwise. Input never travels as

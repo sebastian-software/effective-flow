@@ -1,0 +1,328 @@
+// Throw-away repositories for the tests of an unattended concept run: an approved concept in the
+// main checkout, an integration branch as a remote-tracking ref, linked package worktrees and the
+// steps of one planning thread. Every step goes through the shipped operations.
+
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative } from 'node:path';
+
+import {
+  executeOperation as autopilot,
+  readPackageLedger,
+} from '../../src/scripts/autopilot-core.mjs';
+import { executeOperation as conceptRun } from '../../src/scripts/concept-run-core.mjs';
+import { executeOperation as planApproval } from '../../src/scripts/plan-approval-core.mjs';
+import { createProcessRunner } from '../../src/scripts/process-runner.mjs';
+
+export const GIT_ENV = {
+  ...process.env,
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_AUTHOR_NAME: 'Effective Flow Test',
+  GIT_AUTHOR_EMAIL: 'effective-flow@example.invalid',
+  GIT_COMMITTER_NAME: 'Effective Flow Test',
+  GIT_COMMITTER_EMAIL: 'effective-flow@example.invalid',
+};
+export const INSTANT = Date.parse('2026-12-28T09:00:00.000Z');
+export const REPOSITORY = 'github.com/example/project';
+export const BRANCH = 'origin/integration';
+export const OBSERVER = 'thread-observer';
+export const CONCEPT = '2026-12-20-fixture-concept';
+export const CONCEPT_DIR = 'docs/concept';
+export const CONCEPT_FILE = `${CONCEPT_DIR}/${CONCEPT}.md`;
+export const PLAN_DIR = 'docs/plan';
+// Package number to its dependencies: two independent packages and a chain of three.
+export const PACKAGES = Object.freeze({ 1: [], 2: [1], 3: [], 4: [2] });
+
+export const sha256 = (content) => createHash('sha256').update(content).digest('hex');
+
+export function conceptText({
+  status = '**Concept status:** Elaborated',
+  view = '**Intent:** Deliver the fixture concept unattended.',
+  openPoints = ['## Open points', '', '- No open points.'],
+  packages = PACKAGES,
+  extraView = [],
+  name = CONCEPT,
+} = {}) {
+  const items = Object.entries(packages).flatMap(([number, dependencies]) => [
+    `${number}. **Package ${number}.**`,
+    `   - Goal: do ${number}.`,
+    `   - Dependencies: ${dependencies.join(', ') || 'none'}.`,
+    `   - Handoff: \`effective-flow plan "Work package ${number} of concept ${CONCEPT_DIR}/${name}.md: do it"\``,
+  ]);
+  return [
+    '# Fixture concept',
+    '',
+    ...(status === null ? [] : [status, '']),
+    ...(view === null ? [] : ['## Approval view', '', view, '']),
+    ...extraView,
+    '## Roadmap and work packages',
+    '',
+    ...items,
+    '',
+    ...openPoints,
+    '',
+  ].join('\n');
+}
+
+export function planText({
+  number = 1,
+  concept = `${CONCEPT}#${number}`,
+  base = BRANCH,
+  status = '**Plan status:** Not implemented',
+  view = '**Intent:** Ship the package.',
+  body = 'Build it.',
+  review = '**Result:** Approved',
+  openPoints = ['## Open points', '', '- No open points.'],
+  extra = [],
+} = {}) {
+  return [
+    `# Package ${number}`,
+    '',
+    status,
+    ...(concept === null ? [] : [`**Concept package:** ${concept}`]),
+    ...(base === null ? [] : [`**Base branch:** ${base}`]),
+    '',
+    ...(view === null ? [] : ['## Approval view', '', view, '']),
+    '## Requirement',
+    '',
+    body,
+    '',
+    ...extra,
+    ...(review === null ? [] : ['## Plan review', '', review, '']),
+    ...openPoints,
+    '',
+  ].join('\n');
+}
+
+export function git(cwd, ...args) {
+  const result = spawnSync('git', ['-C', cwd, ...args], { env: GIT_ENV, encoding: 'utf8' });
+  assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
+  return result.stdout.trim();
+}
+
+// Every file, link and directory below `root` with its content hash; `null` when `root` is absent.
+export function snapshot(root) {
+  if (!existsSync(root)) return null;
+  const entries = [];
+  const walk = (directory) => {
+    for (const name of readdirSync(directory).sort()) {
+      const target = join(directory, name);
+      const stat = lstatSync(target);
+      const label = relative(root, target);
+      if (stat.isDirectory()) {
+        entries.push(`${label}/`);
+        walk(target);
+      } else if (stat.isSymbolicLink()) entries.push(`${label} -> ${readlinkSync(target)}`);
+      else entries.push(`${label} ${sha256(readFileSync(target))}`);
+    }
+  };
+  walk(root);
+  return entries;
+}
+
+// A pid that belonged to a process which already ended.
+export function deadPid() {
+  return spawnSync(process.execPath, ['-e', '']).pid;
+}
+
+export async function createWorld(t, { concept = conceptText(), approve = true } = {}) {
+  const container = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-crun-')));
+  t.after(() => rmSync(container, { recursive: true, force: true }));
+  const repo = join(container, 'repo');
+  mkdirSync(join(repo, CONCEPT_DIR), { recursive: true });
+  git(repo, 'init', '-q', '--initial-branch=main');
+  git(repo, 'remote', 'add', 'origin', 'https://github.com/example/project.git');
+  writeFileSync(join(repo, '.gitignore'), '.effective-flow/\n');
+  writeFileSync(join(repo, CONCEPT_FILE), concept);
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-q', '-m', 'fixture');
+
+  let counter = 0;
+  let worktrees = 0;
+  const world = {
+    container,
+    repo,
+    state: join(repo, '.effective-flow'),
+    conceptPath: join(repo, CONCEPT_FILE),
+    head: git(repo, 'rev-parse', 'HEAD'),
+    clock: INSTANT,
+  };
+  git(repo, 'update-ref', `refs/remotes/${BRANCH}`, world.head);
+  world.git = (...args) => git(repo, ...args);
+  world.deps = (extra = {}) => ({
+    runner: createProcessRunner(),
+    env: GIT_ENV,
+    now: () => world.clock,
+    randomHex: (bytes = 4) => (++counter).toString(16).padStart(bytes * 2, '0'),
+    readPackageLedger,
+    ...extra,
+  });
+  world.snapshot = () => snapshot(world.state);
+
+  world.approveConcept = async () => {
+    const input = { cwd: repo, kind: 'run-concept', artifactDir: CONCEPT_DIR, file: CONCEPT_FILE };
+    const view = await planApproval('view', input, world.deps());
+    assert.equal(view.ok, true, JSON.stringify(view.error));
+    const written = await planApproval(
+      'receipt-write',
+      {
+        ...input,
+        runState: 'interactive',
+        invocation: 'top-level',
+        confirmedDigest: view.data.digest,
+      },
+      world.deps(),
+    );
+    assert.equal(written.ok, true, JSON.stringify(written.error));
+  };
+
+  world.startInput = (overrides = {}) => ({
+    runtimeRoot: repo,
+    cwd: repo,
+    artifactDir: CONCEPT_DIR,
+    file: CONCEPT_FILE,
+    visibility: 'standard',
+    repository: REPOSITORY,
+    provider: 'github',
+    integrationBranch: BRANCH,
+    host: { kind: 't3-code', threadId: OBSERVER, runtimeMode: 'full-access' },
+    ...overrides,
+  });
+  world.startCheck = (overrides, deps) =>
+    conceptRun('start-check', world.startInput(overrides), world.deps(deps));
+  world.open = (overrides, deps) =>
+    conceptRun('open', world.startInput(overrides), world.deps(deps));
+  // One operation of an open run; `overrides` replaces input fields.
+  world.run = (operation, overrides = {}, deps) =>
+    conceptRun(
+      operation,
+      { runtimeRoot: repo, cwd: repo, conceptRunId: world.conceptRunId, ...overrides },
+      world.deps(deps),
+    );
+  world.observe = (operation, overrides = {}, deps) =>
+    world.run(operation, { threadId: OBSERVER, ...overrides }, deps);
+  world.ok = async (promise) => {
+    const envelope = await promise;
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+    return envelope.data;
+  };
+  world.openRun = async () => {
+    const data = await world.ok(world.open());
+    world.conceptRunId = data.conceptRunId;
+    return data;
+  };
+
+  world.runDir = () => join(world.state, 'concept-runs', world.conceptRunId);
+  world.recordPath = () => join(world.runDir(), 'run.json');
+  world.record = () => JSON.parse(readFileSync(world.recordPath(), 'utf8'));
+  world.editRecord = (edit) => {
+    const record = world.record();
+    edit(record);
+    writeFileSync(world.recordPath(), `${JSON.stringify(record, null, 2)}\n`);
+  };
+  world.package = (number) => world.record().packages.find((item) => item.number === number);
+  world.claimsDir = join(world.state, 'concept-run-claims');
+  world.claimFiles = () =>
+    existsSync(world.claimsDir)
+      ? readdirSync(world.claimsDir).filter((name) => name.endsWith('.json'))
+      : [];
+  world.receiptPath = (dispatchId) => join(world.runDir(), 'dispatches', `${dispatchId}.json`);
+  world.receipt = (dispatchId) =>
+    existsSync(world.receiptPath(dispatchId))
+      ? JSON.parse(readFileSync(world.receiptPath(dispatchId), 'utf8'))
+      : null;
+
+  world.worktree = (commit = world.head) => {
+    const directory = join(container, `worktree-${(worktrees += 1)}`);
+    world.git('worktree', 'add', '-q', '--detach', directory, commit);
+    return directory;
+  };
+  world.dispatch = (number = 1, stage = 'plan', overrides = {}) =>
+    world.observe('package-dispatch', {
+      package: number,
+      stage,
+      baseCommit: world.head,
+      ...overrides,
+    });
+  world.autopilot = (operation, input, deps) => autopilot(operation, input, world.deps(deps));
+  world.initInput = ({ checkout, number = 1, dispatchId, source, conceptDispatch = {} }) => ({
+    cwd: repo,
+    source: source ?? { kind: 'concept-package', repository: REPOSITORY },
+    visibility: 'private',
+    language: 'en',
+    conceptDispatch: {
+      conceptRunId: world.conceptRunId,
+      package: number,
+      dispatchId,
+      checkout,
+      ...conceptDispatch,
+    },
+  });
+  world.ledgerDir = join(world.state, 'autopilot');
+  world.ledgers = () => (existsSync(world.ledgerDir) ? readdirSync(world.ledgerDir) : []);
+  world.ledger = (runId) =>
+    JSON.parse(readFileSync(join(world.ledgerDir, runId, 'run.json'), 'utf8'));
+
+  // A dispatched package thread with its open planning ledger.
+  world.startThread = async (number = 1) => {
+    const dispatch = await world.ok(world.dispatch(number));
+    const checkout = world.worktree();
+    const { runId } = await world.ok(
+      world.autopilot(
+        'run-init',
+        world.initInput({ checkout, number, dispatchId: dispatch.dispatchId }),
+      ),
+    );
+    return { number, checkout, runId, dispatchId: dispatch.dispatchId };
+  };
+  world.writePlan = (thread, { name, text } = {}) => {
+    const planPath = `${PLAN_DIR}/${name ?? `2026-12-28-package-${thread.number}.md`}`;
+    const content = text ?? planText({ number: thread.number });
+    mkdirSync(join(thread.checkout, dirname(planPath)), { recursive: true });
+    writeFileSync(join(thread.checkout, planPath), content);
+    return { planPath, planSha256: sha256(content) };
+  };
+  world.recordInput = (thread, plan, overrides = {}) => ({
+    cwd: repo,
+    runId: thread.runId,
+    checkout: thread.checkout,
+    ...plan,
+    verdict: 'within-concept',
+    reason: 'The plan stays inside the package.',
+    ...overrides,
+  });
+  world.close = (runId, outcome, extra = {}) =>
+    world.autopilot('run-close', { cwd: repo, runId, outcome, ...extra });
+  // Plans a package up to its closed ledger.
+  world.planThread = async (number = 1, options = {}) => {
+    const thread = await world.startThread(number);
+    const plan = world.writePlan(thread, options);
+    await world.ok(world.autopilot('package-plan-record', world.recordInput(thread, plan)));
+    await world.ok(world.close(thread.runId, 'package-planned'));
+    return { ...thread, ...plan };
+  };
+  world.collect = (thread, overrides = {}) =>
+    world.observe('package-collect', {
+      package: thread.number,
+      dispatchId: thread.dispatchId,
+      ...overrides,
+    });
+
+  if (approve) await world.approveConcept();
+  return world;
+}

@@ -94,6 +94,13 @@
 //   the ledger always counts as gated: without a forge repository, a held implementation claim and
 //   an observer approval nothing is rendered or delivered. `concept-boundary` blockers and the
 //   CONCEPT_RUN_SITES exist only there. A ledger without `conceptRun` takes none of these branches.
+//   `run-init` sets the field itself from `conceptDispatch`, the observer's one-time dispatch
+//   (`concept-run-core.mjs`), after implementation claim and dispatch receipt. `run-check` is
+//   RUN_NOT_OPEN once the concept run is not open or its dispatch was closed as lost.
+// - Source `concept-package`: the planning run of one work package. `package-plan-record` checks the
+//   finished plan and stores its hash and the reviewer's verdict; the run closes with
+//   `package-planned` or `no-pull-request` and never touches the forge. `readPackageLedger` is what
+//   the observer's `package-collect` reads of it.
 // - Decision mark. `needsUserDecision` (one sentence) in a decision of any run keeps its strongest
 //   alternative and lists it first in the appendix; it permits nothing. A local-only record refuses
 //   it.
@@ -121,10 +128,21 @@ import {
   MAX_APPENDIX_BYTES,
 } from './autopilot-appendix-core.mjs';
 import {
+  MAX_REASON_LENGTH,
+  OBSERVER_VERDICTS,
   conceptRunReferenceValid,
   executeOperation as observerApprovalOperation,
   observerApprovalLine,
+  planBlocker,
 } from './concept-run-approval-core.mjs';
+import {
+  ConceptRunError,
+  DISPATCH_ID,
+  acceptingConceptRun,
+  checkDispatchFor,
+  conceptRunRetainsLedger,
+  consumeDispatch,
+} from './concept-run-core.mjs';
 import {
   BASE_MOVE_REASONS,
   BASE_MOVE_VERDICTS,
@@ -135,6 +153,7 @@ import {
   scanEntries,
 } from './plan-publication-core.mjs';
 import {
+  approvalViewFromText,
   executeOperation as planApprovalOperation,
   intentApprovalLine,
 } from './plan-approval-core.mjs';
@@ -173,7 +192,7 @@ import {
   planningClaimRelease,
   readImplementationClaimRecord,
 } from './effective-flow-state-planning-claim-core.mjs';
-import { readIssueHeader } from './plan-lint-core.mjs';
+import { readBaseBranchHeader, readIssueHeader } from './plan-lint-core.mjs';
 import { StateOutcome } from './effective-flow-state-core.mjs';
 import { isSafeBaseRef } from './config-resolve-core.mjs';
 
@@ -190,6 +209,7 @@ export const AUTOPILOT_OPERATIONS = Object.freeze([
   'delivery-base-check',
   'delivery-base-record',
   'plan-reviewed',
+  'package-plan-record',
   'delivery-record',
   'delivery-confirm',
   'consent-check',
@@ -288,8 +308,9 @@ export const GATE_STOP_KINDS = Object.freeze([
 export const APPROVAL_STATES = Object.freeze(['approved', 'absent', 'stale', 'invalid', 'blocked']);
 export const APPROVAL_SOURCES = Object.freeze(['receipt', 'native-review', 'approval-comment']);
 export const INTENT_GATES = Object.freeze(['entry', 'pre-delivery']);
-// The source kinds a ledger records: an issue, a plan file, or a verified plan pull request.
-export const SOURCE_KINDS = Object.freeze(['issue', 'plan', 'plan-pr']);
+// The source kinds a ledger records: an issue, a plan file, a verified plan pull request, or a work
+// package of a concept run to plan.
+export const SOURCE_KINDS = Object.freeze(['issue', 'plan', 'plan-pr', 'concept-package']);
 // The per-repository attempt record of plan pull request runs, outside the run directories.
 export const ATTEMPTS_DIR = `${RUNTIME_STATE_DIR}/autopilot-attempts`;
 // `material-change` is the gate stop a rerun of the same head would repeat, `delivered` the pushed
@@ -354,7 +375,11 @@ export const RUN_OUTCOMES = Object.freeze([
   // update with the `awaiting-approval-record` note and implements nothing; the report names the
   // re-entry `autopilot --plan-pr <N>`.
   'plan-awaiting-approval',
+  // A concept-package source whose plan `package-plan-record` recorded, without a pull request. That
+  // source closes only with this outcome or `no-pull-request`.
+  'package-planned',
 ]);
+const PACKAGE_OUTCOMES = Object.freeze(['package-planned', 'no-pull-request']);
 
 export const LIMITS = Object.freeze({
   question: 300,
@@ -889,7 +914,10 @@ async function readLedger(ctx, runId) {
   ) {
     fail('LEDGER_INVALID', 'the run ledger does not match its schema');
   }
-  if (Object.hasOwn(ledger, 'conceptRun') && !conceptRunLedgerValid(ledger)) {
+  const concept =
+    ledger.source?.kind === 'concept-package' ||
+    ['conceptRun', 'conceptDispatch'].some((key) => Object.hasOwn(ledger, key));
+  if (concept && !conceptRunLedgerValid(ledger)) {
     fail('LEDGER_INVALID', 'the run ledger names a concept run it cannot belong to');
   }
   return ledger;
@@ -897,14 +925,23 @@ async function readLedger(ctx, runId) {
 
 // Whether a ledger with `conceptRun` names it well and can belong to one: never an issue or plan
 // pull request source and never hidden mode, whose repository identity is no forge repository. A
-// missing repository is no schema error; such a run is only never delivered (`conceptRunHeld`).
-function conceptRunLedgerValid({ conceptRun, source }) {
+// missing repository is no schema error; such a run is only never delivered (`conceptRunHeld`). A
+// concept-package source always has its dispatch.
+function conceptRunLedgerValid({ conceptRun, conceptDispatch, source }) {
   return (
     conceptRunReferenceValid(conceptRun) &&
     isObject(source) &&
     !['issue', 'plan-pr'].includes(source.kind) &&
     (source.repository === undefined ||
-      (typeof source.repository === 'string' && REPOSITORY.test(source.repository)))
+      (typeof source.repository === 'string' && REPOSITORY.test(source.repository))) &&
+    (conceptDispatch === undefined
+      ? source.kind !== 'concept-package'
+      : isObject(conceptDispatch) &&
+        Object.keys(conceptDispatch).length === 2 &&
+        typeof conceptDispatch.dispatchId === 'string' &&
+        DISPATCH_ID.test(conceptDispatch.dispatchId) &&
+        typeof conceptDispatch.checkout === 'string' &&
+        path.isAbsolute(conceptDispatch.checkout))
   );
 }
 
@@ -981,7 +1018,58 @@ function requireSource(value) {
       planPath: value.planPath,
     };
   }
-  invalid('source.kind must be issue, plan or plan-pr');
+  if (value.kind === 'concept-package') {
+    closed(value, ['kind', 'repository'], [], 'source');
+    if (typeof value.repository !== 'string' || !REPOSITORY.test(value.repository)) {
+      invalid('source.repository must be <host>/<owner>/<name> in lower case');
+    }
+    return { kind: 'concept-package', repository: value.repository };
+  }
+  invalid('source.kind must be issue, plan, plan-pr or concept-package');
+}
+
+// The `conceptDispatch` of a `run-init`, or null. A concept-package source always needs one; of the
+// other sources only a plan of a forge repository takes one.
+function requireConceptDispatch(value, source) {
+  if (value === undefined) {
+    if (source.kind === 'concept-package')
+      invalid('a concept-package source needs conceptDispatch');
+    return null;
+  }
+  if (!['concept-package', 'plan'].includes(source.kind)) {
+    invalid('conceptDispatch belongs to a concept-package or plan source');
+  }
+  if (source.repository === undefined || !REPOSITORY.test(source.repository)) {
+    invalid('conceptDispatch needs a source with a forge repository');
+  }
+  closed(value, ['conceptRunId', 'package', 'dispatchId', 'checkout'], [], 'conceptDispatch');
+  const { conceptRunId, package: number, dispatchId, checkout } = value;
+  if (!conceptRunReferenceValid({ conceptRunId, package: number })) {
+    invalid('conceptDispatch names no concept run and package');
+  }
+  if (typeof dispatchId !== 'string' || !DISPATCH_ID.test(dispatchId)) {
+    invalid('conceptDispatch.dispatchId is not a dispatch ID');
+  }
+  requireAbsoluteSourceRoot(checkout, 'conceptDispatch.checkout');
+  return { conceptRunId, package: number, dispatchId, checkout };
+}
+
+const conceptRunDeps = ({ runner, now }) => ({ runner, now });
+
+// The record of the concept run a ledger names, or RUN_NOT_OPEN when that run is closed, missing or
+// unreadable, or closed the ledger's dispatch as lost.
+async function requireConceptRun(ctx, { runId, conceptRun, conceptDispatch }, deps) {
+  let record = null;
+  try {
+    record = await acceptingConceptRun(
+      { runtimeRoot: ctx.cwd, conceptRun, conceptDispatch },
+      conceptRunDeps(deps),
+    );
+  } catch (error) {
+    if (!(error instanceof ConceptRunError || error instanceof RuntimeStateError)) throw error;
+  }
+  if (record === null) fail('RUN_NOT_OPEN', `the concept run of run ${runId} no longer accepts it`);
+  return record;
 }
 
 // The source kinds whose ledger carries a plan path: a plan file or a plan pull request.
@@ -1207,11 +1295,36 @@ async function releaseImplementationClaim(ctx, ledger, deps) {
   }
 }
 
+// The checked, still unused dispatch behind a `run-init`, with the `conceptRun` its ledger gets: stage
+// `plan` for a concept-package source, stage `implement` with the collected plan for a plan source.
+async function dispatchedRun(ctx, conceptDispatch, source, deps) {
+  const { conceptRunId, package: number, dispatchId, checkout } = conceptDispatch;
+  const checked = await checkDispatchFor(
+    {
+      runtimeRoot: ctx.cwd,
+      cwd: checkout,
+      conceptRunId,
+      package: number,
+      dispatchId,
+      repository: source.repository,
+      ...(source.kind === 'plan' ? { stage: 'implement', plan: source } : { stage: 'plan' }),
+    },
+    conceptRunDeps(deps),
+  );
+  return { ...checked, conceptRun: { conceptRunId, package: number } };
+}
+
 async function runInitOperation(input, deps) {
-  closed(input, ['cwd', 'source', 'visibility', 'language'], ['delegationRoute'], 'input');
+  closed(
+    input,
+    ['cwd', 'source', 'visibility', 'language'],
+    ['delegationRoute', 'conceptDispatch'],
+    'input',
+  );
   const { delegationRoute = 'native' } = input;
   oneOf(delegationRoute, ['native', 't3-delegate'], 'delegationRoute');
   const source = requireSource(input.source);
+  const conceptDispatch = requireConceptDispatch(input.conceptDispatch, source);
   oneOf(input.visibility, VISIBILITIES, 'visibility');
   oneOf(input.language, LANGUAGES, 'language');
   const ctx = await rootContext(input, deps);
@@ -1222,6 +1335,8 @@ async function runInitOperation(input, deps) {
     source.planSha256 = facts.planSha256;
     if (facts.issue !== null) source.issue = facts.issue;
   }
+  const dispatched =
+    conceptDispatch === null ? null : await dispatchedRun(ctx, conceptDispatch, source, deps);
   // Claim, then ledger: a held claim creates no run directory and no ledger.
   const planningClaim =
     source.kind === 'issue' ? await acquireRunClaim(ctx, source, runId, deps) : null;
@@ -1247,6 +1362,9 @@ async function runInitOperation(input, deps) {
     implementationClaim = taken.claim;
   }
   try {
+    // The receipt after the claim, so a held claim leaves the dispatch unused, and before the ledger,
+    // so a used dispatch never gets a second one.
+    if (dispatched !== null) await consumeDispatch(dispatched, runId, conceptRunDeps(deps));
     await ensureGuardedDirectory(ctx, path.join(ctx.cwd, RUNTIME_STATE_DIR));
     await ensureGuardedDirectory(ctx, path.join(ctx.cwd, AUTOPILOT_DIR));
     const directory = runDirectory(ctx, runId);
@@ -1266,6 +1384,15 @@ async function runInitOperation(input, deps) {
       fit: null,
       ...(planningClaim === null ? {} : { planningClaim }),
       ...(implementationClaim === null ? {} : { implementationClaim }),
+      ...(dispatched === null
+        ? {}
+        : {
+            conceptRun: dispatched.conceptRun,
+            conceptDispatch: {
+              dispatchId: conceptDispatch.dispatchId,
+              checkout: dispatched.checkout,
+            },
+          }),
     };
     const created = await createNoClobber(
       ctx,
@@ -1287,6 +1414,7 @@ async function runInitOperation(input, deps) {
               planKey: implementationClaim.planKey,
             },
           }),
+      ...(dispatched === null ? {} : { conceptRun: dispatched.conceptRun }),
     };
   } catch (error) {
     const attach = (name, value) => {
@@ -2259,6 +2387,114 @@ async function planReviewedOperation(input, deps) {
   };
 }
 
+// The finished plan of a concept-package source, after the final check against the concept. The helper
+// reads the plan itself: it must still have the hash taken before that check (PLAN_CHANGED), lie in the
+// checkout `run-init` proved, name the run's concept package and integration branch, and pass the
+// observer's own plan checks. Malformed requirement deltas fail there through the approval view;
+// well-formed ones are recorded without the precheck, which the observer's `approve` runs.
+async function packagePlanRecordOperation(input, deps) {
+  closed(
+    input,
+    ['cwd', 'runId', 'checkout', 'planPath', 'planSha256', 'verdict', 'reason'],
+    [],
+    'input',
+  );
+  requireRunId(input.runId);
+  requireAbsoluteSourceRoot(input.checkout, 'checkout');
+  relativePath(input.planPath, 'planPath');
+  if (!input.planPath.endsWith('.md')) invalid('planPath must name a Markdown plan');
+  if (typeof input.planSha256 !== 'string' || !SHA256.test(input.planSha256)) {
+    invalid('planSha256 must be a lowercase SHA-256 hex digest');
+  }
+  oneOf(input.verdict, OBSERVER_VERDICTS, 'verdict');
+  text(input.reason, 'reason', MAX_REASON_LENGTH);
+  const ctx = await rootContext(input, deps);
+  const ledger = await openLedger(ctx, input.runId);
+  if (ledger.source.kind !== 'concept-package') {
+    invalid('package-plan-record requires a concept-package source');
+  }
+  const run = await requireConceptRun(ctx, ledger, deps);
+  const { checkout } = ledger.conceptDispatch;
+  if ((await canonical(input.checkout, 'checkout')) !== checkout) {
+    fail('CHECKOUT_INVALID', 'checkout is not the one this run started with', { checkout });
+  }
+  const plan = await readPlanFile(checkout, input.planPath);
+  if (plan.state === 'missing') fail('NOT_FOUND', 'the plan does not exist in the checkout');
+  if (plan.state === 'unsafe') fail(plan.code, 'the plan is not a bounded regular file');
+  if (plan.sha256 !== input.planSha256) {
+    fail('PLAN_CHANGED', 'the plan changed after its hash was taken');
+  }
+  let content;
+  try {
+    content = new TextDecoder('utf-8', { fatal: true }).decode(plan.bytes);
+  } catch {
+    fail('INVALID_CONTENT', 'the plan is not valid UTF-8');
+  }
+  const blocked =
+    planBlocker(content, approvalViewFromText(content, { kind: 'plan' }), {
+      concept: run.concept.artifactId,
+      packageNumber: ledger.conceptRun.package,
+    }) ??
+    (readBaseBranchHeader(content).baseBranch === run.integrationBranch
+      ? null
+      : 'base-branch-mismatch');
+  if (blocked !== null) {
+    fail('PLAN_REFUSED', 'the plan cannot be recorded for this package', { blocker: blocked });
+  }
+  const recorded = {
+    path: input.planPath,
+    sha256: plan.sha256,
+    verdict: input.verdict,
+    reason: input.reason,
+  };
+  ledger.packagePlan = { ...recorded, recordedAt: timestamp(deps) };
+  withdrawAppendix(ledger);
+  await writeLedger(ctx, ledger);
+  return { recorded: true, plan: recorded };
+}
+
+// What `package-collect` of `concept-run-core.mjs` reads of a package thread's ledger: `state`
+// `missing`, `invalid`, `open` or `closed`, the run and dispatch it names, its outcome, the recorded
+// plan with its checkout, and its last blocker without any local-only reference.
+export async function readPackageLedger({ cwd, runId }, deps) {
+  const ctx = await rootContext({ cwd }, deps);
+  let ledger;
+  try {
+    ledger = await readLedger(ctx, runId);
+  } catch (error) {
+    if (!(error instanceof AutopilotError || error instanceof RuntimeStateError)) throw error;
+    return { state: 'invalid' };
+  }
+  if (ledger === null) return { state: 'missing' };
+  if (
+    !['open', 'closed'].includes(ledger.status) ||
+    (ledger.status === 'closed' && !closedLedgerConsistent(ledger))
+  ) {
+    return { state: 'invalid' };
+  }
+  const last = ledger.blockers.at(-1);
+  const { path: planPath, sha256: planSha256, verdict, reason } = ledger.packagePlan ?? {};
+  return {
+    state: ledger.status,
+    conceptRun: ledger.conceptRun,
+    conceptDispatch: ledger.conceptDispatch,
+    outcome: ledger.outcome ?? null,
+    plan: isObject(ledger.packagePlan)
+      ? {
+          checkout: ledger.conceptDispatch?.checkout,
+          path: planPath,
+          sha256: planSha256,
+          verdict,
+          reason,
+        }
+      : null,
+    blocker:
+      last === undefined
+        ? null
+        : { kind: last.kind, summary: last.summary ?? `The planning run stopped: ${last.kind}.` },
+  };
+}
+
 // The archive-path rule lives in `pr-delivery-git-core.mjs`, which the plan-only evidence shares;
 // it stays exported here for existing importers.
 export { archivePathFor };
@@ -2351,8 +2587,9 @@ async function consentCheckOperation(input, deps) {
   return { consent: 'granted', runId: ledger.runId };
 }
 
-// Reads only: an open ledger for the run id. A malformed run id, a missing ledger and a closed run
-// are all RUN_NOT_OPEN, so a downstream tool handed an `Autopilot run:` line can fail closed.
+// Reads only: an open ledger for the run id. A malformed run id, a missing ledger, a closed run and a
+// concept run that no longer accepts the ledger are all RUN_NOT_OPEN, so a downstream tool handed an
+// `Autopilot run:` line can fail closed.
 async function runCheckOperation(input, deps) {
   closed(input, ['cwd', 'runId'], [], 'input');
   if (typeof input.runId !== 'string' || !RUN_ID.test(input.runId)) {
@@ -2362,6 +2599,7 @@ async function runCheckOperation(input, deps) {
   const ledger = await readLedger(ctx, input.runId);
   if (ledger === null) fail('RUN_NOT_OPEN', `no ledger for run ${input.runId}`);
   if (ledger.status !== 'open') fail('RUN_NOT_OPEN', `run ${input.runId} is closed`);
+  if (ledger.conceptRun !== undefined) await requireConceptRun(ctx, ledger, deps);
   return {
     runId: ledger.runId,
     status: 'open',
@@ -2430,7 +2668,7 @@ async function runCloseOperation(input, deps) {
   closed(input, ['cwd', 'runId', 'outcome'], ['pullRequest', 'headOid'], 'input');
   requireRunId(input.runId);
   oneOf(input.outcome, RUN_OUTCOMES, 'outcome');
-  const withPr = input.outcome !== 'no-pull-request';
+  const withPr = !PACKAGE_OUTCOMES.includes(input.outcome);
   if (withPr) positiveInteger(input.pullRequest, 'pullRequest');
   else if (input.pullRequest !== undefined)
     invalid('pullRequest is not allowed without a pull request');
@@ -2467,6 +2705,18 @@ async function runCloseOperation(input, deps) {
     if (ledger.awaitingApproval?.pullRequest !== input.pullRequest) {
       invalid('plan-awaiting-approval needs awaiting-approval-record for the same pull request');
     }
+  }
+  if (source.kind === 'concept-package' && !PACKAGE_OUTCOMES.includes(input.outcome)) {
+    invalid(`a concept-package source closes only with ${PACKAGE_OUTCOMES.join(' or ')}`);
+  }
+  if (input.outcome === 'package-planned') {
+    if (source.kind !== 'concept-package') {
+      invalid('package-planned requires a concept-package source');
+    }
+    if (!isObject(ledger.packagePlan) || ledger.blockers.length > 0) {
+      invalid('package-planned needs a recorded plan and allows no blocker');
+    }
+    await requireConceptRun(ctx, ledger, deps);
   }
   // A gate stop writes nothing to the forge: the run closes with the plan pull request it left
   // unchanged (a plan pull request source) or without a pull request (any other source).
@@ -2533,29 +2783,55 @@ function storedFit(ledger) {
 // ---------------------------------------------------------------------------------------------
 // Ledger cleanup: `cleanup`'s inventory and removal
 
-// Whether a closed ledger's outcome and pull request agree: `no-pull-request` carries no pull
-// request, every other outcome exactly one positive pull-request number.
+// Whether a closed ledger's outcome and pull request agree: `no-pull-request` and `package-planned`
+// carry no pull request, every other outcome exactly one positive pull-request number. A
+// concept-package source has only those two, and only it has `package-planned`, with a recorded plan
+// and no blocker.
 function closedLedgerConsistent(ledger) {
   if (!RUN_OUTCOMES.includes(ledger.outcome)) return false;
+  const packageSource = ledger.source?.kind === 'concept-package';
+  if (ledger.outcome === 'package-planned') {
+    return (
+      packageSource &&
+      isObject(ledger.packagePlan) &&
+      ledger.blockers.length === 0 &&
+      !Object.hasOwn(ledger, 'pullRequest')
+    );
+  }
   if (ledger.outcome === 'no-pull-request') return !Object.hasOwn(ledger, 'pullRequest');
+  if (packageSource) return false;
   return Number.isSafeInteger(ledger.pullRequest) && ledger.pullRequest > 0;
 }
 
 // Whether `cleanup` may remove a ledger, from the ledger and the pull-request state the caller
 // read with `pr-read` (`undefined` when it read none). Returns `{ removable, reason }`: an open run
 // and an open pull request are retained, and so is a pull request whose state is unavailable or
-// was not supplied; a closed run whose outcome is explicitly `no-pull-request`, or with a merged
-// or closed pull request, is removable. A closed ledger whose outcome and pull request disagree is
-// retained as `ledger-invalid`.
-export function ledgerRemoval(ledger, pullRequestState) {
+// was not supplied; a closed run whose outcome is explicitly `no-pull-request` or `package-planned`,
+// or with a merged or closed pull request, is removable. A closed ledger whose outcome and pull
+// request disagree is retained as `ledger-invalid`, and one whose concept run is open or unreadable
+// (`conceptRunOpen`) as `concept-run-open`.
+export function ledgerRemoval(ledger, pullRequestState, { conceptRunOpen = false } = {}) {
   if (ledger.status !== 'closed') return { removable: false, reason: 'run-open' };
   if (!closedLedgerConsistent(ledger)) return { removable: false, reason: 'ledger-invalid' };
-  if (ledger.outcome === 'no-pull-request') return { removable: true, reason: 'no-pull-request' };
+  if (conceptRunOpen) return { removable: false, reason: 'concept-run-open' };
+  if (PACKAGE_OUTCOMES.includes(ledger.outcome)) return { removable: true, reason: ledger.outcome };
   if (pullRequestState === 'merged') return { removable: true, reason: 'pull-request-merged' };
   if (pullRequestState === 'closed') return { removable: true, reason: 'pull-request-closed' };
   if (pullRequestState === 'open') return { removable: false, reason: 'pull-request-open' };
   if (pullRequestState === 'unavailable') return { removable: false, reason: 'forge-unavailable' };
   return { removable: false, reason: 'pull-request-state-missing' };
+}
+
+// `ledgerRemoval` with the state of the ledger's concept run, read only for a closed ledger.
+async function readLedgerRemoval(ctx, ledger, pullRequestState, deps) {
+  const conceptRunOpen =
+    ledger.status === 'closed' &&
+    ledger.conceptRun !== undefined &&
+    (await conceptRunRetainsLedger(
+      { runtimeRoot: ctx.cwd, conceptRun: ledger.conceptRun },
+      conceptRunDeps(deps),
+    ));
+  return ledgerRemoval(ledger, pullRequestState, { conceptRunOpen });
 }
 
 // The run directories below `.effective-flow/autopilot/`, or `null` when that directory is absent.
@@ -2591,7 +2867,7 @@ async function ledgerListOperation(input, deps) {
       continue;
     }
     const pullRequest = Number.isSafeInteger(ledger.pullRequest) ? ledger.pullRequest : null;
-    const removal = ledgerRemoval(ledger, undefined);
+    const removal = await readLedgerRemoval(ctx, ledger, undefined, deps);
     const pending = removal.removable || removal.reason === 'pull-request-state-missing';
     // A retained plan copy keeps the run whatever its pull request's state is.
     const copies = pending ? await planCopies(runDirectory(ctx, name)) : [];
@@ -2631,7 +2907,7 @@ async function planCopies(directory, names) {
 // Any other entry, and every retained plan copy, keeps the directory and its ledger.
 // `pullRequest` is the number the caller read with `ledger-list` and passed to `pr-read`; it must
 // be the ledger's own, so a state read for another pull request never removes this ledger.
-async function pruneRun(ctx, runId, pullRequestState, pullRequest) {
+async function pruneRun(ctx, runId, pullRequestState, pullRequest, deps) {
   const directory = runDirectory(ctx, runId);
   if (!(await assertDirectoryChain(ctx.cwd, directory, { allowMissing: true }))) {
     return { runId, result: 'missing' };
@@ -2651,7 +2927,7 @@ async function pruneRun(ctx, runId, pullRequestState, pullRequest) {
   ) {
     return { runId, result: 'retained', reason: 'pull-request-mismatch' };
   }
-  const removal = ledgerRemoval(ledger, pullRequestState);
+  const removal = await readLedgerRemoval(ctx, ledger, pullRequestState, deps);
   if (!removal.removable) return { runId, result: 'retained', reason: removal.reason };
   const entries = await readdir(directory);
   const known = new Set([LEDGER_FILE, APPENDIX_FILE]);
@@ -2697,7 +2973,8 @@ async function ledgerPruneOperation(input, deps) {
   const ctx = await rootContext(input, deps);
   const items = [];
   for (const entry of input.runs) {
-    items.push(await pruneRun(ctx, entry.runId, entry.pullRequestState, entry.pullRequest));
+    const { runId, pullRequestState, pullRequest } = entry;
+    items.push(await pruneRun(ctx, runId, pullRequestState, pullRequest, deps));
   }
   return { items };
 }
@@ -4424,6 +4701,7 @@ const HANDLERS = Object.freeze({
   'delivery-base-check': deliveryBaseCheckOperation,
   'delivery-base-record': deliveryBaseRecordOperation,
   'plan-reviewed': planReviewedOperation,
+  'package-plan-record': packagePlanRecordOperation,
   'delivery-record': deliveryRecordOperation,
   'delivery-confirm': confirmDeliveryOperation,
   'consent-check': consentCheckOperation,
@@ -4452,7 +4730,11 @@ export async function executeOperation(operation, input = {}, deps = {}) {
 }
 
 export function errorEnvelope(operation, error) {
-  if (error instanceof AutopilotError || error instanceof RuntimeStateError) {
+  if (
+    error instanceof AutopilotError ||
+    error instanceof ConceptRunError ||
+    error instanceof RuntimeStateError
+  ) {
     return {
       ok: false,
       operation: operation ?? null,

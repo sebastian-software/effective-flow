@@ -65,6 +65,11 @@ when: the first non-empty line of the argument begins with Run state:, or a line
 ```
 
 ```lazy-include
+unattended-planning-package
+when: the recognized unattended envelope carries a `Concept package:` line
+```
+
+```lazy-include
 plan-input-gateway
 when: the user supplied a non-empty argument whose first non-empty line does not begin with `Run state:` and that carries no `--- end of control lines ---` line
 ```
@@ -513,8 +518,8 @@ when: the plan adds, changes, renames or removes a requirement of a capability s
   another issue. For an `external-issue` source write `**External issue:** <id>` there instead,
   with the retained identifier. Other interactive runs add neither field and preserve an existing
   one on revision. Omit the Issue template comment in all output.
-- Write a Concept package line only as `plan-concept-package` returned it, placed per
-  `plan-contract`. A revision keeps a valid existing line unchanged; it resolves an invalid or
+- Write a Concept package line only as `plan-concept-package` returned it, or `package-context` for
+  a concept run's envelope, placed per `plan-contract`. A revision keeps a valid existing line unchanged; it resolves an invalid or
   repeated one again from this run's handoff, or without one removes it and reports that.
 
 ### Phase 4: Gap analysis

@@ -520,8 +520,8 @@ async function unlinkClaim(context, target) {
 
 // Runs `fn` while holding the guard directory of one issue's record. `targetDirectory` must exist.
 // `fn`'s own result or error is returned; a guard that cannot be removed afterwards is left in place
-// and reported by the next call that waits for it.
-async function withClaimGuard(
+// and reported by the next call that waits for it. Exported for the claims of `concept-run-core.mjs`.
+export async function withClaimGuard(
   context,
   targetDirectory,
   issueKey,

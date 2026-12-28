@@ -4358,6 +4358,7 @@ export function assertAutopilotSpawnRoutes(sources, workflowEdges) {
     'build-delegated-run/unit-tests',
     'build-delegated-run/validation',
     'central-reasoning-delegation/judgment',
+    'concept-plan-check/review',
     'docs/implementation',
     'docs/validation',
     'documentation-sync-contract/code-documenter',

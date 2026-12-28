@@ -1,6 +1,6 @@
 # Run record and unattended package planning of a concept run
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Concept package:** 2026-12-27-unattended-concept-delivery-with-autopilot#4
@@ -531,3 +531,80 @@ All findings of the internal review are incorporated.
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Result:** A concept run has a run record, claims and dispatches of its own. The observer hands out a
+ready work package, a launched thread plans it without a question, and the observer collects the plan.
+No workflow opens a run yet: `autopilot <concept-file>` stays a usage error until package 6.
+
+**Architecture decisions:** as planned, recorded in `docs/adr/concept-run-record.md`. The logic is in
+`src/scripts/concept-run-core.mjs`, the thread's workflow in `src/shared/autopilot-concept-package.md`,
+the second envelope form in `src/shared/unattended-planning-package.md` and the concept check in
+`src/shared/concept-plan-check.md`.
+
+**Clarified during the build:**
+
+- The time of the run approval is read with the receipt reader of `plan-approval-core.mjs` and judged
+  by its `decideReceipt`. `verify` accepts `includeReceiptSnapshot`, which the plan named, only for
+  migrations.
+- An ended thread whose dispatch receipt is damaged loses its dispatch, as with a damaged ledger. The
+  damaged file stays and blocks a second use. A receipt path the runtime guard refuses never counts
+  as lost.
+- A reader that meets the run record, a claim or an observer approval while it is being replaced
+  reads it again, at most five times in all, and then refuses.
+- When the reviewer of the concept check gives no valid answer, the deep review still runs and the
+  open point stays blocking.
+- `ledger-prune` keeps a planning ledger while its concept run is open or its record is unreadable. A
+  missing record keeps nothing.
+
+**Affected files beyond the plan:** `build-lib.mjs` (registers the new spawn site),
+`src/scripts/plan-approval-core.mjs` (exports its receipt reader),
+`src/scripts/runtime-file-primitives.mjs` (reports a file replaced during a read),
+`src/shared/scored-decisions.md` (row S-DPR names the exception of row P-DPR),
+`docs/developer-guide/subagent-progress-coverage.md`, and the contract tests for planning batch, Issue
+Buddy and scored decisions.
+
+**Validation:** The full suite ran before the review corrections with `--test-concurrency=9`: 9,887
+tests, 9,868 passed, 0 failed, 19 skipped, together with the format check, the build and the
+distribution suite. The corrected state passed the same three checks and every test file that depends
+on the corrected sources: 7,546 test results in two runs, 0 failed, 19 skipped; one file ran in both.
+The complete suite did not run again on the corrected state.
+
+**Real run on T3 Code:** 2026-12-28, T3 Code 0.1.18, provider Claude, `full-access`, in a disposable
+local repository with a two-package test concept that the maintainer approved. The build under test
+contained every correction.
+
+- The launched thread "autopilot run 1 (non-interactive) concept-run-acceptance#1" planned package 1
+  in 4 min 34 s without a question. Both concept checks returned `within-concept`, and the deep review
+  approved the plan without a finding or open point.
+- The plan carries `**Concept package:** 2026-12-28-shouting-greeting#1` and
+  `**Base branch:** origin/integration`. The observer collected it as `planned`.
+- The second thread "concept-run open refusal concept-run-acceptance" got `CONCEPT_CLAIMED` with the
+  holder while the run was open.
+- Not exercised: a scored decision, a plan outside the concept, and a launch on Codex.
+
+**Eval evidence:** `pnpm eval all verify` exits 0 and reports stale evidence. Recording new evidence
+is a separate decision.
+
+**For later packages:**
+
+- The integration branch gained the T3 probe results after this plan was approved. The concept now
+  also requires the starting thread to belong to the repository's T3 project and, with Codex, to have
+  been opened by the user. `start-check` does not check either; package 6 must before it opens a run.
+- `dispatch-launched` takes no `package`; the dispatch ID names it.
+- The final confirmation of a pull request is still read once. A read during its replacement refuses,
+  and the next read succeeds.
+
+## Review findings
+
+**Date:** 2026-12-28
+**Reviewer:** Node.js reviewer: one full review, a re-check with a full pass on the corrected runtime
+files, and a last check of the final correction
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     6 |
+| Open / Not implemented |     0 |

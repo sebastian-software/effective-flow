@@ -973,7 +973,8 @@ export async function readGuardedState(context, target, maxBytes, fs) {
   return readBoundedFile(fs, target, maxBytes);
 }
 
-async function readReceipt(context, kind, artifactId, fs) {
+// The stored receipt for `decideReceipt`: null when missing, undefined when it cannot be trusted.
+export async function readReceipt(context, kind, artifactId, fs) {
   const target = receiptPath(context, kind, artifactId);
   const result = await readGuardedState(context, target, MAX_RECEIPT_BYTES, fs);
   if (result.state === 'missing') return null;
