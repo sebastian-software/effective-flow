@@ -76,6 +76,12 @@ keyword-recovery resume. The lazy fragment is loaded only at the Quality-only co
   floor. Without this rule such an item could never qualify: the test writer runs at `standard`,
   below the implementer's `deep-fast` correction floor, and in a `fix` run the review's
   current-scope items are mostly test gaps.
+- **Documentation-only items.** An item whose correction touches only documentation goes back to the
+  documentation worker that wrote it, with that role's tier as its floor; an item that also needs
+  product logic keeps the routed implementer. Documentation workers run at `standard`, below the
+  implementer's `deep-fast` correction floor, and hold the context of the text they wrote, yet the
+  test-only rule alone would send such an item to the implementer. The exact roles are in the
+  [fragment](../../src/shared/same-worker-correction.md).
 - **Conditions, all required, otherwise fail closed to a fresh Quality spawn:** the host offers a
   permitted way to address a finished worker and its handle was kept; the orchestrator can wait for
   the continued worker; the worker was dispatched natively; it returned `DONE`; it ran as Quality;
@@ -109,7 +115,8 @@ keyword-recovery resume. The lazy fragment is loaded only at the Quality-only co
 - a delegated orchestrator whose host mechanism has no blocking form, because it must not end its
   turn while a child is pending (none runs today; the `build` runner is dormant);
 - a correction that needs a tier move, or a worker that ran below the role default (for a test-only
-  item the floor is the test-writer role tier);
+  item the floor is the test-writer role tier, for a documentation-only item the documentation
+  worker's own role tier);
 - an item without a single owner, and an item spanning two owners;
 - corrections started by other workflows (`iterate`, `merge-gate`, `apply-review`), which run in
   another orchestrator where the original worker cannot be addressed.
@@ -207,6 +214,9 @@ comparable.
 - On T3 Code with the Claude driver, a correction that qualifies costs one continuation instead of
   a fresh worker that re-reads the packet, and a test gap stays with the worker that wrote the
   tests.
+- A documentation gap likewise stays with the documentation worker that wrote the text. The
+  [host acceptance record](#host-acceptance-record) continued a test writer and an implementer, not
+  a documentation worker, so it records no acceptance for this case.
 
 ## Review triggers
 

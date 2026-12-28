@@ -2,9 +2,10 @@
 // with the Claude driver); every other host keeps every correction a fresh Quality spawn. Its
 // rules load lazily only at the Quality-only correction rules of the three workflows that hold the
 // execution-profile selection and diff baseline the conditions need, every condition fails closed
-// to a fresh Quality spawn, a test-only item goes back to its test writer at that role's tier, and
-// the aligned sentences keep the round bound, the pilot metric, the model-selection checks and the
-// progress allowance consistent with pass-based counting.
+// to a fresh Quality spawn, a test-only item goes back to its test writer and a documentation-only
+// item to the documentation worker that wrote it, each at that role's tier, and the aligned
+// sentences keep the round bound, the pilot metric, the model-selection checks and the progress
+// allowance consistent with pass-based counting.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -63,6 +64,26 @@ test('a test-only item owned by the test writer returns to the test writer at it
     flatFragment,
     /Any item that also needs product paths, or has another owner, keeps the routed Quality implementer and its floor\./,
   );
+});
+
+// Invariant: a documentation-only item never reaches the implementer while its documentation worker
+// owns it. The rule must name itself as the exception to the test-only paragraph, whose "another
+// owner" clause would otherwise claim the same item for the implementer.
+test('a documentation-only item owned by its documentation worker returns to that worker at its role tier', () => {
+  const start = fragment.indexOf('**Documentation-only items.**');
+  assert.notEqual(start, -1, 'the documentation-only rule is missing');
+  assert.ok(
+    fragment.indexOf('**Test-only items.**') < start && start < fragment.indexOf('**Conditions.**'),
+    'the rule stands between the test-only rule and the conditions that still apply to it',
+  );
+  const rule = flat(fragment.slice(start, fragment.indexOf('\n\n', start)));
+  assert.match(rule, /exception to "another owner"/);
+  assert.match(rule, /correction touches only documentation/);
+  for (const role of ['docs-writer', 'marketing-writer', 'code-documenter']) {
+    assert.ok(rule.includes(`\`${role}\``), `the rule must name ${role}`);
+  }
+  assert.match(rule, /is continued in that worker, with that role's own tier as its floor\./);
+  assert.match(rule, /also needs product logic keeps the routed Quality implementer\./);
 });
 
 test('exactly fix, refactor and build-delegated-run load the fragment, lazily, at their correction rule', () => {
