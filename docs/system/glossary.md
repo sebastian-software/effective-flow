@@ -11,6 +11,7 @@
 - **Concept run**: An unattended run that implements the work packages of one approved concept file. Avoid: autopilot run.
 - **Run approval**: A person's approval of the exact bytes of a whole concept file for a concept run. Avoid: concept approval, intent approval.
 - **Observer approval**: The approval that the session leading a concept run records under its own name for one work package's plan. Avoid: intent approval, receipt.
+- **Final confirmation**: A person's one approval of all plans with requirement changes in a concept run's PR, bound to its exact head. Avoid: observer approval, receipt.
 
 ## Delivery terms
 
@@ -18,3 +19,4 @@
 - **Delivery branch**: The release-written `main` branch carrying the portable skill and consumer documentation. Avoid: source branch.
 - **Activation target**: The ref at which the structure gate verifies a project's migration proof. Avoid: delivery base.
 - **Plan archive**: The collection of completed plans that records delivery history. Avoid: open backlog.
+- **Delivery order**: The tracked sequence in which the plans of a concept run that change requirements were integrated. Avoid: package number, plan order.

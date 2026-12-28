@@ -3,6 +3,14 @@
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { REQUIREMENT_ID } from './capability-specs-core.mjs';
+import {
+  combineDeliveryOrder,
+  finalConfirmation,
+  orderFilesOf,
+  publicationEvidence,
+  readDeliveryOrder,
+  settledPlans,
+} from './concept-delivery-core.mjs';
 import { decodeCell, locateConfigurationAtCommit } from './config-resolve-core.mjs';
 import {
   approvalViewFromText,
@@ -121,7 +129,11 @@ async function readPlanVersion(reader, file, entry) {
   };
 }
 
-async function mergePlans(input, deps) {
+// `orderFiles` names the delivery order files that differ between the pair. With one, or when the
+// caller judges the pair as `combined`, an ID may repeat across plans: the fold decides. `contents`
+// holds each plan's text and deltas for it, and `delivered` names the plans the target's own order
+// file lists: unchanged, they owe nothing again (`settled` hands them to the check of the head).
+async function mergePlans(input, deps, { combined, settled } = {}) {
   const context = makeContext(deps);
   const target = commitReader(context, input.cwd, input.base);
   const candidate = commitReader(context, input.cwd, input.candidate);
@@ -129,6 +141,11 @@ async function mergePlans(input, deps) {
   const after = await planInventory(candidate, input.artifactDir);
   const entries = await pinnedPlanDiff(input, deps);
   const changed = changedPlanNames(entries, input.artifactDir);
+  const orderFiles = orderFilesOf(entries, input.artifactDir);
+  const repeatsAllowed = combined ?? orderFiles.length > 0;
+  const contents = new Map();
+  const delivered =
+    settled ?? (orderFiles.length === 1 ? await settledPlans(target, orderFiles[0]) : new Set());
   const addedInHistory = await candidateArchiveAdditions(input, deps);
   // An unchanged archive can owe approval when the candidate and target picked it up
   // independently. Include it unless its own introduction is already in the target history.
@@ -144,7 +161,9 @@ async function mergePlans(input, deps) {
       !changed.has(name) &&
       before.archive.get(name)?.oid === after.archive.get(name)?.oid &&
       before.archive.get(name)?.kind === after.archive.get(name)?.kind &&
-      (!addedInHistory.has(file) || (await unchangedArchiveIsProven({ ...input, file }, deps)))
+      (!addedInHistory.has(file) ||
+        delivered.has(name) ||
+        (await unchangedArchiveIsProven({ ...input, file }, deps)))
     )
       continue;
     const oldActive = await readPlanVersion(target, original, before.active.get(name));
@@ -171,6 +190,7 @@ async function mergePlans(input, deps) {
     } else if (newArchive.failures.length === 0) {
       const view = approvalViewFromText(newArchive.text, { kind: 'plan' });
       plans.push({ file, original, digest: view.digest, ids });
+      contents.set(file, { text: newArchive.text, deltas: newArchive.deltas });
       if (view.offer !== 'ready') {
         failures.push({
           ...failure('delta-approval-mismatch', null, file),
@@ -179,7 +199,7 @@ async function mergePlans(input, deps) {
         });
       }
       for (const delta of newArchive.deltas) {
-        if (seen.has(delta.id)) {
+        if (seen.has(delta.id) && !repeatsAllowed) {
           failures.push(
             failure('delta-repeated-id', delta.id, `ID repeats across delta plans: ${file}`),
           );
@@ -189,10 +209,10 @@ async function mergePlans(input, deps) {
       }
     }
   }
-  return { plans, deltas, failures };
+  return { plans, deltas, failures, orderFiles, contents, delivered };
 }
 
-async function squashHeadPlans(input, deps) {
+async function squashHeadPlans(input, deps, scope) {
   const result = await deps.runner({
     executable: 'git',
     args: ['-C', input.cwd, 'merge-base', '--all', input.base, input.head],
@@ -203,7 +223,7 @@ async function squashHeadPlans(input, deps) {
     throw new Error('the pull request has no unique readable merge base');
   }
   await assertPinnedPlanDirectory(input, base, deps);
-  return mergePlans({ ...input, base, candidate: input.head }, deps);
+  return mergePlans({ ...input, base, candidate: input.head }, deps, scope);
 }
 
 function squashPlanFailure(plan, blocker, repair) {
@@ -215,9 +235,15 @@ function squashPlanFailure(plan, blocker, repair) {
   };
 }
 
-async function checkSquashPlanBindings(input, deps, plans, failures) {
+async function checkSquashPlanBindings(input, deps, plans, failures, combined) {
   const precheck = input.approvedPlans === undefined;
-  const scope = precheck ? await squashHeadPlans(input, deps) : { plans: input.approvedPlans };
+  const scope = precheck
+    ? await squashHeadPlans(
+        input,
+        deps,
+        combined === null ? { combined: false } : { combined: true, settled: combined.delivered },
+      )
+    : { plans: input.approvedPlans };
   failures.push(...(scope.failures ?? []));
   const context = makeContext(deps);
   const head = commitReader(context, input.cwd, input.head);
@@ -257,6 +283,21 @@ async function checkSquashPlanBindings(input, deps, plans, failures) {
       );
     }
   }
+  const order = combined?.order ?? null;
+  if (order !== null) {
+    const headOrder = await head.entry(order.file);
+    const integratedOrder = await candidate.entry(order.file);
+    if (
+      headOrder === null ||
+      headOrder.oid !== integratedOrder?.oid ||
+      headOrder.kind !== integratedOrder.kind
+    ) {
+      failures.push({
+        ...failure('delta-order-invalid', null, order.file),
+        blocker: 'integration-order-mismatch',
+      });
+    }
+  }
   if (!precheck || failures.length > 0 || plans.length === 0) return;
   let remoteUrl;
   try {
@@ -269,6 +310,26 @@ async function checkSquashPlanBindings(input, deps, plans, failures) {
     );
     return;
   }
+  // A delivery order takes one final confirmation of all its plans instead of their receipts. The
+  // pull request's identity, trust and evidence are judged for every plan before a missing or stale
+  // confirmation is reported, so that failure stands alone.
+  const confirmation =
+    order === null
+      ? undefined
+      : await finalConfirmation(
+          {
+            cwd: input.cwd,
+            runtimeRoot: input.runtimeRoot,
+            pullRequest: input.pullRequest,
+            head: input.head,
+            target: input.expectedTarget,
+            remoteUrl,
+            evidence: input.confirmationEvidence !== false,
+          },
+          order,
+          { runner: deps.runner },
+        );
+  let unconfirmed = false;
   for (const plan of plans) {
     const approval = await verifySquashPlanReceipt(
       {
@@ -280,11 +341,29 @@ async function checkSquashPlanBindings(input, deps, plans, failures) {
         pullRequest: input.pullRequest,
         ...(input.runtimeRoot === undefined ? {} : { runtimeRoot: input.runtimeRoot }),
       },
-      { planPath: plan.original, digest: plan.digest, remoteUrl, target: input.expectedTarget },
+      {
+        planPath: plan.original,
+        digest: plan.digest,
+        remoteUrl,
+        target: input.expectedTarget,
+        ...(confirmation === undefined
+          ? {}
+          : {
+              confirmation: {
+                state: confirmation.state,
+                time: confirmation.time,
+                digest: plan.digest,
+                listWithdrawals: input.confirmationEvidence === false,
+              },
+            }),
+      },
       { runner: deps.runner },
     );
+    if (approval.withdrawals !== undefined) plan.withdrawals = approval.withdrawals;
     if (approval.approved) {
       plan.approval = approval;
+    } else if (['confirmation-required', 'confirmation-stale'].includes(approval.blocker)) {
+      unconfirmed = true;
     } else {
       const repair = ['receipt-required', 'receipt-stale'].includes(approval.blocker)
         ? 'confirm the exact plan at the pull request head and recheck the integration'
@@ -292,22 +371,48 @@ async function checkSquashPlanBindings(input, deps, plans, failures) {
       failures.push(squashPlanFailure(plan, approval.blocker, repair));
     }
   }
+  if (unconfirmed && failures.length === 0) {
+    const code =
+      confirmation.state === 'stale'
+        ? 'delivery-confirmation-stale'
+        : 'delivery-confirmation-missing';
+    failures.push({
+      ...failure(code, null, order.file),
+      ids: [...new Set(plans.flatMap(({ ids }) => ids))],
+      blocker: confirmation.blocker,
+    });
+  }
 }
 
-function squashFailureStates(failures, deltas, target, candidate) {
-  const expected = new Map(deltas.map((delta) => [delta.id, deltaSummary(delta)]));
+// The states each touched ID should have before and after. The deltas of a delivery order are given
+// in that order (`ordered`), so an ID several of them change expects the first Base and the last
+// result; otherwise the last delta of a repeated ID states both.
+function expectedStates(deltas, ordered) {
+  const expected = new Map();
+  for (const delta of deltas) {
+    const { id, base, operation, hash } = deltaSummary(delta);
+    expected.set(id, {
+      before: ordered && expected.has(id) ? expected.get(id).before : base,
+      after: operation === 'remove' ? 'retired' : hash,
+    });
+  }
+  return expected;
+}
+
+function squashFailureStates(failures, deltas, ordered, target, candidate) {
+  const expected = expectedStates(deltas, ordered);
   const stateAt = (index, id) => {
     const live = index.live.get(id);
     if (live) return live.withheld ? 'withheld' : live.hash;
     return index.retired.has(id) ? 'retired' : null;
   };
   return failures.map((entry) => {
-    const delta = expected.get(entry.id);
-    if (delta === undefined) return entry;
+    const states = expected.get(entry.id);
+    if (states === undefined) return entry;
     return {
       ...entry,
-      expectedBefore: delta.base,
-      expectedAfter: delta.operation === 'remove' ? 'retired' : delta.hash,
+      expectedBefore: states.before,
+      expectedAfter: states.after,
       observedBefore: stateAt(target, entry.id),
       observedAfter: stateAt(candidate, entry.id),
     };
@@ -390,6 +495,23 @@ async function forgeSystemState(input, specInput, affected, deps, integrationPai
   }
 }
 
+// The combined path of a pair whose delivery order file changed: the order itself, then the fold of
+// its new plans over the target compared with the candidate. Plan failures reported by `mergePlans`
+// come first, so neither is judged beside them (`blocked`).
+async function combinedChanges(input, deps, state) {
+  const { delivered } = state;
+  const none = { delivered, order: null, deliveryOrder: null, deltas: null, changes: [] };
+  const read = await readDeliveryOrder({
+    target: commitReader(makeContext(deps), input.cwd, input.base),
+    candidate: commitReader(makeContext(deps), input.cwd, input.candidate),
+    files: state.orderFiles,
+    plans: state.blocked ? null : state.plans,
+    contents: state.contents,
+  });
+  if (read.order === null) return { ...none, failures: read.failures };
+  return { delivered, order: read.order, ...combineDeliveryOrder(read.order, state) };
+}
+
 export async function mergeCheck(input, deps, { readCanonical, compareSpecSets, inheritedOf }) {
   try {
     await assertPinnedMergePair(input, deps);
@@ -430,7 +552,10 @@ export async function mergeCheck(input, deps, { readCanonical, compareSpecSets, 
     if (input.candidate !== input.base) {
       await assertPinnedPlanDirectory(input, input.candidate, pinned);
     }
-    const { plans, deltas, failures } = await mergePlans(input, pinned);
+    const { plans, deltas, failures, orderFiles, contents, delivered } = await mergePlans(
+      input,
+      pinned,
+    );
     const inherited = inheritedOf(before.data);
     const previousKeys = new Set(before.data.failures.map(({ key }) => key));
     const introduced = inheritedOf({
@@ -448,21 +573,54 @@ export async function mergeCheck(input, deps, { readCanonical, compareSpecSets, 
     }
     const target = specIndex(before.data);
     const candidate = specIndex(after.data);
-    const strict = deltaPreconditions(deltas, target, { allowRealized: false });
-    failures.push(...strict.failures, ...mergeRetirements(target, candidate, deltas));
-    const comparison = compareSpecSets(target, candidate, deltas);
-    if (!comparison.exact) {
-      const staleIds = new Set(strict.failures.map(({ id }) => id));
-      failures.push(
-        ...comparison.failures.filter(({ id }) => !staleIds.has(id)),
-        ...comparison.unrealized
-          .filter(({ id }) => !staleIds.has(id))
-          .map(({ id }) => failure('delta-unrealized', id, `${id}: delta not realized`)),
-      );
+    // A changed delivery order file is the only trigger of the combined path; without one every
+    // delta is judged directly against the target.
+    const combined =
+      orderFiles.length === 0
+        ? null
+        : await combinedChanges(input, pinned, {
+            delivered,
+            plans,
+            orderFiles,
+            contents,
+            target,
+            candidate,
+            specDir: before.data.specDir.path,
+            blocked: failures.length > introduced.length,
+          });
+    let changes;
+    if (combined === null) {
+      const strict = deltaPreconditions(deltas, target, { allowRealized: false });
+      failures.push(...strict.failures, ...mergeRetirements(target, candidate, deltas));
+      const comparison = compareSpecSets(target, candidate, deltas);
+      if (!comparison.exact) {
+        const staleIds = new Set(strict.failures.map(({ id }) => id));
+        failures.push(
+          ...comparison.failures.filter(({ id }) => !staleIds.has(id)),
+          ...comparison.unrealized
+            .filter(({ id }) => !staleIds.has(id))
+            .map(({ id }) => failure('delta-unrealized', id, `${id}: delta not realized`)),
+        );
+      }
+      changes = comparison.changes;
+    } else {
+      failures.push(...combined.failures);
+      changes = combined.changes;
     }
-    const evidence = { plans, inherited, introduced, changes: comparison.changes };
+    const evidence = {
+      plans,
+      inherited,
+      introduced,
+      changes,
+      ...(combined === null
+        ? {}
+        : {
+            deliveryOrder: combined.deliveryOrder,
+            ...(input.publication === undefined ? {} : { authority: 'publication' }),
+          }),
+    };
     if (input.head !== undefined) {
-      await checkSquashPlanBindings(input, pinned, plans, failures);
+      await checkSquashPlanBindings(input, pinned, plans, failures, combined);
       const layoutEvidence =
         failures.length === 0 && plans.length === 0 && input.approvedPlans === undefined
           ? {
@@ -475,14 +633,30 @@ export async function mergeCheck(input, deps, { readCanonical, compareSpecSets, 
       return mergeResult(input, {
         ...evidence,
         ...layoutEvidence,
-        failures: squashFailureStates(failures, deltas, target, candidate),
+        failures: squashFailureStates(
+          failures,
+          combined?.deltas ?? deltas,
+          Boolean(combined?.deltas),
+          target,
+          candidate,
+        ),
         affected: plans.length > 0 || failures.length > 0,
       });
     }
     if (failures.length > 0) return mergeResult(input, { ...evidence, failures });
     let remoteUrlPromise;
     const resolveRemoteUrl = () => (remoteUrlPromise ??= resolveMergeApprovalRemote(input, pinned));
-    for (const plan of plans) {
+    if (combined !== null) {
+      failures.push(
+        ...(input.publication === undefined
+          ? [failure('delta-order-route-unsupported', null, combined.order.file)]
+          : await publicationEvidence(input, combined.order, plans, {
+              runner: pinned.runner,
+              resolveRemoteUrl,
+            })),
+      );
+    }
+    for (const plan of combined === null ? plans : []) {
       const approval = await verifyMergePlanApproval(
         {
           cwd: input.cwd,

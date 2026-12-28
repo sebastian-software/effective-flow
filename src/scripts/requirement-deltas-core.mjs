@@ -1028,9 +1028,23 @@ const INPUT_KEYS = Object.freeze({
   }),
   'merge-check': Object.freeze({
     required: ['cwd', 'tool', 'base', 'candidate', 'route', 'artifactDir'],
-    optional: ['mode', 'runtimeRoot'],
+    optional: ['mode', 'runtimeRoot', 'publication'],
   }),
 });
+
+// The question whether the candidate may be pushed to the pull request of its concept run. `{}` asks
+// before that pull request exists.
+function validPublication({ publication, route }) {
+  return (
+    route === 'forge' &&
+    publication !== null &&
+    typeof publication === 'object' &&
+    !Array.isArray(publication) &&
+    Object.keys(publication).every((key) => key === 'pullRequest') &&
+    (publication.pullRequest === undefined ||
+      (Number.isSafeInteger(publication.pullRequest) && publication.pullRequest > 0))
+  );
+}
 
 function validateInput(operation, input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -1079,6 +1093,11 @@ function validateInput(operation, input) {
     ) {
       fail('INVALID_INPUT', 'artifactDir must be a canonical repository-relative directory', {
         field: 'artifactDir',
+      });
+    }
+    if (input.publication !== undefined && !validPublication(input)) {
+      fail('INVALID_INPUT', 'publication is {} or { pullRequest } and belongs to route forge', {
+        field: 'publication',
       });
     }
   }
@@ -1581,9 +1600,14 @@ const HANDLERS = Object.freeze({
 });
 
 // The delivery adapter establishes integration lineage. This check binds the approved PR
-// archive to the pinned integration pair and compares the requirements at that pair.
+// archive to the pinned integration pair and compares the requirements at that pair. It never takes
+// the publication question. `confirmationEvidence: false` judges a delivery order without reading a
+// stored final confirmation, for the view that offers one.
 export async function checkForgeSquashIntegration(input, deps) {
-  const { head, pullRequest, expectedTarget, approvedPlans, ...pair } = input;
+  const { head, pullRequest, expectedTarget, approvedPlans, confirmationEvidence, ...pair } = input;
+  if (pair.publication !== undefined) {
+    fail('INVALID_INPUT', 'a squash check takes no publication evidence', { field: 'publication' });
+  }
   const mergeInput = { ...pair, tool: 'merge-gate', route: 'forge' };
   validateInput('merge-check', mergeInput);
   if (typeof head !== 'string' || !OBJECT_ID.test(head)) {
@@ -1632,7 +1656,7 @@ export async function checkForgeSquashIntegration(input, deps) {
     }
   }
   return mergeCheck(
-    { ...mergeInput, head, pullRequest, expectedTarget, approvedPlans },
+    { ...mergeInput, head, pullRequest, expectedTarget, approvedPlans, confirmationEvidence },
     { ...deps, fs: deps.fs ?? nodeFs },
     { readCanonical, compareSpecSets, inheritedOf },
   );

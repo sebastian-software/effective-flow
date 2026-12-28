@@ -314,6 +314,10 @@ const QUESTION_INVENTORY = Object.freeze(
     ],
     'shared/plan-approval.md': [
       [
+        'not-a-site: the final confirmation of a concept run is asked by merge-gate, never while planning',
+        "returns one. The final confirmation of a concept run's pull request (`concept-delivery`) is no receipt",
+      ],
+      [
         'not-a-site: intent approval is an interactive-only offer never asked in an unattended run',
         "- **Forgejo:** only a self-confirmation comment by the runner's own proven login whose raw record",
       ],
@@ -483,6 +487,18 @@ const QUESTION_INVENTORY = Object.freeze(
       ],
     ],
     'shared/requirement-deltas.md': [
+      [
+        'not-a-site: the final confirmation of a concept run is asked by merge-gate, never while planning',
+        'before a base sync can authorize delivery, with one exception: when the final confirmation of a',
+      ],
+      [
+        'not-a-site: the final confirmation of a concept run is asked by merge-gate, never while planning',
+        'concept run is the only failure, `concept-delivery` "The confirmation gap" admits one base sync. On',
+      ],
+      [
+        'not-a-site: the final confirmation of a concept run is asked by merge-gate, never while planning',
+        '`final-confirmation`, or a `delta-order-*`, `delta-publication-refused` or `delivery-confirmation-*`',
+      ],
       [
         'not-a-site: P-PUB skips publication before this downstream delivery path is loaded',
         'and `rollback`. Repeat the exact chosen action after confirmation with the returned version as',

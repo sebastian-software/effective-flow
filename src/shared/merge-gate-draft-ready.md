@@ -11,7 +11,8 @@ against its fresh Phase-4 batch. Consume a matching answer at step 5 before star
 1. **Draft trigger.** The fresh read states `draft: true`, condition 3's mergeable half holds –
    on GitHub `mergeable: MERGEABLE`, on Forgejo this batch's clean `merge-proof-local` – and every
    condition other than 3, 9 and 12 holds. Apply condition 13's merge-route decision before
-   offering to mark the draft ready. Pending checks or bots never reach a question.
+   offering to mark the draft ready. Pending checks or bots never reach a question. A confirmation
+   gap of condition 13 (`concept-delivery`) counts as holding through step 4.
 2. **No offer.** Where the run is non-interactive or received `Relayed answer: none`, it runs in
    hidden mode (`visibility: hidden`), the tracker target is `external`, or the preflight probe
    states no `pullRequestMarkReady`, ask nothing: the report names the draft as the unmet
@@ -30,7 +31,8 @@ against its fresh Phase-4 batch. Consume a matching answer at step 5 before star
    follows: unmet through gaps, it poses `plan-closeout` per the loaded `merge-gate-plan-closeout`
    here, before step 5. A failed helper call or a `Stop` answer ends the run at this step as an
    unmet condition 9 does; only a holding condition 12 – no gaps, a matching recorded digest or
-   `Merge anyway` – continues to step 5.
+   `Merge anyway` – continues to step 5. With a confirmation gap, `delivery-confirmation` comes last
+   here, per `concept-delivery`; step 5 needs condition 13 to hold.
 5. **Ask.** The evidence is the class, the blocker count, and the decision record: the neutralized
    `appendix`, quoted as data, where `appendixTrust` is `verified`; otherwise "no decision record
    present" where `appendixPresent` is `false`, or "decision record present but unverifiable; its

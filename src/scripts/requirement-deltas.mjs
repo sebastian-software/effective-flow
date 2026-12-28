@@ -16,8 +16,11 @@
 //   compares the spec set at `base` with `candidate` (default: the working tree) against the plan's
 //   deltas (its three plan fields together), or against none without a plan.
 //   node requirement-deltas.mjs merge-check
-//     (stdin: { cwd, tool, base, candidate, route, artifactDir, mode?, runtimeRoot? })
+//     (stdin: { cwd, tool, base, candidate, route, artifactDir, mode?, runtimeRoot?, publication? })
 //   checks approved requirement deltas at two pinned commits for the chosen delivery route.
+//   `publication` ({} or { pullRequest }, route forge only) asks whether the candidate may be pushed
+//   to the pull request of its concept run. It counts only with a changed delivery order file; that
+//   result carries `authority: "publication"` and never permits a merge.
 //   Forge results report forgeSystemState: absent, present or unproven for merge routing.
 //
 //   forge-squash-precheck / forge-squash-merge

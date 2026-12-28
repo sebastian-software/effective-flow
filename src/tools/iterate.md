@@ -1135,7 +1135,7 @@ when: Phase 4 reports the suite as `SKIPPED (environment: <prerequisite id>)` or
 ### Phase 5: Delivery back (PR mode only)
 
 Outside hidden mode, before step 1 apply "Publication recheck" against the PR's actual base with `mode: pr` and
-`route: forge`. On a stop, retain the commits and checkout and report at Phase 6 via the controlled-stop lifecycle.
+`route: forge`, and with `publication: {"pullRequest":<PR number>}`. On a stop, retain the commits and checkout and report at Phase 6 via the controlled-stop lifecycle.
 In hidden mode check the existing PR identity and look up its local attempt under "Hidden delivery".
 For pending deltas prove that the final head contains the recorded delivery and the previous
 verified PR head, on the same source and target. A pending attempt with unproved lineage stops
@@ -1143,6 +1143,11 @@ the push. The existing delta record follows the verified lineage. A no-delta rec
 previous head cannot authorize the new head; create a fresh receipt only with both no-change
 verdicts at the new head. Check the outgoing commits and every final reply or summary through
 `pending-publication-check` under "Hidden delivery" before its respective write.
+
+```lazy-include
+concept-delivery
+when: a merge check or squash precheck returns `data.deliveryOrder` (also `null`), a plan approval with source `final-confirmation`, or a `delta-order-*`, `delta-publication-refused` or `delivery-confirmation-*` code
+```
 
 1. Push the head branch normally (no force). If the push fails due to diverged remote history:
    stop, report the conflict, overwrite no history, and resolve no threads.
