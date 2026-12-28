@@ -74,12 +74,15 @@ unattended planning.
 
 ## Architecture decisions
 
-Verified against the working tree at `1c2bae72`, the integration branch with package 2 merged.
+Verified against the working tree at `1c2bae72`, the integration branch with package 2 merged, and
+compared again on 2026-12-28 with `d420a541`, where package 3 (pull request #1116) is merged too. That
+comparison came after the plan review and was not reviewed again.
 
 - **A helper of its own, `concept-run.mjs` with `concept-run-core.mjs`, owns the run record.** It
   writes the record that `concept-run-approval-core.mjs` already reads and reuses that module's
   validation. Package 2 fixed the required fields; they keep their names and meaning, and
-  `schemaVersion` stays `1`, because its reader ignores further fields.
+  `schemaVersion` stays `1`, because its reader ignores further fields. Package 3 added the optional
+  `pullRequest`: this package never sets it, and every write, `close` included, keeps it.
 - **The import direction is fixed.** `autopilot-core` imports `concept-run-core`, which imports
   `concept-run-approval-core`; today the first already imports the last. The other way round
   `package-collect` needs a ledger, so its CLI injects the reader that `autopilot-core` exports.
@@ -118,7 +121,7 @@ Verified against the working tree at `1c2bae72`, the integration branch with pac
 | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/scripts/concept-run-core.mjs`                         | new: start check, claim, run record, dispatches, collected plans, notes, package context                                                                                                                                     |
 | `src/scripts/concept-run.mjs`                              | new: JSON CLI over that core                                                                                                                                                                                                 |
-| `src/scripts/concept-run-approval-core.mjs`                | exports its run reader, record validation and plan checks for the new core; behavior unchanged                                                                                                                               |
+| `src/scripts/concept-run-approval-core.mjs`                | exports its record validation and plan checks for the new core; the run reader `readConceptRun` is exported since package 3; behavior unchanged                                                                              |
 | `src/scripts/effective-flow-state-planning-claim-core.mjs` | exports its per-record guard; behavior unchanged                                                                                                                                                                             |
 | `src/scripts/autopilot-core.mjs`                           | source kind `concept-package`, `conceptDispatch` of `run-init`, operation `package-plan-record`, outcome `package-planned`, `RUN_NOT_OPEN` of `run-check` for a closed concept run, ledger retention, exported result reader |
 | `src/scripts/autopilot.mjs`                                | header comment for the new operation                                                                                                                                                                                         |
@@ -145,8 +148,8 @@ Verified against the working tree at `1c2bae72`, the integration branch with pac
 | `test/concept-run-core.test.mjs`                           | new: start check, claim, record, dispatch, collection, context                                                                                                                                                               |
 | `test/concept-package-planning-contract.test.mjs`          | new: entry line, envelope, header lines, check and its two call sites                                                                                                                                                        |
 | `test/autopilot-core.test.mjs`                             | source kind, dispatch, plan record, outcome, pruning                                                                                                                                                                         |
-| `test/concept-run-rules-contract.test.mjs`                 | the exact set of scripts that import the approval helper                                                                                                                                                                     |
-| `test/unattended-planning-contract.test.mjs`               | the two envelope forms                                                                                                                                                                                                       |
+| `test/concept-run-rules-contract.test.mjs`                 | the exact set of scripts that import the approval helper: `concept-run-core.mjs` joins the three of today                                                                                                                    |
+| `test/unattended-planning-contract.test.mjs`               | the two envelope forms; its fixed inventory of question lines, for new lines in the planning fragments                                                                                                                       |
 | `test/execution-profile-contract.test.mjs`                 | the two scripts in its exact list                                                                                                                                                                                            |
 | `test/workflow-contract-tests.test.mjs`                    | the exact test selection of the new and changed sources                                                                                                                                                                      |
 | `test/model-tiers-contract.test.mjs`                       | the new spawn site, where the roster is exact                                                                                                                                                                                |
@@ -166,7 +169,8 @@ Verified against the working tree at `1c2bae72`, the integration branch with pac
      its first own blocker only; the settings are always all reported. Whether the branch exists is
      checked at the dispatch.
    - On Gitea the result also has the notice `no-verified-merge-route`, which blocks nothing: a PR with
-     requirement changes must be merged by hand there. The sentence comes from package 3's fragment.
+     requirement changes must be merged by hand there. The sentence for the user is the **Gitea notice** in
+     `requirement-deltas` "Qualified forge squash"; no second copy is written.
 2. **Opening** (`open`).
    - It reads the claim first and acts by what it finds. This reading and the start check run without
      the guard and write nothing. Only a `ready` result creates the claim directory and takes the
@@ -185,7 +189,7 @@ Verified against the working tree at `1c2bae72`, the integration branch with pac
      last and create-only, so a run without it does not exist for any reader.
    - The concept is read once: the bytes it fixes are the bytes whose digest the approval must match.
      The time of the approval comes from `verify` with `includeReceiptSnapshot`.
-3. **Run record.** Beside package 2's fields it holds the observer (host and thread ID), the
+3. **Run record.** Beside the fields of packages 2 and 3 it holds the observer (host and thread ID), the
    integration branch, the forge repository, the start time and one entry per package.
 
    | Package field  | Content                                                                        |
@@ -212,7 +216,8 @@ Verified against the working tree at `1c2bae72`, the integration branch with pac
    | `implementing`    | dispatch closed as lost                                            | `planned`      |
 
    `package-reject` is for a collected plan that can no longer be used: it changed or disappeared, or
-   the observer's `approve` refused it, for example because of requirement deltas. The package can
+   the observer's `approve` refused it, for example because its requirement deltas failed the precheck
+   against the integration branch. The package can
    then be planned again.
 
    Every change out of `planning` also closes the dispatch with its result. Every writing operation
@@ -283,7 +288,9 @@ Verified against the working tree at `1c2bae72`, the integration branch with pac
      a verdict other than `within-concept` or `extension-unavoidable`. The plan must be open, reviewed
      as `Approved`, without open points, with a valid approval view, and carry the run's concept
      package and base branch. The checkout must be the one proven at `run-init`. The ledger then holds
-     path, hash, verdict and reason. Requirement deltas do not stop the record.
+     path, hash, verdict and reason. Well-formed requirement deltas do not stop the record.
+     Malformed ones make the approval view invalid (`requirement-deltas-invalid`) and do. The precheck
+     against the Base branch stays with the observer's `approve`.
    - A `concept-package` source closes only with `package-planned` or `no-pull-request`, and no other
      source may use `package-planned`. That outcome needs the recorded plan, allows no blocker and
      has no PR number. The consistency check of closed ledgers follows the same rule.
@@ -354,34 +361,24 @@ the implementation claim: the dispatch already makes the thread the only one for
 
 ### Shared files with work package 3
 
-Both packages depend only on package 2 and are planned at the same time. The column for package 3
-follows its unpublished draft of 2026-12-27, "Combined requirement changes and final confirmation of a
-concept run", and must be compared with its published plan before the second implementation starts.
+Package 3 is merged into the integration branch since 2026-12-28 (`d420a541`, pull request #1116), so
+the recommended order, package 3 first, is met. This package starts from that commit or a later one.
+The table compares it with the merged code.
 
-| File or contract                                                                                                       | Package 4                                                        | Package 3                                                                          | Conflict |
-| ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------- | -------- |
-| `src/scripts/concept-run-approval-core.mjs`                                                                            | exports readers, record validation and plan checks               | observer approval of plans with deltas, gate `publication`, reader for closed runs | real     |
-| `src/shared/concept-run-rules.md`, `test/concept-run-rules-contract.test.mjs`                                          | pointer to the concept check, dispatch line, set of importers    | section "Observer approval", the new gate                                          | small    |
-| `src/scripts/autopilot-core.mjs`                                                                                       | source kind, dispatch, plan record, outcome                      | no change                                                                          | none     |
-| Run record `run.json`                                                                                                  | writes it; keeps package 2's fields when a run closes            | reads package 2's fields, also after closing                                       | contract |
-| Run directory `concept-runs/<conceptRunId>/`                                                                           | adds `dispatches/`; `close` deletes nothing                      | adds `confirmations/`, needed until the merge                                      | contract |
-| Observer approval                                                                                                      | records plans with deltas; the approval itself stays package 2's | accepts plans with deltas after a passed precheck                                  | contract |
-| `**Base branch:**` of a package plan                                                                                   | always the integration branch                                    | the precheck reads the branch through this header                                  | contract |
-| Gitea sentence                                                                                                         | shows it in the start check                                      | defines it in `src/shared/concept-delivery.md`                                     | contract |
-| Order of plans in the PR                                                                                               | not defined; the record holds dependencies only                  | tracked order file, written by its own helper                                      | none     |
-| `docs/system/glossary.md`, `docs/developer-guide/build-system.md`                                                      | three terms, helper text                                         | two terms, helper text                                                             | textual  |
-| `build.mjs`, `scripts/distribution-smoke.mjs`, `scripts/workflow-contract-tests.mjs` and the tests with the same lists | two scripts, three fragments                                     | two scripts, one fragment                                                          | textual  |
+| File or contract                                                                                                                                                                       | State after package 3                                                                                                              | Consequence for package 4                                                      |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `src/scripts/concept-run-approval-core.mjs`                                                                                                                                            | exports `readConceptRun`, which also returns closed runs; `approve` accepts plans with deltas after a precheck; gate `publication` | uses that reader; exports only the record validation and the plan checks       |
+| Run record `run.json`                                                                                                                                                                  | optional `pullRequest`, a positive integer; a run without it cannot push to its pull request                                       | never sets it; every write and `close` keep it                                 |
+| Run directory `concept-runs/<conceptRunId>/`                                                                                                                                           | holds `confirmations/`, needed until the merge                                                                                     | adds `dispatches/`; `close` deletes nothing                                    |
+| Observer approval                                                                                                                                                                      | malformed deltas or a failed precheck are refused with `APPROVAL_REFUSED` and a repair                                             | the record refuses malformed deltas; `package-reject` covers a failed precheck |
+| `**Base branch:**` of a package plan                                                                                                                                                   | the precheck reads the branch through this header                                                                                  | always the integration branch                                                  |
+| Gitea notice                                                                                                                                                                           | stands in `requirement-deltas`, not in `concept-delivery`                                                                          | is referenced there                                                            |
+| `src/shared/concept-run-rules.md`                                                                                                                                                      | section "Observer approval" changed                                                                                                | changes other sections only                                                    |
+| `test/concept-run-rules-contract.test.mjs`                                                                                                                                             | exact set of three importers                                                                                                       | adds the fourth                                                                |
+| `build.mjs`, `scripts/distribution-smoke.mjs`, `scripts/workflow-contract-tests.mjs`, the tests with the same lists, `docs/system/glossary.md`, `docs/developer-guide/build-system.md` | its own entries are in                                                                                                             | adds entries beside them                                                       |
 
-The requirement-delta cores, `plan-approval-core.mjs`, `merge-gate` and `iterate` belong to package 3
-alone.
-
-**Recommended order: package 3 first, then package 4.** Package 3 changes what an observer approval may
-cover and how closed runs are read; package 4 exports and builds on exactly these readers. The Gitea
-sentence then exists too. Package 3's draft recommends the same order.
-
-The other order also works: package 4 then exports package 2's reader, writes the Gitea sentence into
-its own fragment, and package 3 changes the reader below its new consumer. The two packages should not
-be implemented at the same time.
+`src/scripts/autopilot-core.mjs`, `autopilot`, `plan` and the planning fragments are unchanged by
+package 3. The delivery order file is written by package 3's helper; this package does not touch it.
 
 ### Edge cases
 
@@ -422,6 +419,8 @@ be implemented at the same time.
 - [ ] Each row of the claim table in step 2 has a test, and so has a `close` that broke off between
       record and claim.
 - [ ] Every writing operation refuses another thread with `NOT_OBSERVER`.
+- [ ] A `pullRequest` in the run record is unchanged after every writing operation and after `close`, and
+      package 3's `readConceptRun` still returns the closed run with it.
 - [ ] A package with an unfinished dependency, or with an unresolved dispatch, is not handed out.
 - [ ] A thread with a wrong run, package or dispatch, a used or replaced dispatch, a closed run, or a
       checkout that is dirty, the main checkout or at another commit is refused before any ledger
@@ -436,8 +435,9 @@ be implemented at the same time.
 - [ ] `run-check` returns `RUN_NOT_OPEN` for a ledger of a closed concept run or a lost dispatch, and
       `run-close` with `no-pull-request` still closes that ledger.
 - [ ] `package-plan-record` refuses a plan that changed after its hash was taken, and any verdict but
-      the two allowed ones. It also refuses an invalid approval view and another checkout than the
-      one proven at `run-init`.
+      the two allowed ones. It also refuses an invalid approval view, malformed requirement deltas
+      included, and another checkout than the one proven at `run-init`. A plan with well-formed deltas
+      is recorded.
 - [ ] A `concept-package` source closes only with its two outcomes, no other source with
       `package-planned`, and the closed ledger counts as consistent without a PR number.
 - [ ] `package-planned` is refused without a recorded plan, with a blocker, and for a plan with a wrong
@@ -466,8 +466,8 @@ be implemented at the same time.
 - The real run uses the checkout's build. The maintainer writes the run approval in an interactive
   session, because package 2's guard requires a person. The observer calls follow the helper section of
   the build-system guide.
-- `pnpm eval all verify` lists the evidence this change outdates (expected: `iterate` and `merge-gate`,
-  already outdated by package 2). Recording new evidence is a separate decision.
+- `pnpm eval all verify` lists the evidence this change outdates (already
+  outdated after package 3: `merge-gate`, `iterate`, `next-steps` and `focus`; absent: `build-context`). Recording new evidence is a separate decision.
 
 ## Assumptions and open points
 
@@ -486,7 +486,8 @@ be implemented at the same time.
   `run-init`; the observer loop and its instructions, thread launch, integration branch, the
   route of the `implement` stage and the state `done`, takeover and new start with their proof that old
   threads ended, publication of the plan from the planning worktree and that worktree's removal,
-  display and cleanup of runs, and the takeover of plans with S-CRD or S-CRC decisions after a run
+  display and cleanup of runs, writing `pullRequest` before any further push and keeping the run
+  directory while that pull request is open, and the takeover of plans with S-CRD or S-CRC decisions after a run
   closed.
 - **For package 10:** the host rule of the start check, which admits only T3 Code.
 
