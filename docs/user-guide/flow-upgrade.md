@@ -6,14 +6,17 @@ capability specs, converts open plans and concepts, and delivers a reviewed cand
 ADRs and archived plans remain intact. Empty specs are valid: observed behavior or a draft plan
 alone does not become a requirement.
 
-This describes the package 11 implementation path. Pilot acceptance and the 2.0 release are
-separate pending work; availability in a published installation depends on that release.
+Every repository that already holds code needs this step once, on first use of Effective Flow 2.0
+too; until then, most tools stop. A genuinely new project is prepared with `setup` alone (see
+[Prepare your repository](getting-started.md#prepare-your-repository)).
 
 ## Before you start
 
-Use a build containing `flow-upgrade` in the project checkout, with a readable Git repository and
-its configuration. For a remote delivery, fetch access and the configured forge permissions are
-needed to inventory and deliver there. Be available to review individual decisions and the final
+Use Effective Flow 2.0 or newer in the project checkout, with a readable Git repository. On first
+use, start with `/effective-flow setup`, which hands its settings over to this tool. Commit the
+`.gitignore` change from `setup` before you confirm the migration; a local merge also needs the
+target branch checked out and clean. For a remote delivery, fetch access and the configured forge
+permissions are needed to inventory and deliver there. Be available to review individual decisions and the final
 candidate: an unattended run stops before an unapproved action. Resolve invalid configuration
 with `/effective-flow setup` first. The structure gate admits this tool for migration-required or
 unavailable-evidence states, but does not bypass unsupported configuration.

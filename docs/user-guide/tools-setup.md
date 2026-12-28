@@ -332,8 +332,9 @@ exists yet – setup classifies the repository read-only before it asks its conf
 - **Eligible:** no tracked file beyond a bootstrap set (readme, licence, ignore and editor files,
   agent instructions, concepts, the setup ADR) and no Effective Flow structure. Setup asks once
   whether this is a **New project** or an **Existing product**.
-- **Established:** tracked product files or existing plans or system state. Setup asks nothing,
-  continues as usual and points in one line to the coming `flow-upgrade`.
+- **Established:** tracked product files or existing plans or system state. Setup asks no
+  classification question, collects the delivery settings and hands them with the visibility to
+  [`flow-upgrade`](flow-upgrade.md), without writing a configuration.
 - **Ambiguous:** for example only untracked product files, or tracked files that are neither
   bootstrap nor clearly product, such as a `CONTRIBUTING.md` or a `.github/` folder. Setup names
   the evidence and asks **Existing product** or **Stop to review**; it never offers New project
@@ -345,8 +346,8 @@ configuration); they appear in the before/after list. The summary then points to
 `/effective-flow concept` and, once the concept is elaborated and approved, to
 `/effective-flow foundation <concept file>`. A run that cannot ask never writes the rows, and a
 repository that already has a configuration is never classified. After a wrong "Existing product"
-answer or an unattended setup, remove the setup ADR (or the hidden setup file) before any other
-Effective Flow structure exists and run setup again. Details:
+answer or an unattended setup, running setup again is enough as long as `flow-upgrade` has not
+delivered anything, because this path writes no configuration. Details:
 [Structure initialization](../developer-guide/configuration.md#structure-initialization-structureinitialization).
 
 ### Hidden mode

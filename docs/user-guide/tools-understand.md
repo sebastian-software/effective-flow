@@ -86,14 +86,14 @@ project** and its first plan.
 **When to use:** After `setup` recorded the repository as a new project (see
 [Setup](tools-setup.md#new-project-or-existing-product)) and the concept is `Elaborated` with a
 current intent approval. An existing product is not founded this way; it moves to the new structure
-through the coming `flow-upgrade`.
+through [`flow-upgrade`](flow-upgrade.md).
 
 **Typical call:** `/effective-flow foundation docs/concept/2026-12-08-volunteer-scheduling.md`.
 Without an argument the tool lists the elaborated concepts and asks.
 
 **Admission:** The configuration must carry setup's new-project row
 `structure.initialization | greenfield`; without it the tool stops with `not-a-new-project` and
-points to `setup` for a new project or the coming `flow-upgrade` for an existing product. The
+points to `setup` for a new project or `flow-upgrade` for an existing product. The
 concept must carry `Elaborated` and its approval must verify as `approved`. A draft or unclear
 status sends you to `/effective-flow review <concept file>`; a stale or absent approval asks you to
 approve the current view there; a missing concept points to `/effective-flow concept`; anything
