@@ -1,6 +1,6 @@
 # Sequential unattended concept run on T3 Code
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Concept package:** 2026-12-27-unattended-concept-delivery-with-autopilot#6
@@ -653,3 +653,74 @@ The counts cover both passes. The findings that shaped the plan most:
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Result:** `autopilot <concept-file>` on T3 Code takes an approved concept through its work packages, one
+after another, to one draft pull request, and an interrupted run continues with the same command. The code,
+the instructions, the documentation and the automated tests are complete. **The feature has not been tried
+in real threads.**
+
+**Open acceptance criteria.** Runs A to E have not been made, on Claude or on Codex. The maintainer decided
+on 2026-12-28 to merge this package into the concept's integration branch first and to make the runs
+afterwards. Corrections they show to be necessary go into a follow-up pull request. These criteria are not
+met, and no unit test replaces them:
+
+- a run with dependent, blocked and skipped packages ends in the right draft (run A);
+- an interrupted run continues in the same pull request (run B);
+- a private security finding leaves the remote branch and the pull request unchanged (run C);
+- a package thread waits for test capacity and then delivers (run D);
+- on Codex, the observer tells a thread that still works from one that ended (run E);
+- the rule in `concept-run-thread-wait` has the wording that these runs followed.
+
+Run A should pass on both providers before work package 7 is implemented. The table in
+`docs/developer-guide/t3-unattended-run-acceptance.md` still says "not run yet" for every run.
+
+**Architecture decisions:** as planned, recorded in `docs/adr/one-integration-branch-per-concept.md` and
+`docs/adr/concept-run-record.md`. The run record and its next step are in `src/scripts/concept-run-core.mjs`,
+the Git work and the report in `src/scripts/concept-integration-core.mjs`. The observer follows
+`src/shared/autopilot-concept-run.md` and the four fragments beside it.
+
+**Deviations from the plan:**
+
+- `note-add` is removed. Only the collection of a package writes notes.
+- The helpers have more operations than the plan names, among them `package-wait`, `package-rework`,
+  `pull-request-intent`, `security-stop`, `final-check-record`, `base-merge` and `remove-plans`.
+- The pull request body is updated through the provider helper with its hash guard, not through T3's tool.
+- The archived plan is scanned after the integration and before the push.
+- Package worktrees belong to T3, so `cleanup` never removes them.
+- After a run was pruned, its leftover integration branch refuses a new start until the user deletes or
+  renames it.
+- When the observer never learned the ID of a package thread, it searches by title. If the thread cannot be
+  found, only the user's reply with its ID, or the statement that it no longer exists, lets the run go on.
+
+**Validation:** There is no valid complete local run of `pnpm test`. The one local run had 10,131 of 10,154
+tests passed, 19 skipped and 4 failed because the container reached its memory limit; the four passed alone
+afterwards. Later corrections were checked only with targeted runs, all without a failure:
+
+- `pnpm agent:check --threads=2`, `node build.mjs`, `pnpm test:distribution` and the README check
+- `pnpm test:workflow-contracts` for the 93 changed files: 4,599 passed, 7 skipped
+- the 21 changed test files: 1,134 passed
+
+The CI of the pull request ran the complete suite on commit `6ffbdc8e`, which holds the whole
+implementation, and all eight checks passed.
+
+**Eval evidence:** `pnpm eval all verify` exits 0 without an integrity error. It reports stale evidence in
+`merge-gate`, `iterate`, `next-steps` and `focus`, and missing evidence for three `merge-gate` and ten
+`build-context` scenarios. Recording new evidence is a separate decision.
+
+## Review findings
+
+**Date:** 2026-12-28
+**Reviewer:** one reviewer for scripts and tests, one for prompt fragments and documentation: one full
+review, a full pass after the first correction and re-checks of each later one. The last re-check found
+nothing new.
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    46 |
+| Open / Not implemented |     0 |
+
+One optional suggestion, to split the two large helper cores, was closed without a change.
