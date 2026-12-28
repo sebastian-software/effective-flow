@@ -153,6 +153,8 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'capture-core.mjs',
   'capture.mjs',
   'claude-settings-core.mjs',
+  'concept-delivery-core.mjs',
+  'concept-delivery.mjs',
   'concept-facts-core.mjs',
   'concept-facts.mjs',
   'concept-run-approval-core.mjs',

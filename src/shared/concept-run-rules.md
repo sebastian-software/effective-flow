@@ -106,12 +106,15 @@ approves its own plan. `concept-run-approval.mjs` takes one JSON object on stand
   with `verdict` `within-concept` or `extension-unavoidable` from the separate reviewer and `reason`
   at most 300 characters. Any other role is refused with `OBSERVER_APPROVAL_FORBIDDEN`. It needs an
   open run and an open plan of exactly that concept and package, with zero open points, the review
-  result `Approved` and a valid approval view. A plan with requirement deltas is refused with
-  `requirement-deltas-unsupported`.
+  result `Approved` and a valid approval view. The requirement deltas of a plan must pass their
+  precheck against its Base branch; otherwise `APPROVAL_REFUSED` carries the precheck's code as
+  `blocker` and its `repair`.
 - `verify`: `{"runtimeRoot","cwd","conceptRunId","package","artifactDir","file","gate"}`, with `gate`
-  `entry` or `pre-delivery` and, at `pre-delivery` only, `commit`. The state is `approved`, `absent`,
-  `stale`, `invalid` or `blocked`; a missing or closed run is `blocked` with `run-not-open`. `entry`
+  `entry`, `pre-delivery` or `publication` and, except at `entry`, `commit`. The state is
+  `approved`, `absent`, `stale`, `invalid` or `blocked`; a missing or closed run is `blocked` with `run-not-open`. `entry`
   also compares the hash of the whole plan file, `pre-delivery` only the view digest at that commit.
+  `publication` is `pre-delivery` for a push to the run's pull request (`concept-delivery`): a closed
+  run and a changed concept still count.
 
 The printed line is `Observer approval: <state> (<run-id>#<package>, <digest prefix>)`. Only the
 helper decides the state; an implementing run never calls either operation, because `intent-gate`

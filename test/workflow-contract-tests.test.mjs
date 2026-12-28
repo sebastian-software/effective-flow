@@ -213,12 +213,21 @@ const expectedPaths = {
     'setup-status-core',
     'structure-gate',
   ],
+  'src/scripts/concept-delivery.mjs': [...scriptScans, 'concept-delivery-core'],
+  'src/scripts/concept-delivery-core.mjs': [
+    ...scriptScans,
+    'concept-delivery-core',
+    'plan-approval-core',
+    'requirement-deltas',
+    'requirement-deltas-core',
+  ],
   'src/scripts/concept-facts.mjs': [...scriptScans, 'concept-facts-core'],
   'src/scripts/concept-facts-core.mjs': [...scriptScans, 'concept-facts-core'],
   'src/scripts/concept-run-approval.mjs': [...scriptScans, 'concept-run-approval-core'],
   'src/scripts/concept-run-approval-core.mjs': [
     ...scriptScans,
     'autopilot-core',
+    'concept-delivery-core',
     'concept-run-approval-core',
   ],
   'src/scripts/config-resolve-core.mjs': [
@@ -401,6 +410,7 @@ const expectedPaths = {
     'remote-tracker',
   ],
   'src/scripts/requirement-deltas-merge-core.mjs': [
+    'concept-delivery-core',
     'concept-run-rules-contract',
     'plan-approval-core',
     'process-runner',
@@ -435,6 +445,7 @@ const expectedPaths = {
     'validation-environment-fallback-contract',
   ],
   'src/shared/caller-owned-commit.md': [...sharedScans, 'iterate-quick-validation-contract'],
+  'src/shared/concept-delivery.md': [...sharedScans],
   'src/shared/concept-run-rules.md': [...sharedScans, 'scored-decisions-contract'],
   'src/shared/config-migration.md': [...sharedScans, 'execution-location-contract'],
   'src/shared/deferred-gate-continuation.md': [...sharedScans, 'merge-gate-eval'],

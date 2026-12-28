@@ -10,7 +10,8 @@
 // Operations (one JSON object in, one `{ ok, operation, data | error }` envelope out):
 // - `approve` (local write): records the approval of a finished, reviewed plan of the run's concept.
 // - `verify` (reads only): the decision `{ state, approver, conceptRunId, package, digest, ... }` at
-//   the `entry` gate (whole file and view) or the `pre-delivery` gate (view, read from `commit`).
+//   the `entry` gate (whole file and view), the `pre-delivery` gate (view, read from `commit`) or
+//   the `publication` gate (as `pre-delivery`, but a closed run and a changed concept still count).
 // - `concept-read` (reads only): the path of the run's fixed concept copy after checking its hash.
 //
 // The run record `<RUNTIME_STATE_ROOT>/.effective-flow/concept-runs/<conceptRunId>/run.json` is only
@@ -21,6 +22,7 @@ import * as fsPromises from 'node:fs/promises';
 import path from 'node:path';
 import { MAX_CONCEPT_BYTES, conceptFacts } from './concept-facts-core.mjs';
 import {
+  PRE_OFFER_CHECKS,
   PlanApprovalError,
   SERIALIZATION_VERSION,
   approvalDigest,
@@ -35,6 +37,7 @@ import {
   runtimeContext,
 } from './plan-approval-core.mjs';
 import { classifyPlanText, conceptNameValid } from './plan-lint-core.mjs';
+import { DELTA_DATA_PREAMBLE } from './requirement-deltas-parse-core.mjs';
 import {
   RUNTIME_STATE_DIR,
   RuntimeStateError,
@@ -49,7 +52,7 @@ export const CONCEPT_RUN_FILE = 'run.json';
 export const CONCEPT_RUN_SCHEMA_VERSION = 1;
 export const CONCEPT_RUN_ID = /^cr-\d{8}T\d{6}Z-[0-9a-f]{8}$/;
 export const OBSERVER_VERDICTS = Object.freeze(['within-concept', 'extension-unavoidable']);
-export const OBSERVER_GATES = Object.freeze(['entry', 'pre-delivery']);
+export const OBSERVER_GATES = Object.freeze(['entry', 'pre-delivery', 'publication']);
 export const MAX_REASON_LENGTH = 300;
 
 const APPROVER = 'observer';
@@ -210,6 +213,8 @@ function runRecordValid(record, conceptRunId) {
     record.conceptRunId === conceptRunId &&
     ['open', 'closed'].includes(record.status) &&
     typeof record.repository === 'string' &&
+    (record.pullRequest === undefined ||
+      (Number.isSafeInteger(record.pullRequest) && record.pullRequest > 0)) &&
     isObject(concept) &&
     conceptNameValid(concept.artifactId) &&
     canonicalTime(concept.approvedAt) &&
@@ -233,10 +238,10 @@ function localIdentity(context, cwd) {
   return repositoryIdentity(context, cwd, { kind: 'run-concept' });
 }
 
-// The run a call names, judged once for all operations: `{ context, directory, repository, record,
-// blocker }`. `blocker` is null only for an open, well-formed run of this repository, and `record`
-// is null with every other blocker. The checkout and the runtime root must be the same repository.
-async function readRun(input, deps) {
+// The run a call names, open or closed: `{ context, directory, repository, record, blocker }`.
+// `blocker` is null only for a well-formed run of this repository, and `record` is null with every
+// other blocker. The checkout and the runtime root must be the same repository.
+async function readRecordedRun(input, deps) {
   const context = await runtimeContext(input, deps.runner);
   let cwdReal;
   try {
@@ -258,8 +263,27 @@ async function readRun(input, deps) {
     return { ...run, blocker: 'run-record-invalid' };
   }
   if (record.repository !== repository) return { ...run, blocker: 'repository-mismatch' };
-  if (record.status !== 'open') return { ...run, blocker: 'run-not-open' };
   return { ...run, record, blocker: null };
+}
+
+// `readRecordedRun` for the callers that need an open run: a closed one is `run-not-open`.
+async function readRun(input, deps) {
+  const run = await readRecordedRun(input, deps);
+  if (run.blocker !== null || run.record.status === 'open') return run;
+  return { ...run, record: null, blocker: 'run-not-open' };
+}
+
+// The reader of a run for `concept-delivery-core.mjs`, closed runs included. The run ID is checked
+// before any path is built from it; a runtime root or checkout that cannot be resolved throws.
+export async function readConceptRun(input, deps = {}) {
+  if (!validConceptRunId(input.conceptRunId)) {
+    fail('INVALID_INPUT', 'conceptRunId is not a concept run ID', { field: 'conceptRunId' });
+  }
+  return readRecordedRun(input, {
+    runner: deps.runner,
+    fs: deps.fs ?? nodeFs,
+    fsPromises: deps.fsPromises ?? fsPromises,
+  });
 }
 
 const RUN_REFUSALS = Object.freeze({
@@ -329,10 +353,32 @@ function planBlocker(text, view, { concept, packageNumber }) {
   if (plan.status !== 'open') return 'plan-not-open';
   if (plan.openPoints !== 0) return 'plan-open-points';
   if (plan.reviewResult !== 'approved') return 'plan-review-not-approved';
-  // How an observer approval counts for recorded requirements is not defined yet, so any deltas
-  // section, a malformed one included, is refused.
-  if (normativePayloadFromText(text).deltas !== null) return 'requirement-deltas-unsupported';
   return view.offer === 'ready' ? null : view.blocker;
+}
+
+// The refusal details of a plan whose requirement deltas do not parse or fail the injected precheck
+// against the plan's Base branch, or null: the blocker is the precheck's own code, and a missing
+// precheck fails closed. A plan without deltas passes.
+async function deltaRefusal(text, view, cwd, deps) {
+  if (view.deltaFailures !== undefined) {
+    const { deltaFailures: failures, blocker } = view;
+    return { blocker, repair: failures[0].repair, failures };
+  }
+  const { payload } = normativePayloadFromText(text);
+  for (const check of PRE_OFFER_CHECKS) {
+    const result = await check({
+      kind: 'plan',
+      payload,
+      text,
+      cwd,
+      runner: deps.runner,
+      precheck: deps.precheckDeltas,
+    });
+    if (result !== null && result.passed !== true) {
+      return { blocker: result.blocker, repair: result.repair, failures: result.failures };
+    }
+  }
+  return null;
 }
 
 async function approveOperation(input, deps) {
@@ -361,7 +407,14 @@ async function approveOperation(input, deps) {
     concept: concept.artifactId,
     packageNumber: input.package,
   });
-  if (blocker !== null) refuse(blocker);
+  if (blocker !== null && blocker !== 'requirement-deltas-invalid') refuse(blocker);
+  const deltas = await deltaRefusal(artifact.text, view, artifact.cwdReal, deps);
+  if (deltas !== null) {
+    fail('APPROVAL_REFUSED', 'the observer cannot approve the requirement deltas of this plan', {
+      ...deltas,
+      preamble: [...DELTA_DATA_PREAMBLE],
+    });
+  }
   const approval = {
     schemaVersion: APPROVAL_SCHEMA_VERSION,
     approver: APPROVER,
@@ -412,7 +465,8 @@ function approvalWellFormed(approval) {
 }
 
 // The state of a stored approval against the run and the plan as read. `stored` is null for a
-// missing file and undefined for an unreadable one. `fileSha256` is null where only the view counts.
+// missing file and undefined for an unreadable one. `fileSha256` is null where only the view counts,
+// and `conceptDigest` where a changed concept no longer matters.
 export function decideObserverApproval(stored, expected) {
   if (stored === null) return { state: 'absent' };
   if (!approvalWellFormed(stored)) return { state: 'invalid', blocker: 'approval-malformed' };
@@ -428,7 +482,7 @@ export function decideObserverApproval(stored, expected) {
     return { state: 'invalid', blocker: 'approval-serialization-unsupported' };
   }
   if (
-    stored.conceptDigest !== expected.conceptDigest ||
+    (expected.conceptDigest !== null && stored.conceptDigest !== expected.conceptDigest) ||
     stored.viewDigest !== expected.viewDigest ||
     (expected.fileSha256 !== null && stored.fileSha256 !== expected.fileSha256)
   ) {
@@ -440,14 +494,18 @@ export function decideObserverApproval(stored, expected) {
 async function verifyOperation(input, deps) {
   requireInput('verify', input);
   requireOneOf(input, 'gate', OBSERVER_GATES);
-  const atCommit = input.gate === 'pre-delivery';
+  const publication = input.gate === 'publication';
+  const atCommit = input.gate !== 'entry';
   if (atCommit !== (input.commit !== undefined)) {
-    fail('INVALID_INPUT', 'commit is required at pre-delivery and only there', { field: 'commit' });
+    fail('INVALID_INPUT', 'commit is required at pre-delivery and publication and only there', {
+      field: 'commit',
+    });
   }
   if (atCommit && (typeof input.commit !== 'string' || !COMMIT.test(input.commit))) {
     fail('INVALID_INPUT', 'commit must be a full lower-case object ID', { field: 'commit' });
   }
-  const run = await readRun(input, deps);
+  // A publication after the run closed still pushes to the pull request of that run.
+  const run = await (publication ? readRecordedRun : readRun)(input, deps);
   const result = (decision, digest, artifactId) => {
     const data = {
       state: decision.state,
@@ -481,7 +539,8 @@ async function verifyOperation(input, deps) {
     conceptRunId: input.conceptRunId,
     package: input.package,
     repository: run.repository,
-    conceptDigest: run.record.concept.approvalDigest,
+    // A restart with a new concept leaves the finished packages as they are.
+    conceptDigest: publication ? null : run.record.concept.approvalDigest,
     planId: artifact.artifactId,
     viewDigest: digest,
     fileSha256: atCommit ? null : artifact.bytesHash,
@@ -525,6 +584,7 @@ export async function executeOperation(operation, input = {}, deps = {}) {
       fs: deps.fs ?? nodeFs,
       fsPromises: deps.fsPromises ?? fsPromises,
       now: deps.now ?? (() => Date.now()),
+      precheckDeltas: deps.precheckDeltas,
     });
     return { ok: true, operation, data };
   } catch (error) {

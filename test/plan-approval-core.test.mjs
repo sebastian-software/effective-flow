@@ -2376,6 +2376,62 @@ test('squash receipt: requires local confirmation and a readable matching pull r
   assert.equal((await verify()).blocker, 'receipt-required');
 });
 
+// Invariant: only the offer of a new confirmation lists a withdrawal by a deleted account; the squash
+// check and a receipt never pass beside one.
+test('squash confirmation: a withdrawal by a deleted account is listed only for the offer', async (t) => {
+  const world = createWorld(t);
+  const archive = `${PLAN_DIR}/archive/${ARTIFACT_ID}.md`;
+  mkdirSync(join(world.repo, PLAN_DIR, 'archive'));
+  await world.confirm();
+  world.git('mv', PLAN_FILE, archive);
+  world.git('commit', '-m', 'archive approved plan');
+  const commit = world.git('rev-parse', 'HEAD');
+  world.forge.commits.push(commit);
+  const verify = (confirmation) =>
+    verifySquashPlanReceipt(
+      world.input({ file: archive, commit, pullRequest: 9 }),
+      {
+        planPath: PLAN_FILE,
+        digest: DIGEST,
+        remoteUrl: REMOTE_URL,
+        target: 'main',
+        ...(confirmation === undefined
+          ? {}
+          : { confirmation: { digest: DIGEST, ...confirmation } }),
+      },
+      world.deps(),
+    );
+  const time = '2026-12-10T13:00:00Z';
+  const withdraw = (login, extra = {}) =>
+    ghComment(7, login, `withdraw-intent ${DIGEST}`, {
+      createdAt: time,
+      updatedAt: time,
+      ...extra,
+    });
+  const offer = { state: 'absent', listWithdrawals: true };
+  const stored = { state: 'approved', time: '2026-12-10T12:00:00Z', listWithdrawals: false };
+
+  world.forge.comments = [withdraw('ghost', { author: null })];
+  const listed = await verify(offer);
+  assert.equal(listed.blocker, 'confirmation-required');
+  assert.deepEqual(
+    listed.withdrawals.map(({ author, time: at }) => [author, Date.parse(at)]),
+    [[null, Date.parse(time)]],
+  );
+  for (const confirmation of [stored, undefined]) {
+    const checked = await verify(confirmation);
+    assert.equal(checked.blocker, 'forge-evidence-missing');
+    assert.equal(checked.withdrawals, undefined);
+  }
+
+  // Any other author that cannot be established still blocks the offer.
+  world.forge.comments = [withdraw('dave', { author: { login: 'dave' } })];
+  world.forge.permissions.dave = 'write';
+  assert.equal((await verify(offer)).blocker, 'forge-evidence-missing');
+  world.forge.comments = [withdraw('carol')];
+  assert.equal((await verify(offer)).blocker, 'approver-permission-unavailable');
+});
+
 test('verify: a withdrawal on the pull request revokes an approved receipt; an older or unauthorized one does not', async (t) => {
   const world = createWorld(t);
   await world.confirm();

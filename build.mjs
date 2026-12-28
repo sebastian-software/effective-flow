@@ -278,6 +278,8 @@ const RUNTIME_SCRIPT_FILES = [
   'flow-upgrade-ledger-core.mjs',
   'flow-upgrade-record-core.mjs',
   'flow-upgrade-tracker-core.mjs',
+  'concept-delivery.mjs',
+  'concept-delivery-core.mjs',
   'concept-facts.mjs',
   'concept-facts-core.mjs',
   'concept-run-approval.mjs',

@@ -9,8 +9,8 @@
 // `approve` records the observer's approval of one plan for one package of an open concept run and
 // fails with `OBSERVER_APPROVAL_FORBIDDEN` (exit 3) unless `role` is `observer`. `verify` returns the
 // decision, always `approver: observer`, and its `Observer approval:` line; `commit` belongs to
-// `gate: pre-delivery`, which requires it. `concept-read` returns the absolute path of the run's
-// fixed concept copy, or fails with `CONCEPT_COPY_INVALID`.
+// `gate: pre-delivery` and `gate: publication`, which require it. `concept-read` returns the
+// absolute path of the run's fixed concept copy, or fails with `CONCEPT_COPY_INVALID`.
 // None of this is a person's approval; that is `plan-approval.mjs`.
 // Writes exactly one JSON envelope line to stdout and exits non-zero on failure. Input never
 // travels as command-line arguments; only the operation name does.
@@ -26,6 +26,9 @@ import {
   executeOperation,
   exitCodeFor,
 } from './concept-run-approval-core.mjs';
+// The requirement-delta precheck of `approve` reaches the core by injection, as in
+// `plan-approval.mjs`.
+import { precheckDeltas } from './requirement-deltas-core.mjs';
 
 async function readStdin(stream = process.stdin) {
   let value = '';
@@ -62,6 +65,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
     const input = io.input ?? (await readStdin(io.stdin ?? process.stdin));
     envelope = await executeOperation(operation, input, {
       runner: io.runner ?? createProcessRunner(),
+      precheckDeltas,
       ...io.deps,
     });
   } catch (error) {

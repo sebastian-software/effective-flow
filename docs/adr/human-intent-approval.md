@@ -122,6 +122,24 @@ rules.
   approve the view; approve the view and the whole file for an unattended run; or not now. The third
   answer writes both receipts. Until then no dialog changes.
 
+### Amendment 2026-12-28: final confirmation of a concept run
+
+In a concept run several plans of one pull request may change recorded requirements. A person accepts
+them with one **final confirmation**: one approval of all these plans at one exact pull request head,
+bound also to the pull request, its target, the delivery order and each plan's view digest.
+[`concept-delivery`](../../src/shared/concept-delivery.md) is the only full statement of its rules.
+
+- **A person's approval, not a receipt.** `concept-delivery.mjs` writes it into the run's directory
+  only for a top-level interactive call and only after the person's `Confirm`; the guard is
+  cooperative, like the receipt guard. It writes no receipt, and an ordinary receipt never replaces
+  it. It counts for this pull request only, and any later commit needs a new one. This narrows
+  "**Two evidence routes.**": at the squash merge of such a pull request neither route is accepted.
+  It also narrows "**A person's approval is a separate state, bound to the approval view**": this
+  approval is bound to the pull request's head as well, so a change outside the views voids it.
+- **An observer approval never replaces it.** An observer approval permits a push to the run's pull
+  request and never a merge
+  ([merge decision](merging-requirement-deltas-in-the-delivery-branch.md)).
+
 ## Consequences
 
 - **Documented limit.** An agent that calls a forge CLI directly with the maintainer's credential

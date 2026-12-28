@@ -106,6 +106,53 @@ through submission. After verified delivery, replay rechecks private state under
 and must finish before issue observation. Manual recovery for deliveries without a guarded
 attempt continues to require independently verified merge lineage.
 
+### Amendment 2026-12-28: combined requirement changes of a concept run
+
+In a concept run
+([concept](../concept/2026-12-27-unattended-concept-delivery-with-autopilot.md)) several plans of
+one pull request may change the same requirement. The amendment applies only where a delivery order
+file, `<plan.dir>/archive/<concept>.delivery-order.json`, differs between target and candidate. Every
+other pair is judged as described above.
+[`concept-delivery`](../../src/shared/concept-delivery.md) is the only full statement of the rules.
+The helpers ship now; no workflow opens a run or writes the order yet (packages 4 and 6).
+
+- **Combining by the delivery order.** The file lists the plans with requirement deltas in the order
+  in which they were integrated. The check judges each new plan against the state its predecessors
+  produced, starting at the merge target, and compares the final state with the candidate. A wrong
+  order of plans that change the same requirement, a missing plan and an unlisted plan fail. This
+  narrows "compare approved deltas against the target under strict preconditions and require their
+  exact realization in the candidate": only the first plan that touches a requirement is judged
+  directly against the target, and the realization required is the combined one.
+- **Publication evidence.** `merge-check` takes an optional question whether the candidate may be
+  pushed to the run's pull request, and only that question accepts an observer approval. This goes
+  further than the concept's "for `iterate` on its draft": the approval counts until the pull request
+  is merged or closed, also after it was marked ready, so that later fixes and a base sync can still
+  be pushed. The result carries `authority: "publication"`, and no merge boundary accepts such a
+  result. This narrows "Forge checks require uniquely attributable same-repository approval of each
+  candidate plan's exact digest" and "`iterate` and `deliver` recheck before publication or
+  handback": for such a push the evidence is a local observer approval.
+- **A final confirmation at the squash route.** At the qualified squash route a person's final
+  confirmation of all new plans at the exact head is the only accepted approval evidence; receipts,
+  forge confirmations and observer approvals do not replace it. It is stored in the run's directory,
+  so it counts only on the machine that holds the run. This narrows "Forge checks require uniquely
+  attributable same-repository approval of each candidate plan's exact digest" and "On GitHub, check
+  approved affected deltas against that candidate".
+- **One base sync before the confirmation.** Where the forge requires an up-to-date branch and
+  reports it behind, and the missing or outdated confirmation is the only failure of the check,
+  `merge-gate` may merge the base into the head branch once per gate run before it asks. The new head
+  needs its own check and confirmation. After a valid confirmation it merges no base. This narrows
+  "Unrelated target advances can pass without changing the PR head or invalidating its approval. The
+  forge still enforces strict up-to-date policy.", and the rule of the delta contract that a missing
+  approval is repaired before any base sync.
+- **Gitea has no verified route.** No confirmation is offered there. The report says that the merge
+  is done by hand and stays unverified. "Approved deltas have no verified route on Gitea" holds
+  unchanged.
+- **Other routes are refused.** A changed delivery order file fails with
+  `delta-order-route-unsupported` on every route but the pull request's qualified forge squash, local
+  delivery and a local handback included. This narrows "local checks may also use an exact local
+  approval receipt" and "Both local delivery and direct worktree completion check the exact
+  fast-forward or merge candidate": for these plans no local evidence passes.
+
 ## Consequences
 
 The checked pair binds the approval and spec comparison to the proposed local integration.
