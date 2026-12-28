@@ -7824,6 +7824,57 @@ test('the documentation sync gate is a fixed, blocking part of every implementat
   );
 });
 
+// Invariant: documentation made stale by corrections is updated once per correction phase, still
+// before the validation that accepts the candidate, and never costs a worker or a review by itself.
+test('the documentation sync contract updates documentation once after corrections, not per round', () => {
+  const heading = '### After corrections';
+  const contract = source('src/shared/documentation-sync-contract.md');
+  ordered(contract, '### Blocking rule', heading, '### Write boundary');
+
+  const rule = flat(section(contract, heading));
+  assert.match(rule, /Do not update documentation in each correction round/);
+  assert.match(
+    rule,
+    /\*\*Collect:\*\*.{0,120}wisdom file\. When none is affected, start no worker\./,
+  );
+  assert.match(
+    rule,
+    /\*\*Update once:\*\* when no code correction is open, update all collected surfaces in one pass/,
+  );
+  // The accepted validation must judge a tree that already contains the update.
+  assert.match(
+    rule,
+    /before the render and validation the workflow would next accept as its last\./,
+  );
+  // The update is gate work: the implementer never gets it, and it spends no correction round.
+  assert.match(rule, /in one pass through the workers of "Worker routing"/);
+  assert.match(rule, /This pass is no correction round\./);
+  assert.match(
+    rule,
+    /\*\*Findings on the documentation itself\*\* stay in their normal correction round; a surface corrected there leaves the collection unless later code makes it stale again\./,
+  );
+  assert.match(
+    rule,
+    /\*\*Check:\*\* compare the updated statements with the final code and record the verdicts again\./,
+  );
+  // Without the exemption nearly every update would start a full pass; the floor stays unconditional.
+  assert.match(rule, /starts no new full review: its paths are no trigger \(a\) of `review-depth`/);
+  assert.match(rule, /a fixed-floor hit on them still gets its full pass\./);
+  assert.match(rule, /Completion waits for a collected surface/);
+
+  // One owner: a second copy in a workflow could drift from this timing, under any heading.
+  const sources = readdirSync(new URL('src/', repositoryRoot), { recursive: true })
+    .filter((path) => path.endsWith('.md'))
+    .map((path) => path.replaceAll('\\', '/'));
+  for (const text of [heading, 'update all collected surfaces']) {
+    assert.deepEqual(
+      sources.filter((path) => flat(source(`src/${path}`)).includes(text)),
+      ['shared/documentation-sync-contract.md'],
+      `only the owning fragment may carry: ${text}`,
+    );
+  }
+});
+
 test('the concept workflows keep their write boundary at the concept directory', () => {
   const concept = source('src/tools/concept.md');
   const conceptReview = source('src/tools/concept-review.md');

@@ -51,7 +51,12 @@ router, `maintain` runs recurring maintenance without plan input (see below), an
   them) — it is returned to the owner for correction; it is never exported as an
   `/effective-flow docs` finding. Most small
   changes end in "no impact" verdicts — the gate makes documentation debt visible, it does not
-  manufacture busywork.
+  manufacture busywork. If later code corrections make documentation stale again, the run collects
+  the affected surfaces and updates them together once no code correction is open, before the final
+  validation; if that validation forces another code correction, another update can follow. Findings
+  on the documentation itself are still corrected in their normal round, and nothing affected means
+  no extra work
+  ([contract](../../src/shared/documentation-sync-contract.md#after-corrections)).
 - `build`, `fix`, and `refactor` capture a **diff baseline** of the working tree right before
   their first implementation write (`refactor` after its behavior baseline). Whenever a step needs
   "the files this run changed", they compute the delta since that point, so edits that already

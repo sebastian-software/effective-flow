@@ -19,6 +19,12 @@ writer is continued in the test writer, not routed to the implementer; its tier 
 writer role's own tier. Any item that also needs product paths, or has another owner, keeps the
 routed Quality implementer and its floor.
 
+**Documentation-only items.** As an exception to "another owner" above, an item whose correction
+touches only documentation and whose owner is the documentation worker that wrote it (`docs-writer`,
+`marketing-writer`, or `code-documenter` for comments and help text) is continued in that worker,
+with that role's own tier as its floor. An item that also needs product logic keeps the routed
+Quality implementer.
+
 **Conditions.** Continue an owner only when every condition holds; otherwise, or when its evidence is
 missing, fail closed to a fresh Quality spawn.
 

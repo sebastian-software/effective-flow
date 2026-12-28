@@ -66,7 +66,8 @@ The counting script is private. If it is lost, these definitions are enough to r
 - **B:** the step reads a line range of a file that the step before it named or found with a search or listing command. A and B never count the same step.
 - **Truncated or spilled:** the harness reports a cut result, or saves it to a file and shows only a preview.
 - **Read afterwards:** a later call in the same sub-agent reads the saved file or a narrower range of the same source. Otherwise the result stayed unread.
-- **Weighted cost:** input 1, cache write 1.25, cache read 0.1, output 5.
+- **Weighted cost:** input 1, cache write 1.25, cache read 0.05, output 5. These are the price ratios of Opus and Sonnet 5.5 and 5.6 for the 5-minute cache of sub-agents.
+- **Correction of 2026-12-28:** the cache-read weight was 0.1 before. The weighted costs in this plan (the table in "Measured potential per model", the mean of 291,000 and the projection of 10 million) still use 0.1 and are therefore too high. Do not compare them with new values. Stage 1 counts with the new weight, and the calibration in Stage 2 replaces the projection. The thresholds and the limit stay as decided. Fewer steps mainly save cache reads, so the -5% cost condition is harder to reach than the old weight suggested.
 - **Sample:** sub-agents that opened no `tools/*.md` file.
 
 ### Verified code context
@@ -150,11 +151,12 @@ Private, never committed: scripts, answer keys, transcripts and per-run tables u
 **Stage 1, pre-check (no runs under test):**
 
 1. On the machine that recorded the sessions, save the counting script in the private directory, or rebuild it from "Definitions". Check it by hand against one transcript.
-2. Wait until Sonnet 5.6 has at least 100 sub-agent files and 1,000 steps. Then count Sonnet 5.6, and Opus 5.6 over the same period.
+2. Wait until Sonnet 5.6 has at least 100 sub-agent files and 1,000 steps. Then count Sonnet 5.6, and Opus 5.6 over the same period, including the median context per step and the median weighted cost per file.
 3. Compute the estimated saving for Sonnet 5.6 with the fixed factors one half and one third.
    - **Below 8%:** record "leave as is" and go to step 11.
    - **From 8% to below 10%:** report the figure and ask the user whether to measure. Adoption needs 10%, so the estimate itself predicts a miss.
-   - **At least 10%:** go to Stage 2.
+   - **At least 10%, or a yes to that question:** make the cost estimate.
+   - **Cost estimate before Stage 2:** estimate the change of the weighted cost with the corrected weight, from the expected fewer steps and the median context. If the estimated saving is below 5%, the cost condition will probably fail: report the figure and ask the user whether to measure. A "no" means "leave as is". Otherwise go to Stage 2.
 4. If the sample is not reached by 31 January 2027, report the count and ask the user whether to wait or to close.
 
 **Stage 2, paired runs:**
@@ -202,7 +204,7 @@ Private, never committed: scripts, answer keys, transcripts and per-run tables u
 ### Expected cost
 
 - **Stage 1:** one counting run.
-- **Stage 2:** 12 calibration runs and 24 paired runs. At the Sonnet 5.5 mean of 291,000 weighted tokens per file, that is about 10 million. Sonnet 5.6 may differ; the calibration shows it. Parent sessions, evaluator and repeats come on top.
+- **Stage 2:** 12 calibration runs and 24 paired runs. At the Sonnet 5.5 mean of 291,000 weighted tokens per file, that is about 10 million, both with the old cache-read weight and so too high. Sonnet 5.6 may differ; the calibration shows it. Parent sessions, evaluator and repeats come on top.
 - **Limit:** 15 million weighted tokens, everything included. If the projection after calibration exceeds it, ask the user. Without approval the result is "leave as is".
 
 ### Edge cases
@@ -217,7 +219,7 @@ Private, never committed: scripts, answer keys, transcripts and per-run tables u
 ## Acceptance criteria
 
 - [ ] The plan records, for Sonnet 5.6 and Opus 5.6, files, steps, A, B, the estimated saving and the share of truncated reads, with the period and the script check by hand.
-- [ ] The result of the 8% and 10% thresholds for Sonnet 5.6 is recorded before any paired run, with the user's answer if one was needed.
+- [ ] The results of the 8% and 10% thresholds for Sonnet 5.6 and of the cost estimate are recorded before any paired run, with the user's answer if one was needed.
 - [ ] If Stage 2 ran, the plan names both build commits, the frozen wording, the total cost, and median, minimum and maximum of every measure of step 10 over at least 10 valid pairs, overall and per group.
 - [ ] "Adoption decision" reads "adopt" or "leave as is" and follows from steps 3, 4, 7, 10 or 12 without an exception.
 - [ ] On "adopt":
