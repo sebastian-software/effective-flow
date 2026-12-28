@@ -19,7 +19,8 @@ import { TOOL_ALIASES } from '../src/scripts/config-resolve-core.mjs';
 // without `node build.mjs`. TOOL_GROUPS cannot be imported (build.mjs runs the whole build on
 // load), so it is sliced from the source text, the technique of the router and session-title
 // contract tests; the aliases come from TOOL_ALIASES, which a build guard keeps equal to
-// DEPRECATED_TOOL_ALIASES. The shipped JSON itself is compared by the distribution smoke.
+// DEPRECATED_TOOL_ALIASES plus TOOL_SYNONYMS. The shipped JSON itself is compared by the
+// distribution smoke.
 const buildSource = readFileSync(new URL('../build.mjs', import.meta.url), 'utf8');
 function sourceToolNames() {
   const start = buildSource.indexOf('const TOOL_GROUPS = [');
@@ -72,6 +73,25 @@ test('real catalog: case-folded exact names and aliases are exact', () => {
   assert.equal(run('  Plan ', real).outcome, 'exact');
 });
 
+// Invariant: the synonym `migrate` reaches `maintain` like any alias, case-folded, and a typo of it
+// only ever suggests `maintain`.
+test('real catalog: the synonym migrate resolves to maintain', () => {
+  for (const input of ['migrate', 'MIGRATE']) {
+    assert.deepEqual(run(input, real), {
+      outcome: 'exact',
+      input: 'migrate',
+      tool: 'maintain',
+      matchedName: 'migrate',
+    });
+  }
+  assert.deepEqual(run('migrat', real), {
+    outcome: 'suggestion',
+    input: 'migrat',
+    tool: 'maintain',
+    matchedName: 'migrate',
+  });
+});
+
 test('real catalog: too-short, numeric and unrelated inputs give none', () => {
   for (const input of ['re', '937', 'xyz', '']) {
     assert.equal(run(input, real).outcome, 'none', input);
@@ -84,6 +104,8 @@ test('real catalog: accepted quirks of the distance and prefix rule stay pinned'
   assert.equal(run('plan-is', real).tool, 'plan-issue');
   assert.equal(run('p', real).tool, 'pr');
   assert.equal(run('issue', real).tool, 'issue-buddy');
+  // `mitrate` is closer to the synonym `migrate` than to `iterate`.
+  assert.equal(run('mitrate', real).tool, 'maintain');
 });
 
 test('osaDistance counts an adjacent transposition as one edit', () => {
@@ -247,8 +269,8 @@ test('the CLI reports invalid stdin and a broken list as failures', async () => 
 });
 
 // Invariant: the build writes the shipped list and the router argument-hint from the same
-// EXPOSED_TOOLS and the aliases from DEPRECATED_TOOL_ALIASES, so the source-derived list above is
-// what ships; the distribution smoke fails when the built bytes drift.
+// EXPOSED_TOOLS and the aliases from DEPRECATED_TOOL_ALIASES plus TOOL_SYNONYMS, so the
+// source-derived list above is what ships; the distribution smoke fails when the built bytes drift.
 test('build.mjs derives the list and the argument-hint from EXPOSED_TOOLS', () => {
   assert.match(
     buildSource,
@@ -257,7 +279,7 @@ test('build.mjs derives the list and the argument-hint from EXPOSED_TOOLS', () =
   assert.match(buildSource, /const argumentHint = `\[\$\{EXPOSED_TOOLS\.join\('\|'\)\}\]`;/);
   const write = buildSource.slice(buildSource.indexOf('ROUTER_TOOL_NAMES_FILE),'));
   assert.match(write.slice(0, 400), /tools: EXPOSED_TOOLS,/);
-  assert.match(write.slice(0, 400), /DEPRECATED_TOOL_ALIASES\.map/);
+  assert.match(write.slice(0, 400), /\[\.\.\.DEPRECATED_TOOL_ALIASES, \.\.\.TOOL_SYNONYMS\]\.map/);
   for (const tool of real.tools) {
     assert.ok(existsSync(new URL(`../src/tools/${tool}.md`, import.meta.url)), tool);
   }

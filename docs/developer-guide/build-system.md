@@ -391,6 +391,7 @@ string) and use the Mustache syntax `{{…}}`:
 | `{{VERSION}}`                  | Version including git short hash | Manifest version + `git rev-parse --short HEAD`                                                                                                                                                                                     |
 | `{{STRUCTURE_GATE}}`           | Structure-gate decision line     | One line of its own before the first section of every tool entry: the tool's `structure-gate.mjs preflight` call with its own name, or the exempt form for a tool admitted under every outcome; see the structure-gate wiring guard |
 | `{{TOOL_LIST}}`                | Router tool list                 | The `EXPOSED_TOOLS` names joined with `, ` in catalog order                                                                                                                                                                         |
+| `{{TOOL_SYNONYMS}}`            | Router synonym clause            | One dispatch line per `TOOL_SYNONYMS` entry, rendered by `renderToolSynonymClause`; used only in `src/SKILL.md`                                                                                                                     |
 | `{{MODEL_TIER_ROLE_DEFAULTS}}` | Role default tiers               | A Role / Tier table built from every `src/agents/*.md` `tier:`; allowed once, in `src/shared/model-tiers.md` only                                                                                                                   |
 | `{{MODEL_TIER_TABLE}}`         | Harness values per tier          | The marked table between `<!-- model-tier-table:start -->` and `<!-- model-tier-table:end -->`: Claude and Codex columns keyed by spawn mechanism; allowed once, in `src/shared/model-tiers.md` only                                |
 
@@ -1016,8 +1017,9 @@ The build aborts with an error message if any of these guards is violated:
   without it the placeholder can be deleted and the names written out by hand again, which is how
   the description had already drifted to advertise 19 of the 20 exposed tools.
 - **Router tool-name data and its drift guard:** the build also writes the generated
-  `scripts/router-tool-names.json` (`{schemaVersion, tools, aliases}`), built from `EXPOSED_TOOLS`
-  and `DEPRECATED_TOOL_ALIASES`; `tool-name-suggest.mjs` reads it for the router's case-insensitive
+  `scripts/router-tool-names.json` (`{schemaVersion, tools, aliases}`), built from `EXPOSED_TOOLS`,
+  `DEPRECATED_TOOL_ALIASES` and `TOOL_SYNONYMS` (`aliases` holds both kinds);
+  `tool-name-suggest.mjs` reads it for the router's case-insensitive
   match and typo suggestion. The distribution smoke check (`scripts/distribution-smoke.mjs`) is its
   drift guard: it compares `tools` with the shipped router's `argument-hint` and `aliases` with
   `TOOL_ALIASES` in `src/scripts/config-resolve-core.mjs`.
@@ -1030,6 +1032,11 @@ The build aborts with an error message if any of these guards is violated:
   `argument-hint`), its replacement must itself be an exposed tool, and its alias name must have a
   matching `src/tools/<alias>.md` source, since the rendered `{{DEPRECATED_ALIASES}}` router clause
   routes the retired name to that file.
+- **Tool-synonym guards:** A synonym in `TOOL_SYNONYMS` is a permanent second name with no tool
+  file. The build fails if a `src/tools/<alias>.md` source of that name exists (exposed, internal or
+  deprecated) or if the target is not an exposed tool. The resolver divergence guard compares
+  `TOOL_ALIASES` in `src/scripts/config-resolve-core.mjs` with `DEPRECATED_TOOL_ALIASES` and
+  `TOOL_SYNONYMS` together, in both directions.
 - **Version-drift guard:** The version string stamped into the built router
   (`<manifest version> (<git short hash>)`) must equal the build's version.
 - **Stale-brand guard:** The retired product brand must not return. `findStaleBrandReferences` in
@@ -1087,6 +1094,9 @@ forwarding alias a rename ships, and the `contextBudget` line every tool needs.
    `src/tools/<old-name>.md` source. The alias stays out of `TOOL_GROUPS`, and the generated
    `{{DEPRECATED_ALIASES}}` router clause is what still routes the retired name instead of
    printing the catalog. The deprecated-alias guards above enforce all three halves.
+   For a permanent second name that was never a tool name, declare a `TOOL_SYNONYMS` entry instead
+   (and the matching `TOOL_ALIASES` entry): it needs no tool file, prints no notice and has no
+   removal horizon.
 4. Add `contextBudget: <n>` as the last frontmatter line of the new tool source. How that number
    is arrived at — the built line count plus up to ten lines of headroom, read off the
    `Always-loaded core (lines/budget)` report rather than from `wc -l` — is canonical in
@@ -1171,7 +1181,8 @@ point is an I/O boundary over testable core or protocol modules:
   query or a broken gitfile included (`GIT_FAILED`). It runs only read-only Git queries through an
   injected runner without a shell, writes nothing, and makes no network call. A `tool` that no
   successor set names resolves no successor and is reported as `unknown-tool`, while the deprecated
-  alias `pr-review` resolves as `merge-gate`, so a forwarded run gets its target's successor set.
+  alias `pr-review` resolves as `merge-gate` and the synonym `migrate` as `maintain`, so such a run
+  gets its target's successor set.
   Consumers fail
   closed: a nonzero exit, an unparseable envelope or an unknown envelope shape stops the tool
   before its first configuration-dependent step, and no consumer falls back to reading the

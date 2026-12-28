@@ -14338,6 +14338,36 @@ test('src/SKILL.md carries the {{DEPRECATED_ALIASES}} placeholder in its dispatc
   );
 });
 
+// --- Synonym migrate for maintain ---
+
+test('build.mjs declares the synonym migrate and advertises it nowhere', () => {
+  // Invariant: `migrate` is a permanent second name of `maintain`, never a tool of its own: no
+  // catalog entry, no autocomplete and no tool source.
+  const build = source('build.mjs');
+  assert.match(build, /const TOOL_SYNONYMS = \[\{ alias: 'migrate', replacement: 'maintain' \}\];/);
+  const groups = section(build, 'const TOOL_GROUPS = [', '\nconst EXPOSED_TOOLS');
+  assert.doesNotMatch(groups, /'migrate'/, 'the synonym must appear in no TOOL_GROUPS entry');
+  assert.equal(existsSync(new URL('src/tools/migrate.md', repositoryRoot)), false);
+  const argumentHintLine = build.split('\n').find((line) => line.includes('const argumentHint ='));
+  assert.ok(argumentHintLine, 'build.mjs must define argumentHint');
+  assert.doesNotMatch(argumentHintLine, /TOOL_SYNONYMS/);
+});
+
+test('the router dispatch section carries the synonym clause and rules 2 and 3 route a synonym', () => {
+  // Invariant: the rendered clause is the only route to an unlisted synonym; rule 2 and the exact
+  // outcome of rule 3 both send a synonym there.
+  const dispatch = boundedSlice(source('src/SKILL.md'), '## Dispatch rule', '\n## Tools');
+  assert.match(dispatch, /\{\{TOOL_SYNONYMS\}\}/);
+  const rule2 = dispatch.split('\n').find((line) => line.startsWith('2. '));
+  assert.ok(rule2, 'the dispatch rule has a rule 2');
+  assert.match(
+    rule2,
+    /lowercases to a synonym runs its canonical tool per the synonym clause below/,
+  );
+  const exact = dispatch.split('\n').find((line) => line.trim().startsWith('- `exact`:'));
+  assert.match(exact ?? '', /`data\.matchedName`.*the synonym clause when it names a synonym/);
+});
+
 test('the router matches tool names case-folded and keeps rules 1 and 2 stable', () => {
   // Invariant: rule 1 stays the catalog, rule 2 stays "read exactly one tool file", now under the
   // canonical lowercase name; rule 3 is the new unknown-tool rule, so no existing number shifts.

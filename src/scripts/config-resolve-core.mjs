@@ -263,12 +263,14 @@ export const SUCCESSOR_SET_TOOLS = Object.freeze([
   ...new Set([...SUCCESSOR_SETS.map((entry) => entry.tool), ...RETIRED_EXEMPT_TOOLS]),
 ]);
 
-// Deprecated tool names and the tool each forwards to. A forwarding alias runs its target's source
-// verbatim, so it resolves its target's successor set; without this map it would resolve none and
-// silently lose the target's retired-row stops. The build checks this map equals its own
-// `DEPRECATED_TOOL_ALIASES` in both directions (see `toolAliasDivergence`).
+// Deprecated tool names and permanent synonyms, each with the tool it runs. Either kind runs its
+// target's source verbatim, so it resolves its target's successor set; without this map it would
+// resolve none and silently lose the target's retired-row stops. The build checks this map equals
+// its own `DEPRECATED_TOOL_ALIASES` plus `TOOL_SYNONYMS` in both directions (see
+// `toolAliasDivergence`).
 export const TOOL_ALIASES = Object.freeze({
   'pr-review': 'merge-gate',
+  migrate: 'maintain',
 });
 
 // Compares `TOOL_ALIASES` with the build's declared `{ alias, replacement }` list and returns one
@@ -292,7 +294,7 @@ export function toolAliasDivergence(declared) {
   for (const [alias, target] of Object.entries(TOOL_ALIASES)) {
     if (!declaredMap.has(alias)) {
       problems.push(
-        `TOOL_ALIASES maps "${alias}" → "${target}", but no deprecated alias declares it`,
+        `TOOL_ALIASES maps "${alias}" → "${target}", but no deprecated alias or synonym declares it`,
       );
     }
   }
@@ -467,7 +469,7 @@ function validateInput(input, inputKeys = INPUT_KEYS) {
       field: 'tool',
     });
   }
-  // A deprecated alias resolves exactly as the tool it forwards to, mode rules included.
+  // A deprecated alias or synonym resolves exactly as the tool it runs, mode rules included.
   const tool = Object.hasOwn(TOOL_ALIASES, requestedTool)
     ? TOOL_ALIASES[requestedTool]
     : requestedTool;
