@@ -816,15 +816,15 @@ export function assertBuiltLayout(distRoot = join(ROOT_DIR, 'dist')) {
   }
   // Invariant: the router's typo helper compares against exactly the shipped catalog and alias
   // map; `tools` must equal the shipped router's `argument-hint` (built from EXPOSED_TOOLS) and
-  // `aliases` the resolver's TOOL_ALIASES (kept equal to DEPRECATED_TOOL_ALIASES by the build).
+  // `aliases` the resolver's TOOL_ALIASES (kept equal to DEPRECATED_TOOL_ALIASES plus
+  // TOOL_SYNONYMS by the build).
   const routerToolNames = parseJson(
     readFileSync(join(scripts, 'router-tool-names.json'), 'utf8'),
     'portable router tool names',
   );
-  const routerHint = getField(
-    extractFrontmatter(readFileSync(join(portableRoot, 'SKILL.md'), 'utf8')),
-    'argument-hint',
-  );
+  const router = readFileSync(join(portableRoot, 'SKILL.md'), 'utf8');
+  const routerFrontmatter = extractFrontmatter(router);
+  const routerHint = getField(routerFrontmatter, 'argument-hint');
   if (
     routerToolNames.schemaVersion !== 1 ||
     `[${(routerToolNames.tools ?? []).join('|')}]` !== routerHint
@@ -834,6 +834,31 @@ export function assertBuiltLayout(distRoot = join(ROOT_DIR, 'dist')) {
   const sortedEntries = (map) => JSON.stringify(Object.entries(map ?? {}).sort());
   if (sortedEntries(routerToolNames.aliases) !== sortedEntries(TOOL_ALIASES)) {
     fail('portable router-tool-names.json aliases diverge from TOOL_ALIASES');
+  }
+  // Invariant: the synonym `migrate` routes straight to `maintain` and is advertised nowhere. Each
+  // list must still name `maintain`, so a changed layout cannot make the absence check vacuous.
+  const routerSection = (heading) =>
+    router.split(`\n## ${heading}\n`)[1]?.split('\n## ')[0].split('\n') ?? [];
+  if (
+    !routerSection('Dispatch rule').some(
+      (line) => line.includes('`effective-flow migrate`') && line.includes('`tools/maintain.md`'),
+    )
+  ) {
+    fail('portable router dispatch section does not route migrate to tools/maintain.md');
+  }
+  const advertised = {
+    catalog: routerSection('Tools').flatMap(
+      (line) => line.match(/^- `effective-flow ([^`]+)`/)?.[1] ?? [],
+    ),
+    description:
+      getField(routerFrontmatter, 'description')
+        ?.match(/Tools: ([^.]+)\./)?.[1]
+        .split(', ') ?? [],
+    'argument-hint': routerHint?.replace(/^\[|\]$/g, '').split('|') ?? [],
+  };
+  for (const [place, names] of Object.entries(advertised)) {
+    if (!names.includes('maintain')) fail(`portable router ${place} does not list maintain`);
+    if (names.includes('migrate')) fail(`portable router ${place} advertises the synonym migrate`);
   }
   // Invariant: the build ships the structure gate's build-time activation in the one shape
   // `structure-gate.mjs` accepts beside itself.
@@ -976,7 +1001,6 @@ export function assertBuiltLayout(distRoot = join(ROOT_DIR, 'dist')) {
     }
   }
 
-  const router = readFileSync(join(portableRoot, 'SKILL.md'), 'utf8');
   if (!/\(version ([^)]+\([^)]+\))\)\./.test(router)) fail('the router carries no version stamp');
 }
 

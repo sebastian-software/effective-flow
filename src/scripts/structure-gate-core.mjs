@@ -282,7 +282,7 @@ function validateInput(input) {
       field: 'tool',
     });
   }
-  // A deprecated alias is gated exactly as the tool it forwards to.
+  // A deprecated alias or synonym is gated exactly as the tool it runs.
   const tool = Object.hasOwn(TOOL_ALIASES, input.tool) ? TOOL_ALIASES[input.tool] : input.tool;
   return { cwd: input.cwd, requestedTool: input.tool, tool };
 }

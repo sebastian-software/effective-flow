@@ -412,6 +412,9 @@ dependency relation (→ `/effective-flow fix`), or new functionality (→ `/eff
 
 **Typical call:** `/effective-flow maintain`
 
+**Alias:** `/effective-flow migrate` runs `maintain`. To migrate a project to structure 2, use
+`/effective-flow flow-upgrade` instead (see [Upgrade an existing project](flow-upgrade.md)).
+
 **Input/output:** No input needed; the tool detects the package manager from the lockfile. Output
 is a group overview (safe batch, major individually, security) for selection, then a
 dedicated commit per implemented group and a summary of the deferred

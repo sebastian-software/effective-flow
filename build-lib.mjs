@@ -4841,6 +4841,42 @@ export function renderDeprecatedAliasClause(aliases, skillInvocation) {
   ].join('\n');
 }
 
+// --- Router dispatch clause for tool synonyms ---
+//
+// A synonym is a permanent second name without a tool file of its own. Like a
+// deprecated alias it is absent from the catalog, so only this clause makes it
+// reachable; unlike one it resolves directly to the canonical tool file and the
+// run never mentions the typed name.
+export function renderToolSynonymClause(synonyms, skillInvocation) {
+  if (!Array.isArray(synonyms)) {
+    throw new Error('Tool synonym list must be an array');
+  }
+  if (typeof skillInvocation !== 'function') {
+    throw new Error('renderToolSynonymClause requires a skillInvocation(name) function');
+  }
+  if (synonyms.length === 0) return '';
+
+  const bullets = synonyms.map(({ alias, replacement }) => {
+    if (typeof alias !== 'string' || alias.trim() === '') {
+      throw new Error('Tool synonym entry requires an alias name');
+    }
+    if (typeof replacement !== 'string' || replacement.trim() === '') {
+      throw new Error(`Tool synonym "${alias}" requires a replacement tool name`);
+    }
+    return (
+      `- \`${skillInvocation(alias)}\` is another name for \`${skillInvocation(replacement)}\`. ` +
+      `Read \`tools/${replacement}.md\` directly with the arguments unchanged, print no notice, ` +
+      `and treat the run as \`${replacement}\` throughout.`
+    );
+  });
+
+  return [
+    '**Synonyms** are permanent second names, absent from the catalog below:',
+    '',
+    ...bullets,
+  ].join('\n');
+}
+
 // --- ASK block transforms ---
 
 // Keys an ```ask``` block may carry before its `options:` line. Each is matched

@@ -73,10 +73,11 @@ on the call `/effective-flow <tool>` (Claude) or `$effective-flow <tool>` (Codex
 matching `tools/<tool>.md`. Tool-specific behavior stays in that lazily loaded file. This keeps the
 session lean and avoids token exhaustion from unnecessarily preloaded tool instructions.
 
-The router matches tool and deprecated-alias names case-insensitively and reads `tools/<name>.md`
-under the canonical lowercase name. With no `<tool>`, it only prints the tool list and does nothing
-else. For an unknown first argument of at most 64 characters from `[A-Za-z0-9._-]`, it first runs
-the read-only `scripts/tool-name-suggest.mjs suggest`, which finds the closest exposed tool by edit
+The router matches tool, deprecated-alias and synonym names case-insensitively and reads
+`tools/<name>.md` under the canonical lowercase name; a synonym reads its canonical tool's file.
+With no `<tool>`, it only prints the tool list and does nothing else. For an unknown first argument
+of at most 64 characters from `[A-Za-z0-9._-]`, it first runs the read-only
+`scripts/tool-name-suggest.mjs suggest`, which finds the closest exposed tool by edit
 distance (aliases resolve to their replacement, then a unique prefix). One match is proposed and runs
 only after an unambiguous yes, never silently, and with a `Run state:` line it is output without
 running. Ties print a `Close matches:` line before the tool list; no match prints the tool list as
@@ -536,6 +537,11 @@ src/
   the tool source it forwards to. `pr-review` is such an alias for `merge-gate` today: invoking it
   reports the deprecation once and then forwards the run unchanged to `tools/merge-gate.md`,
   carrying no gate logic of its own. It is removed with the next deliberate major release.
+- **Tool synonyms**: `TOOL_SYNONYMS` in `build.mjs` declares permanent second names of exposed
+  tools, such as `migrate` for `maintain`. Unlike a deprecated alias, a synonym has no tool source,
+  prints no notice and has no removal horizon. It is absent from the catalog, the router
+  description and `argument-hint`; the generated `{{TOOL_SYNONYMS}}` router clause reads the
+  canonical tool file directly.
 - **`src/agents/<name>.md`**: Workers are **not** `/effective-flow` tools. Workflow tools call
   them internally as subagents. The frontmatter carries one top-level `tier:` (the role's default
   model tier) and nothing else; the body is the single contract rendered into the portable build.

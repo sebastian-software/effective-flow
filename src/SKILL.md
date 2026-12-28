@@ -19,9 +19,9 @@ loaded from `tools/<tool>.md` **only when needed**. This keeps the session lean 
 ## Dispatch rule
 
 1. **No `<tool>`, or rule 3 ends without a confirmed tool:** Output the **grouped** tool list below for orientation so the user can choose the right tool, and do nothing else. Do not guess which tool might be meant: rule 3 may propose one, never run it unconfirmed.
-2. **Valid `<tool>`:** the lowercased first argument, or the tool rule 3 confirmed, equals a canonical lowercase tool name `<name>`. Read the file `tools/<name>.md` in this skill directory, never the typed spelling, and follow it verbatim. Pass the remaining arguments through to the tool unchanged, except that a line exactly `Long-gate acceptance run` is a control line: remove it before the tool parses its arguments and keep it only as the opt-in signal of the user's own invocation. Do **not** read any further tool files in the process — only the one that corresponds to the invoked tool. A first argument that lowercases to a deprecated alias follows the alias clause below under that lowercase name.
+2. **Valid `<tool>`:** the lowercased first argument, or the tool rule 3 confirmed, equals a canonical lowercase tool name `<name>`. Read the file `tools/<name>.md` in this skill directory, never the typed spelling, and follow it verbatim. Pass the remaining arguments through to the tool unchanged, except that a line exactly `Long-gate acceptance run` is a control line: remove it before the tool parses its arguments and keep it only as the opt-in signal of the user's own invocation. Do **not** read any further tool files in the process — only the one that corresponds to the invoked tool. A first argument that lowercases to a deprecated alias follows the alias clause below under that lowercase name; one that lowercases to a synonym runs its canonical tool per the synonym clause below.
 3. **Unknown `<tool>`:** a first argument outside `^[A-Za-z0-9._-]{1,64}$` never enters the shell: rule 1. Otherwise run `node <skill-root>/scripts/tool-name-suggest.mjs suggest <<< '{"input":"<first argument>"}'` once and act on `data.outcome`:
-   - `exact`: rule 2 with `data.tool`, through the alias clause when `data.matchedName` names an alias.
+   - `exact`: rule 2 with `data.tool`, through the alias clause when `data.matchedName` names a deprecated alias, or the synonym clause when it names a synonym.
    - `suggestion`, shown as `{{FLOW}} <data.tool>`: with any `Run state:` line in the arguments, run nothing, output the suggestion as the rerun invocation for the unchanged original arguments, and stop. Otherwise ask once "Did you mean" the suggestion and end the turn. Only an unambiguous yes leads to rule 2 with `data.tool` and the original remaining arguments; any other reply leads to rule 1.
    - `ambiguous`: one line `Close matches:` naming each `data.candidates` entry as `{{FLOW}} <name>`, then rule 1, asking nothing.
    - `none`, an error or a failed call: rule 1.
@@ -29,6 +29,8 @@ loaded from `tools/<tool>.md` **only when needed**. This keeps the session lean 
 For the `apply` tool, its instructions may in turn load an appropriate **internal** file (`tools/apply-plan.md`, `tools/apply-review.md`, or `tools/apply-issues.md`), depending on the detected source. These internal files are not directly invocable via `{{FLOW}}`.
 
 {{DEPRECATED_ALIASES}}
+
+{{TOOL_SYNONYMS}}
 
 ## Tools
 

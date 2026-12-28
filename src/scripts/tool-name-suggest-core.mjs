@@ -1,7 +1,8 @@
 // Pure core of tool-name-suggest.mjs: the router's deterministic closeness rule for a first
 // argument that is no tool name. The candidate list is the build-generated
 // `router-tool-names.json` beside this file (`{ schemaVersion, tools, aliases }`, the exposed
-// tools and the deprecated alias → replacement map); a test injects its own list instead.
+// tools and the alias → replacement map of deprecated aliases and synonyms); a test injects its
+// own list instead.
 //
 // The rule, in this order:
 //   1. Normalize: trim and lowercase. A normalized input longer than MAX_INPUT_LENGTH is `none`.
