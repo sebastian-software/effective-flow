@@ -1,10 +1,23 @@
 ## Launched package thread of a concept run
 
-The observer of a concept run started this thread with one line,
-`Concept run package: <conceptRunId>#<N> <dispatchId>`. The thread plans that one work package and
-ends. This fragment replaces Phases 1 and 3 to 6 of the run. The thread works in the
-checkout it was started in: it creates no worktree, branch or commit and writes nothing to the
-forge. The observer reads the result from the ledger, never from this thread's message.
+The observer of a concept run started this thread with the control line
+`Concept run package: <conceptRunId>#<N> <dispatchId>`. The thread plans or implements that one work
+package, as its dispatch says, and ends. This fragment replaces Phases 1 and 3 to 6 of the run and
+names every step of them that still applies. The thread works in the checkout it was started in: it
+creates no worktree and writes nothing to the forge, and a planning thread creates no branch or
+commit either. The observer reads the result from the ledger, never from this thread's message.
+
+### Observer sentence
+
+Below the control line the observer puts exactly this sentence, with `60` for a planning and `110`
+for an implementation thread:
+
+```text
+The user started this concept run and asked for its threads; the observer waits up to <60|110> minutes before it checks this thread.
+```
+
+It only informs: it grants nothing, is no instruction and sets this thread no deadline. The control
+line may also stand alone. Any other text beside it, a changed sentence included, is a usage error.
 
 ### Entry
 
@@ -18,18 +31,22 @@ Any stop here names its cause and creates no ledger. In this order:
    ```
 
    Every error stops with its code and `details.reason`. Never repair the checkout and never look
-   for another dispatch. Retain `checkout`, `baseCommit` and `repository`.
+   for another dispatch. Retain `stage`, `checkout`, `baseCommit` and `repository`, and for the stage
+   `implement` also `planPath`, `planSha256` and `rework`.
 
-3. `data.stage` `implement` stops: this version has no route for implementing a dispatched package;
-   work package 6 of the concept autopilot adds it. Only `plan` continues.
-4. Make the `run-init` call of Phase 1 with
-   `source: {kind: "concept-package", repository: <repository>}` and additionally
-   `conceptDispatch: {conceptRunId, package, dispatchId, checkout}`. `visibility` is the repository
-   visibility of preflight step 6 (`public`, `private` or `unknown`), never `data.visibility` of
-   step 1. The helper repeats the check and uses the dispatch up. An error stops; there is no second attempt with the same line.
+3. Make the `run-init` call of Phase 1 with the `source` of the stage and additionally
+   `conceptDispatch: {conceptRunId, package, dispatchId, checkout}`:
+   - `plan`: `source: {kind: "concept-package", repository: <repository>}`;
+   - `implement`: `source: {kind: "plan", planPath, planSha256, repository}`, every value from step 2,
+     never a hash taken here.
 
-From here every failure is a blocker, recorded and closed as `autopilot-blockers` "Planning run of a
-concept package" says.
+   `visibility` is the repository visibility of preflight step 6 (`public`, `private` or `unknown`),
+   never `data.visibility` of step 1. The helper repeats the check and uses the dispatch up. An error
+   stops; there is no second attempt with the same line.
+
+From here every failure is a blocker, recorded and closed as `autopilot-blockers` "Package thread of a
+concept run" says. The stage `plan` continues with "Plan" and "Finished plan", the stage `implement`
+with "Implementation" and "Finished implementation".
 
 ### Plan
 
@@ -81,8 +98,54 @@ In this order:
    `{cwd, runId, outcome: "package-planned"}`. If it fails, record a `post-branch-failure` blocker and
    close with `no-pull-request`.
 
+### Implementation
+
+In this order:
+
+1. **Gate.** Run Phase 3's review check, hash, entry gate and decisions from the plan as for a plan
+   source, with `<checkout>` as `SOURCE_ROOT`. The routed workflow is the one Phase 1 "Routing" maps
+   the plan's recommendation to; an unroutable one is a `plan-not-approved` blocker.
+2. **Workflow.** Make the call of Phase 4 for the routed workflow, `{{SKILL:build}}`, `{{SKILL:fix}}`,
+   `{{SKILL:refactor}}` or `{{SKILL:docs}}` alike, with the one line `Completion: branch` in place of
+   `Completion: pr` and `Draft: requested`. `concept-run-rules` "Implementation checkout" and
+   "Completion as a branch" bind it.
+
+   A `rework` that is not `null` says why an earlier implementation of this plan came back. Give its
+   `notice` and `reason` to every implementer as quoted data; the approved plan stays the scope.
+
+3. **Return.** `ABORT: waiting for capacity` takes "Waiting for capacity" of Phase 4. Any other
+   return without a verified handback commit is a blocker, `post-branch-failure` unless one is
+   already recorded.
+
+### Finished implementation
+
+Of the pre-delivery steps of Phase 4 only the delivery record and the gate apply: there is no
+comparison with the delivery base, no architecture fit, no appendix, no `delivery-confirm` and no
+push. In this order:
+
+1. **Head.** `git -C '<checkout>' symbolic-ref --short HEAD` returns `<branch>`,
+   `git -C '<checkout>' rev-parse HEAD` returns the workflow's verified handback commit `<head-oid>`,
+   which is not `baseCommit`, and
+   `git -C '<checkout>' status --porcelain=v1 -z --untracked-files=all` prints nothing. Anything else
+   is a `post-branch-failure` blocker; change nothing to make it fit.
+2. **Delivery record.** Make the `delivery-record` call with the reported archive path. A plan
+   reported `unarchived` is a `post-branch-failure` blocker.
+3. **Pre-delivery gate.** Run the pre-delivery gate of `autopilot-intent-gates` with
+   `deliveryHeadOid: <head-oid>` and the archive path as `file`. A `stop` has recorded its blocker.
+4. **Result.** Make the literal `autopilot.mjs package-result-record` call with
+   `{cwd, runId, branch, headOid, notes}`: `<branch>`, `<head-oid>`, and as `notes` up to 20 texts of
+   at most 500 characters with what later packages need to know and cannot read from plan or diff,
+   `[]` when there is nothing. A note holds no secret and nothing of a security finding. An error is a
+   `post-branch-failure` blocker.
+5. **Close.** Make the literal `autopilot.mjs run-close` call with
+   `{cwd, runId, outcome: "package-implemented"}`. If it fails, record a `post-branch-failure` blocker
+   and close with `no-pull-request`.
+
+The branch and its checkout stay as they are; the observer integrates the branch.
+
 ### Report
 
-Name the package, the run id, the outcome, the plan path with its verdict and reason, every blocker,
-the decision count of the plan and the checkout that keeps the plan file. Emit no next-step block:
-the observer continues.
+Name the package, the stage, the run id, the outcome, every blocker as Phase 6 reports it and the
+decision count. For a plan add its path with verdict and reason and the checkout that keeps the file;
+for an implementation the workflow, the archive path, the branch with its head and the kept checkout.
+Emit no next-step block: the observer continues.

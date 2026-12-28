@@ -120,6 +120,12 @@ and continues with the next step unless an approval gate or a genuine blocker re
 task tracking is unavailable or fails irrecoverably, the overview and subsequent progress are
 carried in chat instead. The harness determines the exact visual presentation.
 
+## Concept run
+
+An unattended [`autopilot`](tools-automation.md#concept-runs) run on T3 Code that implements every
+work package of one concept you approved for it, into one draft pull request. The thread that leads
+it is the **observer**.
+
 ## Concept (file)
 
 A Markdown file created by [`/effective-flow concept`](./tools-understand.md) under

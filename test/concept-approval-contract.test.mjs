@@ -155,3 +155,94 @@ test('Concept approval states the read contract for consumers', () => {
   );
   assert.match(contract, /\| Approval view +\| `## Freigabeansicht` +\| `## Approval view` +\|/);
 });
+
+// Invariant: the run approval is offered only as the third answer of the interactive concept offer, after
+// the view was shown and the helper found the whole file fit, and never in hidden mode. The question
+// names what the person gives away.
+test('the run approval is the third answer of the concept offer, admitted by the helper', () => {
+  const run = section(approval, '### Run approval', '### Forge confirmation');
+  const body = flat(run);
+  for (const pattern of [
+    /It is the third answer of the concept offer and has no other site\./,
+    /After step 1 showed the view of a `ready` concept, call `view` again with `kind: "run-concept"`, never in hidden mode\. Only its `offer: ready` admits the question below;/,
+    /Only an interactive top-level run can write it\./,
+    /A formatter runs before both `view` calls, never between them and the receipts\./,
+  ]) {
+    assert.match(body, pattern);
+  }
+  const [question] = run.match(/```ask\n[\s\S]*?\n```/);
+  assert.match(question, /^when: .*interactive top-level concept offer/m);
+  assert.deepEqual(
+    [...question.matchAll(/- label: (.*)/g)].map(([, label]) => label),
+    ['Approve', 'Approve for an unattended run', 'Not now'],
+  );
+  assert.match(
+    question,
+    /the whole concept file \(file digest <run digestPrefix>\) for an unattended run\?/,
+  );
+  assert.match(question, /publishes code no person has read/);
+  // The question of a plan offer never names it.
+  const [plain] = section(approval, '### Offer', '### Concept approval').match(
+    /```ask\n[\s\S]*?\n```/,
+  );
+  assert.doesNotMatch(plain, /unattended/);
+  // The person also gives away the texts, not only the code.
+  assert.match(question, /together with this concept and the package plans/);
+});
+
+// Invariant: a crash between the two receipts leaves the smaller consent, never a run approval alone,
+// and an answer never covers a text the person did not see.
+test('the third answer writes the concept receipt before the run approval', () => {
+  const body = flat(section(approval, '### Run approval', '### Forge confirmation'));
+  assert.match(
+    body,
+    /each with its own `kind` and its own `confirmedDigest`: first the concept receipt, then, only after it succeeded, the run approval\./,
+  );
+  assert.match(
+    body,
+    /write nothing further and start again at step 1: the old answer covers no new digest\./,
+  );
+  for (const text of [concept, conceptBranch]) {
+    assert.match(
+      flat(text),
+      /Only `Approve for an unattended run` adds `run-concept-<artifactId>\.json` in the same directory\./,
+    );
+  }
+  // A formatter that runs later would make the run approval stale, so both sites format first.
+  assert.match(
+    flat(conceptPhase6),
+    /1\. Format only the new concept file .* 2\. \*\*Intent approval\.\*\*/,
+  );
+  assert.match(flat(conceptBranch), /Format only that file before the offer/);
+});
+
+// Invariant: `autopilot <concept-file>` is recommended only after a recorded run approval and only on
+// T3 Code, the one host that runs it, and its row wins over the generic one below it.
+test('next-steps offers the concept run only with its approval and on T3 Code', () => {
+  const nextSteps = readSource('shared', 'next-steps.md');
+  const rows = nextSteps
+    .split('\n')
+    .filter((line) => /^\| (?:concept|review) +\|/.test(line))
+    .map((line) => line.split('|').map((cell) => cell.trim()));
+  const offers = rows.filter((row) => row.includes('{{SKILL:autopilot}} <concept-file>'));
+  assert.deepEqual(
+    offers.map(([, tool, condition]) => [tool, condition]),
+    [
+      ['concept', 'deep review done, ready, run approval recorded, on T3 Code'],
+      ['review', 'concept file mode, ready, run approval recorded, on T3 Code'],
+    ],
+  );
+  for (const offer of offers) {
+    const generic = offer[2].replace(', run approval recorded, on T3 Code', '');
+    const at = rows.findIndex((row) => row[1] === offer[1] && row[2] === generic);
+    assert.ok(rows.indexOf(offer) < at, `${offer[1]}: the specific row precedes`);
+  }
+  assert.match(
+    flat(nextSteps),
+    /on another host take the next concept row and never offer `autopilot <concept-file>`/,
+  );
+  assert.match(
+    flat(approval),
+    /Name `autopilot <concept-file>` as the next command and T3 Code as the only host that runs it\./,
+  );
+});

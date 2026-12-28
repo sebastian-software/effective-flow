@@ -97,6 +97,7 @@ const EXIT_CODES = Object.freeze({
   INVALID_INPUT: 2,
   ORDER_APPEND_FORBIDDEN: 3,
   CONFIRMATION_WRITE_FORBIDDEN: 3,
+  NOT_OBSERVER: 3,
 });
 
 export class ConceptDeliveryError extends Error {
@@ -122,7 +123,7 @@ const hasExactKeys = (value, keys) =>
 // ---------------------------------------------------------------------------------------------
 // Order file
 
-function orderFilePath(directory, concept) {
+export function orderFilePath(directory, concept) {
   return path.posix.join(directory, ARCHIVE_DIR, `${concept}${ORDER_FILE_SUFFIX}`);
 }
 
@@ -137,7 +138,7 @@ export function orderFilesOf(entries, directory) {
 
 // The entries of one order file text, or null when it is not exactly the contract: closed keys, the
 // concept its name states, at least one entry, and every plan once.
-function parseOrder(text, file) {
+export function parseOrder(text, file) {
   let order;
   try {
     order = JSON.parse(text);
@@ -169,7 +170,7 @@ function parseOrder(text, file) {
   return order.entries;
 }
 
-const sameEntry = (left, right) => ENTRY_KEYS.every((key) => left[key] === right[key]);
+export const sameEntry = (left, right) => ENTRY_KEYS.every((key) => left[key] === right[key]);
 
 function titleOf(text) {
   const heading = text.split('\n').find((line) => /^# +\S/.test(line));
@@ -545,6 +546,8 @@ export async function publicationEvidence(input, order, plans, deps) {
         approver: reply.data.approver,
         conceptRunId: entry.conceptRunId,
         package: entry.package,
+        // The pull request the evidence was given for; null before the run has one.
+        pullRequest: number ?? null,
       };
     } else {
       failures.push({
@@ -669,6 +672,7 @@ const SCHEMAS = Object.freeze({
       'cwd',
       'artifactDir',
       'conceptRunId',
+      'threadId',
       'package',
       'file',
       'commit',
@@ -709,6 +713,9 @@ function requireInput(operation, input) {
     invalid('artifactDir', 'must be a canonical repository-relative directory');
   }
   if (operation === 'order-append') {
+    if (typeof input.threadId !== 'string' || input.threadId.trim() === '') {
+      invalid('threadId', 'must be a thread ID');
+    }
     if (typeof input.commit !== 'string' || !COMMIT.test(input.commit)) {
       invalid('commit', 'must be a full lower-case object ID');
     }
@@ -820,6 +827,12 @@ async function orderAppendOperation(input, deps) {
       'the order needs the open concept run of this repository',
       { blocker },
     );
+  }
+  // A thread whose run was taken over states nothing any more.
+  if (run.record.observer?.threadId !== input.threadId) {
+    fail('NOT_OBSERVER', 'another thread observes this concept run', {
+      observer: run.record.observer?.threadId ?? null,
+    });
   }
   const reply = await observerOperation(
     'verify',

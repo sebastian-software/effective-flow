@@ -31,6 +31,7 @@
 - [Merging requirement deltas in the delivery branch](../adr/merging-requirement-deltas-in-the-delivery-branch.md) — Delivery checks approved requirement deltas against the pinned target and candidate.
 - [Native execution-profile representation](../adr/native-execution-profile-representation.md) — Superseded: the rules for Fast on the portable build live in One portable build.
 - [One portable build](../adr/one-portable-build.md) — One portable build serves Claude Code and Codex, and protected macOS validation is removed.
+- [One integration branch per concept](../adr/one-integration-branch-per-concept.md) — A concept run delivers its work packages through one integration branch and one draft pull request.
 - [Overview session awareness](../adr/overview-session-awareness.md) — Overview may use bounded project-session metadata and read content only after a verified association.
 - [Parallel issue planning](../adr/parallel-issue-planning.md) — A per-issue claim coordinates concurrent planning.
 - [Per-spawn model tiers](../adr/per-spawn-model-tiers.md) — Every ordinary spawn selects a provider-neutral tier from four defined tiers.

@@ -204,7 +204,7 @@ A concept run implements the work packages of one approved concept file unattend
 [`concept-run-rules`](../../src/shared/concept-run-rules.md) is the only full statement of its
 rules: the fixed concept copy, the boundary of the concept, effects outside the repository, unclear
 consent, the smallest-change scoring rule, material changes, consent by starting and the observer
-approval. The rules take effect with packages 4 and 6, which open a run and lead it.
+approval. `autopilot <concept-file>` leads such a run.
 
 For a concept run only, they narrow these sentences above:
 
@@ -220,6 +220,28 @@ For a concept run only, they narrow these sentences above:
 
 Outside a concept run one thing changes: a decision record may carry the mark. It adds visibility
 and permits nothing.
+
+### Amendment 2026-12-28: autopilot leads a concept run
+
+`autopilot <concept-file>` on T3 Code takes an approved concept through its work packages, one after
+another, to one draft pull request
+([one integration branch per concept](one-integration-branch-per-concept.md)). The thread that runs
+it is the observer and keeps no run ledger of its own; the
+[concept run record](concept-run-record.md) holds its state. The guardrails above hold, and for a
+concept run only:
+
+- a package thread ends in a local branch, without a pull request, a push, an architecture check or a
+  pull-request appendix;
+- a security blocker stops the whole run on every repository, public or private: nothing further is
+  pushed, the pull request stays untouched and no public text mentions the finding;
+- the decision record reaches the pull request as the run's report, with the points marked
+  `needsUserDecision` first, instead of one appendix per run;
+- the one delivery-conflict attempt is made once per run, by the observer at the end, and is recorded
+  in the run record;
+- a run without a finished package publishes its approved plans and the report as the draft, and a
+  run without an approved plan opens no pull request.
+
+The mechanics are in the lazy fragments `autopilot-concept-{run,integration,restart,end,security-stop}`.
 
 ## Consequences
 

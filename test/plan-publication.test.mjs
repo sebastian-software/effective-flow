@@ -1215,6 +1215,32 @@ test('scan: the closed schema refuses unknown keys, missing keys and a bad runSt
   assert.equal((await run('scan', [])).error.code, 'INVALID_INPUT');
 });
 
+test('scan: a concept file or a report is judged alone by the same classes', async (t) => {
+  const cwd = tempDirectory(t);
+  const secret = `token ghp_${'a'.repeat(36)}`;
+  write(cwd, 'docs/concept/concept.md', `# Concept\n\n${secret}\n`);
+  const conceptFile = 'docs/concept/concept.md';
+  const concept = await run('scan', { cwd, runState: 'unattended', conceptFile });
+  assert.equal(concept.ok, true, JSON.stringify(concept.error));
+  assert.equal(concept.data.conceptFile, conceptFile);
+  assert.deepEqual(concept.data.blocking, ['provider-token:concept:3']);
+  const report = await run('scan', { cwd, runState: 'unattended', report: `Fine\n${secret}` });
+  assert.deepEqual(report.data.blocking, ['provider-token:report:2']);
+  assert.equal(JSON.stringify([concept, report]).includes('ghp_'), false);
+  for (const extra of [
+    { conceptFile, report: 'x' },
+    { conceptFile, planFile: conceptFile },
+    { report: 'x', title: 'docs: x' },
+    { report: 'x'.repeat(65_537) },
+    { conceptFile: '../concept.md' },
+  ]) {
+    assert.equal((await run('scan', { cwd, runState: 'unattended', ...extra })).ok, false);
+  }
+  symlinkSync(join(cwd, conceptFile), join(cwd, 'linked.md'));
+  const linked = await run('scan', { cwd, runState: 'unattended', conceptFile: 'linked.md' });
+  assert.equal(linked.error.code, 'UNSAFE_PATH');
+});
+
 test('scan: the plan must be a regular Markdown file physically inside cwd', async (t) => {
   const cwd = tempDirectory(t);
   const outside = tempDirectory(t);

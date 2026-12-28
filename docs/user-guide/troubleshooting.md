@@ -212,6 +212,7 @@ conflict between an open pull request's head branch and its base, and
 its delivery branch and the base before it opens the draft pull request and publishes the draft
 unchanged if that attempt fails. Both resolve in a delegated worker whose result is verified before
 anything is committed. `mergeGate.conflictResolution: off` switches both off.
+A [concept run](tools-automation.md#concept-runs) makes the same single attempt at its end.
 
 ## Worktree provisioning stopped: location conflict
 
@@ -529,11 +530,49 @@ A long gate that the top-level session started in the background and the environ
 start is retried the same way. Where the tool has no waiting-for-capacity stop (`fix`, `docs`,
 `review`, `maintain`), the gate then counts as not run and is reported as `not executed (capacity)`.
 
-In a concept run (no command starts one yet), the end of the window first starts a capacity hold: the
+In a [concept run](tools-automation.md#concept-runs), the end of the window first starts a capacity hold: the
 thread keeps its run open and makes one attempt every 30 minutes, for at most 12 hours (no hold with a
 budget of `0`). If capacity is still missing, the work is kept, no pull request is opened and the
 report says that capacity was missing, which is not a blocker. `fix` and `docs` offer no automatic
 re-entry here; they name the kept work.
+
+## A concept run does not start
+
+The start of [`autopilot <concept-file>`](tools-automation.md#concept-runs) writes nothing until
+every check passed. The refusal names the reason:
+
+| Refusal                                                      | Fix                                                                                                          |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `run-approval-missing` or `concept-changed`                  | Run `/effective-flow review <concept-file>` and answer **Approve for an unattended run**.                    |
+| Another concept or work-package problem                      | Fix what it names with `/effective-flow review <concept-file>`, then approve again.                          |
+| `hidden-mode`, `visibility-invalid`, `delivery-base-invalid` | Correct the named setting with `/effective-flow setup`.                                                      |
+| Another host or an unsupported runtime mode                  | Start it on T3 Code in a new thread with `full-access`.                                                      |
+| Thread not opened by a person, or another repository         | Open a thread yourself in this repository's T3 project and run the command there.                            |
+| A foreign branch                                             | Delete or rename `<delivery.branchPrefix>/concept/<name>`, locally and on `origin`. Check its content first. |
+| `concept-claimed`                                            | A run of this concept already exists. The command takes it over only when its old observer no longer works.  |
+| A content finding in the concept                             | Remove what the named finding points to, approve the new file and start again.                               |
+
+## A concept run stopped or does not move
+
+- **Nothing happens, on Codex.** The observer waits for a background waiter. If that waiter is lost,
+  for example through a host restart, nothing wakes the observer. Send any message to the observer
+  thread, or run `/effective-flow autopilot <concept-file>` again. Only the command also releases
+  blocked and paused packages.
+- **"The run is open and stopped".** A forge, remote or T3 could not be reached, or a step failed.
+  Nothing is lost and no package is blocked by that. Fix the cause named in the message and run the
+  same command again.
+- **A takeover is refused.** The old observer thread still works or has a waiter running. Stop that
+  thread, then start again.
+- **A start names a thread that works, or removed or renumbered packages.** Wait for that thread to
+  end or stop it; restore finished packages in the concept under their old numbers and titles, approve
+  the file again and restart.
+- **A branch is in use.** The message names the checkout holding the integration branch; free it
+  (switch that checkout to another branch or remove the worktree) and start again.
+- **The remote branch was rewritten or deleted.** The run overwrites nothing and names the finished
+  packages the remote no longer holds. Restore the branch on `origin` and start again.
+- **The pull request was merged or closed.** The run ends there; further work needs a new concept or
+  plan.
+- **A security stop.** See [Security stop](tools-automation.md#security-stop).
 
 ## DALO reports an ambiguous `effective-flow` slot
 

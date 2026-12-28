@@ -55,6 +55,7 @@ import {
   WAIT_KINDS,
   WAIT_RESERVE_MS,
   readPackageLedger,
+  settlePackageLedger,
   classifyDecision,
   executeOperation,
   extractDecisions,
@@ -6853,8 +6854,8 @@ async function implementDispatch(t) {
   const world = await openPackageRun(t);
   const planning = await world.planThread(1);
   await world.ok(world.collect(planning));
-  const { dispatchId } = await world.ok(world.dispatch(1, 'implement'));
-  return { world, planning, dispatchId, checkout: world.worktree() };
+  const { dispatchId, baseCommit } = await world.ok(world.dispatch(1, 'implement'));
+  return { world, planning, dispatchId, checkout: world.worktree(baseCommit) };
 }
 
 test('run-init of a concept package consumes the dispatch and sets the concept fields', async (t) => {
@@ -6922,14 +6923,17 @@ test('run-check is RUN_NOT_OPEN once the concept run no longer accepts the ledge
     ['missing record', (world) => rmSync(world.recordPath())],
   ]) {
     const world = await openPackageRun(t);
-    const thread = await world.startThread(1);
+    const thread = await world.launched(await world.startThread(1));
     const plan = world.writePlan(thread);
     await end(world, thread);
     const checked = await runCheck(world, thread.runId);
     assert.equal(checked.error?.code, 'RUN_NOT_OPEN', `${label}: ${JSON.stringify(checked)}`);
     const recorded = await recordPlan(world, thread, plan);
-    assert.equal(recorded.error?.code, 'RUN_NOT_OPEN', `${label}: ${JSON.stringify(recorded)}`);
-    await world.ok(world.close(thread.runId, 'no-pull-request'));
+    // The collection closed the ledger of the lost dispatch itself.
+    const lost = label === 'lost dispatch';
+    const code = lost ? 'RUN_CLOSED' : 'RUN_NOT_OPEN';
+    assert.equal(recorded.error?.code, code, `${label}: ${JSON.stringify(recorded)}`);
+    if (!lost) await world.ok(world.close(thread.runId, 'no-pull-request'));
     assert.equal(world.ledger(thread.runId).status, 'closed', label);
   }
 });
@@ -7156,7 +7160,7 @@ test('a dispatch refused after the claim releases that claim again', async (t) =
 test('run-init and the observer lost call leave one receipt and one valid outcome', async (t) => {
   for (const delayMs of [0, 0, 5, 20, 60]) {
     const world = await openPackageRun(t);
-    const { dispatchId } = await world.ok(world.dispatch(1));
+    const { dispatchId } = await world.launched(await world.ok(world.dispatch(1)));
     const input = world.initInput({ checkout: world.worktree(), dispatchId });
     const [started, collected] = await Promise.all([
       world.autopilot('run-init', input),
@@ -7181,25 +7185,25 @@ test('run-init and the observer lost call leave one receipt and one valid outcom
   }
 });
 
-test('ledger-prune keeps the ledger of an open concept run and removes it after close', async (t) => {
+test('ledger-prune keeps a package ledger until run-prune removed its concept run', async (t) => {
   const world = await openPackageRun(t);
   const planned = await world.planThread(1);
   const failed = await world.startThread(3);
   await world.ok(world.close(failed.runId, 'no-pull-request'));
   const runs = [{ runId: planned.runId }, { runId: failed.runId }];
-  const retained = async (label) => {
+  const retained = async (label, reason = 'concept-run-open') => {
     const listed = await world.ok(world.autopilot('ledger-list', { cwd: world.repo }));
     assert.deepEqual(
       listed.runs.map((run) => run.removal),
-      ['concept-run-open', 'concept-run-open'],
+      [reason, reason],
       label,
     );
     const pruned = await world.ok(world.autopilot('ledger-prune', { cwd: world.repo, runs }));
     assert.deepEqual(
       pruned.items.map(({ result, reason }) => [result, reason]),
       [
-        ['retained', 'concept-run-open'],
-        ['retained', 'concept-run-open'],
+        ['retained', reason],
+        ['retained', reason],
       ],
       label,
     );
@@ -7210,6 +7214,9 @@ test('ledger-prune keeps the ledger of an open concept run and removes it after 
   await retained('unreadable record');
   writeFileSync(world.recordPath(), record);
   await world.ok(world.observe('close'));
+  // The report of the run, and of a run that continues it, still reads these ledgers.
+  await retained('closed run', 'concept-run-kept');
+  assert.equal((await world.ok(world.run('run-prune'))).result, 'removed');
   const pruned = await world.ok(world.autopilot('ledger-prune', { cwd: world.repo, runs }));
   assert.deepEqual(
     pruned.items.map(({ result, reason }) => [result, reason]),
@@ -7218,6 +7225,156 @@ test('ledger-prune keeps the ledger of an open concept run and removes it after 
       ['removed', 'no-pull-request'],
     ],
   );
+});
+
+// ---------------------------------------------------------------------------------------------
+// The result of a concept run's implementation, and the end of a dead thread
+
+async function implementing(t) {
+  const world = await openPackageRun(t);
+  await world.plannedPackage(1);
+  return { world, thread: await world.startImplementation(1) };
+}
+
+test('package-result-record needs the gate, the archived plan and the verified head', async (t) => {
+  const { world, thread } = await implementing(t);
+  const headOid = 'a'.repeat(40);
+  const early = await world.recordResult({ ...thread, headOid });
+  assert.equal(early.error?.code, 'INVALID_STATE', JSON.stringify(early));
+  const delivered = await world.deliverImplementation(thread);
+  const other = await world.recordResult({ ...delivered, headOid });
+  assert.equal(other.error?.code, 'HEAD_NOT_VERIFIED', JSON.stringify(other));
+  for (const overrides of [
+    { notes: Array.from({ length: 21 }, () => 'x') },
+    { notes: ['x'.repeat(501)] },
+    { notes: [' '] },
+    { branch: '-bad' },
+    { headOid: 'short' },
+  ]) {
+    const refused = await world.recordResult(delivered, overrides);
+    assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify([overrides, refused]));
+  }
+  assert.equal(world.ledger(thread.runId).packageResult, undefined);
+  const unrecorded = await world.close(thread.runId, 'package-implemented');
+  assert.equal(unrecorded.error?.code, 'INVALID_INPUT', JSON.stringify(unrecorded));
+
+  const notes = Array.from({ length: 20 }, () => 'x'.repeat(500));
+  await world.ok(world.recordResult(delivered, { notes: ['First.'] }));
+  await world.ok(world.recordResult(delivered, { notes }));
+  const read = await readPackageLedger({ cwd: world.repo, runId: thread.runId }, world.deps());
+  assert.deepEqual(read.result, { branch: thread.branch, headOid: delivered.headOid, notes });
+  assert.deepEqual(read.decisions, []);
+  assert.equal(read.securityStop, null);
+});
+
+test('package-result-record belongs to the implementation of a concept run only', async (t) => {
+  const world = await openPackageRun(t);
+  const planning = await world.startThread(1);
+  const result = { branch: 'x', headOid: world.head };
+  const refused = await world.recordResult({ runId: planning.runId, ...result });
+  assert.equal(refused.error?.code, 'INVALID_STATE', JSON.stringify(refused));
+  const root = repository(t);
+  const plain = await op('package-result-record', {
+    cwd: root,
+    runId: await init(root),
+    ...result,
+    notes: [],
+  });
+  assert.equal(plain.error?.code, 'INVALID_STATE', JSON.stringify(plain));
+});
+
+test('a dispatched implementation closes as implemented or without a pull request', async (t) => {
+  const { world, thread } = await implementing(t);
+  const refusedClose = async (outcome, extra) => {
+    const refused = await world.close(thread.runId, outcome, extra);
+    assert.equal(refused.error?.code, 'INVALID_INPUT', `${outcome}: ${JSON.stringify(refused)}`);
+  };
+  await refusedClose('package-planned');
+  await refusedClose('package-lost');
+  await refusedClose('pull-request', { pullRequest: 5 });
+  await world.ok(world.recordResult(await world.deliverImplementation(thread)));
+  await refusedClose('package-implemented', { pullRequest: 5 });
+  await world.ok(world.close(thread.runId, 'package-implemented'));
+  assert.deepEqual(claimFilesOf(world), []);
+
+  const root = repository(t);
+  const runId = await init(root);
+  for (const outcome of ['package-implemented', 'package-lost']) {
+    const refused = await closeRun(root, runId, outcome);
+    assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify(refused));
+  }
+});
+
+test('a blocker after the recorded result keeps the package from closing as implemented', async (t) => {
+  const { world, thread } = await implementing(t);
+  await world.ok(world.recordResult(await world.deliverImplementation(thread)));
+  await world.ok(
+    world.autopilot('blocker-record', {
+      cwd: world.repo,
+      runId: thread.runId,
+      kind: 'concept-boundary',
+      summary: 'It needs a non-goal.',
+    }),
+  );
+  const refused = await world.close(thread.runId, 'package-implemented');
+  assert.equal(refused.ok, false, JSON.stringify(refused));
+  await world.ok(world.close(thread.runId, 'no-pull-request'));
+});
+
+test('readPackageLedger keeps local-only text back and names a security stop first', async (t) => {
+  const { world, thread } = await implementing(t);
+  const localOnly = { reportPath: '.effective-flow/private.md', findingId: 'S1' };
+  const block = (kind, extra) =>
+    world.ok(
+      world.autopilot('blocker-record', { cwd: world.repo, runId: thread.runId, kind, ...extra }),
+    );
+  await block('security', { localOnly });
+  await block('concept-boundary', { summary: 'Later.' });
+  const read = () => readPackageLedger({ cwd: world.repo, runId: thread.runId }, world.deps());
+  const { securityStop, blocker } = await read();
+  assert.deepEqual(securityStop, { localOnly });
+  assert.deepEqual(blocker, {
+    kind: 'security',
+    summary: 'The implementation run stopped: security.',
+  });
+  // A closed ledger that contradicts itself still stops the run.
+  await world.ok(world.close(thread.runId, 'no-pull-request'));
+  const target = join(world.ledgerDir, thread.runId, 'run.json');
+  writeFileSync(
+    target,
+    JSON.stringify({ ...world.ledger(thread.runId), outcome: 'package-implemented' }),
+  );
+  assert.deepEqual(await read(), { state: 'invalid', securityStop: { localOnly } });
+});
+
+test('settlePackageLedger closes only the ledger of its dispatch and repeats itself', async (t) => {
+  const { world, thread } = await implementing(t);
+  const input = {
+    cwd: world.repo,
+    conceptRunId: world.conceptRunId,
+    package: 1,
+    dispatchId: thread.dispatchId,
+    runId: thread.runId,
+    repository: packageRun.REPOSITORY,
+    planPath: thread.planPath,
+    since: '2026-12-28T00:00:00.000Z',
+  };
+  const settle = (extra = {}) => settlePackageLedger({ ...input, ...extra }, world.deps());
+  // A receipt that names the ledger of another dispatch frees nothing of that one.
+  const foreign = await settle({ dispatchId: 'pd-00000000000000aa', runId: undefined });
+  assert.equal(foreign.claim, 'other-run');
+  assert.equal(world.ledger(thread.runId).status, 'open');
+  assert.deepEqual(await settle(), { ledger: 'closed', claim: 'released', securityStop: null });
+  const closed = readFileSync(join(world.ledgerDir, thread.runId, 'run.json'), 'utf8');
+  assert.equal(world.ledger(thread.runId).outcome, 'package-lost');
+  assert.deepEqual(await settle(), { ledger: 'closed', claim: 'none', securityStop: null });
+  assert.equal(readFileSync(join(world.ledgerDir, thread.runId, 'run.json'), 'utf8'), closed);
+  // The lost ledger is a consistent closed one, so `cleanup` can judge it.
+  const { state, outcome } = await readPackageLedger(
+    { cwd: world.repo, runId: thread.runId },
+    world.deps(),
+  );
+  assert.deepEqual([state, outcome], ['closed', 'package-lost']);
 });
 
 // ---------------------------------------------------------------------------------------------

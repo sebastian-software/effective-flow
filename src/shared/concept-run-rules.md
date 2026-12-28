@@ -81,16 +81,37 @@ approval and a fresh package ledger, never a second entry gate in the stopped on
 
 ### Consent by starting
 
-Starting a concept run is the user's consent to the run's threads and to the publication of its
-concept, plans and report. A launched thread acts on that consent only through its one-time dispatch,
-the `Concept run package:` line of its own invocation, which the helper checks against the run
-record; without a match it does nothing. Each text still passes the existing content check before it is published:
+Starting a concept run is the user's consent to the run's threads, to the observer's pushes of the
+integration branch and to the publication of its concept, plans and report. A launched thread acts on
+that consent only through its one-time dispatch, the `Concept run package:` line of its own
+invocation, which the helper checks against the run record; without a match it does nothing, and it
+never pushes itself. Each text still passes the existing content check before it is published:
 
 - a finding in the concept stops the run;
 - a finding in a plan blocks that package;
 - a finding in the report omits the text and names the omission.
 
-A package's own pull-request appendix keeps the outcome `scored-decisions` "Appendix" defines.
+### Implementation checkout
+
+An implementing workflow works in the checkout its thread was started in, a `harness-managed` one
+whatever `worktree.enabled` says, and delivers on the branch the host created there.
+
+That checkout stands one commit ahead of the base branch: the dispatch base, which holds the approved
+plan. Exactly this commit is admitted. After `worktree reuse-facts` and before the first change,
+`git -C <EXECUTION_ROOT> rev-list '<resolved base ref>..HEAD'` must print one line, the `baseCommit`
+that `dispatch-check` returned in this session (`run-read` still shows it at the package's last
+dispatch); `ahead-of-base` must be the only entry of `reasons`; and HEAD must be on a branch other
+than the resolved local base branch. Then that branch is the delivery branch, and shared precondition
+3 of `worktree-integration` and S-LOC have nothing to point out. Any other commit ahead, any further
+reason and a detached HEAD are an S-LOC blocker; never judge a commit by its content.
+
+### Completion as a branch
+
+The completion of `build`, `fix`, `refactor` and `docs` is `branch`, the answer to S-CMP and S-DCH. The
+workflow commits its work with the archived plan on the delivery branch and returns the archive path
+and the verified head. It opens no pull request and looks for none (`plan-pr-continuation` does not
+apply), pushes nothing and compares nothing with the delivery base, also when it is blocked: a package
+has no pull request of its own. Only the observer integrates and pushes.
 
 ### Blocked package
 
@@ -163,9 +184,9 @@ The observer, the session that leads the concept run, approves a package's plan 
 This is never a person's approval and never a receipt. A planning or implementation thread never
 approves its own plan. `concept-run-approval.mjs` takes one JSON object on standard input:
 
-- `approve`: `{"role":"observer","runtimeRoot","cwd","conceptRunId","package","artifactDir","file","verdict","reason"}`,
-  with `verdict` `within-concept` or `extension-unavoidable` from the separate reviewer and `reason`
-  at most 300 characters. Any other role is refused with `OBSERVER_APPROVAL_FORBIDDEN`. It needs an
+- `approve`, with the input of `autopilot-concept-run` "Approve a plan": `verdict` is `within-concept` or
+  `extension-unavoidable` from the separate reviewer, and `reason` has at most 300 characters. Any role
+  but `observer` is refused with `OBSERVER_APPROVAL_FORBIDDEN`. It needs an
   open run and an open plan of exactly that concept and package, with zero open points, the review
   result `Approved` and a valid approval view. The requirement deltas of a plan must pass their
   precheck against its Base branch; otherwise `APPROVAL_REFUSED` carries the precheck's code as

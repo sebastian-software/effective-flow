@@ -79,7 +79,8 @@ action or a decision.
 - Only analysis, follow-up questions, and one new file under `<concept.dir>/` are allowed.
 - Creating `<concept.dir>/` is allowed if the directory is missing.
 - The one runtime-state receipt: on `Approve` in the Phase 6 intent approval, exactly the one
-  receipt `<RUNTIME_STATE_ROOT>/.effective-flow/plan-approvals/concept-<artifactId>.json`.
+  receipt `<RUNTIME_STATE_ROOT>/.effective-flow/plan-approvals/concept-<artifactId>.json`. Only
+  `Approve for an unattended run` adds `run-concept-<artifactId>.json` in the same directory.
 - Changes to source code, tests, configuration, build files, README files, ADRs, plan files, and
   every other project file outside `<concept.dir>/` are forbidden. In particular: no plan file
   under `<plan.dir>/` and no ADR under `docs/adr/`.
@@ -236,7 +237,8 @@ On `No`: continue with Phase 6; the next-step block of that phase carries the re
 3. Report to the user:
    - the path of the created concept file
    - a short summary of the concept: problem, audience, first version, non-goals
-   - the scorecard result and the `Intent approval:` line when the offer ran
+   - the scorecard result and the `Intent approval:` line when the offer ran, after an answer for an
+     unattended run also the `Run approval:` line
    - the note that no code and no plan file were written
 4. Emit the next-step block per `next-steps` as the last element of the report. A deep review that
    returned `Revision required` or a nonzero blocking open-point count takes the open-points row,

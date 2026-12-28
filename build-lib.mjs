@@ -4345,6 +4345,9 @@ export function assertAutopilotSpawnRoutes(sources, workflowEdges) {
     'merge-gate-conflict-resolution/verification',
   ]);
   const workerSites = new Set([
+    'autopilot-concept-end/done-when',
+    'autopilot-concept-integration/validation',
+    'autopilot-concept-security-stop/exposure',
     'autopilot-delivery-conflict/resolver',
     'autopilot-delivery-conflict/review',
     'autopilot-delivery-conflict/verification',

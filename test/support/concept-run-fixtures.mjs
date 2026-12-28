@@ -23,7 +23,9 @@ import { dirname, join, relative } from 'node:path';
 import {
   executeOperation as autopilot,
   readPackageLedger,
+  settlePackageLedger,
 } from '../../src/scripts/autopilot-core.mjs';
+import { executeOperation as conceptRunApproval } from '../../src/scripts/concept-run-approval-core.mjs';
 import { executeOperation as conceptRun } from '../../src/scripts/concept-run-core.mjs';
 import { executeOperation as planApproval } from '../../src/scripts/plan-approval-core.mjs';
 import { createProcessRunner } from '../../src/scripts/process-runner.mjs';
@@ -140,7 +142,12 @@ export function deadPid() {
   return spawnSync(process.execPath, ['-e', '']).pid;
 }
 
-export async function createWorld(t, { concept = conceptText(), approve = true } = {}) {
+// `remote: true` adds a bare repository behind the GitHub URL of `origin`. Its `main` lacks the concept
+// file, and the integration branch does not exist yet.
+export async function createWorld(
+  t,
+  { concept = conceptText(), approve = true, remote = false } = {},
+) {
   const container = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-crun-')));
   t.after(() => rmSync(container, { recursive: true, force: true }));
   const repo = join(container, 'repo');
@@ -148,6 +155,14 @@ export async function createWorld(t, { concept = conceptText(), approve = true }
   git(repo, 'init', '-q', '--initial-branch=main');
   git(repo, 'remote', 'add', 'origin', 'https://github.com/example/project.git');
   writeFileSync(join(repo, '.gitignore'), '.effective-flow/\n');
+  const bare = join(container, 'remote.git');
+  if (remote) {
+    git(repo, 'add', '.gitignore');
+    git(repo, 'commit', '-q', '-m', 'base');
+    git(container, 'init', '-q', '--bare', '--initial-branch=main', bare);
+    git(repo, 'config', `url.${bare}.insteadOf`, 'https://github.com/example/project.git');
+    git(repo, 'push', '-q', 'origin', 'main');
+  }
   writeFileSync(join(repo, CONCEPT_FILE), concept);
   git(repo, 'add', '.');
   git(repo, 'commit', '-q', '-m', 'fixture');
@@ -162,7 +177,8 @@ export async function createWorld(t, { concept = conceptText(), approve = true }
     head: git(repo, 'rev-parse', 'HEAD'),
     clock: INSTANT,
   };
-  git(repo, 'update-ref', `refs/remotes/${BRANCH}`, world.head);
+  if (!remote) git(repo, 'update-ref', `refs/remotes/${BRANCH}`, world.head);
+  world.bare = remote ? bare : null;
   world.git = (...args) => git(repo, ...args);
   world.deps = (extra = {}) => ({
     runner: createProcessRunner(),
@@ -170,6 +186,7 @@ export async function createWorld(t, { concept = conceptText(), approve = true }
     now: () => world.clock,
     randomHex: (bytes = 4) => (++counter).toString(16).padStart(bytes * 2, '0'),
     readPackageLedger,
+    settlePackageLedger,
     ...extra,
   });
   world.snapshot = () => snapshot(world.state);
@@ -214,6 +231,9 @@ export async function createWorld(t, { concept = conceptText(), approve = true }
       { runtimeRoot: repo, cwd: repo, conceptRunId: world.conceptRunId, ...overrides },
       world.deps(deps),
     );
+  // An operation about all runs of this runtime root.
+  world.runRoots = (operation, extra = {}) =>
+    conceptRun(operation, { runtimeRoot: repo, cwd: repo, ...extra }, world.deps());
   world.observe = (operation, overrides = {}, deps) =>
     world.run(operation, { threadId: OBSERVER, ...overrides }, deps);
   world.ok = async (promise) => {
@@ -252,13 +272,30 @@ export async function createWorld(t, { concept = conceptText(), approve = true }
     world.git('worktree', 'add', '-q', '--detach', directory, commit);
     return directory;
   };
-  world.dispatch = (number = 1, stage = 'plan', overrides = {}) =>
-    world.observe('package-dispatch', {
+  world.integration = () => world.git('rev-parse', `refs/remotes/${BRANCH}`);
+  // The commit of a collected plan on the integration branch, as the observer writes it.
+  world.planCommit = ({ checkout, path }, { onto = world.integration(), edit } = {}) => {
+    const directory = world.worktree(onto);
+    mkdirSync(join(directory, dirname(path)), { recursive: true });
+    writeFileSync(join(directory, path), readFileSync(join(checkout, path)));
+    edit?.(directory);
+    git(directory, 'add', '.');
+    git(directory, 'commit', '-q', '-m', 'plan');
+    const commit = git(directory, 'rev-parse', 'HEAD');
+    world.git('worktree', 'remove', '--force', directory);
+    return commit;
+  };
+  // An implementation starts from the commit of its collected plan, a plan from the branch itself.
+  world.dispatch = (number = 1, stage = 'plan', overrides = {}) => {
+    const plan = stage === 'implement' ? world.package(number).plan : null;
+    return world.observe('package-dispatch', {
       package: number,
       stage,
-      baseCommit: world.head,
+      baseCommit:
+        overrides.baseCommit ?? (plan === null ? world.integration() : world.planCommit(plan)),
       ...overrides,
     });
+  };
   world.autopilot = (operation, input, deps) => autopilot(operation, input, world.deps(deps));
   world.initInput = ({ checkout, number = 1, dispatchId, source, conceptDispatch = {} }) => ({
     cwd: repo,
@@ -281,7 +318,7 @@ export async function createWorld(t, { concept = conceptText(), approve = true }
   // A dispatched package thread with its open planning ledger.
   world.startThread = async (number = 1) => {
     const dispatch = await world.ok(world.dispatch(number));
-    const checkout = world.worktree();
+    const checkout = world.worktree(dispatch.baseCommit);
     const { runId } = await world.ok(
       world.autopilot(
         'run-init',
@@ -289,6 +326,12 @@ export async function createWorld(t, { concept = conceptText(), approve = true }
       ),
     );
     return { number, checkout, runId, dispatchId: dispatch.dispatchId };
+  };
+  // Records the launch of a started thread, as the observer does right after it; returns the thread.
+  world.launched = async (thread, launchedThreadId = 'thread-package') => {
+    const { dispatchId } = thread;
+    await world.ok(world.observe('dispatch-launched', { dispatchId, launchedThreadId }));
+    return thread;
   };
   world.writePlan = (thread, { name, text } = {}) => {
     const planPath = `${PLAN_DIR}/${name ?? `2026-12-28-package-${thread.number}.md`}`;
@@ -322,6 +365,89 @@ export async function createWorld(t, { concept = conceptText(), approve = true }
       dispatchId: thread.dispatchId,
       ...overrides,
     });
+
+  world.approvePlan = (number, plan = world.package(number).plan, extra = {}) =>
+    conceptRunApproval(
+      'approve',
+      {
+        role: 'observer',
+        runtimeRoot: repo,
+        cwd: plan.checkout,
+        conceptRunId: world.conceptRunId,
+        package: number,
+        artifactDir: PLAN_DIR,
+        file: plan.path,
+        verdict: 'within-concept',
+        reason: 'The plan stays inside the package.',
+        ...extra,
+      },
+      world.deps(),
+    );
+  // A package with its collected and approved plan.
+  world.plannedPackage = async (number = 1, options = {}) => {
+    const thread = await world.planThread(number, options);
+    await world.ok(world.collect(thread));
+    await world.ok(world.approvePlan(number));
+    return thread;
+  };
+  // A dispatched implementation thread with its open ledger and its claim, on its own branch.
+  world.startImplementation = async (number = 1, overrides = {}) => {
+    const { path: planPath, sha256: planSha256 } = world.package(number).plan;
+    const { dispatchId, baseCommit } = await world.ok(
+      world.dispatch(number, 'implement', overrides),
+    );
+    const checkout = world.worktree(baseCommit);
+    const branch = `package-${number}-${dispatchId.slice(-4)}`;
+    git(checkout, 'checkout', '-q', '-b', branch);
+    const source = { kind: 'plan', planPath, planSha256, repository: REPOSITORY };
+    const { runId } = await world.ok(
+      world.autopilot('run-init', world.initInput({ checkout, number, dispatchId, source })),
+    );
+    return { number, checkout, runId, dispatchId, baseCommit, branch, planPath, planSha256 };
+  };
+  // Commits the change with the archived plan and passes both gates; returns the verified head.
+  world.deliverImplementation = async (thread, edit) => {
+    const { checkout, runId, planPath, number } = thread;
+    const run = { cwd: repo, runId };
+    await world.ok(world.autopilot('intent-gate', { ...run, gate: 'entry', checkout }));
+    const archivePath = `${PLAN_DIR}/archive/${planPath.split('/').at(-1)}`;
+    mkdirSync(join(checkout, PLAN_DIR, 'archive'), { recursive: true });
+    git(checkout, 'mv', planPath, archivePath);
+    writeFileSync(join(checkout, `package-${number}.txt`), `${thread.dispatchId}\n`);
+    edit?.(checkout);
+    git(checkout, 'add', '.');
+    git(checkout, 'commit', '-q', '-m', 'implement');
+    const headOid = git(checkout, 'rev-parse', 'HEAD');
+    await world.ok(world.autopilot('delivery-record', { ...run, archivePath }));
+    const gate = { ...run, gate: 'pre-delivery', file: archivePath, deliveryHeadOid: headOid };
+    await world.ok(world.autopilot('intent-gate', gate));
+    return { ...thread, archivePath, headOid };
+  };
+  world.recordResult = ({ runId, branch, headOid }, overrides = {}) =>
+    world.autopilot('package-result-record', {
+      cwd: repo,
+      runId,
+      branch,
+      headOid,
+      notes: [],
+      ...overrides,
+    });
+  // Implements a planned package up to its closed ledger.
+  world.implementThread = async (number = 1, { notes = [], edit, ...overrides } = {}) => {
+    const thread = await world.deliverImplementation(
+      await world.startImplementation(number, overrides),
+      edit,
+    );
+    await world.ok(world.recordResult(thread, { notes }));
+    await world.ok(world.close(thread.runId, 'package-implemented'));
+    return thread;
+  };
+  world.implementationClaims = () => {
+    const directory = join(world.state, 'implementation-claims');
+    if (!existsSync(directory)) return [];
+    return readdirSync(directory, { recursive: true }).filter((name) => name.endsWith('.json'));
+  };
+  world.next = async () => world.ok(world.run('run-next'));
 
   if (approve) await world.approveConcept();
   return world;

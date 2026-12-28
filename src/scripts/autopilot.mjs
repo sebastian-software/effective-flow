@@ -4,8 +4,8 @@
 //   node autopilot.mjs <run-init|decision-classify|decision-extract|decision-record|blocker-record|
 //                       fit-record|base-move-record|base-move-carry|comments-dropped-record|
 //                       delivery-base-check|delivery-base-record|
-//                       plan-reviewed|package-plan-record|delivery-record|delivery-confirm|
-//                       consent-check|run-check|pr-appendix|appendix-merge|plan-copy-restore|
+//                       plan-reviewed|package-plan-record|package-result-record|
+//                       delivery-record|delivery-confirm|consent-check|run-check|pr-appendix|appendix-merge|plan-copy-restore|
 //                       run-close|ledger-list|ledger-prune|implementation-claim-acquire|
 //                       intent-gate|awaiting-approval-record|attempt-order|attempt-record|
 //                       wait-record>
@@ -14,6 +14,8 @@
 //   `package-plan-record` takes `{cwd, runId, checkout, planPath, planSha256, verdict, reason}` for a
 //   `concept-package` source, whose `run-init` needs
 //   `conceptDispatch: {conceptRunId, package, dispatchId, checkout}`,
+//   `package-result-record` takes `{cwd, runId, branch, headOid, notes}` for a dispatched
+//   implementation of a concept run, after its pre-delivery gate,
 //   `delivery-base-check` takes `{cwd, runId, headOid, baseRef}`,
 //   `wait-record` takes `{cwd, runId, kind, minutes?}` in a concept run, `kind` `gate`, `capacity` or
 //   `none`, and fails with HOLD_LIMIT once the run's capacity holds exceed their total time)

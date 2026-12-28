@@ -990,7 +990,7 @@ const CONCEPT_FACTS = Object.freeze({
 async function conceptThread(t) {
   const world = await packageRun.createWorld(t);
   await world.openRun();
-  const thread = await world.startThread(1);
+  const thread = await world.launched(await world.startThread(1));
   const autopilotRun = { cwd: world.repo, runId: thread.runId };
   return { world, thread, autopilotRun };
 }

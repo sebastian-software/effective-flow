@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 import { CONCEPT_RUN_SITES } from '../src/scripts/autopilot-core.mjs';
+import { REUSE_REASONS } from '../src/scripts/worktree-reuse-facts-core.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SRC = join(ROOT, 'src');
@@ -138,9 +139,28 @@ test('rule: a material change is never scored past', () => {
 test('rule: starting a concept run is the consent to threads and publication', () => {
   states(
     'Consent by starting',
-    "the user's consent to the run's threads and to the publication of its concept, plans and report",
+    "the user's consent to the run's threads, to the observer's pushes of the integration branch and to the publication of its concept, plans and report",
+    'it never pushes itself',
     'Each text still passes the existing content check',
   );
+});
+
+// Invariant: exactly the dispatch base may lie ahead of the base branch, proved by its commit id and
+// never judged; every fragment that treats a commit ahead as a stop sends a concept run here.
+test('rule: only the accepted dispatch base may lie ahead of the base branch', () => {
+  states(
+    'Implementation checkout',
+    "git -C <EXECUTION_ROOT> rev-list '<resolved base ref>..HEAD'",
+    'must print one line, the `baseCommit` that `dispatch-check` returned in this session',
+    '`ahead-of-base` must be the only entry of `reasons`',
+    'Any other commit ahead, any further reason and a detached HEAD are an S-LOC blocker',
+    'never judge a commit by its content',
+  );
+  assert.ok(REUSE_REASONS.includes('ahead-of-base'));
+  const pointer = '`concept-run-rules` "Implementation checkout"';
+  for (const path of ['worktree-integration', 'harness-branch-reuse', 'scored-decisions']) {
+    assert.ok(flat(read(`shared/${path}.md`)).includes(pointer), path);
+  }
 });
 
 test('rule: a launched thread acts only through its one-time dispatch', () => {
@@ -338,7 +358,11 @@ test('rule: plans with requirement deltas need their precheck, and only publicat
     "`APPROVAL_REFUSED` carries the precheck's code",
     "`publication` is `pre-delivery` for a push to the run's pull request",
     'a closed run and a changed concept still count',
+    '`approve`, with the input of `autopilot-concept-run` "Approve a plan"',
   );
+  // The observer's call is the one statement of that input.
+  assert.doesNotMatch(section('Observer approval'), /"role"/);
+  assert.match(read('shared/autopilot-concept-run.md'), /\{"role":"observer","runtimeRoot"/);
   assert.doesNotMatch(RULES, /requirement-deltas-unsupported/);
 });
 
@@ -381,8 +405,8 @@ test('person-only consumers cannot read an observer approval', () => {
 });
 
 // Invariant: besides its own pair, only the autopilot helper, the delivery of a concept run and the
-// helper that writes its record import the observer approval, so a new consumer has to be judged here.
-test('only the autopilot helper and the two concept run helpers import the observer approval', () => {
+// two helpers of its record and branch import the observer approval, so a new consumer has to be judged here.
+test('only the autopilot helper and the concept run helpers import the observer approval', () => {
   const scripts = join(SRC, 'scripts');
   const importers = readdirSync(scripts)
     .filter((file) => file.endsWith('.mjs'))
@@ -395,6 +419,7 @@ test('only the autopilot helper and the two concept run helpers import the obser
   assert.deepEqual(importers, [
     'autopilot-core.mjs',
     'concept-delivery-core.mjs',
+    'concept-integration-core.mjs',
     'concept-run-approval.mjs',
     'concept-run-core.mjs',
   ]);

@@ -1,6 +1,7 @@
 ## Thread-bound PR writer guard
 
-Loaded by `{{SKILL:pr}}` before any call to a thread-bound writer. This fragment selects no writer;
+Loaded by `{{SKILL:pr}}` before any call to a thread-bound writer, and by the observer of a concept run
+only for "Explicit head" below. This fragment selects no writer;
 `pr-publication-thread` is the one contract that authorizes a thread-bound call, on the
 host-thread transport a committed `{{SKILL:deliver}}` handoff names. Without that transport, step
 10's transport rule is unchanged: inside `{{SKILL:pr}}`, a full match continues with step 10's
@@ -98,3 +99,19 @@ Every writer error, timeout or unparseable result counts as uncertain, as
 `mutationMayHaveSucceeded` does. Repeat the step 8 lookup and never call the writer again. A single
 exact match goes through the read-back above. No match, or a lookup that cannot run, is reported as
 `result: unverified` with the preserved branch.
+
+### Explicit head
+
+The observer of a concept run opens its draft from another checkout than its own, so the call names its
+branch. Nothing above applies to it; a call without `head` stays forbidden there.
+
+1. Call the host's PR-create operation, on T3 Code `pull_request_create` by its unqualified name and without
+   `environmentId`, once with `title`, `body`, `base: "<local base branch>"`, `head: "<integration branch>"` and
+   `draft: true`. The caller has already proven that its thread belongs to this repository's project and that
+   the remote branch holds the pushed head.
+2. After an error, a lost answer or a returned pull request, look the pull request up by `head` with
+   `remote-tracker.mjs pr-list`. One open match with this base and `sameRepository: true` is the result; the
+   writer also returns one that already existed. Gitea shows the draft as a `WIP: ` title prefix.
+3. No match and no writer, or a failed call: `remote-tracker.mjs pr-create --apply` with
+   `payload: {title, body, head, base, draft: true}` once, then the same lookup. No match after that is a failure
+   with the exact cause. A failed lookup never leads to a second create call.

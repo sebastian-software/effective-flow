@@ -1,6 +1,7 @@
 # Tool reference: Automation
 
-This group holds the tools that run **unattended** from an issue or a plan to a draft pull request.
+This group holds the tools that run **unattended** from an issue, a plan or an approved concept to
+a draft pull request.
 Its only member is `autopilot`. An Automation tool may set aside rules that keep a person in the
 loop of every other tool: it resolves questions by recorded scores, persists those decisions, runs
 an implementing workflow after Issue Buddy has planned, and may publish to a private repository
@@ -14,7 +15,9 @@ unchanged. The decision behind the category is
 **Purpose:** Takes one trusted GitHub or Gitea issue or one local plan to a draft pull request without
 asking you a single question, and implements a plan only after a person approved its intent. Every question a downstream workflow would ask is resolved by 1–10
 option scores, and the pull request documents the close decisions, any blockers and how well the
-change fits the existing architecture.
+change fits the existing architecture. On T3 Code, `autopilot` also takes every work package of an
+approved concept to one draft pull request; see [Concept runs](#concept-runs), which differ from
+the issue and plan runs described first.
 
 **When to use:** When a clarified issue or plan should become a reviewable draft pull request
 without you answering questions along the way, and you are ready to review that draft before
@@ -29,13 +32,16 @@ questions yourself.
   plan pull request on its own draft branch.
 - `/effective-flow autopilot docs/plan/2026-11-16-my-feature.md` – implement an approved local
   plan that has no plan pull request.
+- `/effective-flow autopilot docs/concept/2026-11-16-my-app.md` – on T3 Code, implement every work
+  package of a concept you approved for an unattended run; see [Concept runs](#concept-runs).
 
 To target a non-default branch, add `**Base branch:** origin/<branch>` to the plan and target the
 same branch with its draft pull request. `autopilot --plan-pr <N>` continues that existing draft;
 it stops if the plan's base conflicts with the pull request's target. See
 [Naming the base branch](tools-deliver.md#naming-the-base-branch) for details.
 
-Exactly one argument is accepted. A bare number always means an issue; a plan pull request is
+Exactly one argument is accepted: an issue, a plan file, a concept file below `<concept.dir>/` or a
+plan pull request. A bare number always means an issue; a plan pull request is
 accepted only through `--plan-pr <N>` or its URL. An issue that is an epic, a container or a review
 finding is a usage error that points to `apply`. A plan file that already has a plan pull request
 stops and names `--plan-pr <N>`. A plan pull request is refused in hidden mode, from another
@@ -319,3 +325,149 @@ one when its run is closed and its pull request is merged or closed, or when it 
 ledger whose pull request cannot be read on the forge is kept, and so is a run that still holds a
 retained plan copy (shown as `retained-plan-copy`); cleanup never deletes that copy, so remove it yourself
 once you have checked it for a late save.
+
+## Concept runs
+
+`/effective-flow autopilot <concept-file>` (in T3 Code with Codex, write `$effective-flow`)
+implements the work packages of one approved concept file, one after another, into **one draft pull
+request**. The thread you start it in is the **observer**: it opens one planning and one
+implementation thread per package, approves each plan, integrates the result, pushes and reports.
+It never asks you anything.
+
+> A concept run works for hours with the full access of your T3 Code thread and **publishes code no
+> person has read** as a draft pull request. Start one only for a concept whose every package you
+> are willing to have built that way.
+
+### Before you start
+
+You need:
+
+- **T3 Code**, a thread in the T3 project of this repository, with runtime mode `full-access`. The
+  package threads inherit model and runtime mode from it. Other hosts cannot run a concept.
+- On **Codex**, a thread that you opened yourself, not one an agent created.
+- A **GitHub or Gitea** `origin` and Standard visibility. [Hidden mode](configuration.md#hidden-mode)
+  is refused.
+- A concept file directly below `<concept.dir>/` with status `Elaborated`, a valid approval view,
+  no open points and well-formed work packages (each with its dependency line and its
+  `/effective-flow plan` handoff, as the deep concept review writes them).
+- A **run approval** of that file. At the end of an interactive `concept` run, or of
+  `review <concept-file>`, the approval question has the third answer **Approve for an unattended
+  run**. It records your approval of the whole file, in addition to the approval of the view. It is
+  a receipt on this machine only. Any later change to the file, a formatter's included, makes it
+  stale. The answer is not offered in hidden mode or while the concept is not ready; the run then
+  prints a line naming what is missing.
+- No branch of the run's name, `<delivery.branchPrefix>/concept/<concept-file-name>`, that belongs to
+  something else, locally or on `origin`.
+- No secret or other content in the concept that the publication check stops.
+
+Starting the run is your consent to its threads, to its pushes and to publishing the concept, the
+plans and the report on the forge, private repositories included. The start checks all of the above
+before it writes anything, and each refusal names what is missing and the command that fixes it; see
+[Troubleshooting](troubleshooting.md#a-concept-run-does-not-start). Only one run per concept is open
+at a time.
+
+### What happens
+
+The run takes the packages in dependency order, lowest number first, never two at once:
+
+1. **Plan.** A new thread plans the package and reviews the plan. The observer checks the plan
+   against the concept and approves it under its own name. This is an **observer approval**, not
+   yours.
+2. **Implement.** A second thread implements the approved plan on a branch of its own, without a
+   pull request.
+3. **Integrate.** The observer merges that branch into the run's **integration branch**, validates
+   the merged state when a merge was needed, and pushes. A package is finished only once the pushed
+   branch contains it. A failed integration sends the package back once to be implemented again.
+4. **Report.** The draft pull request opens after the first finished package and is updated after
+   each further one. Its description holds a report with the points marked **Needs your decision**,
+   one section per package, the packages that did not run and the final check. If someone edits that
+   report, the run leaves it alone. A report that would be too long says which details it left out.
+
+At the end, the observer merges the base branch into the integration branch once, if that is
+possible without conflict or one automatic resolution attempt succeeds, and checks every "Done when"
+statement of the concept against the branch. A statement it cannot prove is listed as a gap; no
+package is built again for it.
+
+Decisions are scored as in other autopilot runs, with these differences: what the concept names is
+decided and not scored again, its non-goals are never contradicted, the option with the smaller
+change is preferred, and a step that would need your agreement takes the best option and is listed
+under **Needs your decision**. A plan that must go beyond the concept is accepted only when no way
+inside it works, and the report says so.
+
+### What a run never does
+
+- It never marks the pull request ready and never merges it.
+- It never works on two packages in parallel.
+- It never rebases or force-pushes, and never asks you a question.
+- It never **starts** code that transfers data, causes costs or deletes data, unless the concept
+  names that effect. Such code may be written, and the decision is marked for you.
+- It changes CI, deployment or release configuration only when the concept names that change, and
+  adds a package the concept does not name only from your existing registry, at a fixed version and
+  without install scripts.
+
+### Blocked, skipped and paused packages
+
+- **Blocked:** the package cannot be finished, for example because it conflicts with a non-goal, its
+  validation stays red or it failed its second attempt. Its worktree is kept. The other packages
+  continue.
+- **Skipped:** it depends on a blocked package.
+- **Paused:** the test environment refused to start a check for lack of
+  [capacity](configuration.md#block-validation). This is no blocker. A finished implementation is
+  kept and only its integration is repeated.
+- **Not started:** the base branch conflicted with the run's branch, so no further package is
+  planned or implemented in this run.
+
+The draft pull request and the final message list each one with its reason. Start the same command
+again to run them. When no package could be finished but plans were approved, the draft holds the
+concept, those plans and the report. When everything was blocked before a plan was approved, there
+is no pull request, only the reasons.
+
+### Security stop
+
+A private security finding ends the whole run. Nothing further is pushed, and the finding appears in
+no commit, pull request, report or comment. A push already under way may still complete, and the
+draft pull request is left as it is. The final message names only the local report file with its
+finding ID, whether the branch behind the draft already contains the affected code (`yes`, `no` or
+`unclear`), and any thread that may still be working. Read the report, decide what to do about the
+branch and the draft, and then start the same command again. Only your start continues the run; the
+package behind the finding runs again like a blocked one.
+
+### Continuing a run
+
+The same command continues a run. The run's record, not the conversation, decides the next step, so
+finished packages and commits you added stay.
+
+- **After a stop or interruption:** `/effective-flow autopilot <concept-file>`, in the observer
+  thread or a new one. It releases paused, waiting and blocked packages and resets their repeat
+  limits. A package is handed to a new thread only once its old thread has provably ended.
+  When a package was started but its thread cannot be found, the run stops and names the thread's
+  title: find and end that thread in T3 Code, then reply in the same chat with its ID, or reply that the
+  thread no longer exists. The ID is never an argument of the command.
+- **From a new thread:** the new thread takes the run over. It is refused while the old observer
+  still works, a running waiter included, so stop the old thread first.
+- **Changed concept:** approve the new file for an unattended run, then start again. Finished
+  packages stay as they are and are not repeated; the report names those whose text changed. All
+  unfinished packages start over under the new text. A change that removes or renumbers a finished
+  package is refused. Every package thread must have ended.
+- **Your own commits on the integration branch:** push them to the pull request's branch. The run
+  takes them over (by fast-forward or merge) before it plans or integrates the next package. A
+  rewritten or deleted remote branch stops the run; it overwrites nothing and repeats no package.
+- **Merged or closed pull request:** the run is not continued. Further work needs a new concept or
+  plan.
+
+### Reviewing and merging the result
+
+Treat the draft like any unread code: review it, then run `/effective-flow merge-gate <PR>` on the
+machine that holds the run. Because several plans may change the same requirement, the gate asks you
+to **confirm** all of the run's plans and requirement changes for the exact head; see
+[the final confirmation of a concept run](tools-deliver.md). This works for a squash merge on
+**GitHub**. On **Gitea** there is no verified merge route for approved requirement changes, so merge
+such a pull request by hand; the run tells you this when it starts, and that merge stays unverified.
+Everything else about the run is the same on both forges.
+
+### Showing and removing runs
+
+[`/effective-flow overview`](tools-understand.md#effective-flow-overview) shows one row per concept:
+the run's status, each package with its state (a skipped one with the package that blocks it), the
+next step, the pull request and its age. [`/effective-flow cleanup`](tools-setup.md) removes a
+finished run.

@@ -18,16 +18,17 @@ order, a digest or a decision by hand.
 `<plan.dir>/archive/<concept>.delivery-order.json` lists the plans with requirement deltas in the
 order the observer integrated them. Only this operation writes it, never an edit by hand:
 
-`node <skill-root>/scripts/concept-delivery.mjs order-append <<< '{"role":"observer","runtimeRoot":"<RUNTIME_STATE_ROOT>","cwd":"<integration checkout>","artifactDir":"<plan.dir>","conceptRunId":"<id>","package":<number>,"file":"<archived plan>","commit":"<integration commit>"}'`
+`node <skill-root>/scripts/concept-delivery.mjs order-append <<< '{"role":"observer","runtimeRoot":"<RUNTIME_STATE_ROOT>","cwd":"<integration checkout>","artifactDir":"<plan.dir>","conceptRunId":"<id>","threadId":"<observer thread>","package":<number>,"file":"<archived plan>","commit":"<integration commit>"}'`
 
-Only the observer of the open run calls it, once per plan with requirement deltas; a plan without
+Only the recorded observer of the open run calls it, with its own thread ID, once per plan with requirement deltas; a plan without
 them does not belong in the file. The sequence on the integration branch is: integrate the package,
-`order-append`, commit the order file, publication check, push. `unchanged` means that the last
+validate a merge, `order-append`, commit the order file, publication check, push
+(`autopilot-concept-integration` "Integrate a package"). `unchanged` means that the last
 entry already is this plan, so an interrupted run may repeat the step. `commit` must be in the
 checkout's history.
 
-A further run on the same concept after its pull request was merged starts from a fresh branch at the
-target. A reused branch is refused until its next plan with requirement deltas is integrated.
+A further run continues the same open pull request and appends to the same file. Once that pull request is
+merged or closed, no further run of the concept starts.
 
 ### Combined check
 
@@ -48,8 +49,8 @@ sends it. Only here does an observer approval count, until that pull request is 
 also after it was marked ready.
 
 - The run's `run.json` names its pull request in the optional field `pullRequest`. A run that creates
-  the pull request records the number before any further push; after an interruption it first looks up
-  the pull request of its branch. A run that continues an existing one records the number when it
+  the pull request records the number before any further push and before the next
+  `order-append`; after an interruption it first looks up the pull request of its branch. A run that continues an existing one records the number when it
   opens, before its first `order-append`.
 - A missing or stale observer approval stops the push. A person's approval of the plan cannot replace
   it.

@@ -92,6 +92,9 @@ concept run, package, plan and, at pre-delivery, commit:
 - `continue` records `observerApproval`, which `run-check` returns; `intentApproval` stays null, and
   the appendix shows the `Observer approval:` line. It is never reported as a person's approval.
 - The entry gate also compares the whole plan file, so any edit after the approval stops it.
+- The pre-delivery gate follows `delivery-record` directly, on the verified handback head, without a
+  delivery-base step, a rendered appendix or a `{{SKILL:pr}}` call. `package-result-record` needs its
+  `continue` and refuses any other head with `HEAD_NOT_VERIFIED`.
 - A closed or missing concept run stops as `intent-not-approved` with `approvalBlocker: run-not-open`,
   never as `material-change`.
 - Every run with `conceptRun` counts as gated: without a forge repository, a held implementation

@@ -1,0 +1,236 @@
+## Observer of a concept run
+
+`{{SKILL:autopilot}} <concept-file>` makes this thread the **observer**: it leads one concept run until its
+draft pull request holds every package that could be finished. It launches one thread per package and
+stage, one after another, approves plans, integrates, pushes and reports. This fragment replaces Phases 1
+and 3 to 6 of `{{SKILL:autopilot}}`; no `run-init` and no ledger of its own.
+
+The observer reads no diff, writes no product code and never answers a question of a package thread.
+Integration checks and conflict resolution go to workers, and its own writes are only those named here. The
+user gave the authority for its launches and pushes by starting this command (`concept-run-rules` "Consent by
+starting"). Never ask, never force push, never mark the pull request ready and never merge.
+
+**Calls.** `concept-run.mjs` (**run**) and `concept-integration.mjs` (**integration**) take
+`{"runtimeRoot":"<RUNTIME_STATE_ROOT>","cwd":"<RUNTIME_STATE_ROOT>","conceptRunId":"<id>"}` plus the fields
+named here. Every write of run and every integration operation but `branch-check` also takes
+`"threadId":"<own thread>"`; `run-next`, `run-read` and `thread-wait` refuse it. `language` is the resolved
+git language, in `report-render` the forge language. An operation repeats safely: when its answer is
+lost, call it again. `WORKTREE_MISSING` needs integration `open` first. `COMMIT_REFUSED` or `MERGE_REFUSED` of
+any operation while `integration.setup` in `run-read` is `pending`: a Git hook may need the setup, so run
+"Validate" step 1 of `autopilot-concept-integration` once and repeat the call. `NOT_OBSERVER` means that another
+thread took the run over: stop, write nothing more.
+
+### Start
+
+Everything up to "Open" only reads. Each refusal names what is missing and the command that fixes it.
+
+1. **Preflight** steps 1, 4 and 5 of Phase 1. Also retain `concept.dir`. The argument is one existing file
+   directly below `<concept.dir>/`.
+2. **Thread.** Take the own thread ID from `orchestrator_capabilities` (the field that identifies the parent of
+   new delegates) and read that thread with `t3_thread_read`: its project and runtime mode. On Codex read
+   its first item too (`afterPosition: -1`, `limit: 1`); it shows who created the thread. An agent or an
+   unclear answer refuses: Codex declines launches in a thread no person opened. A failed or missing tool
+   means another host.
+3. **Project.** `t3_project_read` of that project names its workspace. Its `realpath`-resolved
+   `git rev-parse --git-common-dir` equals that of `RUNTIME_STATE_ROOT`.
+4. **Settings.** `remote-tracker.mjs repository-resolve` gives provider and the lower-case
+   `<host>/<owner>/<name>`; `effective-flow-mechanics.mjs base-branch-resolve` with `{cwd, configured}` gives
+   the delivery base `<remote>/<branch>`, without a fetch.
+5. **Branch.** integration `branch-check` with `{runtimeRoot, cwd, concept: <file name without .md>, branchPrefix}`.
+   `state: "foreign"` refuses.
+6. **Content.** `plan-publication.mjs scan` with `{cwd, runState: "unattended", conceptFile}`. An entry in
+   `data.blocking` refuses with its IDs, never with the value.
+7. **Check.** run `start-check` with
+   `{runtimeRoot, cwd: <SOURCE_ROOT>, artifactDir: <concept.dir>, file, visibility: <data.visibility of step 1>, repository, provider, integrationBranch: <from step 5>, deliveryBase, host: {"kind":"t3-code","threadId":"<own thread>","runtimeMode":"<read mode>"}}`,
+   and run `run-list` with `{runtimeRoot, cwd, concept}`.
+
+| Refusal                                                      | The message names                                                                          |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `run-approval-missing`, `concept-changed`                    | `{{SKILL:review}} <concept-file>`, which offers the approval for an unattended run         |
+| Any other concept or package problem                         | the problem and `{{SKILL:review}} <concept-file>`                                          |
+| `hidden-mode`, `visibility-invalid`, `delivery-base-invalid` | the setting and `{{SKILL:setup}}`                                                          |
+| Another host, `host-*`, `runtime-mode-unsupported`           | start it on T3 Code in a new thread with `full-access`                                     |
+| Thread not opened by a person, project of another repository | open a thread in this repository's T3 project and run `{{SKILL:autopilot}} <concept-file>` |
+| `foreign`                                                    | the branch, which the user renames or deletes                                              |
+| `concept-claimed`                                            | "Restart" decides                                                                          |
+| Every other code                                             | the code with its reason                                                                   |
+
+A listed run with an entry in `runs`, `concept-claimed` or a run ID in the check's answer is no first
+start:
+
+```lazy-include
+autopilot-concept-restart
+when: `run-list` returned a run of this concept, or `start-check` returned `concept-claimed` or a `conceptRunId`; its table replaces the `open` call of run
+```
+
+The notice `no-verified-merge-route` (Gitea) is reported once, now: a pull request with requirement changes
+has to be merged by hand.
+
+**Open.** In this order:
+
+1. run `open` with the input of `start-check`. Retain `conceptRunId`. `START_BLOCKED` and `CONCEPT_CLAIMED` refuse
+   as above; the claim lets one of two starts through and names the other thread. `CONTINUE_REQUIRED` names the
+   run "Restart" continues.
+2. integration `open`. It creates or attaches the branch `<branch>` and the **integration checkout**
+   `data.checkout`, and drops commits that were never pushed. `BRANCH_IN_USE` names the checkout to free.
+3. When `run-next` returns `pull-request`, take that step before any push: finished packages of an earlier run
+   need their pull request first.
+4. With entries in `publishedPlans`, integration `remove-plans`.
+5. integration `commit-concept` with `{file}`, then "Push", unless neither call committed anything and `open` returned
+   `pushedHead` equal to `headOid`. The first dispatch needs the remote branch.
+6. Create the session's wisdom file; it carries only task handles, the liveness of a gate and the
+   `Capacity wait:` line.
+
+```lazy-include
+wisdom-accumulation
+when: the integration branch was pushed for the first time in this session
+```
+
+```lazy-include
+autopilot-concept-integration
+when: the first push of this session is due, an operation answered `COMMIT_REFUSED` or `MERGE_REFUSED` with the setup still `pending`, the recorded pull request is not open, or `run-next` returns `integrate`, `final-check`, or `pull-request` with `reason: "plans-only"`
+```
+
+### Loop
+
+After the start, every wake, every compaction and every finished step call run `run-next` and carry out the
+one action it returns. Only its answer counts: never this conversation, a message of a thread or a T3
+status. One exception: while `command-run list` shows an `active` gate of this session,
+`top-level-gate-run` "Wake disambiguation" comes first.
+
+| `action`               | What the observer does                                                                  |
+| ---------------------- | --------------------------------------------------------------------------------------- |
+| `plan`                 | integration `sync`, then "Launch" with stage `plan` and its `remoteOid` as `baseCommit` |
+| `wait`                 | "Wait"                                                                                  |
+| `approve`              | "Approve a plan"                                                                        |
+| `implement`            | "Implement a plan"                                                                      |
+| `integrate`            | `autopilot-concept-integration` "Integrate a package"                                   |
+| `pull-request`         | "Pull request"                                                                          |
+| `final-check`          | `autopilot-concept-end` "Final check"                                                   |
+| `paused`               | `autopilot-concept-end` "Pause"                                                         |
+| `end`                  | `autopilot-concept-end` "End"                                                           |
+| `finish-security-stop` | `autopilot-concept-security-stop`                                                       |
+
+```lazy-include
+autopilot-concept-end
+when: `run-next` returned `final-check`, `paused` or `end`, or a step here says "Stop the pass"
+```
+
+```lazy-include
+autopilot-concept-security-stop
+when: `run-next` returned `finish-security-stop`, `package-collect` returned `security`, or a worker of the observer reports a finding that is security-relevant or unclear
+```
+
+A failure no step here names, such as an unreachable forge, remote or T3, ends the pass: "Stop the pass".
+The run stays open at its last recorded step.
+
+### Launch
+
+1. run `package-dispatch` with `{package, stage, baseCommit}`. It records the intent and returns `dispatchId` and
+   `message`. `BASE_NOT_CURRENT`: `sync` and dispatch once more.
+2. `t3_thread_launch` with the observer's project, `clientRequestId: <dispatchId>`, title
+   `<concept> #<N> <stage>`, `interactionMode: "default"`, no model and no runtime mode, so that the thread
+   inherits both, and `workspaceStrategy`
+   - for `plan`: `{"type":"worktree","baseRef":"origin/<branch>","startFromOrigin":true}`;
+   - for `implement`: `{"type":"worktree","baseRef":"<package branch>","startFromOrigin":false}`.
+
+   The thread's message is `{{SKILL:autopilot}}`, one space and the returned `message`, whose two lines stay unchanged.
+   Add nothing else.
+
+3. run `dispatch-launched` with `{dispatchId, launchedThreadId}`.
+4. Start the waiter of `concept-run-thread-wait` through `waiting` and end the turn.
+
+```lazy-include
+waiting
+when: a launched package thread needs its waiter, or a gate of the observer is about to start
+```
+
+A lost answer or a launch error changes nothing in the record: `run-next` then returns `wait` with
+`threadId: null`.
+
+### Wait
+
+`concept-run-thread-wait` owns collecting, reading and tidying a thread. By the action's `threadId`:
+
+- **`null`:** first `package-collect`. `pending`, or `DISPATCH_INVALID` with `receipt-invalid`, goes through
+  "Finding a thread without an ID" there. Found: continue with step 3 of "Launch". No match and the reason
+  `not-started`: repeat step 2 with the action's `message` and the same `clientRequestId`, never with a new
+  one. No match and any other reason: never launch; "Stop the pass" with the question of that
+  section as its cause. The user's answer in this thread counts as a new start: "Restart" with that answer. For `implement` the package branch is the one
+  `git for-each-ref --points-at <baseCommit> --format='%(refname:short)' 'refs/heads/<branch>-package-<N>-*'` prints.
+- **Set:** while its waiter still runs, end the turn. Otherwise call `package-collect`; `pending` without a
+  running waiter goes through "Reading the thread" and gets a new waiter when the thread still works.
+
+After a collected result call `run-next`; the helper decides repeats. A thread without a closed ledger whose
+end "Reading the thread" proves is collected with `threadEnded: true`, whatever ended it; add `reason`
+only when its last message **declines the task**. One exception: the thread declined and `package-collect` says
+`ledger-open`; then first "A recorded thread that declined" in "Finding a thread without an ID". A
+collected package is dispatched anew, at most three dispatches per package and stage. Never argue with a
+thread or send it a message.
+
+### Approve a plan
+
+From the action's `plan` (`checkout`, `path`, `sha256`, `verdict`, `reason`):
+
+1. The SHA-256 of the file is `sha256`; otherwise run `package-reject` with kind `plan-changed`: nobody reviewed the
+   new text.
+2. `plan-publication.mjs scan` with `{cwd: <checkout>, runState: "unattended", planFile: <path>}`. An entry in
+   `data.blocking` is `package-reject` with kind `plan-content` and the IDs as reason.
+3. `concept-run-approval.mjs approve` with
+   `{"role":"observer","runtimeRoot":"<RUNTIME_STATE_ROOT>","cwd":"<checkout>","conceptRunId":"<id>","threadId":"<own thread>","package":<N>,"artifactDir":"<plan.dir>","file":"<path>","verdict":"<verdict>","reason":"<reason>"}`.
+   `APPROVAL_REFUSED` is `package-reject` with kind `approval-refused` and the refusal's `blocker` as reason, except
+   `delta-target-unreadable`: "Stop the pass". The thread already ran the check against the concept; never
+   repeat it.
+
+`package-reject` takes `{package, reason, kind}`, `reason` at most 300 characters.
+
+### Implement a plan
+
+integration `commit-plan` with `{package}`, then by `result`:
+
+- `committed`, `existing`: "Launch" with stage `implement`, `commit` as `baseCommit` and `branch` as package
+  branch.
+- `rework`, `blocked`: already recorded; `run-next`. A plan that changed is `plan-changed` here as well.
+- `TARGET_UNREADABLE`: "Stop the pass".
+
+### Pull request
+
+The run has one draft pull request: head `<branch>`, base the delivery base. `reason: "plans-only"` first
+needs integration `commit-plans` and "Push". Its `result: "none"` leaves no plan to publish: skip this step
+and call `run-next`, which goes on to the end. `reason: "no-plan"` needs neither; it brings the report of an
+existing pull request up to date.
+
+1. **Find.** The recorded number, else `remote-tracker.mjs pr-list` with `{cwd, state: "open", head: "<branch>"}`
+   and an exact match of head, base and `sameRepository`. Read its body with `pr-read`. A failed lookup is
+   "Stop the pass", never a reason to create one. A recorded pull request that is no longer open takes the
+   exit of `pull-request-not-open` in `autopilot-concept-integration`.
+2. **Render.** integration `report-render` with `{provider, language}`. Then `report-apply` with the body read (`""`
+   for a new one) and `report`.
+   - `report-apply` answers `REPORT_TOO_LARGE`: render again with its `details.outsideLength`.
+     `report-render` answers it: the text outside the markers leaves no room. Leave the body alone, go to step
+     5 with `reportEdited: true` and name it in the final message.
+   - `unchanged`: go to step 5.
+   - `edited`: somebody changed the report. Leave it alone and go to step 5 with `reportEdited: true`.
+3. **Announce.** run `pull-request-intent` with `{reportSha256}` of the rendered report, before every write to
+   the forge.
+4. **Write.** New: "Explicit head" of `pr-thread-bound-writer`, with a title from the concept's title as
+   Conventional Commit in the git language, the body and `draft: true`. Existing:
+   `remote-tracker.mjs pr-update-body --apply` with the `body-hash` of the body read; a changed body starts
+   again at step 1. Then read the body back: `report-apply` with it answers `unchanged`.
+5. **Record.** run `pull-request-record` at once, with `{pullRequest, packages, plans, reportSha256}` from the
+   rendered report, before anything else and always before the next `order-append`. `reportEdited: true`
+   replaces `reportSha256`; without a rendered report the refusal's `details` give `packages` and `plans`.
+
+The body names no plan as its source: such a marker makes `{{SKILL:iterate}}` and `{{SKILL:merge-gate}}` treat the
+pull request as one plan's. A text the content check stops is already left out of the report and named in
+`omitted`. When no writer succeeds, "Stop the pass": the pushed branch stays, and the message gives the cause.
+
+```lazy-include
+pr-thread-bound-writer
+when: the run has no pull request yet and is about to create it; read only "Explicit head"
+```
+
+```lazy-include
+remote-tracker-input-files
+when: a report is too long or quote-heavy for a literal here-string
+```

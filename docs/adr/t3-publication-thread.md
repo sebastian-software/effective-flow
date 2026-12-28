@@ -25,8 +25,8 @@ that branch.
 
 [`src/shared/pr-publication-thread.md`](../../src/shared/pr-publication-thread.md) owns the
 contract once; `pr` loads it when the committed `deliver` handoff carries
-`Publication transport: host-thread`. It is the one contract that authorizes a thread-bound
-`pull_request_create` call.
+`Publication transport: host-thread`. It is the one contract that authorizes a `pull_request_create`
+call that publishes the calling thread's branch.
 
 - **A dedicated publication thread.** `pr` launches one top-level thread with `t3_thread_launch`,
   bound to the delivery worktree and started idle, with no message. The thread calls
@@ -78,10 +78,15 @@ Starting a concept run
 ([concept](../concept/2026-12-27-unattended-concept-delivery-with-autopilot.md)) is the user's
 request for the run's threads and the consent to them. This narrows "an unattended run cannot
 consent" above: in a concept run the consent was given at the start. The sentence stays true for
-every other unattended run, and this amendment changes no other limit of the transport. The rule
-takes effect with packages 4 and 6, which open a run and lead it.
+every other unattended run, and this amendment changes no other limit of the transport.
 [`concept-run-rules`](../../src/shared/concept-run-rules.md), "Consent by starting", is its only
-full statement.
+full statement. The consent also covers the observer's pushes of the run's integration branch.
+
+The observer of a concept run uses no publication thread. It opens the run's draft from its own
+thread with an explicit `head`
+([`pr-thread-bound-writer`](../../src/shared/pr-thread-bound-writer.md), "Explicit head"), with the
+provider helper as the fallback. This decision is unchanged for `deliver`; whether a `head`
+parameter makes the publication thread unnecessary there is open (see the review triggers).
 
 ## Alternatives and tradeoffs
 

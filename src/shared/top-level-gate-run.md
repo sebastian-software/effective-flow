@@ -216,6 +216,14 @@ checks"; otherwise the site's capacity rule decides. At a site without one (`fix
   session id with a liveness marker; until it has one, it sends no `Deferred gate:` line and its
   leaves run their gates as before.
 
+- **Observer of a concept run:** unlike the ordinary autopilot run above it is an interactive top-level
+  session with its own session ID and wisdom file. Eligible are exactly its two checks on the integration
+  checkout: after a package integration and after the merge of the delivery base, a conflict resolution
+  included. It states `sessionMode: interactive`, sends no `autopilotRun`, registers `workflow: "autopilot"`
+  and keeps no wait record. From the first pull request on, `forPr` is `true`. Its capacity rule is
+  `autopilot-concept-integration` "Validate". After a hard interrupt `release` the record, roll the integration
+  back and start that integration again.
+
 ### Release
 
 On abort, a stop request or a stop of the owning run, stop the host task through the host's own

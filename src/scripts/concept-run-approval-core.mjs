@@ -9,6 +9,7 @@
 //
 // Operations (one JSON object in, one `{ ok, operation, data | error }` envelope out):
 // - `approve` (local write): records the approval of a finished, reviewed plan of the run's concept.
+//   With `threadId` it is refused with NOT_OBSERVER for any thread but the recorded observer.
 // - `verify` (reads only): the decision `{ state, approver, conceptRunId, package, digest, ... }` at
 //   the `entry` gate (whole file and view), the `pre-delivery` gate (view, read from `commit`) or
 //   the `publication` gate (as `pre-delivery`, but a closed run and a changed concept still count).
@@ -82,7 +83,11 @@ const APPROVAL_KEYS = Object.freeze([
   'time',
 ]);
 
-const EXIT_CODES = Object.freeze({ INVALID_INPUT: 2, OBSERVER_APPROVAL_FORBIDDEN: 3 });
+const EXIT_CODES = Object.freeze({
+  INVALID_INPUT: 2,
+  OBSERVER_APPROVAL_FORBIDDEN: 3,
+  NOT_OBSERVER: 3,
+});
 
 export class ConceptRunApprovalError extends Error {
   constructor(code, message, details = {}) {
@@ -113,7 +118,7 @@ const SCHEMAS = Object.freeze({
       'verdict',
       'reason',
     ],
-    optional: [],
+    optional: ['threadId'],
   },
   verify: {
     required: ['runtimeRoot', 'cwd', 'conceptRunId', 'package', 'artifactDir', 'file', 'gate'],
@@ -411,6 +416,12 @@ async function approveOperation(input, deps) {
     fail('INVALID_INPUT', `reason exceeds ${MAX_REASON_LENGTH} characters`, { field: 'reason' });
   }
   const run = await requireOpenRun(input, deps);
+  // A caller that states its thread is refused once another thread took the run over.
+  if (input.threadId !== undefined && run.record.observer?.threadId !== input.threadId) {
+    fail('NOT_OBSERVER', 'another thread observes this concept run', {
+      observer: run.record.observer?.threadId ?? null,
+    });
+  }
   const { concept } = run.record;
   const copy = await readConceptCopy(run, deps);
   const refuse = (blocker) =>
@@ -482,7 +493,8 @@ function approvalWellFormed(approval) {
 
 // The state of a stored approval against the run and the plan as read. `stored` is null for a
 // missing file and undefined for an unreadable one. `fileSha256` is null where only the view counts,
-// and `conceptDigest` where a changed concept no longer matters.
+// `viewDigest` where the file hash stands for it, and `conceptDigest` where a changed concept no longer
+// matters.
 export function decideObserverApproval(stored, expected) {
   if (stored === null) return { state: 'absent' };
   if (!approvalWellFormed(stored)) return { state: 'invalid', blocker: 'approval-malformed' };
@@ -499,12 +511,35 @@ export function decideObserverApproval(stored, expected) {
   }
   if (
     (expected.conceptDigest !== null && stored.conceptDigest !== expected.conceptDigest) ||
-    stored.viewDigest !== expected.viewDigest ||
+    (expected.viewDigest !== null && stored.viewDigest !== expected.viewDigest) ||
     (expected.fileSha256 !== null && stored.fileSha256 !== expected.fileSha256)
   ) {
     return { state: 'stale' };
   }
   return { state: 'approved', verdict: stored.verdict };
+}
+
+// The approval stored for one package: null for a missing file and undefined for an unreadable one.
+export async function readApproval({ context, directory }, packageNumber, deps) {
+  const target = approvalPath(directory, packageNumber);
+  const file = await readChangingState(context, target, MAX_APPROVAL_BYTES, deps.fsPromises);
+  if (file.state === 'missing') return null;
+  // Only a missing file is absent: a file holding the JSON value `null` is malformed.
+  return file.state === 'ok' ? (parseJson(file.content) ?? undefined) : undefined;
+}
+
+// The state of the observer approval for the plan `{ path, sha256 }` a package collected, for
+// `concept-run-core.mjs`. The recorded hash stands for the plan, so no checkout is read.
+export async function collectedPlanApproval(run, packageNumber, plan, deps) {
+  return decideObserverApproval(await readApproval(run, packageNumber, deps), {
+    conceptRunId: run.record.conceptRunId,
+    package: packageNumber,
+    repository: run.repository,
+    conceptDigest: run.record.concept.approvalDigest,
+    planId: path.posix.basename(plan.path, '.md'),
+    viewDigest: null,
+    fileSha256: plan.sha256,
+  });
 }
 
 async function verifyOperation(input, deps) {
@@ -547,11 +582,7 @@ async function verifyOperation(input, deps) {
     ? await readArtifactAtCommit(input, input.commit, deps)
     : readArtifact(input, deps.fs);
   const { digest } = approvalViewFromText(artifact.text, { kind: 'plan' });
-  const target = approvalPath(run.directory, input.package);
-  const file = await readChangingState(run.context, target, MAX_APPROVAL_BYTES, deps.fsPromises);
-  // Only a missing file is absent: a file holding the JSON value `null` is malformed.
-  const parsed = file.state === 'ok' ? (parseJson(file.content) ?? undefined) : undefined;
-  const decision = decideObserverApproval(file.state === 'missing' ? null : parsed, {
+  const decision = decideObserverApproval(await readApproval(run, input.package, deps), {
     conceptRunId: input.conceptRunId,
     package: input.package,
     repository: run.repository,

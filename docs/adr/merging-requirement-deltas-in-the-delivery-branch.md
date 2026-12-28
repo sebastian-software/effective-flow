@@ -114,7 +114,10 @@ one pull request may change the same requirement. The amendment applies only whe
 file, `<plan.dir>/archive/<concept>.delivery-order.json`, differs between target and candidate. Every
 other pair is judged as described above.
 [`concept-delivery`](../../src/shared/concept-delivery.md) is the only full statement of the rules.
-The helpers ship now; no workflow opens a run or writes the order yet (packages 4 and 6).
+The observer of a concept run writes the order, with its own thread ID, when it integrates a plan
+with requirement changes, and runs the publication check before every push of the
+[integration branch](one-integration-branch-per-concept.md). A run that continues an open pull
+request appends to the same file; after a merge no further run of the concept starts.
 
 - **Combining by the delivery order.** The file lists the plans with requirement deltas in the order
   in which they were integrated. The check judges each new plan against the state its predecessors

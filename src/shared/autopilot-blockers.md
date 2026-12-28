@@ -46,11 +46,12 @@ with `plan-pull-request-unchanged` and its number on a plan pull-request source,
 "Reporting" says; `implementation-claimed` names the holder, and `{{SKILL:cleanup}}` prunes the
 claim of a dead holder or closed ledger.
 
-### Planning run of a concept package
+### Package thread of a concept run
 
-On a `concept-package` source this ending replaces every other one, whatever the kind. Record the
-blocker, then make no `pr-appendix` call, no plan-only draft, no push and no other forge write, and
-leave the checkout and a plan file in it as they are. Close with `no-pull-request`. That call still
+On a `concept-package` source, and on every source whose `run-check` returned `data.conceptRun`, this
+ending replaces every other one, whatever the kind. Record the blocker, then make no `pr-appendix`
+call, no plan-only draft with its `pr-list`, no push and no other forge write, and leave the checkout
+with its branch and files as it is. Close with `no-pull-request`. That call still
 works after the concept run was closed or gave the dispatch up as lost, when `run-check` already
 returns `RUN_NOT_OPEN`; a blocker that cannot be recorded never keeps the ledger open.
 

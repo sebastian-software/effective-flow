@@ -12,7 +12,7 @@
 - **Run approval**: A person's approval of the exact bytes of a whole concept file for a concept run. Avoid: concept approval, intent approval.
 - **Observer approval**: The approval that the session leading a concept run records under its own name for one work package's plan. Avoid: intent approval, receipt.
 - **Final confirmation**: A person's one approval of all plans with requirement changes in a concept run's PR, bound to its exact head. Avoid: observer approval, receipt.
-- **Observer**: The session that opened a concept run, leads it and alone writes its record. Avoid: coordinator, autopilot thread.
+- **Observer**: The session that opened a concept run or took it over, leads it and alone writes its record. Avoid: coordinator, autopilot thread.
 - **Concept run record**: The local file with the state of one concept run and its packages. Avoid: run record, which is `merge-gate`'s; ledger.
 - **Package dispatch**: The one-time permission with which the observer hands one stage of a work package to a thread. Avoid: delegation.
 - **Thread waiter**: The observer's time-limited background command that looks for the closed ledger of one launched thread. Avoid: wake, poller.
@@ -24,4 +24,6 @@
 - **Delivery branch**: The release-written `main` branch carrying the portable skill and consumer documentation. Avoid: source branch.
 - **Activation target**: The ref at which the structure gate verifies a project's migration proof. Avoid: delivery base.
 - **Plan archive**: The collection of completed plans that records delivery history. Avoid: open backlog.
+- **Integration branch**: The one branch of a concept run that receives all finished packages and carries its draft PR. Only the observer changes it. Avoid: source branch, package branch.
+- **Package integration**: The step that brings the verified commit of one work package onto the integration branch and proves that the remote branch contains it. Avoid: merge.
 - **Delivery order**: The tracked sequence in which the plans of a concept run that change requirements were integrated. Avoid: package number, plan order.

@@ -1,0 +1,2443 @@
+// Git work on the integration branch of an unattended concept run, and the run's report: the core
+// behind `concept-integration.mjs`. The record stays in `concept-run-core.mjs`; this core reads it and
+// changes it only through the state changes exported there.
+//
+// Every operation but `branch-check` takes `{ runtimeRoot, cwd, conceptRunId, threadId }` and is
+// NOT_OBSERVER for any thread but the recorded observer. It works in one worktree, which the run owns:
+// lifecycle purpose `delivery`, the concept run ID as session and path leaf. No operation calls a forge.
+//
+// Operations (one JSON object in, one `{ ok, operation, data | error }` envelope out):
+// - `branch-check` (reads only, before a run exists): the name of the integration branch and whether it
+//   is free, of an earlier run of this concept, or foreign.
+// - `open`: creates branch and worktree, or attaches to them at the last pushed head. It first releases
+//   the worktrees of the concept's earlier runs.
+// - `setup-record`, `validation-record`: `worktree.setup` ran; this exact head passed the validation.
+// - `sync`: takes over the commits of the remote branch, by fast-forward or merge.
+// - `commit-concept`, `commit-order`, `commit-plans`, `remove-plans`: one commit each of exactly those
+//   files on the integration branch.
+// - `commit-plan`: the approved plan alone on the remote head, on a local package branch.
+// - `integrate`, `push`, `mark-done`, `rollback`: one package, from its branch to the proven remote.
+// - `base-check`, `base-merge`, `base-record`: the comparison with the delivery base, its merge, and the
+//   one conflict attempt of the run.
+// - `release`: removes the worktree and keeps the branch, unless nothing was ever committed on it.
+// - `report-render`, `report-apply` (read only): the report as a text between two markers, and a pull
+//   request body in which it replaces the last one written.
+//
+// Rules of every write:
+// - A push never forces: it only moves the remote branch forward, from exactly the head it was compared
+//   with (see `pushOperation` for the lease this needs). The local branch moves back only to a head the
+//   remote has, or to the delivery base while nothing was pushed, so only commits that were never pushed
+//   are dropped.
+// - Each step reads before it acts and is a success when its result already stands, so a caller repeats
+//   it after a crash. `open` writes its intent before the worktree, `push` before the push.
+// - A recorded security stop refuses everything but `mark-done`, `rollback` and `release`.
+// - Commits run with the repository's own identity, signing and hooks. A hook that changes what is
+//   committed makes the commit fail.
+
+import { createHash, randomBytes } from 'node:crypto';
+import nodeFs from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
+import path from 'node:path';
+import process from 'node:process';
+import { CONCEPT_RUN_SITES, sanitizeField } from './autopilot-core.mjs';
+import { MAX_CONCEPT_BYTES } from './concept-facts-core.mjs';
+import {
+  ORDER_FILE_SUFFIX,
+  orderFilePath,
+  parseOrder,
+  sameEntry,
+} from './concept-delivery-core.mjs';
+import {
+  ConceptRunApprovalError,
+  canonicalTime,
+  collectedPlanApproval,
+  containedPath,
+  executeOperation as approvalOperation,
+  readApproval,
+} from './concept-run-approval-core.mjs';
+import {
+  CONCEPT_RUN_PROVIDERS,
+  ConceptRunError,
+  blockPackage,
+  changeConceptRun,
+  conceptRunRecords,
+  executeOperation as runOperation,
+  markPackageDone,
+  readCollectedPlan,
+  readObservedRun,
+  recordBaseAttempt,
+  recordBaseMerge,
+  recordBaseCheck,
+  recordPushedHead,
+  recordValidatedHead,
+  returnPackage,
+} from './concept-run-core.mjs';
+import { isSafeBaseRef } from './config-resolve-core.mjs';
+import { diagnosticText, nonInteractiveFetchEnv } from './delivery-selection-core.mjs';
+import { StateError, StateOutcome } from './effective-flow-state-core.mjs';
+import {
+  parseWorktreeList,
+  pathPrepare,
+  pathResolve,
+  recordInit,
+  removeRecords,
+} from './effective-flow-state-worktree-core.mjs';
+import { PlanApprovalError, normativePayloadFromText } from './plan-approval-core.mjs';
+import {
+  MAX_PLAN_BYTES,
+  conceptNameValid,
+  planForgeFields,
+  planSectionsByMeaning,
+} from './plan-lint-core.mjs';
+import { MAX_BODY_CHARS, scanText, truncateSummary } from './plan-publication-core.mjs';
+import { isObject, readBoundedFile } from './runtime-file-primitives.mjs';
+import {
+  RuntimeStateError,
+  asBuffer,
+  assertDirectoryChain,
+  commonDir,
+  errorDetail,
+  gitBaseEnv,
+  gitCommitEnv,
+  runGit,
+} from './runtime-state-guard.mjs';
+
+export const CONCEPT_INTEGRATION_OPERATIONS = Object.freeze([
+  'branch-check',
+  'open',
+  'setup-record',
+  'validation-record',
+  'sync',
+  'commit-concept',
+  'commit-plan',
+  'commit-order',
+  'integrate',
+  'push',
+  'mark-done',
+  'rollback',
+  'commit-plans',
+  'remove-plans',
+  'base-check',
+  'base-merge',
+  'base-record',
+  'release',
+  'report-render',
+  'report-apply',
+]);
+export const REPORT_BEGIN = '<!-- effective-flow-concept-report:begin -->';
+export const REPORT_END = '<!-- effective-flow-concept-report:end -->';
+// What a report over the forge limit leaves out, in this order. `details` leaves only fixed texts,
+// package numbers and states, so the run always has a report to write.
+export const REPORT_DROPS = Object.freeze(['plan-summaries', 'commits', 'notes', 'details']);
+
+const WORKFLOW = 'autopilot';
+const PURPOSE = 'delivery';
+const SETUP_OWNER = 'Effective Flow autopilot';
+const PRIVATE_REFS = 'refs/effective-flow/concept-integration';
+const AFTER_STOP = Object.freeze(['mark-done', 'rollback', 'release']);
+const GIT_TIMEOUT_MS = 60_000;
+const NETWORK_TIMEOUT_MS = 120_000;
+// Commits, merges and pushes run the repository's hooks.
+const HOOK_TIMEOUT_MS = 300_000;
+const MAX_REPORTED_PATHS = 50;
+const MAX_LISTED_COMMITS = 20;
+const MAX_FIELD_LENGTH = 600;
+const MARKER_TOKEN = 'effective-flow-concept-report:';
+const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const THREAD_ID = /^[^\s\p{Cc}]{1,200}$/u;
+const FETCH_FLAGS = Object.freeze([
+  '--no-tags',
+  '--no-recurse-submodules',
+  '--no-auto-maintenance',
+  '--no-write-fetch-head',
+  '--refmap=',
+]);
+const EXIT_CODES = Object.freeze({ INVALID_INPUT: 2, NOT_OBSERVER: 3 });
+
+const MESSAGES = Object.freeze({
+  en: {
+    conceptAdd: 'docs: add the approved concept',
+    conceptUpdate: 'docs: update the approved concept',
+    plan: (number) => `docs: add the approved plan of work package ${number}`,
+    plansAdd: 'docs: add the approved open plans',
+    plansRemove: 'docs: remove the unfinished open plans',
+    order: (number) => `docs: record the delivery order of work package ${number}`,
+    package: (number) => `chore: merge work package ${number}`,
+    remote: 'chore: merge remote commits of the integration branch',
+    base: 'chore: merge the delivery base',
+  },
+  de: {
+    conceptAdd: 'docs: freigegebenes Konzept hinzufügen',
+    conceptUpdate: 'docs: freigegebenes Konzept aktualisieren',
+    plan: (number) => `docs: freigegebenen Plan von Arbeitspaket ${number} hinzufügen`,
+    plansAdd: 'docs: freigegebene offene Pläne hinzufügen',
+    plansRemove: 'docs: unfertige offene Pläne entfernen',
+    order: (number) => `docs: Lieferreihenfolge von Arbeitspaket ${number} festhalten`,
+    package: (number) => `chore: Arbeitspaket ${number} zusammenführen`,
+    remote: 'chore: entfernte Commits des Integrationsbranches zusammenführen',
+    base: 'chore: Lieferbasis zusammenführen',
+  },
+});
+
+export class ConceptIntegrationError extends Error {
+  constructor(code, message, details = {}) {
+    super(message);
+    this.name = 'ConceptIntegrationError';
+    this.code = code;
+    this.details = details;
+  }
+}
+
+function fail(code, message, details = {}) {
+  throw new ConceptIntegrationError(code, message, details);
+}
+
+const sha256 = (content) => createHash('sha256').update(content).digest('hex');
+const oid = (value) => typeof value === 'string' && OID.test(value);
+const packageNumber = (value) => Number.isSafeInteger(value) && value >= 0;
+
+function withDefaults(deps) {
+  return {
+    ...deps,
+    fs: deps.fs ?? nodeFs,
+    fsPromises: deps.fsPromises ?? fsPromises,
+    env: deps.env ?? process.env,
+    now: deps.now ?? (() => Date.now()),
+    randomHex: deps.randomHex ?? ((bytes) => randomBytes(bytes).toString('hex')),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Input validation
+
+const RUN_INPUT = Object.freeze(['runtimeRoot', 'cwd', 'conceptRunId', 'threadId']);
+const SCHEMAS = Object.freeze({
+  'branch-check': { required: ['runtimeRoot', 'cwd', 'concept', 'branchPrefix'] },
+  open: { required: RUN_INPUT },
+  'setup-record': { required: [...RUN_INPUT, 'result'] },
+  'validation-record': { required: [...RUN_INPUT, 'headOid'] },
+  sync: { required: RUN_INPUT, optional: ['language'] },
+  'commit-concept': { required: [...RUN_INPUT, 'file'], optional: ['language'] },
+  'commit-plan': { required: [...RUN_INPUT, 'package'], optional: ['language'] },
+  'commit-order': { required: [...RUN_INPUT, 'artifactDir'], optional: ['language'] },
+  integrate: { required: [...RUN_INPUT, 'package'], optional: ['language'] },
+  push: { required: RUN_INPUT, optional: ['evidence'] },
+  'mark-done': { required: [...RUN_INPUT, 'package'] },
+  rollback: { required: RUN_INPUT },
+  'commit-plans': { required: RUN_INPUT, optional: ['language'] },
+  'remove-plans': { required: RUN_INPUT, optional: ['language'] },
+  'base-check': { required: RUN_INPUT },
+  'base-merge': { required: RUN_INPUT, optional: ['language'] },
+  'base-record': { required: [...RUN_INPUT, 'result'] },
+  release: { required: RUN_INPUT },
+  'report-render': {
+    required: [...RUN_INPUT, 'provider'],
+    optional: ['language', 'outsideLength'],
+  },
+  'report-apply': { required: [...RUN_INPUT, 'body', 'report'] },
+});
+const RESULTS = Object.freeze({
+  'setup-record': ['complete', 'skipped'],
+  'base-record': ['resolved', 'unresolved', 'capacity'],
+});
+const oneOf = (values) => [(value) => values.includes(value), `one of ${values.join(', ')}`];
+const text = [(value) => typeof value === 'string', 'a text'];
+// A function, because the constants of the modules around the import cycle of `concept-run-core.mjs`
+// may be unset at load time.
+const inputFields = (operation) => ({
+  runtimeRoot: [(value) => typeof value === 'string' && path.isAbsolute(value), 'an absolute path'],
+  cwd: [(value) => typeof value === 'string' && path.isAbsolute(value), 'an absolute path'],
+  threadId: [(value) => typeof value === 'string' && THREAD_ID.test(value), 'a thread ID'],
+  concept: [conceptNameValid, 'a concept name'],
+  branchPrefix: [isSafeBaseRef, 'a branch name prefix'],
+  package: [packageNumber, 'a work package number'],
+  file: [containedPath, 'a repository-relative path'],
+  artifactDir: [(value) => value === '.' || containedPath(value), 'a repository-relative path'],
+  headOid: [oid, 'a full lower-case object ID'],
+  evidence: [isObject, 'the result of `requirement-deltas merge-check`'],
+  result: oneOf(RESULTS[operation] ?? []),
+  language: oneOf(Object.keys(MESSAGES)),
+  provider: oneOf(CONCEPT_RUN_PROVIDERS),
+  outsideLength: [packageNumber, 'a number of characters'],
+  body: text,
+  report: text,
+});
+
+function requireInput(operation, input) {
+  if (!isObject(input)) fail('INVALID_INPUT', 'input must be a JSON object');
+  const { required, optional = [] } = SCHEMAS[operation];
+  const unknown = Object.keys(input).filter((key) => ![...required, ...optional].includes(key));
+  if (unknown.length > 0) {
+    fail('INVALID_INPUT', `unknown input keys: ${unknown.join(', ')}`, { fields: unknown });
+  }
+  const missing = required.filter((key) => input[key] === undefined);
+  if (missing.length > 0) {
+    fail('INVALID_INPUT', `missing input keys: ${missing.join(', ')}`, { fields: missing });
+  }
+  const fields = inputFields(operation);
+  for (const [field, value] of Object.entries(input)) {
+    // The run ID is judged where a path is built from it.
+    if (value === undefined || !Object.hasOwn(fields, field)) continue;
+    const [valid, expected] = fields[field];
+    if (!valid(value)) fail('INVALID_INPUT', `${field} must be ${expected}`, { field });
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Session: the run, its branch and the Git calls
+
+function refuseAfterStop({ record, afterStop }) {
+  if (record.securityStop === undefined || afterStop) return;
+  // Names nothing of the finding, not even its package: every other text of this helper may be shown.
+  fail('SECURITY_STOP', 'the run is stopped; finish the stop before anything else');
+}
+
+const observerInput = ({ runtimeRoot, cwd, conceptRunId, threadId }) => ({
+  runtimeRoot,
+  cwd,
+  conceptRunId,
+  threadId,
+});
+
+const gitSession = (root, deps) => ({
+  deps,
+  root,
+  context: { runner: deps.runner, env: gitBaseEnv(deps.env), cwd: root },
+});
+
+async function openSession(operation, input, deps) {
+  const run = await readObservedRun(observerInput(input), deps);
+  const { record } = run;
+  const branch = record.integrationBranch.slice('origin/'.length);
+  const session = {
+    ...gitSession(run.context.cwd, deps),
+    input,
+    run,
+    record,
+    afterStop: AFTER_STOP.includes(operation),
+    branch,
+    localRef: `refs/heads/${branch}`,
+    remoteRef: `refs/remotes/origin/${branch}`,
+    message: MESSAGES[input.language ?? 'en'],
+  };
+  refuseAfterStop(session);
+  return session;
+}
+
+// One write of the record under the run's guard. The stop is read there again, so nothing that follows
+// a stop is recorded or started.
+function change(session, edit) {
+  return changeConceptRun(
+    observerInput(session.input),
+    async (run, time) => {
+      session.record = run.record;
+      refuseAfterStop(session);
+      return (await edit(run, time)) ?? { data: undefined };
+    },
+    session.deps,
+  );
+}
+
+const succeeded = (result) => result?.status === 0 && !result.error && !result.timedOut;
+const outputOf = (result) => asBuffer(result?.stdout).toString('utf8');
+const detailOf = (result) =>
+  result?.timedOut
+    ? 'timed out'
+    : diagnosticText(result?.error?.message ?? errorDetail(result?.stderr));
+
+const raw = (session, cwd, args, options = {}) =>
+  runGit(session.context, cwd, args, { timeoutMs: GIT_TIMEOUT_MS, ...options });
+
+async function git(session, cwd, args, { allowed = [0], ...options } = {}) {
+  const result = await raw(session, cwd, args, options);
+  if (result?.error || result?.timedOut || !allowed.includes(result?.status)) {
+    const command = args.find((arg, index) => !arg.startsWith('-') && args[index - 1] !== '-c');
+    fail('GIT_FAILED', `git ${command} failed: ${detailOf(result)}`);
+  }
+  return result;
+}
+
+const gitText = async (session, cwd, args, options) =>
+  outputOf(await git(session, cwd, args, options)).trim();
+const gitPaths = async (session, cwd, args) =>
+  outputOf(await git(session, cwd, args))
+    .split('\0')
+    .filter((entry) => entry !== '');
+
+// The commit `name` stands for, or null.
+async function commitOf(session, name) {
+  const read = await git(
+    session,
+    session.root,
+    ['rev-parse', '--verify', '-q', `${name}^{commit}`],
+    { allowed: [0, 1, 128] },
+  );
+  const found = outputOf(read).trim();
+  return read.status === 0 && oid(found) ? found : null;
+}
+
+async function contains(session, commit, ancestor) {
+  const { status } = await git(
+    session,
+    session.root,
+    ['merge-base', '--is-ancestor', ancestor, commit],
+    { allowed: [0, 1] },
+  );
+  return status === 0;
+}
+
+// The same for an ancestor that may not exist here.
+const holds = async (session, commit, ancestor) =>
+  ancestor !== undefined &&
+  (await commitOf(session, ancestor)) !== null &&
+  contains(session, commit, ancestor);
+
+const countBetween = async (session, from, to) =>
+  Number(await gitText(session, session.root, ['rev-list', '--count', `${from}..${to}`]));
+const parentsOf = async (session, commit) =>
+  (await gitText(session, session.root, ['rev-list', '--parents', '-n', '1', commit]))
+    .split(' ')
+    .slice(1);
+
+// What differs between two commits, as `{ path, mode, status }`.
+async function changesBetween(session, from, to) {
+  const fields = await gitPaths(session, session.root, [
+    'diff-tree',
+    '-r',
+    '-z',
+    '--no-renames',
+    from,
+    to,
+  ]);
+  const changes = [];
+  for (let index = 0; index < fields.length; index += 2) {
+    const [, mode, , , status] = fields[index].split(' ');
+    changes.push({ path: fields[index + 1], mode, status });
+  }
+  return changes;
+}
+
+// The bytes of a regular file at a commit, or null.
+async function fileAt(session, commit, file) {
+  const [listed] = await gitPaths(session, session.root, [
+    '--literal-pathspecs',
+    'ls-tree',
+    '-z',
+    '--full-tree',
+    commit,
+    file,
+  ]);
+  const [, mode, blob] = /^(\d+) blob ([0-9a-f]+)\t/.exec(listed ?? '') ?? [];
+  if (mode !== '100644') return null;
+  return asBuffer((await git(session, session.root, ['cat-file', 'blob', blob])).stdout);
+}
+
+const reportedPaths = (paths) =>
+  [...new Set(paths)]
+    .filter((entry) => !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(entry))
+    .sort()
+    .slice(0, MAX_REPORTED_PATHS);
+
+// How two commits combine: `{ conflict: false, tree }` or `{ conflict: true, paths }`. No ref, index or
+// checkout changes.
+async function combination(session, base, head) {
+  const result = await raw(session, session.root, [
+    '--no-replace-objects',
+    'merge-tree',
+    '--write-tree',
+    '-z',
+    '--name-only',
+    '--no-messages',
+    base,
+    head,
+  ]);
+  const [tree, ...paths] = outputOf(result)
+    .split('\0')
+    .filter((entry) => entry !== '');
+  if (result?.error || result?.timedOut || ![0, 1].includes(result?.status) || !oid(tree)) {
+    fail('MERGE_PROOF_UNAVAILABLE', 'git merge-tree cannot combine the two commits', {
+      detail: detailOf(result),
+    });
+  }
+  return result.status === 0
+    ? { conflict: false, tree }
+    : { conflict: true, paths: reportedPaths(paths) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Remote
+
+async function networkOptions(session) {
+  if (session.network !== undefined) return session.network;
+  const config = async (key) =>
+    outputOf(
+      await git(session, session.root, ['config', '--get', key], { allowed: [0, 1] }),
+    ).trim() || null;
+  const { env } = session.deps;
+  session.network = {
+    env: {
+      ...session.context.env,
+      ...nonInteractiveFetchEnv({
+        environment: env,
+        inheritedEnvironment: process.env,
+        configuredSshCommand: await config('core.sshCommand'),
+        configuredSshVariant: await config('ssh.variant'),
+      }),
+      LC_ALL: 'C',
+    },
+    timeoutMs: NETWORK_TIMEOUT_MS,
+    processGroup: true,
+  };
+  return session.network;
+}
+
+const unreachable = (result, step) =>
+  fail('REMOTE_UNREACHABLE', `the remote cannot be read (${step})`, { detail: detailOf(result) });
+
+// The commit a branch has on the remote now, or null without that branch.
+async function listRemote(session, branch) {
+  const ref = `refs/heads/${branch}`;
+  const network = await networkOptions(session);
+  const result = await raw(session, session.root, ['ls-remote', '--refs', 'origin', ref], network);
+  if (!succeeded(result)) unreachable(result, 'ls-remote');
+  const line = outputOf(result)
+    .split('\n')
+    .find((entry) => entry.endsWith(`\t${ref}`));
+  const found = line?.split('\t')[0];
+  if (line !== undefined && !oid(found)) unreachable(result, 'ls-remote');
+  return found ?? null;
+}
+
+// Fetches one branch into a ref of its own and returns its commit, so that the tracking ref changes only
+// after the caller accepted it.
+async function fetchHead(session, branch) {
+  const ref = `${PRIVATE_REFS}/${session.record.conceptRunId}`;
+  const network = await networkOptions(session);
+  const result = await raw(
+    session,
+    session.root,
+    ['fetch', ...FETCH_FLAGS, 'origin', `+refs/heads/${branch}:${ref}`],
+    network,
+  );
+  if (!succeeded(result)) unreachable(result, 'fetch');
+  const head = await commitOf(session, ref);
+  await git(session, session.root, ['update-ref', '-d', ref]);
+  if (head === null) unreachable(result, 'fetch');
+  return head;
+}
+
+const track = (session, ref, head) => git(session, session.root, ['update-ref', ref, head]);
+
+// The finished packages whose head `head` does not contain; all of them without a head.
+async function lostPackages(session, head) {
+  const lost = [];
+  for (const { number, state, implementation } of session.record.packages) {
+    if (state !== 'done' || implementation === undefined) continue;
+    const known = head !== null && (await commitOf(session, implementation.headOid)) !== null;
+    if (!known || !(await contains(session, head, implementation.headOid))) lost.push(number);
+  }
+  return lost;
+}
+
+// Reads the remote integration branch into the tracking ref and returns its head, or null while it was
+// never pushed. A branch that was deleted, or that lost the last pushed head, stops the run's work; the
+// tracking ref then keeps the last accepted head.
+async function readRemote(session) {
+  const { pushedHead } = session.record;
+  if ((await listRemote(session, session.branch)) === null) {
+    if (pushedHead === undefined) return null;
+    fail('REMOTE_BRANCH_DELETED', 'the remote integration branch was deleted', {
+      pushedHead,
+      lostPackages: await lostPackages(session, null),
+    });
+  }
+  const head = await fetchHead(session, session.branch);
+  if (
+    pushedHead !== undefined &&
+    ((await commitOf(session, pushedHead)) === null || !(await contains(session, head, pushedHead)))
+  ) {
+    fail('REMOTE_REWRITTEN', 'the remote integration branch lost the last pushed head', {
+      pushedHead,
+      remoteOid: head,
+      lostPackages: await lostPackages(session, head),
+    });
+  }
+  await track(session, session.remoteRef, head);
+  return head;
+}
+
+async function readBase(session) {
+  const { deliveryBase } = session.record;
+  if (deliveryBase === undefined) {
+    fail('DELIVERY_BASE_MISSING', 'the run records no delivery base');
+  }
+  const branch = deliveryBase.slice('origin/'.length);
+  if ((await listRemote(session, branch)) === null) {
+    fail('DELIVERY_BASE_MISSING', 'the delivery base does not exist on the remote', {
+      deliveryBase,
+    });
+  }
+  const head = await fetchHead(session, branch);
+  await track(session, `refs/remotes/${deliveryBase}`, head);
+  return head;
+}
+
+// Records a remote head that was read and accepted, and ends the intent of a push.
+async function recordRemote(session, head) {
+  const { pushedHead, pushing } = session.record;
+  if (pushedHead === head && pushing === undefined) return;
+  await change(session, (run) => {
+    recordPushedHead(run, head);
+    delete run.record.pushing;
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Worktree
+
+async function worktrees(session) {
+  const listed = parseWorktreeList(
+    (await git(session, session.root, ['worktree', 'list', '--porcelain', '-z'])).stdout,
+  );
+  const real = async (target) => {
+    try {
+      return await session.deps.fsPromises.realpath(target);
+    } catch {
+      return target;
+    }
+  };
+  for (const entry of listed) entry.path = await real(entry.path);
+  return listed;
+}
+
+const stateDeps = ({ deps }) => ({ runner: deps.runner, env: deps.env, now: deps.now });
+const lifecycleId = (conceptRunId) => `${conceptRunId}-integration`;
+
+// The value of a lifecycle operation, whose expected refusals are returned instead of thrown.
+function lifecycleValue(value, step) {
+  if (value instanceof StateOutcome) {
+    fail('WORKTREE_STATE', `the worktree cannot be ${step}`, {
+      reason: value.code,
+      ...value.details,
+    });
+  }
+  return value;
+}
+
+const worktreePathOf = async (session, conceptRunId) =>
+  (
+    await pathResolve(
+      { cwd: session.root, purpose: PURPOSE, sessionId: conceptRunId },
+      stateDeps(session),
+    )
+  ).worktreePath;
+
+// The checkout of the run on its branch and without changes. What a broken-off step of this helper left
+// is undone: the detached state of `commit-plan`, and an unfinished merge of `merging`. `except` names
+// the one file that may have changed.
+async function checkout(session, { merging = null, except = null } = {}) {
+  const { integration } = session.record;
+  const missing = () =>
+    fail('WORKTREE_MISSING', 'the run has no integration worktree; call open first');
+  if (integration === undefined) missing();
+  const { checkout: directory } = integration;
+  const entry = (await worktrees(session)).find((item) => item.path === directory);
+  if (entry === undefined || entry.prunable) missing();
+  if (entry.detached) await leaveDetached(session, directory);
+  else if (entry.branch !== session.localRef) {
+    fail('WORKTREE_MOVED', 'the integration worktree is on another branch', {
+      branch: entry.branch,
+    });
+  }
+  const open = await gitText(session, directory, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], {
+    allowed: [0, 1, 128],
+  });
+  if (open !== '') {
+    if (open !== merging) {
+      fail('MERGE_IN_PROGRESS', 'the integration worktree holds an unfinished merge', {
+        mergeHead: open,
+      });
+    }
+    await git(session, directory, ['merge', '--abort']);
+  }
+  const changed = await changedPaths(session, directory);
+  const dirty = changed.filter((file) => file !== except);
+  if (dirty.length > 0) {
+    fail('WORKTREE_DIRTY', 'the integration worktree has changes; rollback discards them', {
+      paths: reportedPaths(dirty),
+    });
+  }
+  return directory;
+}
+
+// `--no-renames` keeps one path per entry.
+const changedPaths = async (session, directory) =>
+  (
+    await gitPaths(session, directory, [
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--no-renames',
+      '--untracked-files=all',
+    ])
+  ).map((entry) => entry.slice(3));
+
+const discardChanges = async (session, directory, target = 'HEAD') => {
+  await git(session, directory, ['reset', '-q', '--hard', target]);
+  await git(session, directory, ['clean', '-fdq']);
+};
+
+async function leaveDetached(session, directory) {
+  await discardChanges(session, directory);
+  await git(session, directory, ['switch', '-q', session.branch], { timeoutMs: HOOK_TIMEOUT_MS });
+}
+
+async function initRecord(session, directory, conceptRunId) {
+  const { root, deps } = session;
+  const recordId = lifecycleId(conceptRunId);
+  const head = await commitOf(session, session.localRef);
+  const time = `${new Date(deps.now()).toISOString().slice(0, 19)}Z`;
+  const identity = {
+    repositoryIdentity: await commonDir(session.context, root),
+    runtimeStateRoot: root,
+    workflow: WORKFLOW,
+    purpose: PURPOSE,
+  };
+  const written = await recordInit(
+    {
+      cwd: root,
+      executionRoot: root,
+      record: {
+        schemaVersion: 1,
+        recordId,
+        sessionId: conceptRunId,
+        componentId: null,
+        ...identity,
+        worktreePath: directory,
+        branch: session.branch,
+        creationOid: head,
+        ownership: 'effective-flow-created',
+        receipt: {
+          ...identity,
+          executionRoot: directory,
+          checkout: { kind: 'branch', branch: session.branch },
+          origin: 'effective-flow-created',
+          setupOwner: SETUP_OWNER,
+          setupStatus: 'pending',
+        },
+        branchPolicy: 'retain',
+        createdAt: time,
+        updatedAt: time,
+        status: 'active',
+        reason: null,
+      },
+    },
+    stateDeps(session),
+  );
+  if (written instanceof StateOutcome && written.code === 'RECORD_EXISTS') return;
+  lifecycleValue(written, 'recorded');
+}
+
+// Removes the worktree of one run and its lifecycle record; the branch stays. Returns
+// `{ result: 'absent' | 'released' }`, or `kept` with checkout and reason when the lifecycle refuses, for
+// example after a crash inside an earlier removal, whose claim nobody may take over. The kept worktree
+// is detached then, so that the branch is free all the same. `discard` first drops what is not
+// committed, which only a run that ended may lose.
+async function removeWorktree(session, conceptRunId, { discard = false } = {}) {
+  const directory = await worktreePathOf(session, conceptRunId);
+  const entries = await worktrees(session);
+  const entry = entries.find((item) => item.path === directory);
+  if (entry === undefined || entry.prunable) return { result: 'absent' };
+  const kept = (reason) => ({ result: 'kept', checkout: directory, reason });
+  if (discard) {
+    if (!entry.detached) await discardChanges(session, directory);
+    // Kept by an earlier call, and the branch is at work elsewhere by now.
+    else if (entries.some(({ branch }) => branch === session.localRef)) return kept('DETACHED');
+    else await leaveDetached(session, directory);
+  }
+  // A crash between `worktree add` and its record leaves a worktree that nothing could remove.
+  await initRecord(session, directory, conceptRunId);
+  const { root } = session;
+  const recordIds = [lifecycleId(conceptRunId)];
+  const { items } = lifecycleValue(
+    await removeRecords(
+      { cwd: root, executionRoot: root, sessionId: conceptRunId, recordIds },
+      stateDeps(session),
+    ),
+    'removed',
+  );
+  const [item] = items;
+  if (item?.ok !== true) {
+    // Keeps the commit and every change the worktree holds.
+    await git(session, directory, ['switch', '-q', '--detach'], { timeoutMs: HOOK_TIMEOUT_MS });
+    return kept(item?.code ?? null);
+  }
+  return { result: 'released' };
+}
+
+// ---------------------------------------------------------------------------------------------
+// `branch-check` and `open`
+
+async function branchCheckOperation(input, deps) {
+  const { runtimeRoot, cwd, concept } = input;
+  const branch = `${input.branchPrefix}/concept/${concept}`;
+  if (!isSafeBaseRef(branch) || branch.split('/').includes('HEAD')) {
+    fail('INVALID_INPUT', 'branchPrefix gives no valid branch name', { field: 'branchPrefix' });
+  }
+  const records = await conceptRunRecords({ runtimeRoot, cwd, concept }, deps);
+  const session = gitSession(runtimeRoot, deps);
+  const remoteOid = await listRemote(session, branch);
+  const localOid = await commitOf(session, `refs/heads/${branch}`);
+  const integrationBranch = `origin/${branch}`;
+  const own = records.some((record) => record.integrationBranch === integrationBranch);
+  return {
+    branch,
+    integrationBranch,
+    state: remoteOid === null && localOid === null ? 'free' : own ? 'own' : 'foreign',
+    localOid,
+    remoteOid,
+  };
+}
+
+// The head the branch starts from or returns to, and the local commits that go with it. A branch counts
+// as the run's only through its own record, which includes a push that landed before its record and has
+// commits of a person on top by now, or through that of another run of the concept.
+async function openingHead(session, others) {
+  const { record, branch } = session;
+  const { pushedHead, pushing, integration } = record;
+  const ours = others.some((other) => other.integrationBranch === record.integrationBranch);
+  const localOid = await commitOf(session, session.localRef);
+  if (pushedHead === undefined && !ours) {
+    const remoteOid = await listRemote(session, branch);
+    const pushed =
+      pushing !== undefined &&
+      remoteOid !== null &&
+      (await holds(session, await fetchHead(session, branch), pushing));
+    const foreign =
+      (remoteOid !== null && !pushed) ||
+      (localOid !== null && integration === undefined && pushing === undefined);
+    if (foreign) {
+      fail('BRANCH_FOREIGN', 'a branch of this name belongs to no run of this concept', {
+        branch,
+        localOid,
+        remoteOid,
+      });
+    }
+  }
+  const remoteOid = await readRemote(session);
+  const baseOid =
+    remoteOid === null || record.deliveryBase !== undefined ? await readBase(session) : null;
+  return { localOid, remoteOid, baseOid, target: remoteOid ?? baseOid };
+}
+
+async function openOperation(input, deps) {
+  const session = await openSession('open', input, deps);
+  const { root, record, branch, localRef } = session;
+  const { conceptRunId } = record;
+  const others = (
+    await conceptRunRecords(
+      { runtimeRoot: root, cwd: root, concept: record.concept.artifactId },
+      deps,
+    )
+  ).filter((other) => other.conceptRunId !== conceptRunId);
+  const { localOid, remoteOid, baseOid, target } = await openingHead(session, others);
+  const released = [];
+  for (const other of others.filter(({ status }) => status === 'closed')) {
+    const { conceptRunId: otherId } = other;
+    const removal = await removeWorktree(session, otherId, { discard: true });
+    if (removal.result !== 'absent') released.push({ conceptRunId: otherId, ...removal });
+  }
+  const directory = await worktreePathOf(session, conceptRunId);
+  const entries = await worktrees(session);
+  const elsewhere = entries.find(
+    (item) => item.branch === localRef && item.path !== directory && !item.prunable,
+  );
+  if (elsewhere !== undefined) {
+    fail('BRANCH_IN_USE', 'the integration branch is checked out in another worktree', {
+      checkout: elsewhere.path,
+    });
+  }
+  const dropped = localOid === null ? 0 : await countBetween(session, target, localOid);
+  const entry = entries.find((item) => item.path === directory && !item.prunable);
+  const created = entry === undefined;
+  if (session.record.integration?.checkout !== directory || created) {
+    await change(session, (run) => {
+      run.record.integration = { checkout: directory, setup: 'pending' };
+    });
+  }
+  if (created) {
+    // A registration whose directory is gone is taken over by `--force`; any other directory at this
+    // path refuses.
+    await pathPrepare({ cwd: root, purpose: PURPOSE, sessionId: conceptRunId }, stateDeps(session));
+    await git(session, root, ['update-ref', localRef, target, localOid ?? '']);
+    await git(session, root, ['worktree', 'add', '-q', '--force', directory, branch], {
+      timeoutMs: HOOK_TIMEOUT_MS,
+    });
+  } else if (entry.detached || entry.branch === localRef) {
+    if (entry.detached) await leaveDetached(session, directory);
+    await discardChanges(session, directory, target);
+  } else {
+    fail('WORKTREE_MOVED', 'the integration worktree is on another branch', {
+      branch: entry.branch,
+    });
+  }
+  await initRecord(session, directory, conceptRunId);
+  if (remoteOid !== null) await recordRemote(session, remoteOid);
+  return {
+    conceptRunId,
+    checkout: directory,
+    branch,
+    headOid: target,
+    pushedHead: remoteOid,
+    baseOid,
+    created,
+    dropped,
+    setup: session.record.integration.setup,
+    released,
+    publishedPlans: await publishedPlansAt(session, target),
+  };
+}
+
+async function setupRecordOperation(input, deps) {
+  const session = await openSession('setup-record', input, deps);
+  await checkout(session);
+  await change(session, (run) => {
+    run.record.integration.setup = input.result;
+  });
+  return { conceptRunId: input.conceptRunId, setup: input.result };
+}
+
+async function validationRecordOperation(input, deps) {
+  const session = await openSession('validation-record', input, deps);
+  await checkout(session);
+  const headOid = await commitOf(session, session.localRef);
+  if (headOid !== input.headOid) {
+    fail('HEAD_MISMATCH', 'the validated head is not the head of the integration branch', {
+      headOid,
+    });
+  }
+  if (session.record.integration.setup === 'pending') {
+    fail('SETUP_PENDING', 'worktree.setup has not run in the integration worktree');
+  }
+  await change(session, (run) => recordValidatedHead(run, headOid));
+  return { conceptRunId: input.conceptRunId, validatedHead: headOid };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Commits
+
+const commitOptions = ({ deps }) => ({
+  env: { ...gitCommitEnv(deps.env), LC_ALL: 'C' },
+  timeoutMs: HOOK_TIMEOUT_MS,
+  processGroup: true,
+});
+
+async function writeCheckoutFile(session, directory, file, content) {
+  const target = path.join(directory, ...file.split('/'));
+  const parent = path.dirname(target);
+  const { fsPromises: fs } = session.deps;
+  await assertDirectoryChain(directory, parent, { allowMissing: true });
+  await fs.mkdir(parent, { recursive: true });
+  await assertDirectoryChain(directory, parent);
+  const temporary = path.join(parent, `.${path.basename(target)}.${session.deps.randomHex(8)}.tmp`);
+  try {
+    await fs.writeFile(temporary, content, { flag: 'wx', mode: 0o644 });
+    // Replaces a symlink itself and never what it points to.
+    await fs.rename(temporary, target);
+  } catch (error) {
+    await fs.rm(temporary, { force: true });
+    fail('WRITE_FAILED', `the file cannot be written: ${error?.code ?? 'unknown'}`, { path: file });
+  }
+}
+
+// Commits exactly `files` (path to bytes, null to remove) and returns the new commit, or the current one
+// when nothing differs. A commit that was refused or holds anything else is undone.
+async function commitFiles(session, directory, files, message) {
+  const before = await gitText(session, directory, ['rev-parse', 'HEAD']);
+  for (const [file, content] of files) {
+    if (content !== null) await writeCheckoutFile(session, directory, file, content);
+    else {
+      const target = path.join(directory, ...file.split('/'));
+      await assertDirectoryChain(directory, path.dirname(target));
+      await session.deps.fsPromises.rm(target, { force: true });
+    }
+  }
+  const undo = async (code, reason, details) => {
+    await discardChanges(session, directory, before);
+    fail(code, reason, details);
+  };
+  const added = await raw(session, directory, [
+    '--literal-pathspecs',
+    'add',
+    '--all',
+    '--',
+    ...files.keys(),
+  ]);
+  if (!succeeded(added)) {
+    await undo('COMMIT_REFUSED', 'the files cannot be added', { detail: detailOf(added) });
+  }
+  const staged = await raw(session, directory, ['diff', '--cached', '--quiet']);
+  if (staged?.status === 0) return before;
+  const result = await raw(
+    session,
+    directory,
+    ['commit', '-q', '-m', message],
+    commitOptions(session),
+  );
+  if (!succeeded(result)) {
+    await undo('COMMIT_REFUSED', 'the commit was refused', { detail: detailOf(result) });
+  }
+  const commit = await gitText(session, directory, ['rev-parse', 'HEAD']);
+  const changes = await changesBetween(session, before, commit);
+  let exact =
+    (await parentsOf(session, commit)).join(' ') === before &&
+    changes.every(({ path: file }) => files.has(file)) &&
+    (await changedPaths(session, directory)).length === 0;
+  for (const [file, content] of exact ? files : []) {
+    const stored = await fileAt(session, commit, file);
+    exact &&= content === null ? stored === null : (stored?.equals(asBuffer(content)) ?? false);
+  }
+  if (!exact) {
+    await undo('COMMIT_CHANGED', 'a hook or filter changed what was committed', {
+      paths: reportedPaths(files.keys()),
+    });
+  }
+  return commit;
+}
+
+// Merges `commit` into the checked-out branch: `{ result: 'fast-forward' | 'merged', headOid }` or
+// `{ result: 'conflict', paths }` with the checkout as it was.
+async function merge(session, directory, commit, message) {
+  const before = await gitText(session, directory, ['rev-parse', 'HEAD']);
+  const forward = await contains(session, commit, before);
+  const result = await raw(
+    session,
+    directory,
+    [
+      ...['-c', 'rerere.enabled=false', 'merge', '-q'],
+      ...(forward ? ['--ff-only', commit] : ['--no-ff', '--no-edit', '-m', message, commit]),
+    ],
+    commitOptions(session),
+  );
+  if (!succeeded(result)) {
+    const paths = await gitPaths(session, directory, [
+      'diff',
+      '--name-only',
+      '--diff-filter=U',
+      '-z',
+    ]);
+    await discardChanges(session, directory, before);
+    if (paths.length > 0)
+      return { result: 'conflict', headOid: before, paths: reportedPaths(paths) };
+    fail('MERGE_REFUSED', 'the merge was refused', { detail: detailOf(result) });
+  }
+  const headOid = await gitText(session, directory, ['rev-parse', 'HEAD']);
+  const parents = await parentsOf(session, headOid);
+  if (forward ? headOid !== commit : parents.join(' ') !== `${before} ${commit}`) {
+    await discardChanges(session, directory, before);
+    fail('MERGE_REFUSED', 'the merge did not produce the expected commit');
+  }
+  return { result: forward ? 'fast-forward' : 'merged', headOid };
+}
+
+// Whether unpushed commits up to `head` contain a merge that the recorded validation does not cover.
+// It covers its exact head, and that head plus the one commit of the delivery order file.
+async function validationRequired(session, head, remote) {
+  const since = remote ?? (await deliveryMergeBase(session, head));
+  const merges = await gitText(session, session.root, [
+    'rev-list',
+    '--count',
+    '--merges',
+    `${since}..${head}`,
+  ]);
+  const { validatedHead } = session.record;
+  if (merges === '0' || validatedHead === head) return false;
+  if (validatedHead === undefined || (await commitOf(session, validatedHead)) === null) return true;
+  if ((await parentsOf(session, head)).join(' ') !== validatedHead) return true;
+  const changes = await changesBetween(session, validatedHead, head);
+  return changes.length !== 1 || !isOrderFile(session, changes[0].path);
+}
+
+const isOrderFile = ({ record }, file) =>
+  path.posix.basename(file) === `${record.concept.artifactId}${ORDER_FILE_SUFFIX}`;
+
+async function deliveryMergeBase(session, head) {
+  const { deliveryBase } = session.record;
+  const base =
+    deliveryBase === undefined ? null : await commitOf(session, `refs/remotes/${deliveryBase}`);
+  if (base === null) fail('DELIVERY_BASE_MISSING', 'the delivery base was never fetched');
+  const found = await gitText(session, session.root, ['merge-base', base, head], {
+    allowed: [0, 1],
+  });
+  if (!oid(found)) fail('GIT_FAILED', 'the branch shares no history with the delivery base');
+  return found;
+}
+
+// ---------------------------------------------------------------------------------------------
+// `sync` and the commits on the integration branch
+
+async function syncOperation(input, deps) {
+  const session = await openSession('sync', input, deps);
+  const remoteOid = await readRemote(session);
+  const directory = await checkout(session, { merging: remoteOid });
+  if (remoteOid !== null) await recordRemote(session, remoteOid);
+  const localOid = await commitOf(session, session.localRef);
+  const answer = async ({ result, headOid = localOid, paths }) => ({
+    conceptRunId: input.conceptRunId,
+    result,
+    headOid,
+    remoteOid,
+    ...(paths === undefined ? {} : { paths }),
+    validationRequired: await validationRequired(session, headOid, remoteOid),
+  });
+  if (remoteOid === null) return answer({ result: 'unpublished' });
+  if (localOid === remoteOid) return answer({ result: 'current' });
+  if (await contains(session, localOid, remoteOid)) return answer({ result: 'ahead' });
+  return answer(await merge(session, directory, remoteOid, session.message.remote));
+}
+
+async function commitConceptOperation(input, deps) {
+  const session = await openSession('commit-concept', input, deps);
+  const { artifactId, contentSha256 } = session.record.concept;
+  if (path.posix.basename(input.file) !== `${artifactId}.md`) {
+    fail('INVALID_INPUT', 'file is not the concept of this run', { field: 'file' });
+  }
+  const { runtimeRoot, cwd, conceptRunId } = input;
+  const copy = await approvalOperation('concept-read', { runtimeRoot, cwd, conceptRunId }, deps);
+  if (!copy.ok) fail(copy.error.code, copy.error.message, copy.error.details);
+  const read = await readBoundedFile(deps.fsPromises, copy.data.path, MAX_CONCEPT_BYTES);
+  if (read.state !== 'ok' || read.sha256 !== contentSha256) {
+    fail('CONCEPT_COPY_INVALID', 'the fixed concept copy of the run is missing or changed');
+  }
+  const directory = await checkout(session, { except: input.file });
+  const before = await commitOf(session, session.localRef);
+  const stored = await fileAt(session, before, input.file);
+  const { conceptAdd, conceptUpdate } = session.message;
+  const headOid = await commitFiles(
+    session,
+    directory,
+    new Map([[input.file, read.content]]),
+    stored === null ? conceptAdd : conceptUpdate,
+  );
+  return {
+    conceptRunId,
+    result: headOid === before ? 'unchanged' : 'committed',
+    headOid,
+    file: input.file,
+  };
+}
+
+const packageOf = ({ record }, number) => {
+  const entry = record.packages.find((candidate) => candidate.number === number);
+  if (entry === undefined) {
+    fail('INVALID_INPUT', 'package is not a work package of this concept', { field: 'package' });
+  }
+  return entry;
+};
+
+const PLAN_CHANGED = Object.freeze({
+  kind: 'plan-changed',
+  summary: 'The plan changed after it was recorded.',
+});
+
+// The approval once more, against the current integration branch. Returns the refusal's code, or null.
+// A target that could not be read is no refusal of the plan.
+async function approveAgain(session, entry) {
+  const { input, run, deps } = session;
+  const { number, plan } = entry;
+  const { verdict, reason } = await readApproval(run, number, deps);
+  const reply = await approvalOperation(
+    'approve',
+    {
+      role: 'observer',
+      runtimeRoot: input.runtimeRoot,
+      cwd: plan.checkout,
+      conceptRunId: input.conceptRunId,
+      threadId: input.threadId,
+      package: number,
+      artifactDir: path.posix.dirname(plan.path),
+      file: plan.path,
+      verdict,
+      reason,
+    },
+    deps,
+  );
+  if (reply.ok) return null;
+  const { code, message, details = {} } = reply.error;
+  if (code !== 'APPROVAL_REFUSED' || details.blocker === 'delta-target-unreadable') {
+    fail(details.blocker === 'delta-target-unreadable' ? 'TARGET_UNREADABLE' : code, message, {
+      ...(details.blocker === undefined ? {} : { blocker: details.blocker }),
+    });
+  }
+  return details.blocker ?? 'approval-refused';
+}
+
+// The commit of the plan alone on `parent` that an earlier call made and no dispatch used yet, or null.
+async function plannedCommit(session, prefix, { dispatches, plan }, parent) {
+  const refs = (
+    await gitText(session, session.root, [
+      'for-each-ref',
+      '--format=%(objectname) %(refname:lstrip=2)',
+      'refs/heads/',
+    ])
+  )
+    .split('\n')
+    .map((line) => [line.slice(0, line.indexOf(' ')), line.slice(line.indexOf(' ') + 1)])
+    .filter(([, name]) => name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length)));
+  for (const [commit, branch] of refs) {
+    if (dispatches.some(({ baseCommit }) => baseCommit === commit)) continue;
+    if ((await parentsOf(session, commit)).join(' ') !== parent) continue;
+    const changes = await changesBetween(session, parent, commit);
+    if (changes.length !== 1 || changes[0].path !== plan.path) continue;
+    const content = await fileAt(session, commit, plan.path);
+    if (content !== null && sha256(content) === plan.sha256) return { commit, branch, refs };
+  }
+  return { commit: null, refs };
+}
+
+async function commitPlanOperation(input, deps) {
+  const session = await openSession('commit-plan', input, deps);
+  const { conceptRunId, package: number } = input;
+  const entry = packageOf(session, number);
+  if (entry.state !== 'planned' || entry.plan === null) {
+    fail('PACKAGE_NOT_READY', 'the package has no collected plan', { state: entry.state });
+  }
+  const { plan } = entry;
+  const answer = (data) => ({ conceptRunId, package: number, ...data });
+  const planChanged = async () => {
+    await change(session, (run) => {
+      // The recorded text no longer exists, so nothing may go on with it.
+      blockPackage(run, number, PLAN_CHANGED).plan = null;
+    });
+    return answer({ result: 'blocked', blocker: { ...PLAN_CHANGED } });
+  };
+  const content = await readCollectedPlan(plan, deps);
+  if (content === null) return planChanged();
+  const approval = await collectedPlanApproval(session.run, number, plan, deps);
+  if (approval.state !== 'approved') {
+    fail('APPROVAL_REQUIRED', 'the observer has not approved this plan', { state: approval.state });
+  }
+  const parent = await readRemote(session);
+  if (parent === null) fail('NOT_PUBLISHED', 'the integration branch was never pushed');
+  const directory = await checkout(session);
+  const prefix = `${session.branch}-package-${number}-`;
+  const earlier = await plannedCommit(session, prefix, entry, parent);
+  if (earlier.commit !== null) {
+    const { commit, branch } = earlier;
+    return answer({ result: 'existing', commit, branch, baseCommit: parent });
+  }
+  const refusal = await approveAgain(session, entry);
+  if (refusal !== null) {
+    const reason = `The plan no longer passes the approval on the integration branch: ${refusal}`;
+    const { state, blocker } = await change(session, (run) => ({
+      data: { ...returnPackage(run, number, reason) },
+    }));
+    return state === 'blocked'
+      ? answer({ result: 'blocked', blocker, refusal })
+      : answer({ result: 'rework', refusal });
+  }
+  // The approval read the file once more, so only the same bytes are committed under it.
+  const fresh = await collectedPlanApproval(session.run, number, plan, deps);
+  if (fresh.state !== 'approved') return planChanged();
+  const used = earlier.refs.map(([, name]) => Number(name.slice(prefix.length)));
+  const branch = `${prefix}${Math.max(0, ...used) + 1}`;
+  let commit;
+  await git(session, directory, ['switch', '-q', '--detach', parent], {
+    timeoutMs: HOOK_TIMEOUT_MS,
+  });
+  try {
+    commit = await commitFiles(
+      session,
+      directory,
+      new Map([[plan.path, content]]),
+      session.message.plan(number),
+    );
+    if (commit === parent) {
+      fail('PLAN_ALREADY_PRESENT', 'the integration branch already holds this open plan', {
+        path: plan.path,
+      });
+    }
+    await git(session, session.root, ['update-ref', `refs/heads/${branch}`, commit, '']);
+  } finally {
+    await leaveDetached(session, directory);
+  }
+  return answer({ result: 'committed', commit, branch, baseCommit: parent });
+}
+
+async function commitOrderOperation(input, deps) {
+  const session = await openSession('commit-order', input, deps);
+  const file = orderFilePath(input.artifactDir, session.record.concept.artifactId);
+  const directory = await checkout(session, { except: file });
+  const before = await commitOf(session, session.localRef);
+  const { conceptRunId } = input;
+  if (!(await changedPaths(session, directory)).includes(file)) {
+    return { conceptRunId, result: 'unchanged', headOid: before, file };
+  }
+  const target = path.join(directory, ...file.split('/'));
+  await assertDirectoryChain(directory, path.dirname(target));
+  const read = await readBoundedFile(deps.fsPromises, target, MAX_CONCEPT_BYTES);
+  const entries = (content) =>
+    content === null ? [] : parseOrder(asBuffer(content).toString('utf8'), file);
+  const previous = entries(await fileAt(session, before, file));
+  const next = read.state === 'ok' ? entries(read.content) : null;
+  const added = next?.at(-1);
+  if (
+    previous === null ||
+    next?.length !== previous.length + 1 ||
+    !previous.every((entry, index) => sameEntry(entry, next[index])) ||
+    added.conceptRunId !== conceptRunId
+  ) {
+    fail('ORDER_FILE_INVALID', 'the delivery order file does not add exactly one entry', { file });
+  }
+  const headOid = await commitFiles(
+    session,
+    directory,
+    new Map([[file, read.content]]),
+    session.message.order(added.package),
+  );
+  return { conceptRunId, result: 'committed', headOid, file, package: added.package };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Integration and push
+
+async function integrateOperation(input, deps) {
+  const session = await openSession('integrate', input, deps);
+  const { conceptRunId, package: number } = input;
+  const { state, implementation } = packageOf(session, number);
+  if (state !== 'implemented') {
+    fail('PACKAGE_NOT_READY', 'the package has no implementation to integrate', { state });
+  }
+  const { headOid: packageOid } = implementation;
+  if ((await commitOf(session, packageOid)) === null) {
+    fail('PACKAGE_HEAD_MISSING', 'the head of the package does not exist', { headOid: packageOid });
+  }
+  const remoteOid = await readRemote(session);
+  if (remoteOid === null) fail('NOT_PUBLISHED', 'the integration branch was never pushed');
+  await recordRemote(session, remoteOid);
+  const localOid = await commitOf(session, session.localRef);
+  const answer = async ({ result, headOid = localOid, paths }) => ({
+    conceptRunId,
+    package: number,
+    result,
+    headOid,
+    packageOid,
+    ...(paths === undefined ? {} : { paths }),
+    validationRequired: await validationRequired(session, headOid, remoteOid),
+  });
+  // A push that landed before its record: `mark-done` follows, without a check or a push.
+  if (await contains(session, remoteOid, packageOid)) return answer({ result: 'delivered' });
+  const directory = await checkout(session, { merging: packageOid });
+  if (!(await contains(session, localOid, remoteOid))) {
+    fail('NOT_SYNCED', 'the local branch lacks commits of the remote branch; call sync first', {
+      remoteOid,
+    });
+  }
+  if (await contains(session, localOid, packageOid)) return answer({ result: 'contained' });
+  return answer(await merge(session, directory, packageOid, session.message.package(number)));
+}
+
+// Whether a push without publication evidence is admitted: no package is finished, and the branch adds
+// nothing to the delivery base but the approved concept and approved open plans. Returns the refused
+// paths, or null.
+async function plansOnlyRefusal(session, head) {
+  const { record, run, deps } = session;
+  if (record.packages.some(({ state }) => state === 'done')) return [];
+  const approved = new Map();
+  for (const { number, plan } of record.packages) {
+    if (plan === null) continue;
+    const { state } = await collectedPlanApproval(run, number, plan, deps);
+    if (state === 'approved') approved.set(plan.path, plan.sha256);
+  }
+  const { artifactId, contentSha256 } = record.concept;
+  const refused = [];
+  const base = await deliveryMergeBase(session, head);
+  for (const { path: file, mode, status } of await changesBetween(session, base, head)) {
+    const concept = path.posix.basename(file) === `${artifactId}.md`;
+    const expected = approved.get(file) ?? (concept ? contentSha256 : undefined);
+    const content =
+      mode === '100644' && ['A', 'M'].includes(status) ? await fileAt(session, head, file) : null;
+    if (expected === undefined || content === null || sha256(content) !== expected) {
+      refused.push(file);
+    }
+  }
+  return refused.length === 0 ? null : refused;
+}
+
+// Why the publication check a caller hands over does not permit this push, or null. Its verdict is
+// taken over; what it was given for is checked here: the current base commit, and the local head or the
+// clean merge of exactly that head into the base.
+async function evidenceRefusal(session, evidence, base, head) {
+  const { passed, route, failures = [], candidate } = evidence;
+  if (passed !== true || route !== 'forge' || !Array.isArray(failures) || failures.length > 0) {
+    return 'not-passed';
+  }
+  if (evidence.base !== base) return 'other-base';
+  if (!oid(candidate)) return 'other-head';
+  const included = await contains(session, head, base);
+  if (candidate !== head) {
+    if ((await commitOf(session, candidate)) !== candidate) return 'other-head';
+    if ((await parentsOf(session, candidate)).join(' ') !== `${base} ${head}`) return 'other-head';
+    const expected = await combination(session, base, head);
+    const tree = await gitText(session, session.root, ['rev-parse', `${candidate}^{tree}`]);
+    if (expected.conflict || expected.tree !== tree) return 'other-content';
+  } else if (!included) return 'base-not-combined';
+  const ordered = (await changesBetween(session, base, candidate)).some(({ path: file }) =>
+    isOrderFile(session, file),
+  );
+  if (!ordered) return null;
+  // Observer approvals permit a push only through the evidence for the run's own pull request.
+  if (evidence.authority !== 'publication') return 'no-publication-authority';
+  const pullRequest = session.record.pullRequest ?? null;
+  const plans = (evidence.plans ?? []).filter(({ approval }) => approval?.approver === 'observer');
+  return plans.length > 0 && plans.every(({ approval }) => approval.pullRequest === pullRequest)
+    ? null
+    : 'other-pull-request';
+}
+
+async function requirePushUrl(session) {
+  const read = async (args) =>
+    (await gitText(session, session.root, ['remote', 'get-url', ...args]))
+      .split('\n')
+      .filter((line) => line !== '');
+  const [url] = await read(['origin']);
+  const pushed = await read(['--push', '--all', 'origin']);
+  if (url === undefined || pushed.length !== 1 || pushed[0] !== url) {
+    fail('REMOTE_URL_MISMATCH', 'origin pushes somewhere other than it fetches from');
+  }
+}
+
+async function pushOperation(input, deps) {
+  const session = await openSession('push', input, deps);
+  const { conceptRunId } = input;
+  const remoteOid = await readRemote(session);
+  await checkout(session);
+  const head = await commitOf(session, session.localRef);
+  const requireForward = async () => {
+    if (remoteOid !== null && !(await contains(session, head, remoteOid))) {
+      fail('REMOTE_MOVED', 'the remote branch has commits the local one lacks; call sync first', {
+        remoteOid,
+      });
+    }
+  };
+  await requireForward();
+  if (head === remoteOid) {
+    await recordRemote(session, head);
+    return { conceptRunId, result: 'current', pushedHead: head };
+  }
+  const base = await readBase(session);
+  if (input.evidence === undefined) {
+    const refused = await plansOnlyRefusal(session, head);
+    if (refused !== null) {
+      fail('EVIDENCE_MISSING', 'this push needs the passed publication check', {
+        paths: reportedPaths(refused),
+      });
+    }
+  } else {
+    const reason = await evidenceRefusal(session, input.evidence, base, head);
+    if (reason !== null) {
+      fail('EVIDENCE_STALE', 'the publication check does not permit this push', {
+        reason,
+        baseOid: base,
+        headOid: head,
+      });
+    }
+  }
+  if (await validationRequired(session, head, remoteOid)) {
+    fail('UNVALIDATED_MERGE', 'the unpushed commits contain a merge without a passed validation', {
+      headOid: head,
+      validatedHead: session.record.validatedHead ?? null,
+    });
+  }
+  await requirePushUrl(session);
+  // The last read of the stop, of the observer and of the run's state; the intent is written with it.
+  await change(session, (run) => {
+    if (run.record.integration === undefined) {
+      fail('WORKTREE_MISSING', 'the run has no integration worktree; call open first');
+    }
+    run.record.pushing = head;
+  });
+  const network = await networkOptions(session);
+  // The lease is a comparison, never a forced update: the remote takes the push only while its branch is
+  // still at `remoteOid`, or still absent, and `head` is proven to go on from there. Without it a push
+  // would bring back what a person deleted or rewound since the read above.
+  await requireForward();
+  const result = await raw(
+    session,
+    session.record.integration.checkout,
+    [
+      ...['push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no'],
+      `--force-with-lease=${session.localRef}:${remoteOid ?? ''}`,
+      ...['origin', `${head}:${session.localRef}`],
+    ],
+    { ...network, timeoutMs: HOOK_TIMEOUT_MS },
+  );
+  await confirmPush(session, result, head, remoteOid);
+  return { conceptRunId, result: 'pushed', pushedHead: head, previousHead: remoteOid };
+}
+
+// The remote decides whether a push landed, whatever its own answer was.
+async function confirmPush(session, result, head, before) {
+  let current;
+  try {
+    current = await listRemote(session, session.branch);
+  } catch (error) {
+    if (!(error instanceof ConceptIntegrationError)) throw error;
+    fail('PUSH_UNCONFIRMED', 'the remote cannot be read after the push; push again', {
+      headOid: head,
+      detail: detailOf(result),
+    });
+  }
+  if (current === head) {
+    await track(session, session.remoteRef, head);
+    // A stop that arrived during the push no longer undoes it, so its head is recorded all the same.
+    await recordRemote({ ...session, afterStop: true }, head);
+    return;
+  }
+  if (succeeded(result)) {
+    fail('PUSH_UNCONFIRMED', 'the remote branch does not have the pushed head; call sync', {
+      headOid: head,
+      remoteOid: current,
+    });
+  }
+  if (current !== before) {
+    fail('REMOTE_MOVED', 'the remote branch moved during the push; call sync first', {
+      remoteOid: current,
+    });
+  }
+  const refused = /^!\t[^\t]*\t(.*)$/m.exec(outputOf(result))?.[1];
+  fail('PUSH_REJECTED', 'the push was refused', {
+    // Without an answer of the remote a local hook or the connection ended it.
+    by: refused === undefined ? 'local' : 'remote',
+    detail: diagnosticText(refused ?? detailOf(result)),
+  });
+}
+
+async function markDoneOperation(input, deps) {
+  const session = await openSession('mark-done', input, deps);
+  const { conceptRunId, package: number } = input;
+  const { implementation } = packageOf(session, number);
+  const headOid = implementation?.headOid ?? null;
+  const remoteOid = await readRemote(session);
+  const delivered =
+    headOid !== null &&
+    remoteOid !== null &&
+    (await commitOf(session, headOid)) !== null &&
+    (await contains(session, remoteOid, headOid));
+  if (!delivered) {
+    fail('NOT_DELIVERED', 'the remote branch does not contain the head of the package', {
+      headOid,
+      remoteOid,
+    });
+  }
+  const { state } = await change(session, (run) => {
+    const entry = markPackageDone(run, number, headOid);
+    recordPushedHead(run, remoteOid);
+    delete run.record.pushing;
+    return { data: { state: entry.state } };
+  });
+  return { conceptRunId, package: number, state, headOid, pushedHead: remoteOid };
+}
+
+// The head the remote has as far as this machine knows: the tracking ref while it goes on from the last
+// pushed head, else that head; the delivery base while nothing was pushed.
+async function knownRemote(session, head) {
+  const { pushedHead, pushing } = session.record;
+  const tracked = await commitOf(session, session.remoteRef);
+  if (pushedHead === undefined) {
+    return tracked !== null && (await holds(session, tracked, pushing))
+      ? tracked
+      : deliveryMergeBase(session, head);
+  }
+  return tracked !== null && (await contains(session, tracked, pushedHead)) ? tracked : pushedHead;
+}
+
+// Works without the remote, so that a stop and an unreachable forge can still drop what was not pushed.
+async function rollbackOperation(input, deps) {
+  const session = await openSession('rollback', input, deps);
+  const { conceptRunId } = input;
+  const localOid = await commitOf(session, session.localRef);
+  if (localOid === null) return { conceptRunId, result: 'absent', headOid: null, dropped: 0 };
+  const target = await knownRemote(session, localOid);
+  const dropped = await countBetween(session, target, localOid);
+  const directory = session.record.integration?.checkout;
+  const entries = await worktrees(session);
+  const entry = entries.find((item) => item.path === directory && !item.prunable);
+  const elsewhere = entries.find(
+    (item) => item.branch === session.localRef && item.path !== directory && !item.prunable,
+  );
+  if (elsewhere !== undefined) {
+    fail('BRANCH_IN_USE', 'the integration branch is checked out in another worktree', {
+      checkout: elsewhere.path,
+    });
+  }
+  if (entry === undefined) {
+    await git(session, session.root, ['update-ref', session.localRef, target, localOid]);
+  } else {
+    if (entry.detached) await leaveDetached(session, directory);
+    else if (entry.branch !== session.localRef) {
+      fail('WORKTREE_MOVED', 'the integration worktree is on another branch', {
+        branch: entry.branch,
+      });
+    }
+    await discardChanges(session, directory, target);
+  }
+  return {
+    conceptRunId,
+    result: localOid === target ? 'current' : 'rolled-back',
+    headOid: target,
+    dropped,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Open plans on the integration branch
+
+// The published open plans that `commit` still holds, each with whether somebody changed it.
+async function publishedPlansAt(session, commit) {
+  const found = [];
+  for (const plan of session.record.publishedPlans ?? []) {
+    const content = await fileAt(session, commit, plan.path);
+    if (content !== null) found.push({ path: plan.path, changed: sha256(content) !== plan.sha256 });
+  }
+  return found;
+}
+
+async function commitPlansOperation(input, deps) {
+  const session = await openSession('commit-plans', input, deps);
+  const { conceptRunId } = input;
+  const { packages } = session.record;
+  if (packages.some(({ state }) => state === 'done')) {
+    fail('PACKAGE_DONE', 'a draft with a finished package publishes no open plans');
+  }
+  const files = new Map();
+  const plans = [];
+  const skipped = [];
+  for (const { number, plan } of packages) {
+    if (plan === null) continue;
+    const { state } = await collectedPlanApproval(session.run, number, plan, deps);
+    if (state !== 'approved') continue;
+    const content = await readCollectedPlan(plan, deps);
+    if (content === null) skipped.push({ package: number, reason: 'plan-changed' });
+    else {
+      files.set(plan.path, content);
+      plans.push({ package: number, path: plan.path, sha256: plan.sha256 });
+    }
+  }
+  const before = await commitOf(session, session.localRef);
+  if (files.size === 0) return { conceptRunId, result: 'none', headOid: before, plans, skipped };
+  const directory = await checkout(session);
+  // Before the commit: a later run removes exactly what is recorded here.
+  await change(session, (run) => {
+    const known = new Map((run.record.publishedPlans ?? []).map((plan) => [plan.path, plan]));
+    for (const { path: file, sha256: digest } of plans) {
+      known.set(file, { path: file, sha256: digest });
+    }
+    run.record.publishedPlans = [...known.values()];
+  });
+  const headOid = await commitFiles(session, directory, files, session.message.plansAdd);
+  return {
+    conceptRunId,
+    result: headOid === before ? 'unchanged' : 'committed',
+    headOid,
+    plans: plans.map(({ package: number, path: file }) => ({ package: number, path: file })),
+    skipped,
+  };
+}
+
+async function removePlansOperation(input, deps) {
+  const session = await openSession('remove-plans', input, deps);
+  const directory = await checkout(session);
+  const before = await commitOf(session, session.localRef);
+  const present = await publishedPlansAt(session, before);
+  const removed = present.filter(({ changed }) => !changed).map(({ path: file }) => file);
+  // A plan somebody changed on the branch is that person's work and stays.
+  const kept = present.filter(({ changed }) => changed).map(({ path: file }) => file);
+  const headOid =
+    removed.length === 0
+      ? before
+      : await commitFiles(
+          session,
+          directory,
+          new Map(removed.map((file) => [file, null])),
+          session.message.plansRemove,
+        );
+  return {
+    conceptRunId: input.conceptRunId,
+    result: headOid === before ? 'none' : 'committed',
+    headOid,
+    removed,
+    kept,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Delivery base
+
+// Compares the local head with the fresh delivery base and records the result. For a base that moved
+// without a conflict, `candidate` is the merge the publication check judges: the base as first parent,
+// the head as second, on no branch.
+async function baseCheckOperation(input, deps) {
+  const session = await openSession('base-check', input, deps);
+  const remoteOid = await readRemote(session);
+  const baseOid = await readBase(session);
+  await checkout(session);
+  const headOid = await commitOf(session, session.localRef);
+  let result = 'current';
+  let candidate = headOid;
+  let paths = [];
+  let blocksRun = false;
+  if (!(await contains(session, headOid, baseOid))) {
+    const combined = await combination(session, baseOid, headOid);
+    if (combined.conflict) {
+      result = 'conflict';
+      candidate = null;
+      ({ paths } = combined);
+      blocksRun =
+        remoteOid !== null &&
+        (remoteOid === headOid || (await combination(session, baseOid, remoteOid)).conflict);
+    } else {
+      result = 'clean';
+      candidate = await gitText(
+        session,
+        session.root,
+        [
+          ...['commit-tree', combined.tree, '-p', baseOid, '-p', headOid],
+          ...['-m', session.message.base],
+        ],
+        commitOptions(session),
+      );
+    }
+  }
+  await change(session, (run, time) =>
+    recordBaseCheck(run, { baseOid, headOid, result, blocksRun }, time),
+  );
+  return {
+    conceptRunId: input.conceptRunId,
+    result,
+    baseOid,
+    headOid,
+    candidate,
+    blocksRun,
+    ...(paths.length === 0 ? {} : { paths }),
+  };
+}
+
+async function baseMergeOperation(input, deps) {
+  const session = await openSession('base-merge', input, deps);
+  const remoteOid = await readRemote(session);
+  const baseOid = await readBase(session);
+  const directory = await checkout(session, { merging: baseOid });
+  const before = await commitOf(session, session.localRef);
+  const merged = (await contains(session, before, baseOid))
+    ? { result: 'current', headOid: before }
+    : await merge(session, directory, baseOid, session.message.base);
+  // After the merge: a crash in between repeats this call, which then finds it done.
+  if (merged.result !== 'conflict') {
+    await change(session, (run) => recordBaseMerge(run, baseOid));
+  }
+  return {
+    conceptRunId: input.conceptRunId,
+    ...merged,
+    baseOid,
+    previousHead: before,
+    validationRequired: await validationRequired(session, merged.headOid, remoteOid),
+  };
+}
+
+// How the one conflict attempt ended. `resolved` needs the clean checkout whose head contains both the
+// base commit the attempt is about and the last pushed head, and that commit on the remote branch: before
+// the push nothing is resolved yet. A newer base the push already saw is not part of the attempt.
+async function baseRecordOperation(input, deps) {
+  const session = await openSession('base-record', input, deps);
+  const { conceptRunId, result } = input;
+  const { base, pushedHead } = session.record;
+  if (base?.check === undefined) {
+    fail('BASE_NOT_CHECKED', 'the run records no comparison with the delivery base');
+  }
+  if (result === 'resolved') {
+    const remoteOid = await readRemote(session);
+    await checkout(session);
+    const headOid = await commitOf(session, session.localRef);
+    const { baseOid } = base.target ?? base.check;
+    const complete =
+      remoteOid !== null &&
+      (await contains(session, remoteOid, baseOid)) &&
+      (await contains(session, headOid, baseOid)) &&
+      (pushedHead === undefined || (await contains(session, headOid, pushedHead)));
+    if (!complete) {
+      fail('BASE_NOT_MERGED', 'the pushed branch does not contain the base commit of the attempt', {
+        baseOid,
+        headOid,
+        remoteOid,
+      });
+    }
+  }
+  await change(session, (run, time) => recordBaseAttempt(run, result, time));
+  return { conceptRunId, result, base: session.record.base };
+}
+
+// ---------------------------------------------------------------------------------------------
+// `release`
+
+async function releaseOperation(input, deps) {
+  const session = await openSession('release', input, deps);
+  const { conceptRunId } = input;
+  const localOid = await commitOf(session, session.localRef);
+  const directory = await worktreePathOf(session, conceptRunId);
+  const present = (await worktrees(session)).some(
+    (item) => item.path === directory && !item.prunable,
+  );
+  if (present && session.record.integration !== undefined) {
+    await checkout(session);
+    const target = await knownRemote(session, localOid);
+    if ((await countBetween(session, target, localOid)) > 0) {
+      fail('UNPUSHED_COMMITS', 'the integration branch has unpushed commits; push or roll back', {
+        headOid: localOid,
+        pushedHead: session.record.pushedHead ?? null,
+      });
+    }
+  }
+  const removal = await removeWorktree(session, conceptRunId);
+  // A branch that never left the delivery base holds nothing, and without a push nothing would prove it
+  // to be the run's own any more.
+  const { pushedHead, pushing, integration } = session.record;
+  const unpublished = pushedHead === undefined && pushing === undefined;
+  if (localOid !== null && integration !== undefined && unpublished) {
+    if ((await deliveryMergeBase(session, localOid)) === localOid) {
+      await git(session, session.root, ['update-ref', '-d', session.localRef, localOid]);
+    }
+  }
+  if (integration !== undefined) {
+    await change(session, (run) => {
+      delete run.record.integration;
+    });
+  }
+  return { conceptRunId, ...removal, branch: session.branch };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Report
+//
+// Both report operations live here and not in `concept-run-core.mjs`: the content scan reaches that
+// module again through the tracker and autopilot cores, and what the report shows of the branch comes
+// from this module.
+
+const WORDS = Object.freeze({
+  en: {
+    title: '## Report of the unattended concept run',
+    decisions: '### Needs your decision',
+    noDecisions: 'No point is marked for your decision.',
+    package: (number) => `Work package ${number}`,
+    states: {
+      open: 'not started',
+      planning: 'being planned',
+      planned: 'planned, not implemented',
+      implementing: 'being implemented',
+      implemented: 'implemented, not integrated',
+      done: 'finished',
+      paused: 'paused, waiting for test capacity',
+      blocked: 'blocked',
+    },
+    state: 'State',
+    summary: 'Plan summary',
+    plan: 'Plan with its scored decisions',
+    openPlan: 'Open plan',
+    commits: 'Commits',
+    more: (count) => `and ${count} more`,
+    approval: 'Observer approval',
+    verdicts: {
+      'within-concept': 'within the concept',
+      'extension-unavoidable': 'unavoidable extension of the concept',
+    },
+    extension: 'Extension of the concept',
+    deviations: 'Deviations from the plan',
+    notes: 'Notes for later packages',
+    blocker: 'Blocker',
+    changedText:
+      'The concept changed the text of this package after it was finished. It was not repeated.',
+    newRunOnly:
+      'This plan holds a decision that only a concept run can carry. It goes on in a new start of the run, not through `autopilot <plan>`.',
+    remaining: '### Packages that did not run',
+    skipped: (number, by) => `Work package ${number}: skipped, because package ${by} is blocked`,
+    waiting: (number, on) => `Work package ${number}: waits for package ${on}`,
+    notStarted: (number) =>
+      `Work package ${number}: not started, because the delivery base conflicted with the branch`,
+    check: '### Final check',
+    checkMissing: 'The final check has not run yet.',
+    checkPassed: 'Every "Done when" statement of the concept is met.',
+    gap: 'Gap',
+    gaps: (count) => `The final check found ${count} gaps.`,
+    baseConflict:
+      'The delivery base conflicts with this branch and is not merged into it. The conflict needs a person.',
+    baseRefused:
+      'The delivery base combines with this branch without a conflict, but the merged state did not pass its checks. It is not merged into it and needs a person.',
+    deltaPlans:
+      'This draft holds only open plans, some with requirement changes. The merge check refuses it as intended, because nothing is implemented.',
+    omitted: '### Left out',
+    omission: (where, what) => `${where}: ${what} was left out because of a content finding`,
+    drops: {
+      'plan-summaries': 'The plan summaries were left out, because the report exceeds the limit.',
+      commits: 'The commit lists were left out, because the report exceeds the limit.',
+      notes: 'Notes and deviations were left out, because the report exceeds the limit.',
+      details:
+        'This is only the state of each package. The details, points that may need your decision included, were left out, because the full report exceeds the limit or its content is blocked.',
+    },
+    run: 'The run',
+  },
+  de: {
+    title: '## Bericht des unbeaufsichtigten Konzeptlaufs',
+    decisions: '### Braucht deine Entscheidung',
+    noDecisions: 'Kein Punkt ist für deine Entscheidung markiert.',
+    package: (number) => `Arbeitspaket ${number}`,
+    states: {
+      open: 'nicht begonnen',
+      planning: 'in Planung',
+      planned: 'geplant, nicht umgesetzt',
+      implementing: 'in Umsetzung',
+      implemented: 'umgesetzt, nicht integriert',
+      done: 'fertig',
+      paused: 'pausiert, wartet auf Testkapazität',
+      blocked: 'blockiert',
+    },
+    state: 'Zustand',
+    summary: 'Kurzfassung des Plans',
+    plan: 'Plan mit seinen bewerteten Entscheidungen',
+    openPlan: 'Offener Plan',
+    commits: 'Commits',
+    more: (count) => `und ${count} weitere`,
+    approval: 'Freigabe des Beobachters',
+    verdicts: {
+      'within-concept': 'innerhalb des Konzepts',
+      'extension-unavoidable': 'unvermeidbare Erweiterung des Konzepts',
+    },
+    extension: 'Erweiterung des Konzepts',
+    deviations: 'Abweichungen vom Plan',
+    notes: 'Hinweise für spätere Pakete',
+    blocker: 'Blocker',
+    changedText:
+      'Das Konzept hat den Text dieses Pakets geändert, nachdem es fertig war. Es wurde nicht wiederholt.',
+    newRunOnly:
+      'Dieser Plan enthält eine Entscheidung, die nur ein Konzeptlauf tragen kann. Er geht mit einem neuen Start des Laufs weiter, nicht über `autopilot <plan>`.',
+    remaining: '### Pakete, die nicht liefen',
+    skipped: (number, by) => `Arbeitspaket ${number}: übersprungen, weil Paket ${by} blockiert ist`,
+    waiting: (number, on) => `Arbeitspaket ${number}: wartet auf Paket ${on}`,
+    notStarted: (number) =>
+      `Arbeitspaket ${number}: nicht begonnen, weil die Lieferbasis mit dem Branch in Konflikt stand`,
+    check: '### Abschlussprüfung',
+    checkMissing: 'Die Abschlussprüfung ist noch nicht gelaufen.',
+    checkPassed: 'Jede Aussage unter „Fertig, wenn“ des Konzepts ist erfüllt.',
+    gap: 'Lücke',
+    gaps: (count) => `Lücken aus der Abschlussprüfung: ${count}.`,
+    baseConflict:
+      'Die Lieferbasis steht mit diesem Branch in Konflikt und ist nicht eingearbeitet. Den Konflikt muss ein Mensch lösen.',
+    baseRefused:
+      'Die Lieferbasis lässt sich ohne Konflikt mit diesem Branch zusammenführen, aber der gemeinsame Stand hat seine Prüfungen nicht bestanden. Sie ist nicht eingearbeitet; das muss ein Mensch klären.',
+    deltaPlans:
+      'Dieser Entwurf enthält nur offene Pläne, darunter solche mit Anforderungsänderungen. Die Merge-Prüfung weist ihn wie vorgesehen zurück, weil nichts umgesetzt ist.',
+    omitted: '### Weggelassen',
+    omission: (where, what) => `${where}: „${what}“ wurde wegen eines Inhaltsbefunds weggelassen`,
+    drops: {
+      'plan-summaries':
+        'Die Kurzfassungen der Pläne fehlen, weil der Bericht die Längengrenze überschreitet.',
+      commits: 'Die Commitlisten fehlen, weil der Bericht die Längengrenze überschreitet.',
+      notes: 'Hinweise und Abweichungen fehlen, weil der Bericht die Längengrenze überschreitet.',
+      details:
+        'Hier steht nur der Zustand jedes Pakets. Die Einzelheiten fehlen, auch Punkte, die vielleicht deine Entscheidung brauchen, weil der volle Bericht die Längengrenze überschreitet oder sein Inhalt gesperrt ist.',
+    },
+    run: 'Der Lauf',
+  },
+});
+// A decision entry of a ledger as far as the report shows it, or null for a malformed one.
+const markedDecision = (entry) =>
+  typeof entry?.needsUserDecision === 'string' && typeof entry.question === 'string'
+    ? {
+        question: entry.question,
+        why: entry.needsUserDecision,
+        chosen: typeof entry.winner?.label === 'string' ? entry.winner.label : null,
+      }
+    : null;
+
+// The paragraph or list a completion report gives under its "Deviations" label, or null.
+function deviationsOf(planText) {
+  const [section] = planSectionsByMeaning(planText, 'Build completion');
+  const label = /^\W*(?:deviations|abweichungen)\b[^:]*:?\W*/i;
+  const start = section?.body.findIndex((line) => label.test(line)) ?? -1;
+  if (start === -1) return null;
+  const found = [section.body[start].replace(label, '')];
+  for (const line of section.body.slice(start + 1)) {
+    const item = /^\s*[-*] /.test(line);
+    if (line.trim() === '' && found.every((entry) => entry.trim() === '')) continue;
+    if (line.trim() === '' || /^#/.test(line) || (/^\*\*/.test(line) && !item)) break;
+    found.push(line);
+  }
+  const joined = found
+    .map((line) => line.trim().replace(/^[-*] /, ''))
+    .filter((line) => line !== '')
+    .join(' ');
+  return joined === '' ? null : joined;
+}
+
+// The packages of the run with everything the report shows of them. A package an earlier run finished
+// is read from that run: its dispatches, ledgers and approval. A ledger with a private finding, or a
+// blocker of that kind, ends the report instead of appearing in it.
+async function reportPackages(session, records) {
+  const { root, deps, run, record } = session;
+  const found = [];
+  for (const entry of record.packages) {
+    const source = records.find((item) => item.conceptRunId === entry.finishedIn) ?? record;
+    const origin = source.packages.find(({ number }) => number === entry.number) ?? entry;
+    if (entry.blocker?.kind === 'security') refuseStopped();
+    const decisions = [];
+    for (const dispatch of origin.dispatches) {
+      const { autopilotRunId, stage } = dispatch;
+      if (autopilotRunId === undefined) continue;
+      const ledger = await deps.readPackageLedger({ cwd: root, runId: autopilotRunId }, deps);
+      if (ledger.securityStop || ledger.blocker?.kind === 'security') refuseStopped();
+      // A lost or repeated dispatch decided for a plan or a change that did not stay.
+      const last = origin.dispatches.findLast((item) => item.stage === stage) === dispatch;
+      if (last && Array.isArray(ledger.decisions)) decisions.push(...ledger.decisions);
+    }
+    const approvalRun = {
+      ...run,
+      directory: path.join(path.dirname(run.directory), source.conceptRunId),
+    };
+    const approval =
+      entry.plan === null ? null : ((await readApproval(approvalRun, entry.number, deps)) ?? null);
+    const approved = approval?.fileSha256 === entry.plan?.sha256 && canonicalTime(approval?.time);
+    found.push({
+      ...entry,
+      decisions,
+      approval: approved ? approval : null,
+      planText: await reportedPlan(session, entry),
+      commits: await packageCommits(session, origin, entry),
+    });
+  }
+  return found;
+}
+
+const refuseStopped = () =>
+  fail('SECURITY_STOP', 'the run is stopped; finish the stop before anything else');
+
+// The archived plan of an implementation, else the collected open plan.
+async function reportedPlan(session, { plan, implementation }) {
+  const known =
+    implementation !== undefined && (await commitOf(session, implementation.headOid)) !== null;
+  const bytes = known
+    ? await fileAt(session, implementation.headOid, implementation.archivePath)
+    : plan === null
+      ? null
+      : await readCollectedPlan(plan, session.deps);
+  return bytes === null || bytes.length > MAX_PLAN_BYTES ? null : bytes.toString('utf8');
+}
+
+// `{ total, listed: [{ oid, subject }] }` of what the implementation added to its plan commit.
+async function packageCommits(session, { dispatches }, { state, implementation }) {
+  const base = dispatches.findLast(({ result }) => result === 'implemented')?.baseCommit;
+  if (state !== 'done' || implementation === undefined || base === undefined) return null;
+  const { headOid } = implementation;
+  if ((await commitOf(session, headOid)) === null || (await commitOf(session, base)) === null) {
+    return null;
+  }
+  const lines = await gitPaths(session, session.root, [
+    'log',
+    '-z',
+    `--max-count=${MAX_LISTED_COMMITS}`,
+    '--format=%H %s',
+    `${base}..${headOid}`,
+  ]);
+  return {
+    total: await countBetween(session, base, headOid),
+    listed: lines.map((line) => ({
+      oid: line.slice(0, line.indexOf(' ')),
+      subject: line.slice(line.indexOf(' ') + 1),
+    })),
+  };
+}
+
+const bounded = (value) => truncateSummary(value, MAX_FIELD_LENGTH);
+
+// Renders the report as a text between its two markers. Pure: `facts` holds everything it shows.
+// `drops` names what is left out for length. Every text of another thread, of a plan or of a commit is
+// one line without closing keywords, mentions and comments; one with a content finding is left out and
+// named in `omitted`.
+export function renderReport(facts, { language = 'en', drops = [] } = {}) {
+  const words = WORDS[language];
+  const { packages, standing, finalCheck, baseConflict, baseRefused, planUrl } = facts;
+  if (drops.includes('details')) return minimalReport(facts, words);
+  const omitted = [];
+  const safe = (value, number, label) => {
+    const { text: line } = sanitizeField(value);
+    const classes = [...scanText(value, 'report'), ...scanText(line, 'report')].map(
+      (finding) => finding.class,
+    );
+    if (classes.length === 0) return bounded(line);
+    omitted.push({ package: number, text: label, classes: [...new Set(classes)] });
+    return null;
+  };
+  const bullet = (label, value) => (value === null ? [] : [`- **${label}:** ${value}`]);
+
+  const marked = [];
+  for (const { number, decisions } of packages) {
+    for (const { question, why, chosen } of decisions.map(markedDecision).filter(Boolean)) {
+      const shown = safe(question, number, words.decisions.slice(4));
+      const reason = shown === null ? null : safe(why, number, words.decisions.slice(4));
+      const choice = chosen === null ? null : safe(chosen, number, words.decisions.slice(4));
+      if (shown === null || reason === null) continue;
+      marked.push(
+        `- **${words.package(number)}:** ${shown}${choice === null ? '' : ` → ${choice}`}. ${reason}`,
+      );
+    }
+  }
+
+  const sections = packages.flatMap((entry) => {
+    const { number, state, planText, approval, plan, implementation, notes, blocker } = entry;
+    const { commits } = entry;
+    const fields = planText === null ? {} : planForgeFields(planText);
+    const title = fields.title ? safe(fields.title, number, 'title') : null;
+    const lines = [...bullet(words.state, words.states[state])];
+    if (fields.summary && !drops.includes('plan-summaries')) {
+      lines.push(...bullet(words.summary, safe(fields.summary, number, words.summary)));
+    }
+    if (implementation !== undefined) {
+      const { archivePath } = implementation;
+      const url = state === 'done' ? planUrl(archivePath) : null;
+      const name = path.posix.basename(archivePath);
+      lines.push(...bullet(words.plan, url === null ? `\`${name}\`` : `[${name}](${url})`));
+    } else if (plan !== null) {
+      lines.push(...bullet(words.openPlan, `\`${path.posix.basename(plan.path)}\``));
+    }
+    if (commits !== null && commits.total > 0 && !drops.includes('commits')) {
+      const listed = commits.listed.map(({ oid: commit, subject }) => {
+        const shown = safe(subject, number, words.commits);
+        return `  - ${commit.slice(0, 12)}${shown === null ? '' : ` ${shown}`}`;
+      });
+      const rest = commits.total - commits.listed.length;
+      lines.push(`- **${words.commits}:**`, ...listed);
+      if (rest > 0) lines.push(`  - ${words.more(rest)}`);
+    }
+    if (approval !== null) {
+      const reason = safe(approval.reason, number, words.approval);
+      const verdict = words.verdicts[approval.verdict];
+      lines.push(...bullet(words.approval, reason === null ? verdict : `${verdict}. ${reason}`));
+    }
+    if (plan?.verdict === 'extension-unavoidable') {
+      lines.push(...bullet(words.extension, safe(plan.reason, number, words.extension)));
+    }
+    if (!drops.includes('notes')) {
+      const deviations = planText === null ? null : deviationsOf(planText);
+      if (deviations !== null) {
+        lines.push(...bullet(words.deviations, safe(deviations, number, words.deviations)));
+      }
+      const shown = notes.map((note) => safe(note, number, words.notes)).filter(Boolean);
+      if (shown.length > 0) {
+        lines.push(`- **${words.notes}:**`, ...shown.map((note) => `  - ${note}`));
+      }
+    }
+    if (blocker !== null) {
+      const summary = safe(blocker.summary, number, words.blocker);
+      lines.push(
+        ...bullet(words.blocker, `\`${blocker.kind}\`${summary === null ? '' : `. ${summary}`}`),
+      );
+    }
+    if (entry.conceptTextChanged === true) lines.push(`- ${words.changedText}`);
+    if (state !== 'done' && entry.decisions.some(({ site }) => CONCEPT_RUN_SITES.includes(site))) {
+      lines.push(`- ${words.newRunOnly}`);
+    }
+    return [`### ${words.package(number)}${title === null ? '' : `: ${title}`}`, '', ...lines, ''];
+  });
+
+  const remaining = [
+    ...standing.skipped.map((item) => words.skipped(item.package, item.blockedBy)),
+    ...standing.waiting.map((item) => words.waiting(item.package, item.waitsFor)),
+    ...standing.notStarted.map((number) => words.notStarted(number)),
+  ];
+  const gaps = (finalCheck?.gaps ?? [])
+    .map((gap) => safe(gap, null, words.check.slice(4)))
+    .filter(Boolean);
+  const checked =
+    finalCheck === undefined
+      ? [words.checkMissing]
+      : finalCheck.gaps.length === 0
+        ? [words.checkPassed]
+        : gaps.map((gap) => `- **${words.gap}:** ${gap}`);
+  const openDeltas =
+    packages.every(({ state }) => state !== 'done') &&
+    packages.some(
+      ({ approval, planText }) =>
+        approval !== null &&
+        planText !== null &&
+        normativePayloadFromText(planText).deltas !== null,
+    );
+  const seen = new Set();
+  const left = omitted
+    .map(({ package: number, text: what }) =>
+      words.omission(number === null ? words.run : words.package(number), what),
+    )
+    .filter((line) => !seen.has(line) && seen.add(line));
+  const lines = [
+    REPORT_BEGIN,
+    words.title,
+    '',
+    ...drops.map((drop) => `> ${words.drops[drop]}`),
+    ...(drops.length > 0 ? [''] : []),
+    words.decisions,
+    '',
+    ...(marked.length > 0 ? marked : [words.noDecisions]),
+    '',
+    ...sections,
+    ...(remaining.length > 0
+      ? [words.remaining, '', ...remaining.map((line) => `- ${line}`), '']
+      : []),
+    words.check,
+    '',
+    ...checked,
+    '',
+    ...(baseConflict ? [words.baseConflict, ''] : []),
+    ...(baseRefused ? [words.baseRefused, ''] : []),
+    ...(openDeltas ? [words.deltaPlans, ''] : []),
+    ...(left.length > 0 ? [words.omitted, '', ...left.map((line) => `- ${line}`), ''] : []),
+    REPORT_END,
+  ];
+  return { report: lines.join('\n'), omitted };
+}
+
+// The last resort: no word of a thread, a plan or a commit, so neither length nor content stops it.
+function minimalReport({ packages, finalCheck, baseConflict, baseRefused }, words) {
+  const checked =
+    finalCheck === undefined
+      ? words.checkMissing
+      : finalCheck.gaps.length === 0
+        ? words.checkPassed
+        : words.gaps(finalCheck.gaps.length);
+  const lines = [
+    REPORT_BEGIN,
+    words.title,
+    '',
+    `> ${words.drops.details}`,
+    '',
+    ...packages.map(({ number, state }) => `- ${words.package(number)}: ${words.states[state]}`),
+    '',
+    words.check,
+    '',
+    checked,
+    '',
+    ...(baseConflict ? [words.baseConflict, ''] : []),
+    ...(baseRefused ? [words.baseRefused, ''] : []),
+    REPORT_END,
+  ];
+  return { report: lines.join('\n'), omitted: [] };
+}
+
+// The plan at the last pushed head: a commit stays readable after the branch is gone.
+function planLink({ record }, provider) {
+  const { forgeRepository, pushedHead } = record;
+  const view = provider === 'forgejo' ? 'src/commit' : 'blob';
+  return (file) =>
+    pushedHead === undefined
+      ? null
+      : `https://${forgeRepository}/${view}/${pushedHead}/${file
+          .split('/')
+          .map((part) =>
+            encodeURIComponent(part).replace(
+              /[()]/g,
+              (sign) => `%${sign.charCodeAt(0).toString(16)}`,
+            ),
+          )
+          .join('/')}`;
+}
+
+async function reportRenderOperation(input, deps) {
+  const session = await openSession('report-render', input, deps);
+  const { runtimeRoot, cwd, conceptRunId, language, provider, outsideLength = 0 } = input;
+  if (typeof deps.readPackageLedger !== 'function') {
+    fail('INVALID_INPUT', 'the report needs the package ledgers');
+  }
+  const { record } = session;
+  const records = await conceptRunRecords(
+    { runtimeRoot, cwd, concept: record.concept.artifactId },
+    deps,
+  );
+  const next = await runOperation('run-next', { runtimeRoot, cwd, conceptRunId }, deps);
+  if (!next.ok) fail(next.error.code, next.error.message, next.error.details);
+  const packages = await reportPackages(session, records);
+  const { conflict, attempt } = record.base ?? {};
+  const unresolved = attempt?.result === 'unresolved';
+  const baseConflict = unresolved
+    ? attempt.cause !== 'validation'
+    : ['open', 'unresolved'].includes(conflict);
+  const facts = {
+    packages: packages.sort((left, right) => left.number - right.number),
+    standing: next.data,
+    finalCheck: record.finalCheck,
+    baseConflict,
+    baseRefused: unresolved && !baseConflict,
+    planUrl: planLink(session, provider),
+  };
+  const limit = MAX_BODY_CHARS - outsideLength;
+  let rendered;
+  let drops;
+  const render = (count) => {
+    drops = REPORT_DROPS.slice(0, count);
+    rendered = renderReport(facts, { language, drops });
+    return rendered.report.length <= limit;
+  };
+  for (let count = 0; !render(count) && count < REPORT_DROPS.length; count += 1);
+  // Every text passed on its own, so no single part explains a finding in the whole.
+  if (scanText(rendered.report, 'report').length > 0) render(REPORT_DROPS.length);
+  const { report, omitted } = rendered;
+  // What `pull-request-record` names, also when this report finds no room.
+  const recorded = {
+    packages: facts.packages.filter(({ state }) => state === 'done').map(({ number }) => number),
+    plans: facts.packages
+      .filter(({ state, approval }) => state !== 'done' && approval !== null)
+      .map(({ number }) => number),
+  };
+  if (report.length > limit) {
+    fail('REPORT_TOO_LARGE', 'the text outside the markers leaves no room for a report', {
+      length: report.length,
+      limit,
+      ...recorded,
+    });
+  }
+  return {
+    conceptRunId,
+    report,
+    sha256: sha256(report),
+    ...recorded,
+    omitted,
+    dropped: drops,
+  };
+}
+
+// The report in a body, as line numbers of its markers: `null` without any marker, `undefined` for
+// every other state than one begin line before one end line.
+function reportBlock(lines) {
+  const named = lines.flatMap((line, index) => (line.includes(MARKER_TOKEN) ? [index] : []));
+  if (named.length === 0) return null;
+  const [begin, end] = named;
+  return named.length === 2 &&
+    lines[begin].trim() === REPORT_BEGIN &&
+    lines[end].trim() === REPORT_END
+    ? { begin, end }
+    : undefined;
+}
+
+// The body with the new report in place of the last one written. Text outside the markers stays. A
+// report somebody changed or removed is left alone: `edited`, without a body.
+async function reportApplyOperation(input, deps) {
+  const session = await openSession('report-apply', input, deps);
+  const { conceptRunId, body, report } = input;
+  const block = report.split('\n');
+  const own = reportBlock(block);
+  if (!own || own.begin !== 0 || own.end !== block.length - 1) {
+    fail('INVALID_INPUT', 'report must be the text report-render returned', { field: 'report' });
+  }
+  if (scanText(report, 'report').length > 0) {
+    fail('REPORT_BLOCKED', 'the content scan blocks the report');
+  }
+  const { pullRequestReport, reportIntents = [] } = session.record;
+  const written = pullRequestReport?.sha256 ?? null;
+  const digest = sha256(report);
+  // A forge may return a body with other line ends than it was sent.
+  const lines = body.replace(/\r\n?/g, '\n').split('\n');
+  const present = reportBlock(lines);
+  const answer = (result, merged) => {
+    if (merged !== undefined && merged.length > MAX_BODY_CHARS) {
+      fail('REPORT_TOO_LARGE', 'the body would exceed the limit of the forge; render again', {
+        outsideLength: merged.length - report.length,
+      });
+    }
+    return {
+      conceptRunId,
+      result,
+      ...(merged === undefined ? {} : { body: merged, sha256: digest }),
+    };
+  };
+  if (present === null && written === null) {
+    const kept = lines.join('\n').replace(/\s+$/, '');
+    return answer('added', `${kept === '' ? '' : `${kept}\n\n`}${report}\n`);
+  }
+  if (!present) return answer('edited');
+  const found = sha256(
+    lines
+      .slice(present.begin, present.end + 1)
+      .map((line) => line.trimEnd())
+      .join('\n'),
+  );
+  if (found === digest) return answer('unchanged', lines.join('\n'));
+  // A report whose write was announced and whose record is missing is the run's own as well.
+  if (found !== written && !reportIntents.includes(found)) return answer('edited');
+  return answer(
+    'replaced',
+    [...lines.slice(0, present.begin), ...block, ...lines.slice(present.end + 1)].join('\n'),
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Envelope
+
+const HANDLERS = Object.freeze({
+  'branch-check': branchCheckOperation,
+  open: openOperation,
+  'setup-record': setupRecordOperation,
+  'validation-record': validationRecordOperation,
+  sync: syncOperation,
+  'commit-concept': commitConceptOperation,
+  'commit-plan': commitPlanOperation,
+  'commit-order': commitOrderOperation,
+  integrate: integrateOperation,
+  push: pushOperation,
+  'mark-done': markDoneOperation,
+  rollback: rollbackOperation,
+  'commit-plans': commitPlansOperation,
+  'remove-plans': removePlansOperation,
+  'base-check': baseCheckOperation,
+  'base-merge': baseMergeOperation,
+  'base-record': baseRecordOperation,
+  release: releaseOperation,
+  'report-render': reportRenderOperation,
+  'report-apply': reportApplyOperation,
+});
+
+export async function executeOperation(operation, input = {}, deps = {}) {
+  try {
+    if (!CONCEPT_INTEGRATION_OPERATIONS.includes(operation)) {
+      fail('INVALID_INPUT', `unknown operation: ${operation}`);
+    }
+    if (typeof deps.runner !== 'function') {
+      fail('INVALID_INPUT', 'concept-integration requires a process runner');
+    }
+    requireInput(operation, input);
+    const data = await HANDLERS[operation](input, withDefaults(deps));
+    return { ok: true, operation, data };
+  } catch (error) {
+    return errorEnvelope(operation, error);
+  }
+}
+
+export function errorEnvelope(operation, error) {
+  const known = [
+    ConceptIntegrationError,
+    ConceptRunError,
+    ConceptRunApprovalError,
+    PlanApprovalError,
+    StateError,
+    RuntimeStateError,
+  ].some((type) => error instanceof type);
+  const details = known ? (error.details ?? {}) : {};
+  return {
+    ok: false,
+    operation: CONCEPT_INTEGRATION_OPERATIONS.includes(operation) ? operation : null,
+    error: {
+      code: known ? error.code : 'INTERNAL',
+      message: error?.message ?? 'unexpected concept-integration failure',
+      ...(Object.keys(details).length > 0 ? { details } : {}),
+    },
+  };
+}
+
+export function exitCodeFor(envelope) {
+  if (envelope.ok) return 0;
+  return EXIT_CODES[envelope.error.code] ?? 1;
+}

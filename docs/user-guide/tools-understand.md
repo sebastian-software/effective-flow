@@ -73,6 +73,13 @@ older concept without the section cannot be approved until the deep review adds 
 [Intent approval](#intent-approval) for plans and
 [Human intent approval](../adr/human-intent-approval.md).
 
+**Approval for an unattended run:** when the concept is `Elaborated`, with no open points and
+well-formed work packages, the question has a third answer, **Approve for an unattended run**. It
+also approves the whole concept file for a [concept run](tools-automation.md#concept-runs), which
+plans and implements every package without asking you and publishes code no person has read as a
+draft pull request. It starts nothing: run `/effective-flow autopilot <concept-file>` on T3 Code
+yourself. Any change to the file afterwards makes this approval stale.
+
 **Interplay:** concept → deep concept review → `/effective-flow plan` per work package →
 `/effective-flow build`. The concept workflows never write a plan file themselves; the handoff is
 the ready-to-paste call in the roadmap. For a new project, `/effective-flow foundation` comes
@@ -440,6 +447,11 @@ Rationale and limits: [Overview session awareness](../adr/overview-session-aware
 
 A plan that a running `autopilot` run on this machine is implementing is shown as in progress, and
 the card suggests checking again later instead of starting it a second time.
+
+A [concept run](tools-automation.md#concept-runs) takes one activity row per concept, the open run
+or else the newest: its status, each package with its state (a skipped one with the package that
+blocks it), the next step, the pull request and its age. A run that stopped at a private security
+finding is only marked as stopped, with a new start as the way on.
 
 **Read-only guarantee:** It writes no file, runtime state, tracker state, branch, worktree,
 configuration or session title, starts no sub-agent and runs no test, build or check.
