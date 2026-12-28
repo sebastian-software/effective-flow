@@ -444,16 +444,17 @@ setup form or manual step that fixes it.
 
 ## There is no project-setup ADR
 
-This is not an error. Without an ADR or transitional legacy source, every tool uses the safe
-defaults in [Configuration](./configuration.md#safe-defaults-at-a-glance): worktree enabled,
-completion via merge, local tracker as the safe base, and English as the project language.
-Review still asks for local or remote mode on first use when no source pins `tracker.mode`.
-Running an ordinary tool never creates configuration or touches Git. To persist different settings, run
-[`/effective-flow setup`](./tools-setup.md) and choose one of the three common profiles after the
-Chat question. Use `/effective-flow setup express` explicitly when you intentionally want the
-safe-base-plus-existing-values path after one before/after confirmation. Use
-`/effective-flow setup guided` when you need per-key configuration, including an explicit
-GitHub/Gitea provider override or base that Profile mode cannot verify without guessing.
+Without an ADR, a hidden configuration or a transitional legacy source, the repository is not
+prepared, and most tools stop. Run [`/effective-flow setup`](./tools-setup.md) and choose one of the
+three common profiles after the Chat question. For a repository that already holds code, `setup`
+hands its settings to [`flow-upgrade`](./flow-upgrade.md), which writes the configuration with the
+migration; see [Prepare your repository](./getting-started.md#prepare-your-repository). Individual
+keys you leave unset use the [safe defaults](./configuration.md#safe-defaults-at-a-glance).
+
+Use `/effective-flow setup express` explicitly when you intentionally want the safe defaults plus
+existing values after one before/after confirmation. Use `/effective-flow setup guided` when you
+need per-key configuration, including an explicit GitHub/Gitea provider override or base that
+Profile mode cannot verify without guessing.
 
 If a convention-file marker exists but points to a missing ADR, Effective Flow reports the stale
 marker and continues through the default-path scan and other fallbacks. Run setup to correct the

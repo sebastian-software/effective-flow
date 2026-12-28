@@ -3,9 +3,7 @@
 ## Installation
 
 Effective Flow's supported installation paths consume the built skill published on the
-repository's default branch. The repository is currently private, so your local Git client must
-already be authenticated and authorized to read it. The decision about public availability is
-tracked separately in [issue #143](https://github.com/sebastian-software/effective-flow/issues/143).
+repository's default branch. The repository is public, so installing needs no authentication.
 
 ### Preferred: DALO
 
@@ -296,6 +294,37 @@ external profile does not automatically create a remote issue for it. See
 [Setup & info](tools-setup.md#effective-flow-setup), [Configuration](configuration.md), and
 [Remote tracker](remote-tracker.md) for the detailed contracts.
 
+## Prepare your repository
+
+A repository has to be prepared once before its first task. Until then, every tool except `setup`,
+`flow-upgrade`, `version`, `cleanup` and `focus` stops. The route depends on whether the repository
+already holds code (a generated scaffold counts as code). In both, `setup` first asks for a
+[workflow profile](#choose-a-workflow-topology); start from a repository with at least one commit.
+
+### New project
+
+1. Make the first commit. If you want pull requests, also connect the GitHub or Gitea repository as
+   `origin` and push that commit before running `setup`.
+2. Run `/effective-flow setup` and answer **New project**.
+3. Commit the files `setup` wrote. With pull requests, push them as well.
+
+Then continue with [Starting a new project](#starting-a-new-project).
+
+### Existing code
+
+1. Run `/effective-flow setup`. It collects the settings and hands them straight to
+   [`flow-upgrade`](flow-upgrade.md), which proposes the project structure for you to review and
+   confirm. Call `/effective-flow flow-upgrade` separately only to resume an interrupted migration.
+2. Before you confirm the migration, commit the `.gitignore` change: `setup` adds
+   `.effective-flow/` there if it is missing. With pull requests, push that commit too.
+3. For a local merge, the target branch must be checked out and clean. The `.gitignore` commit
+   alone does not ensure that, so commit or set aside every other open change too.
+4. With pull requests, the migration takes effect once its pull request is merged and you have
+   updated the local branch.
+
+With `Hidden` visibility, `setup` leaves `.gitignore` alone; see
+[Hidden mode](configuration.md#hidden-mode).
+
 ## Starting a new project
 
 In an empty repository (or one holding only a readme, licence, ignore files, agent instructions or
@@ -311,9 +340,10 @@ product**. For a new project the path to the first code is:
 4. **`/effective-flow review <first plan>`** offers the plan approval, and
    **`/effective-flow build <first plan>`** implements it.
 
-An existing product is never founded this way: setup keeps its usual configuration and points to
-the coming `flow-upgrade`. Details: [`foundation`](tools-understand.md#effective-flow-foundation)
-and [New project or existing product](tools-setup.md#new-project-or-existing-product).
+An existing product is never founded this way: setup collects the delivery settings and hands them
+to `flow-upgrade` without writing a configuration (see [Existing code](#existing-code)). Details:
+[`foundation`](tools-understand.md#effective-flow-foundation) and
+[New project or existing product](tools-setup.md#new-project-or-existing-product).
 
 ## The typical flow: Plan → Build → Pull Request
 
@@ -322,10 +352,11 @@ For new functionality or a larger change, this is the usual three-step process:
 1. **`/effective-flow plan "<description of the task>"`** clarifies the requirement, asks
    follow-up questions if needed, and writes an implementable plan to `docs/plan/` – still without
    any code change. At the end, `plan` names the exact path of the generated plan file
-   (e.g. `docs/plan/2026-07-17-user-login.md`) and recommends the appropriate
-   follow-up workflow (usually `build`). With `delivery.completion` set to `pr` or `null`, `plan`
-   also offers once to publish the plan as a draft pull request; `build` then continues on that
-   pull request and marks it ready at completion.
+   (e.g. `docs/plan/2026-07-17-user-login.md`) and suggests
+   `/effective-flow apply <plan file>`, which starts the tool the plan recommends (usually
+   `build`). With `delivery.completion` set to `pr` or `null`, `plan` also offers once to publish
+   the plan as a draft pull request; `build` then continues on that pull request and marks it ready
+   at completion.
 2. **`/effective-flow build docs/plan/2026-07-17-user-login.md`** hands over exactly that
    plan file and implements it: implementation, tests, docs, validation, and review in
    one run. Pass the path reported in step 1 explicitly – `build`

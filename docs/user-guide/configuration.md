@@ -1,9 +1,12 @@
 # Configuration
 
-Effective Flow works without project configuration: every tool starts from its own safe defaults.
-To keep project-specific choices in Git, use one living **Effective Flow project-setup ADR**. The
-default path is `docs/adr/effective-flow-project-setup.md`; a marker in the project convention
-file can select another path. In a repository whose team has not adopted Effective Flow,
+A repository must be prepared once with `/effective-flow setup`, and with `flow-upgrade` when it
+already holds code; most tools stop until then (see
+[Prepare your repository](getting-started.md#prepare-your-repository)). In a prepared repository,
+each key you leave unset falls back to a safe default. To keep project-specific choices in Git, use
+one living **Effective Flow project-setup ADR**. The default path is
+`docs/adr/effective-flow-project-setup.md`; a marker in the project convention file can select
+another path. In a repository whose team has not adopted Effective Flow,
 [hidden mode](#hidden-mode) keeps the whole configuration in a local, untracked file instead.
 
 This page is the complete reference for the ADR location, table encoding, configuration keys,

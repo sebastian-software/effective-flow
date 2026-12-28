@@ -3,131 +3,141 @@
 <!-- mdtheme:badges:start -->
 <!-- mdtheme:badges:end -->
 
-Effective Flow bundles complete lifecycle coverage as software-engineering workflow tools: from
-clarification through implementation to handover – invoked via `/effective-flow <tool>`, shipped as
-**one** skill for **Claude Code** and **Codex**, built from a single source.
+Effective Flow gives your coding agent a clear way to work. You describe a task. It clarifies what
+you need, writes a plan, builds it with tests and documentation, reviews the result and delivers it.
+It is a skill for Claude Code and Codex: one command, `/effective-flow <tool>`, with a tool for each
+step.
 
-Not a grab-bag of individual prompts, but a coherent set of tools that know one another:
-`plan` recommends the matching follow-up workflow; `build`, `fix`, `refactor` and `docs`
-share the same conventions for tests, review and completion; `deliver` turns confirmed local
-session changes into coherent commits on a fresh branch and opens a pull request; staged-only
-`commit`, commit-only `pr` and `merge-gate` remain focused tools for the steps through to the merge.
-`issue-buddy` reviews trusted GitHub or Gitea issues into implementation plans, defaults to a local dry run,
-and publishes draft, plan-only pull requests with `--publish` only for public repositories; private
-and unknown repositories remain dry-run-only, except that an `autopilot` run you start may publish
-the plan of its one issue on a private repository. See the [Issue Buddy guide](docs/user-guide/tools-understand.md#effective-flow-issue-buddy).
-`autopilot`, the first tool of the Automation group, takes one trusted issue or plan unattended to a
-draft pull request: it resolves every question by recorded option scores, implements only a plan
-whose intent a person approved, and documents close decisions, blockers and architecture fit in
-the draft for a person to review. See the [Automation guide](docs/user-guide/tools-automation.md).
-`capture` turns a described problem or a list of findings into self-contained GitHub or Gitea
-issues, with checked references, existing labels, duplicate comparison and approval per issue.
-See [Record work](docs/user-guide/tools-record.md).
-`triage` decides on single issues from any author – reject, implement or needs-work, each with cited
-reasons and the open questions – and, after a preview you confirm per issue, posts one managed comment
-and one verdict label; it closes nothing. See the [Triage guide](docs/user-guide/tools-understand.md#effective-flow-triage).
-`backlog-audit` checks every open issue and open plan against one goal you name, marks drift and the
-minimal path to that goal, and, after your confirmation, maintains one goal epic; it deletes and closes
-nothing. See the [Backlog Audit guide](docs/user-guide/tools-understand.md#effective-flow-backlog-audit).
-`overview` shows where a plan, concept, issue, pull request, goal or the whole project stands as one short
-compact card, with the most likely best next step and the fact behind it; it is read-only and never runs
-the step it recommends.
-`/effective-flow retro` reviews the current visible conversation, one supplied transcript export, or,
-when the running host supports it and an exact identity plus granted account/project scope are available,
-one native historical session, then returns a small, evidence-backed set of improvements to the environment
-and working practice, grouped by where the remedy lands, directly in read-only chat.
+## How it works
 
-## Upgrading to Effective Flow 2.0
+Say you want to add a small feature to a repository that is already set up (see
+[Quick start](#quick-start)). You type each command into the chat with your coding agent.
 
-Existing projects must migrate to Structure 2 to resume normal workflows. Run
-`/effective-flow flow-upgrade` (Codex: `$effective-flow flow-upgrade`), review the proposed
-migration, and confirm delivery. For the available migration routes and recovery steps, see
-the [upgrade guide](docs/user-guide/flow-upgrade.md).
+1. **Plan it.** `/effective-flow plan "<task>"` asks you about anything unclear and writes a plan
+   file to `docs/plan/`. It does not touch your code.
+2. **Check the plan.** This is where you steer the result. Before it ends, `plan` may ask whether to
+   review the plan more deeply, whether you approve it and, if you work with pull requests, whether
+   to publish it as a draft.
+3. **Build it.** `plan` closes by suggesting `/effective-flow apply <plan file>`. `apply` starts the
+   tool the plan recommends, here `build`, so you can use either command:
+   `/effective-flow build <plan file>`. It implements the plan in its own Git worktree, a separate
+   working copy, with tests, docs, validation and review.
 
-## Why Effective Flow
+What happens to the result depends on what you chose in `setup`: it is merged into your local base
+branch, or opened as a pull request on GitHub or Gitea. If you published the plan as a draft, the
+implementation continues that pull request and opens no second one. `setup guided` can also leave
+the branch standing.
 
-- **One tool for the whole cycle.** `investigate` and `plan` clarify the task,
-  `build`, `fix`, `refactor`, `docs` and `maintain` implement it, `review` checks it,
-  `deliver` moves confirmed local changes through a fresh branch and coherent commits into a
-  pull request, and the narrower `commit` and `pr` tools handle work that is already staged or
-  committed. `merge-gate` drives an open pull request the rest of the way – answering automatic
-  reviewers and merging once it is genuinely clean, but never past an open comment from an
-  account other than the one it runs as – with no break between the phases.
-- **Evidence-backed quality improvements.** `/effective-flow retro` reads the current visible
-  conversation, one supplied transcript export, or, when the running host supports it and an exact
-  identity plus granted account/project scope are available, one native historical session, and
-  returns a bounded, read-only chat result; see
-  the [retrospective guide](docs/user-guide/tools-quality.md#effective-flow-retro).
-- **Thin router, lazy loading.** Effective Flow loads only the tool catalog at startup; the
-  full instruction of a tool arrives only on invocation. This keeps sessions lean and
-  prevents the token limit from being exhausted by tools loaded up front.
-- **One source, two harnesses.** Claude Code and Codex run with the same behavior,
-  built from a single `src/` tree into one portable skill – no separate builds or worker
-  contracts that drift apart.
-- **Skill discovery instead of rigid preloading.** Tools and agents detect at runtime which
-  host skills are available and apply them situationally, instead of preloading a fixed
-  list.
-- **Worktree and delivery when wanted.** Implementation workflows can run in parallel in
-  their own Git worktree and, at the end, merge automatically, leave a branch standing
-  or open a pull request.
-- **Runs without configuration, grows with it.** Effective Flow works right after
-  installation; anyone who wants to control review depth, worktree behavior or
-  issue-tracker integration does so through the living Effective Flow project-setup ADR.
-  In a repository whose team has not adopted Effective Flow, `setup hidden` keeps the
-  configuration, plans and concepts local and untracked, and leaves no trace in commits,
-  branches or pull requests.
-
-## Language support
-
-Effective Flow provides specialist implementation and review depth for frontend JavaScript/
-TypeScript, Node.js backend/CLI code, and Rust. Other product languages use an automatic,
-clearly disclosed degraded mode: repository-native instructions, commands, tests, and nearby
-patterns guide a generic product implementer and qualitative reviewer. Tooling, CI, and
-configuration remain on a separate tooling-only route.
-
-This is complete **workflow lifecycle coverage**, not a claim of equal language expertise.
-When a file’s role or a safe native command cannot be established, the workflow asks a focused
-question or reports the affected check as skipped; it does not guess or install a toolchain.
-See the [language support matrix](docs/user-guide/language-support.md) for details.
+A run ends with a suggested next step when there is one, and small tasks can skip the plan, for
+example `/effective-flow fix "<bug>"`. [Getting started](docs/user-guide/getting-started.md) has the
+longer version.
 
 ## Quick start
 
-Effective Flow is installed from the repository's built default-branch payload.
+1. **Check the requirements.** You need Claude Code or Codex, Git, and Node.js 22 or newer. For pull
+   requests you also need a GitHub or Gitea remote and its command-line client, signed in.
 
-The preferred path is [DALO](https://github.com/sebastian-software/dalo):
+2. **Install** from a terminal. The preferred way is
+   [DALO](https://github.com/sebastian-software/dalo), which you install first:
 
-```sh
-dalo init
-dalo target link claude
-dalo target link codex
-dalo source add-catalog effective-flow https://github.com/sebastian-software/effective-flow.git
-dalo source select effective-flow effective-flow
-dalo approve skill effective-flow:effective-flow --accept-risk "Effective Flow intentionally manages project configuration and automation."
-dalo sync
-```
+   ```sh
+   dalo init
+   dalo target link claude
+   dalo target link codex
+   dalo source add-catalog effective-flow https://github.com/sebastian-software/effective-flow.git
+   dalo source select effective-flow effective-flow
+   dalo approve skill effective-flow:effective-flow --accept-risk "Effective Flow intentionally manages project configuration and automation."
+   dalo sync
+   ```
 
-Review DALO's audit findings before running the approval command; its reason records why you
-accept the persistence finding for this exact skill version. Link only the Claude Code or Codex
-target if you use one harness. As an alternative, install the same skill globally with [Skills
-CLI](https://skills.sh/) 1.5.19; run the command for each target you use:
+   Review DALO's audit findings before running the approval command; its reason records why you
+   accept the persistence finding for this exact skill version. If you use only Claude Code or only
+   Codex, link only that target.
 
-```sh
-npx skills@1.5.19 add sebastian-software/effective-flow --agent claude-code --skill effective-flow --global --yes --copy
-npx skills@1.5.19 add sebastian-software/effective-flow --agent codex --skill effective-flow --global --yes --copy
-```
+   As an alternative, install the same skill globally with [Skills CLI](https://skills.sh/)
+   `skills@^1`. Run the command for each target you use:
 
-Both managers consume the same portable `effective-flow/` candidate and its bundled worker
-contracts from the default branch.
+   ```sh
+   npx skills@^1 add sebastian-software/effective-flow --agent claude-code --skill effective-flow --global --yes --copy
+   npx skills@^1 add sebastian-software/effective-flow --agent codex --skill effective-flow --global --yes --copy
+   ```
 
-Then, in Claude Code, Codex, or T3 Code, call `/effective-flow plan` (Codex and T3 Code:
-`$effective-flow plan`) to start planning a first task. For a brand-new application whose shape is
-not settled yet, start one step earlier with `/effective-flow concept`; once that concept is
-elaborated and approved, `/effective-flow foundation` writes the new project's founding documents
-and its first plan.
+3. **Prepare your repository once.** Run `/effective-flow setup`. In Codex and T3 Code, write
+   `$effective-flow` instead of `/effective-flow`, here and everywhere else.
+
+   `setup` asks for a [workflow profile](docs/user-guide/getting-started.md#choose-a-workflow-topology).
+   **Fully local** merges results into your local branch; **Forge + issues** opens pull requests on
+   GitHub or Gitea. Keep **Standard** visibility unless your team has not adopted Effective Flow.
+
+   - **New project** (no code yet; a generated scaffold counts as existing code): make a first
+     commit, for example with a README, run `setup`, choose **New project** and commit the files it
+     wrote.
+   - **Existing code:** run `setup`, which collects your settings and hands them straight to
+     `flow-upgrade`. That tool proposes the project structure for you to review and confirm, then
+     delivers it by local merge or pull request. Call `/effective-flow flow-upgrade` yourself only to
+     resume an interrupted migration.
+
+   Until this is done, most other tools stop.
+   [Prepare your repository](docs/user-guide/getting-started.md#prepare-your-repository) has the
+   details.
+
+4. **Start your first task** with `/effective-flow plan "<task>"`. If the shape of a new application
+   is still open, start with `/effective-flow concept`. Once you approve the concept,
+   `/effective-flow foundation` turns it into the first plan
+   ([starting a new project](docs/user-guide/getting-started.md#starting-a-new-project)).
+
+Call `/effective-flow` without a tool name to list all tools.
+
+## Which tool do I need?
+
+| I want to …                                                              | Start with    | Details                                                                               |
+| ------------------------------------------------------------------------ | ------------- | ------------------------------------------------------------------------------------- |
+| shape a new application                                                  | `concept`     | [concept](docs/user-guide/tools-understand.md#effective-flow-concept)                 |
+| record a problem as a GitHub or Gitea issue (needs a configured tracker) | `capture`     | [capture](docs/user-guide/tools-record.md#effective-flow-capture)                     |
+| find the cause of a bug                                                  | `investigate` | [investigate](docs/user-guide/tools-understand.md#effective-flow-investigate)         |
+| plan a change                                                            | `plan`        | [plan](docs/user-guide/tools-understand.md#effective-flow-plan)                       |
+| build a feature                                                          | `build`       | [build](docs/user-guide/tools-implement.md#effective-flow-build)                      |
+| fix a known bug                                                          | `fix`         | [fix](docs/user-guide/tools-implement.md#effective-flow-fix)                          |
+| improve structure without changing behavior                              | `refactor`    | [refactor](docs/user-guide/tools-implement.md#effective-flow-refactor)                |
+| update documentation                                                     | `docs`        | [docs](docs/user-guide/tools-implement.md#effective-flow-docs)                        |
+| update dependencies in a Node project                                    | `maintain`    | [maintain](docs/user-guide/tools-implement.md#effective-flow-maintain)                |
+| check code                                                               | `review`      | [review](docs/user-guide/tools-quality.md#effective-flow-review)                      |
+| deliver local changes                                                    | `deliver`     | [deliver](docs/user-guide/tools-deliver.md#effective-flow-deliver)                    |
+| get an open pull request merged                                          | `merge-gate`  | [merge-gate](docs/user-guide/tools-deliver.md#effective-flow-merge-gate-pr-reference) |
+| take an approved plan to a draft pull request unattended                 | `autopilot`   | [autopilot](docs/user-guide/tools-automation.md#effective-flow-autopilot)             |
+| see where work stands                                                    | `overview`    | [overview](docs/user-guide/tools-understand.md#effective-flow-overview)               |
+
+The [tool reference](docs/user-guide/README.md#recommended-reading-order) covers the rest.
+
+## Why Effective Flow
+
+- **One path from idea to delivery.** The tools know each other and hand over from planning to
+  delivery.
+- **You stay in control.** You check the plan before anything is built, and you choose whether
+  results are merged locally, left on a branch or opened as a pull request.
+- **Your work stays out of the way.** Implementation runs in a separate worktree by default, so
+  uncommitted changes are left alone until the result is merged.
+- **It fits your project.** Review depth, delivery and issue tracker can be adapted per project.
+- **You can use it privately.** `setup hidden` works in a repository whose team has not adopted
+  Effective Flow.
+
+## Language support
+
+Effective Flow has specialist depth for frontend JavaScript/TypeScript, Node.js and Rust. Other
+languages work too, with a reduced depth that it tells you about. The
+[language support matrix](docs/user-guide/language-support.md) has the details.
+
+## Upgrading to Effective Flow 2.0
+
+This applies only to projects that already use Effective Flow 1.x; everyone else can follow
+[Quick start](#quick-start). Existing projects must migrate to Structure 2 to resume normal
+workflows. Run `/effective-flow flow-upgrade` (Codex: `$effective-flow flow-upgrade`), review the
+proposed migration, and confirm delivery. For the available migration routes and recovery steps,
+see the [upgrade guide](docs/user-guide/flow-upgrade.md).
 
 ## Read on
 
 - **Usage:** [docs/user-guide/README.md](docs/user-guide/README.md) – installation,
   tool reference, configuration, troubleshooting.
 - **Technical:** [docs/developer-guide/README.md](docs/developer-guide/README.md) –
-  source-to-dist build, router concept, contributing to the project.
+  how it is built and how to contribute.
