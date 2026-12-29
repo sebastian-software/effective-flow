@@ -100,8 +100,9 @@ test('the thread checks its dispatch before it creates a ledger', () => {
     '`HIDDEN_MODE` stops',
     'concept-run.mjs dispatch-check',
     'Make the `run-init` call',
-    '`plan`: `source: {kind: "concept-package", repository: <repository>}`',
-    '`implement`: `source: {kind: "plan", planPath, planSha256, repository}`',
+    'autopilot.mjs run-init <<<',
+    '`plan`: `{"kind":"concept-package","repository":"<repository>"}`',
+    '`implement`: `{"kind":"plan","planPath":"<planPath>","planSha256":"<planSha256>","repository":"<repository>"}`',
   );
   states(
     entry,
@@ -110,8 +111,9 @@ test('the thread checks its dispatch before it creates a ledger', () => {
     'Retain `stage`, `checkout`, `baseCommit` and `repository`, and for the stage `implement` also `planPath`, `planSha256` and `rework`',
     'every value from step 2, never a hash taken here',
     // The helper refuses the thread's own worktree, and the check before it does take that one.
-    "`cwd: <RUNTIME_STATE_ROOT>`, the main checkout and never this thread's own, as in every `autopilot.mjs` call of this thread",
-    'conceptDispatch: {conceptRunId, package, dispatchId, checkout}',
+    'run-init <<< \'{"cwd":"<RUNTIME_STATE_ROOT>",',
+    "Its `cwd` is the main checkout and never this thread's own, as in every `autopilot.mjs` call of this thread",
+    '"conceptDispatch":{"conceptRunId":"<conceptRunId>","package":<N>,"dispatchId":"<dispatchId>","checkout":"<checkout>"}',
     'there is no second attempt with the same line',
   );
   assert.doesNotMatch(entry, /`implement` stops|no route for implementing/);
@@ -423,8 +425,8 @@ test('the check asks for a weakness in the existing code and stops on it', () =>
 test('the entry names the language value and corrects an input error once', () => {
   states(
     section(THREAD, 'Entry'),
-    '`language` the one string `language.forge`',
-    'On `INVALID_INPUT`, which uses nothing up, correct the named field and call once more',
+    '`language` the one value of `language.forge`, never the object',
+    'On `INVALID_INPUT`, or `UNSAFE_TARGET` for a `cwd` that is not the main checkout, nothing is used up: correct that field and call once more',
     'Any other or a second error stops',
   );
 });

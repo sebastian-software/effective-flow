@@ -6915,6 +6915,22 @@ test('run-init refuses a caller conceptRun and a malformed conceptDispatch', asy
   assert.equal(world.receipt(dispatchId), null);
 });
 
+test('run-init with a wrong cwd or language leaves the dispatch for a corrected call', async (t) => {
+  const world = await openPackageRun(t);
+  const { dispatchId } = await world.ok(world.dispatch(1));
+  const checkout = world.worktree();
+  const good = world.initInput({ checkout, dispatchId });
+  for (const [change, code] of [
+    [{ cwd: checkout }, 'UNSAFE_TARGET'],
+    [{ language: { forge: 'en' } }, 'INVALID_INPUT'],
+  ]) {
+    const refused = await world.autopilot('run-init', { ...good, ...change });
+    assert.equal(refused.error?.code, code, JSON.stringify(refused));
+    assert.equal(world.receipt(dispatchId), null);
+  }
+  await world.ok(world.autopilot('run-init', good));
+});
+
 test('run-check is RUN_NOT_OPEN once the concept run no longer accepts the ledger', async (t) => {
   for (const [label, end] of [
     ['closed run', (world) => world.ok(world.observe('close'))],

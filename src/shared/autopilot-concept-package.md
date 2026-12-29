@@ -34,18 +34,22 @@ Any stop here names its cause and creates no ledger. In this order:
    for another dispatch. Retain `stage`, `checkout`, `baseCommit` and `repository`, and for the stage
    `implement` also `planPath`, `planSha256` and `rework`.
 
-3. Make the `run-init` call of Phase 1 with `cwd: <RUNTIME_STATE_ROOT>`, the main checkout and never this
-   thread's own, as in every `autopilot.mjs` call of this thread. Add the `source` of the stage and
-   `conceptDispatch: {conceptRunId, package, dispatchId, checkout}`:
-   - `plan`: `source: {kind: "concept-package", repository: <repository>}`;
-   - `implement`: `source: {kind: "plan", planPath, planSha256, repository}`, every value from step 2,
-     never a hash taken here.
+3. Make the `run-init` call of Phase 1 with this literal, `<source>` being the line of the stage. Its `cwd`
+   is the main checkout and never this thread's own, as in every `autopilot.mjs` call of this thread:
+
+   ```sh
+   node <skill-root>/scripts/autopilot.mjs run-init <<< '{"cwd":"<RUNTIME_STATE_ROOT>","source":<source>,"visibility":"<visibility>","language":"<de|en>","delegationRoute":"<native|t3-delegate>","conceptDispatch":{"conceptRunId":"<conceptRunId>","package":<N>,"dispatchId":"<dispatchId>","checkout":"<checkout>"}}'
+   ```
+
+   - `plan`: `{"kind":"concept-package","repository":"<repository>"}`;
+   - `implement`: `{"kind":"plan","planPath":"<planPath>","planSha256":"<planSha256>","repository":"<repository>"}`,
+     every value from step 2, never a hash taken here.
 
    `visibility` is the repository visibility of preflight step 6 (`public`, `private` or `unknown`),
-   never `data.visibility` of step 1, and `language` the one string `language.forge` (`de` or `en`),
-   never the object. The helper repeats the check and uses the dispatch up. On `INVALID_INPUT`, which
-   uses nothing up, correct the named field and call once more. Any other or a second error stops;
-   there is no second attempt with the same line.
+   never `data.visibility` of step 1, and `language` the one value of `language.forge`, never the
+   object. The helper repeats the check and uses the dispatch up. On `INVALID_INPUT`, or
+   `UNSAFE_TARGET` for a `cwd` that is not the main checkout, nothing is used up: correct that field and
+   call once more. Any other or a second error stops; there is no second attempt with the same line.
 
 From here every failure is a blocker, recorded and closed as `autopilot-blockers` "Package thread of a
 concept run" says. The stage `plan` continues with "Plan" and "Finished plan", the stage `implement`
