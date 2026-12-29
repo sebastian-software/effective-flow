@@ -469,6 +469,19 @@ test('rule: the capacity hold needs a concept run and allows one attempt after e
   );
 });
 
+// Invariant: a shortage that already refuses a preparing step takes the same visible hold as one that
+// refuses the gate, so a thread never waits without a wait record the observer can read.
+test('rule: a step refused before the gate counts as a refusal of the gate', () => {
+  states(
+    'Long checks',
+    'A preparing step the gate needs',
+    "counts as the gate's own refusal",
+    'the same `Capacity wait:` window covers the step, and once it is spent the hold above follows at once',
+    'After a hold the one attempt starts with the refused step and goes on to the gate',
+    'Neither further retries nor a longer queue of the runner replaces the hold',
+  );
+});
+
 // Invariant: a package has no pull request of its own, so a required suite without an accepted
 // result blocks it at each workflow's red-validation site instead of being left to CI.
 test('rule: a required suite without a result is a validation-red blocker for all four', () => {
