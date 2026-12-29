@@ -345,6 +345,7 @@ export async function createWorld(
     runId: thread.runId,
     checkout: thread.checkout,
     ...plan,
+    existingWeakness: 'none',
     verdict: 'within-concept',
     reason: 'The plan stays inside the package.',
     ...overrides,

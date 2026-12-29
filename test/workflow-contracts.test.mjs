@@ -28741,6 +28741,8 @@ test('reviewer-assigned-change is conditional on a diff path and names no runtim
     'a reviewer assesses only its routed bucket; other hunks are context',
   );
   assert.match(text, /Without a diff path, review the assigned files as before/);
+  // Invariant: a documented duty of the caller never hides a weakness the change reaches.
+  assert.match(text, /leaves the check to the caller settles no security finding/);
 });
 
 // --- Plan publication before implementation, and its continuation ---

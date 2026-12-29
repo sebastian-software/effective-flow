@@ -2409,7 +2409,8 @@ verify` itself on the plan the ledger records (entry: a plan pull request at its
   [`autopilot-concept-package`](../../src/shared/autopilot-concept-package.md), which plans under
   [`unattended-planning-package`](../../src/shared/unattended-planning-package.md), checks the plan
   with [`concept-plan-check`](../../src/shared/concept-plan-check.md) and records it with
-  `package-plan-record` (`{cwd, runId, checkout, planPath, planSha256, verdict, reason}`). Such a
+  `package-plan-record` (`{cwd, runId, checkout, planPath, planSha256, existingWeakness, verdict, reason}`,
+  accepted only with the reviewer's `existingWeakness` `none`). Such a
   source closes only with `package-planned`, which needs the recorded plan and no blocker, or
   `no-pull-request`, and writes nothing to the forge. `run-check` is `RUN_NOT_OPEN` once the concept
   run is closed or unreadable or the dispatch was closed as lost, and `ledger-list` and

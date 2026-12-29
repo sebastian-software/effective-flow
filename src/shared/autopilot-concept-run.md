@@ -8,7 +8,8 @@ and 3 to 6 of `{{SKILL:autopilot}}`; no `run-init` and no ledger of its own.
 The observer reads no diff, writes no product code and never answers a question of a package thread.
 Integration checks and conflict resolution go to workers, and its own writes are only those named here. The
 user gave the authority for its launches and pushes by starting this command (`concept-run-rules` "Consent by
-starting"). Never ask, never force push, never mark the pull request ready and never merge.
+starting"): it is the explicit request for new top-level threads that T3 Code requires, so never wait for a
+second one. Never ask, never force push, never mark the pull request ready and never merge.
 
 **Calls.** `concept-run.mjs` (**run**) and `concept-integration.mjs` (**integration**) take
 `{"runtimeRoot":"<RUNTIME_STATE_ROOT>","cwd":"<RUNTIME_STATE_ROOT>","conceptRunId":"<id>"}` plus the fields

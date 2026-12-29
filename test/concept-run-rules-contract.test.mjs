@@ -139,7 +139,8 @@ test('rule: a material change is never scored past', () => {
 test('rule: starting a concept run is the consent to threads and publication', () => {
   states(
     'Consent by starting',
-    "the user's consent to the run's threads, to the observer's pushes of the integration branch and to the publication of its concept, plans and report",
+    "the user's explicit request to launch the run's T3 Code threads, one for each package and stage",
+    "the user's consent to the observer's pushes of the integration branch and to the publication of its concept, plans and report",
     'it never pushes itself',
     'Each text still passes the existing content check',
   );

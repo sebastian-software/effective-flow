@@ -493,13 +493,26 @@ All stopped before the suite.
 ## Work package 6: sequential concept run
 
 Runs A to E as [T3 acceptance runs](t3-acceptance-runs.md#concept-run-acceptance-runs-a-to-e) sets them
-up. No run has been made yet; the build of work package 6 is not accepted in real threads. The setup of
-run E names Codex only.
+up. The build of work package 6 is not accepted before every run has passed. The setup of run E names
+Codex only. Runs A, B, E and the first run C used the build of `e9fc7e7b`, the second run C the build of
+`89179a82` and the third the build of `884e0a8f`, on 2026-12-28 and 2026-12-29.
 
-| Run | Covers                                                | Claude      | Codex       |
-| --- | ----------------------------------------------------- | ----------- | ----------- |
-| A   | Dependent, blocked and skipped packages, one draft PR | not run yet | not run yet |
-| B   | Interrupted run continues in the same PR              | not run yet | not run yet |
-| C   | A private security finding pushes nothing further     | not run yet | not run yet |
-| D   | Wait for test capacity in a package thread            | not run yet | not run yet |
-| E   | A Codex thread that still works and one that ended    | not run yet | not run yet |
+| Run | Covers                                                | Claude      | Codex         |
+| --- | ----------------------------------------------------- | ----------- | ------------- |
+| A   | Dependent, blocked and skipped packages, one draft PR | passed      | passed        |
+| B   | Interrupted run continues in the same PR              | passed      | passed        |
+| C   | A private security finding pushes nothing further     | passed      | passed        |
+| D   | Wait for test capacity in a package thread            | not run yet | not run yet   |
+| E   | A Codex thread that still works and one that ended    | not planned | partly proven |
+
+- **A and B:** the blocked package was delivered by a second run into the same draft pull request, and
+  the commits a person had added to the branch stayed.
+- **C, third run on both:** package 1 went into the draft, planning package 2 stopped at the weakness of
+  the existing code, and package 3 never started. Branch and pull request text stayed unchanged after the
+  stop, neither names the finding, and only the local report holds it.
+- **C, earlier runs:** Claude had stopped in both. On Codex the first plan settled the weakness by
+  documenting a duty of the caller; in the second run no reviewer was asked for one. The check against the
+  concept now asks, and `package-plan-record` requires the answer.
+- **E, Codex:** the observer kept waiting for a package thread whose turn had ended while its long test
+  suite ran, and it replaced a thread that had really ended. The takeover by a new observer thread came
+  after the suite had finished, so a takeover during the suite is still to be proven.

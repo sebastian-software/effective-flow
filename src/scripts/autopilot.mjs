@@ -11,8 +11,8 @@
 //                       wait-record>
 //   (one JSON object on stdin; `appendix-merge` takes `{cwd, runId, appendixSha256, body}`,
 //   `plan-reviewed` and `plan-copy-restore` take `{cwd, runId, sourceRoot}`,
-//   `package-plan-record` takes `{cwd, runId, checkout, planPath, planSha256, verdict, reason}` for a
-//   `concept-package` source, whose `run-init` needs
+//   `package-plan-record` takes `{cwd, runId, checkout, planPath, planSha256, existingWeakness,
+//   verdict, reason}` for a `concept-package` source, whose `run-init` needs
 //   `conceptDispatch: {conceptRunId, package, dispatchId, checkout}`,
 //   `package-result-record` takes `{cwd, runId, branch, headOid, notes}` for a dispatched
 //   implementation of a concept run, after its pre-delivery gate,

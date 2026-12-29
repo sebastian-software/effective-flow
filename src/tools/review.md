@@ -401,7 +401,7 @@ If exactly one concept file is found:
 2. Read the internal instruction `{{SKILL:concept-review}}`.
 3. Run it with the resolved concept file and the literal line `Next steps: suppressed`.
 4. **Intent approval.** Only in an interactive run of the top-level session, run the concept offer
-   of the pointer below on the concept file once `concept-review` returns, its abort option
+   of the pointer below on the concept file once `concept-review` returns, a skipped review
    included, whatever the status or review result. Format only that file before the offer if a formatter
    for Markdown is clearly configured. This branch changes only the one concept file
    and, on `Approve`, the one receipt
