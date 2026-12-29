@@ -34,7 +34,8 @@ Any stop here names its cause and creates no ledger. In this order:
    for another dispatch. Retain `stage`, `checkout`, `baseCommit` and `repository`, and for the stage
    `implement` also `planPath`, `planSha256` and `rework`.
 
-3. Make the `run-init` call of Phase 1 with the `source` of the stage and additionally
+3. Make the `run-init` call of Phase 1 with `cwd: <RUNTIME_STATE_ROOT>`, the main checkout and never this
+   thread's own, as in every `autopilot.mjs` call of this thread. Add the `source` of the stage and
    `conceptDispatch: {conceptRunId, package, dispatchId, checkout}`:
    - `plan`: `source: {kind: "concept-package", repository: <repository>}`;
    - `implement`: `source: {kind: "plan", planPath, planSha256, repository}`, every value from step 2,

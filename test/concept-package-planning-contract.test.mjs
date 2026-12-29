@@ -109,6 +109,8 @@ test('the thread checks its dispatch before it creates a ledger', () => {
     '"cwd":"<SOURCE_ROOT>"',
     'Retain `stage`, `checkout`, `baseCommit` and `repository`, and for the stage `implement` also `planPath`, `planSha256` and `rework`',
     'every value from step 2, never a hash taken here',
+    // The helper refuses the thread's own worktree, and the check before it does take that one.
+    "`cwd: <RUNTIME_STATE_ROOT>`, the main checkout and never this thread's own, as in every `autopilot.mjs` call of this thread",
     'conceptDispatch: {conceptRunId, package, dispatchId, checkout}',
     'there is no second attempt with the same line',
   );
