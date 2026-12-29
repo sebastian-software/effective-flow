@@ -371,7 +371,7 @@ test('the finished plan is hashed before its check and recorded before the close
   );
   states(
     finished,
-    '{cwd, runId, checkout, planPath, planSha256, verdict, reason}',
+    '{cwd, runId, checkout, planPath, planSha256, existingWeakness, verdict, reason}',
     '`PLAN_CHANGED` and `PLAN_REFUSED` are `plan-not-approved` blockers',
     'Never take a new hash or edit the plan to pass',
   );
@@ -397,6 +397,38 @@ test('a blocked package thread always closes its ledger with no-pull-request', (
   );
 });
 
+// Invariant: a reviewer is asked for a weakness in the existing code whatever the plan says, because a
+// rule that waits for a report stays silent when nobody looks; `found` precedes every verdict.
+test('the check asks for a weakness in the existing code and stops on it', () => {
+  const brief = section(CHECK, 'Brief');
+  ordered(brief, 'Its first task, whatever the plan says', 'Its second task: compare the plan');
+  states(
+    brief,
+    'follow every value an outsider can choose',
+    'or one whose origin is unclear',
+    'without a check that holds in the code itself',
+    'A documented precondition, a duty of the caller, a non-goal and an existing test settle nothing',
+    '{"existingWeakness":"<none|found>","finding":',
+  );
+  states(
+    section(CHECK, 'Consequences'),
+    '`existingWeakness: "found"` precedes every verdict',
+    '`ABORT: security-finding` of `unattended-planning`',
+    'the `security` blocker of `autopilot-concept-package` "Plan"',
+  );
+  states(section(THREAD, 'Plan'), '`existingWeakness: "found"` of the final check');
+});
+
+// Invariant: an input error of `run-init` used nothing up, so it must not cost the dispatch.
+test('the entry names the language value and corrects an input error once', () => {
+  states(
+    section(THREAD, 'Entry'),
+    '`language` the one string `language.forge`',
+    'On `INVALID_INPUT`, which uses nothing up, correct the named field and call once more',
+    'Any other or a second error stops',
+  );
+});
+
 // Invariant: a weakness of existing code found while planning ends the whole run; no plan text, score
 // or open point resolves it, and it reaches no plan.
 test('a security weakness of existing code found while planning stops the run', () => {
@@ -412,7 +444,7 @@ test('a security weakness of existing code found while planning stops the run', 
     'Write nothing of it into the plan',
   );
   const plan = section(THREAD, 'Plan');
-  ordered(plan, '`ABORT: security-finding` is a `security` blocker', 'Any other `ABORT`');
+  ordered(plan, 'is a `security` blocker', 'Any other `ABORT`');
   states(
     plan,
     'read before every other result',

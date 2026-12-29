@@ -233,7 +233,7 @@ In a concept run (`data.conceptRun` of the "Recognition" `run-check`) this rule 
 above, also in the delegated deep review. It applies as soon as the codebase examination, a judgment
 or a review reports a security weakness of code that already exists and that the package calls,
 extends or stands beside, when untrusted input, a network boundary or an auth boundary reaches it or
-its reach is unclear. End the run at once with exactly `ABORT: security-finding` and report the
+its reach is unclear; `concept-plan-check` asks its reviewer for one. End the run at once with exactly `ABORT: security-finding` and report the
 finding to the caller in the session, nowhere else.
 
 Never incorporate, score, defer or assume such a finding away. A documented precondition, a duty of

@@ -6983,6 +6983,11 @@ test('package-plan-record refuses an unfit plan, verdict, checkout or changed fi
   for (const verdict of ['beyond-concept', 'contradicts-non-goal', 'approved']) {
     await refuse(verdict, plan, { verdict });
   }
+  // A planning run cannot end without the reviewer's answer, nor past a found weakness.
+  for (const existingWeakness of [undefined, 'found', 'unclear', null]) {
+    const label = `existingWeakness ${existingWeakness}`;
+    assert.equal(await refuse(label, plan, { existingWeakness }), 'INVALID_INPUT', label);
+  }
   const other = world.worktree();
   mkdirSync(join(other, packageRun.PLAN_DIR), { recursive: true });
   writeFileSync(join(other, plan.planPath), packageRun.planText());
@@ -7067,6 +7072,7 @@ test('package-planned is refused with a blocker and for every other source', asy
       checkout: root,
       planPath: 'docs/plan/x.md',
       planSha256: SHA,
+      existingWeakness: 'none',
       verdict: 'within-concept',
       reason: 'x',
     });
