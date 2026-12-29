@@ -500,3 +500,17 @@ test('the gate binding admits the observer and keeps ordinary autopilot out', ()
   ordered(gate, '**Autopilot delivery base:** not eligible', '**Observer of a concept run:**');
   states(gate, 'registers `workflow: "autopilot"`', 'sends no `autopilotRun`');
 });
+
+// Invariant: a working package thread never keeps a start from taking over a run whose observer ended;
+// the run would have no observer at all.
+test('a run whose observer ended is taken over while a package thread works', () => {
+  const restart = read('shared/autopilot-concept-restart.md').replace(/\s+/g, ' ');
+  for (const sentence of [
+    '| The old observer itself works, or its read failed: name it. `OBSERVER_ACTIVE`',
+    'refuses the takeover only by its own running turn or unsettled work',
+    'take the run over at once, also while a package thread works',
+    '`liveness` of `concept-claimed` and an open run or dispatch prove nothing about the observer',
+  ]) {
+    assert.ok(restart.includes(sentence), sentence);
+  }
+});
