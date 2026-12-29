@@ -1,6 +1,6 @@
 ---
 description: "Internal instruction for the deep review of one concept artifact: elaborates an existing concept under docs/concept/, clarifies decision-requiring points interactively, marks ADR candidates and records the first planning steps as a roadmap of work packages in that same file."
-contextBudget: 444
+contextBudget: 450
 ---
 
 # Effective Flow Concept Review
@@ -113,11 +113,10 @@ central-reasoning-delegation
 2. Determine and preserve the complete artifact language from its canonical fields and sections.
    If the artifact is mixed or unclear, clarify before editing; do not infer the language from the
    marker.
-3. Check the concept status per the concept contract. If the concept is already `Elaborated`, ask
-   whether it should be reviewed again, reopened for a change, or the review aborted. Do not change
-   the status without an explicit decision. Aborting ends only this internal review: return to the
-   calling workflow, which still owes its own remaining steps, the approval offer of
-   `{{SKILL:review}}` among them.
+3. Check the concept status per the concept contract. If the concept is already `Elaborated`, put
+   the question below this list now. Do not change the status without an explicit decision.
+   `Skip the review` ends only this internal review, never the calling workflow: go on there with its
+   next step, the approval offer.
 4. Ensure that the language-matching `## Roadmap and work packages`, `## Concept review`, and
    `## Open points` sections exist, in that order at the end of the file. Create a missing section
    with its empty state; move an existing one without changing its entries.
@@ -125,6 +124,19 @@ central-reasoning-delegation
    concept, draft it from the body per the concept contract, directly after the header fields,
    within the one-file boundary.
 6. Except for these normalizations, preserve existing content, order, marker, and complete language.
+
+```ask
+when: the concept is already Elaborated
+header: Review
+question: This concept is already elaborated. Should it be reviewed again?
+options:
+  - label: Skip the review
+    description: Leave the concept unchanged and go on to the approval offer
+  - label: Review again
+    description: Run the deep review on the current concept
+  - label: Reopen for a change
+    description: Change the concept first
+```
 
 ### Phase 2: Identify findings
 
