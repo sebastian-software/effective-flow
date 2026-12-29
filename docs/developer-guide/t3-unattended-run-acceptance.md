@@ -522,7 +522,11 @@ of `9756ec4e`, which adds the takeover rule below.
 - **D, refused before the gate:** the shortage already refused the runner's version check in the new
   checkout. The rules named only the gate, so Claude at first queued the check with a wait record of its
   own length, and Codex retried it for an hour without one before it took the prescribed hold. The rules
-  now count such a refusal as one of the gate; a real run with that rule is still to be made.
+  now count such a refusal as one of the gate.
+- **D, repeated on Codex with that rule** (build of `97c4f968`): the shortage refused the version check
+  again. After six refused attempts, about 12 minutes, the package thread recorded the 30-minute hold.
+  Capacity was back before the hold ended; the thread then ran the gate, and the run delivered its draft pull
+  request 5 minutes later with no gap in the final check. Claude has not repeated the run with this rule.
 - **E, Codex, first run:** the observer kept waiting for a package thread whose turn had ended while its
   long test suite ran, and it replaced a thread that had really ended. The takeover by a new observer
   thread came only after the suite had finished.
