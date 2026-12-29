@@ -67,7 +67,24 @@ Decision budget: <remaining>
 The plan keeps its decisions in its own machine block. Never extract them into this ledger: they
 count against the package's later implementation ledger.
 
-An `ABORT`, `Revision required` or a blocking open point is a blocker: `concept-boundary` when the
+`ABORT: security-finding` is a `security` blocker, read before every other result. Write the finding with
+`unresolved-review-report` as an admitted `external` finding, or `internal` when nothing untrusted reaches
+it, under "Classification", "Local dedup" and "Local-first persistence" of
+`security-disclosure-gate`, then record the blocker with `localOnly: {reportPath, findingId}`. When the
+report cannot be written, record the same blocker with the path and ID it was to have, or `R-0000000`
+without an ID: the run must stop either way. Then give the finding only in this thread's report.
+
+```lazy-include
+unresolved-review-report
+when: planning returned `ABORT: security-finding`
+```
+
+```lazy-include
+security-disclosure-gate
+when: planning returned `ABORT: security-finding`
+```
+
+Any other `ABORT`, `Revision required` or a blocking open point is a blocker: `concept-boundary` when the
 `ABORT` or an open point names it, otherwise `plan-not-approved`.
 
 ### Finished plan

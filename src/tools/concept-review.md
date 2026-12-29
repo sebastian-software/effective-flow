@@ -1,6 +1,6 @@
 ---
 description: "Internal instruction for the deep review of one concept artifact: elaborates an existing concept under docs/concept/, clarifies decision-requiring points interactively, marks ADR candidates and records the first planning steps as a roadmap of work packages in that same file."
-contextBudget: 438
+contextBudget: 444
 ---
 
 # Effective Flow Concept Review
@@ -115,7 +115,9 @@ central-reasoning-delegation
    marker.
 3. Check the concept status per the concept contract. If the concept is already `Elaborated`, ask
    whether it should be reviewed again, reopened for a change, or the review aborted. Do not change
-   the status without an explicit decision.
+   the status without an explicit decision. Aborting ends only this internal review: return to the
+   calling workflow, which still owes its own remaining steps, the approval offer of
+   `{{SKILL:review}}` among them.
 4. Ensure that the language-matching `## Roadmap and work packages`, `## Concept review`, and
    `## Open points` sections exist, in that order at the end of the file. Create a missing section
    with its empty state; move an existing one without changing its entries.

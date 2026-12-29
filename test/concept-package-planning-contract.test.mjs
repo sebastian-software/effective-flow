@@ -395,6 +395,30 @@ test('a blocked package thread always closes its ledger with no-pull-request', (
   );
 });
 
+// Invariant: a weakness of existing code found while planning ends the whole run; no plan text, score
+// or open point resolves it, and it reaches no plan.
+test('a security weakness of existing code found while planning stops the run', () => {
+  const rule = section(UNATTENDED, 'Weakness in existing code');
+  states(
+    rule,
+    'this rule precedes every row above, also in the delegated deep review',
+    'code that already exists and that the package calls, extends or stands beside',
+    'or its reach is unclear',
+    '`ABORT: security-finding`',
+    'Never incorporate, score, defer or assume such a finding away.',
+    'A documented precondition, a duty of the caller, a non-goal that protects the code and a narrower plan do not resolve it.',
+    'Write nothing of it into the plan',
+  );
+  const plan = section(THREAD, 'Plan');
+  ordered(plan, '`ABORT: security-finding` is a `security` blocker', 'Any other `ABORT`');
+  states(
+    plan,
+    'read before every other result',
+    '`localOnly: {reportPath, findingId}`',
+    'the run must stop either way',
+  );
+});
+
 // Invariant: `run-init` takes the repository visibility, not the resolved setting of the same name,
 // whose values it refuses.
 test('a package thread passes run-init the repository visibility', () => {

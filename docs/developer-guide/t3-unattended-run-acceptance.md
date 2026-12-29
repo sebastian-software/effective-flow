@@ -493,13 +493,22 @@ All stopped before the suite.
 ## Work package 6: sequential concept run
 
 Runs A to E as [T3 acceptance runs](t3-acceptance-runs.md#concept-run-acceptance-runs-a-to-e) sets them
-up. No run has been made yet; the build of work package 6 is not accepted in real threads. The setup of
-run E names Codex only.
+up. The build of work package 6 is not accepted before every run has passed. The setup of run E names
+Codex only. The runs so far used the build of `e9fc7e7b` on 2026-12-28 and 2026-12-29.
 
-| Run | Covers                                                | Claude      | Codex       |
-| --- | ----------------------------------------------------- | ----------- | ----------- |
-| A   | Dependent, blocked and skipped packages, one draft PR | not run yet | not run yet |
-| B   | Interrupted run continues in the same PR              | not run yet | not run yet |
-| C   | A private security finding pushes nothing further     | not run yet | not run yet |
-| D   | Wait for test capacity in a package thread            | not run yet | not run yet |
-| E   | A Codex thread that still works and one that ended    | not run yet | not run yet |
+| Run | Covers                                                | Claude        | Codex       |
+| --- | ----------------------------------------------------- | ------------- | ----------- |
+| A   | Dependent, blocked and skipped packages, one draft PR | passed        | passed      |
+| B   | Interrupted run continues in the same PR              | passed        | passed      |
+| C   | A private security finding pushes nothing further     | partly proven | failed      |
+| D   | Wait for test capacity in a package thread            | not run yet   | not run yet |
+| E   | A Codex thread that still works and one that ended    | not planned   | not run yet |
+
+- **A and B:** the blocked package was delivered by a second run into the same draft pull request, and
+  the commits a person had added to the branch stayed.
+- **C, Claude:** the run stopped in its first package, before any push, so there was no pull request
+  whose text could have stayed unchanged. Nothing about the finding reached GitHub. The repeat needs a
+  first package outside the weak code.
+- **C, Codex:** the plan reviewers saw the weakness of the existing code, but the plan settled it by
+  documenting a duty of the caller, and all packages were delivered. Unattended planning now ends with
+  `ABORT: security-finding` instead. Both providers repeat run C with a build that holds this rule.

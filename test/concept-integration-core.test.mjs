@@ -1193,7 +1193,30 @@ test('the report names decisions first, then every package, what did not run and
   await world.ok(
     world.observe('final-check-record', { headOid: pushedHead, gaps: ['No export yet'] }),
   );
-  assert.match((await render()).data.report, /\*\*Gap:\*\* No export yet/);
+  const checked = (await render()).data.report;
+  assert.match(checked, /\*\*Gap:\*\* No export yet/);
+  // An open gap needs a person too, so the first section never says there is nothing to decide.
+  assert.match(checked, /### Needs your decision\n\nThe final check below names open gaps\./);
+  assert.doesNotMatch(checked, /No point is marked/);
+  const both = (await render({}, marked)).data.report;
+  assert.match(both, /fixes the public format\.\n\nThe final check below names open gaps\./);
+});
+
+// Invariant: a plan's own words stay true in the pull request: spaces in code are content, and a link
+// relative to the plan file leads nowhere there.
+test('a plan summary keeps the spaces of code and only the label of a relative link', async (t) => {
+  const world = await integrationWorld(t);
+  await world.publish();
+  const body =
+    'Keep  `a   b` of [the concept](../../concept/x.md), `[raw](x.md)` and [docs](https://example.com/a).';
+  await world.plannedPackage(1, { text: planText({ body }) });
+  const { report } = await world.done('report-render', { provider: 'github' });
+  assert.ok(
+    report.includes(
+      'Keep `a   b` of the concept, `[raw](x.md)` and [docs](https://example.com/a).',
+    ),
+    report,
+  );
 });
 
 test('a text with a content finding is left out and named, without its value', async (t) => {

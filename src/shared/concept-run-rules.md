@@ -81,11 +81,12 @@ approval and a fresh package ledger, never a second entry gate in the stopped on
 
 ### Consent by starting
 
-Starting a concept run is the user's consent to the run's threads, to the observer's pushes of the
-integration branch and to the publication of its concept, plans and report. A launched thread acts on
-that consent only through its one-time dispatch, the `Concept run package:` line of its own
-invocation, which the helper checks against the run record; without a match it does nothing, and it
-never pushes itself. Each text still passes the existing content check before it is published:
+Starting a concept run is the user's explicit request to launch the run's T3 Code threads, one for each
+package and stage, and the user's consent to the observer's pushes of the integration branch and to
+the publication of its concept, plans and report. A launched thread acts on that consent only through
+its one-time dispatch, the `Concept run package:` line of its own invocation, which the helper checks
+against the run record; without a match it does nothing, and it never pushes itself. Each text still
+passes the existing content check before it is published:
 
 - a finding in the concept stops the run;
 - a finding in a plan blocks that package;

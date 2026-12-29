@@ -90,6 +90,8 @@ test('concept-review never offers approval and never calls the approval helper',
   );
   assert.doesNotMatch(conceptReview, /```(?:lazy-)?include\nplan-approval\n/);
   assert.doesNotMatch(conceptReview, /plan-approvals\//, 'concept-review admits no receipt');
+  // An aborted review must not end the calling workflow, which owes the offer.
+  assert.match(body, /Aborting ends only this internal review: return to the calling workflow/);
   assert.match(body, /Change only the one referenced concept file\./);
   assert.match(
     conceptApproval,

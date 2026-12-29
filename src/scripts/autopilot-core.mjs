@@ -3274,8 +3274,9 @@ export function hasResidualMention(line) {
 
 // The body check's strip rules for one free-text field: footer lines dropped, the rest joined into
 // one line, closing keywords and `@`-mentions removed, footer tokens and `<!--` neutralized. Each
-// applied rule is reported by name, never with the stripped value.
-export function sanitizeField(value) {
+// applied rule is reported by name, never with the stripped value. `collapse` reduces the whitespace of
+// the joined line; its default spares nothing, code spans included.
+export function sanitizeField(value, collapse = (line) => line.replace(/\s+/g, ' ').trim()) {
   const applied = new Set();
   const kept = value.split(/\r?\n/).filter((line) => {
     if (FOOTER_LINE.test(line)) {
@@ -3284,7 +3285,7 @@ export function sanitizeField(value) {
     }
     return true;
   });
-  let result = kept.join(' ').replace(/\s+/g, ' ').trim();
+  let result = collapse(kept.join(' '));
   const strip = (pattern, replacement, rule) => {
     const next = result.replace(pattern, replacement);
     if (next !== result) applied.add(rule);
