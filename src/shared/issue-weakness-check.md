@@ -36,7 +36,8 @@ in doubt:
    it, with a test. A documented duty, a precondition or a follow-up issue is not enough.
 3. **Nothing more about the attack.** The plan, its review findings and machine blocks included, says no
    more about the attack than the issue: no steps to reproduce it, no example input and no further reach.
-   Naming the file to change is allowed.
+   Naming the file to change, what the corrected code does, and a test by the case of the issue and its
+   expected result is allowed.
 4. **No other one.** Every other such weakness also meets conditions 1 to 3; one that does not makes the
    answer `found`.
 

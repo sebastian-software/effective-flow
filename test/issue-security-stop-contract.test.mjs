@@ -156,7 +156,7 @@ test('the exception needs all four conditions on every visibility and takes no r
     '1. **Described.** The issue describes the same weakness: the same place or entry point and the same effect. A general wish such as "improve security" is not enough',
     '2. **Removed in the code.** One acceptance criterion of the plan demands that the code itself prevents it, with a test. A documented duty, a precondition or a follow-up issue is not enough',
     '3. **Nothing more about the attack.**',
-    'no steps to reproduce it, no example input and no further reach. Naming the file to change is allowed',
+    'no steps to reproduce it, no example input and no further reach. Naming the file to change, what the corrected code does, and a test by the case of the issue and its expected result is allowed',
     '4. **No other one.** Every other such weakness also meets conditions 1 to 3; one that does not makes the answer `found`',
   );
   const numbered = CHECK.split('\n').filter((line) => /^\d\. \*\*/.test(line));
@@ -220,7 +220,10 @@ test('the authoring rules for a described weakness bind the writers of both rout
     ISSUE_FORM,
     '**Writing about a described weakness.** The plan contains an acceptance criterion that the code itself prevents it, with its test',
     'review findings and machine blocks included, says more about the attack than the issue',
-    'An ordinary finding on it enters the plan only in that form',
+    'how a request has to be built or sent to trigger it, what it has to aim at, that a test fails against the unchanged code, and any further way to the same effect',
+    'name a test only by the case of the issue and the expected result',
+    'An ordinary finding on it, a demand for a more exact test included, enters the plan only in that form, and a judgment proposes its correction in that form',
+    'Before the finished plan is checked, compare every passage on the weakness with the issue text and remove what goes beyond it',
     'This binds the planner, the edits of the deep review and, on the flat route, `flat-draft` and `flat-integrate`',
   );
   states(
