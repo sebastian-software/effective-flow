@@ -1767,7 +1767,7 @@ for (const [operation, makeInput] of MUTATING) {
 // with the flags it asks for; `help` overrides the output of one `<subcommand> <verb>` pair, which
 // is how an installation without one of the three draft capabilities is simulated.
 const GT_FLAGS =
-  '--include --method --input --title --body --label --add-label --remove-label --head --base --draft --json --color --description --page --limit; a title that starts with "WIP:" is a draft';
+  '--include --method --input --title --body --label --add-label --remove-label --head --base --draft --ready --json --color --description --page --limit; a title that starts with "WIP:" is a draft';
 function fakeGt(help = {}) {
   const ok = (stdout) => ({ status: 0, stdout, stderr: '' });
   return (args) => {
@@ -1811,12 +1811,13 @@ for (const [operation, makeInput] of MUTATING) {
     );
   });
 
-  for (const [capability, help] of [
+  for (const [capability, help, cause = ''] of [
     ['pullRequestDraftCreate', { 'pr create': '--title --body --head --base --json' }],
     ['pullRequestTitleUpdate', { 'pr edit': '--body' }],
     ['pullRequestMarkReady', { 'pr ready': 'Mark a pull request as ready for review' }],
+    ['pullRequestMarkReady', { 'pr edit': '--body --title' }, ' (no pr edit --ready)'],
   ]) {
-    test(`${operation}: a Forgejo probe without ${capability} stops before any write`, async (t) => {
+    test(`${operation}: a Forgejo probe without ${capability}${cause} stops before any write`, async (t) => {
       const cwd = tempDirectory(t);
       write(cwd, 'docs/plan/2026-10-17-issue-12-demo.md', '# Plan\n');
       const runner = providerRunner(cwd, FORGEJO_URL, { gt: fakeGt(help) });

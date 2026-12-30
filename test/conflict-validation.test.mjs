@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -2229,5 +2230,253 @@ test('sharded evidence needs all four current successes from one workflow run', 
       evidence([...checks.slice(0, -1), { ...checks.at(-1), ...override }], detection).reason,
       reason,
     );
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Candidate validation: the sharded opt-in, private object directories and push evidence
+
+// Invariant: on a workflow without a `types` filter, `sharded` only opts into the reviewed sharded
+// contract that `conflict` already allows.
+test('ci-detect: the sharded opt-in equals the conflict contract and is off without either', async (t) => {
+  const cwd = baseRepository(t, SHARD_FIXTURE_FILES);
+  const input = { cwd, baseRef: 'main' };
+  const sharded = await operation('ci-detect', { ...input, sharded: true });
+  assert.equal(sharded.sharded, true, JSON.stringify(sharded));
+  assert.equal(sharded.status, 'detected');
+  assert.deepEqual(sharded, await operation('ci-detect', { ...input, conflict: true }));
+  for (const off of [{}, { sharded: false }, { conflict: false, sharded: false }]) {
+    const data = await operation('ci-detect', { ...input, ...off });
+    assert.equal(data.status, 'undetected', JSON.stringify(off));
+    assert.notEqual(data.sharded, true);
+  }
+  for (const value of ['true', 1, null]) {
+    const envelope = await executeOperation('ci-detect', { ...input, sharded: value }, deps());
+    assert.equal(envelope.error?.code, 'INVALID_INPUT', JSON.stringify(value));
+  }
+});
+
+// Invariant: a candidate's pull request does not exist yet, so a detection asked with `sharded: true`
+// needs a workflow that also runs on `opened`. A conflict or review-fix round pushes to an open pull
+// request, so its detection keeps asking for `synchronize` alone.
+test('ci-detect: only the sharded option requires opened in an explicit types filter', async (t) => {
+  for (const [types, reasons] of [
+    ['[synchronize]', ['types-without-opened']],
+    ['[reopened]', ['types-without-synchronize', 'types-without-opened']],
+    ['[opened, synchronize]', []],
+    [null, []],
+  ]) {
+    const on = `on:\n  pull_request:\n${types === null ? '' : `    types: ${types}\n`}`;
+    const cwd = baseRepository(t, {
+      'package.json': PNPM_MANIFEST,
+      '.github/workflows/ci.yml': workflow({ on }),
+    });
+    const input = { cwd, baseRef: 'main' };
+    const candidate = await operation('ci-detect', { ...input, sharded: true });
+    assert.equal(candidate.status, reasons.length === 0 ? 'detected' : 'undetected', types);
+    assert.deepEqual(candidate.workflows[0].reasons, reasons, types);
+    const other = reasons.filter((reason) => reason !== 'types-without-opened');
+    for (const options of [{}, { sharded: false }, { conflict: true }]) {
+      const label = `${types} ${JSON.stringify(options)}`;
+      const data = await operation('ci-detect', { ...input, ...options });
+      assert.equal(data.status, other.length === 0 ? 'detected' : 'undetected', label);
+      assert.deepEqual(data.workflows[0].reasons, other, label);
+    }
+  }
+});
+
+// Invariant: the `opened` requirement also binds the sharded contract itself.
+test('ci-detect: a sharded workflow without opened is undetected for a candidate only', async (t) => {
+  const document = parseWorkflowYaml(SHARD_WORKFLOW);
+  assert.equal(document.get('on').get('pull_request'), null, 'the fixture has no types filter');
+  const cwd = baseRepository(t, {
+    ...SHARD_FIXTURE_FILES,
+    '.github/workflows/ci.yml': SHARD_WORKFLOW.replace(
+      /^  pull_request:$/m,
+      '  pull_request:\n    types: [synchronize]',
+    ),
+  });
+  const input = { cwd, baseRef: 'main' };
+  const candidate = await operation('ci-detect', { ...input, sharded: true });
+  assert.equal(candidate.status, 'undetected');
+  assert.notEqual(candidate.sharded, true);
+  const conflict = await operation('ci-detect', { ...input, conflict: true });
+  assert.equal(conflict.status, 'detected');
+  assert.equal(conflict.sharded, true);
+});
+
+// Invariant: only the two reviewed `test` scripts have a proven shard population.
+test('ci-detect: the sharded contract accepts both reviewed test scripts and no third', async (t) => {
+  const manifest = JSON.parse(SHARD_FIXTURE_FILES['package.json']);
+  const guard = 'node scripts/test-capabilities.mjs && node --test';
+  for (const [script, status] of [
+    [guard, 'detected'],
+    [`${guard} --test-concurrency=4`, 'detected'],
+    [`${guard} --test-concurrency=8`, 'undetected'],
+  ]) {
+    const cwd = baseRepository(t, {
+      ...SHARD_FIXTURE_FILES,
+      'package.json': JSON.stringify({
+        ...manifest,
+        scripts: { ...manifest.scripts, test: script },
+      }),
+    });
+    const data = await operation('ci-detect', { cwd, baseRef: 'main', sharded: true });
+    assert.equal(data.status, status, script);
+  }
+});
+
+// Writes the tree of `root` plus `files` into a private object directory only, as a diff baseline
+// does, and restores the checkout.
+function privateTree(t, root, files) {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-private-objects-')));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const objectDirectory = join(scratch, 'objects');
+  mkdirSync(objectDirectory);
+  const env = {
+    ...GIT_ENV,
+    GIT_INDEX_FILE: join(scratch, 'index'),
+    GIT_OBJECT_DIRECTORY: objectDirectory,
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: join(root, '.git', 'objects'),
+  };
+  const run = (...args) => {
+    const result = spawnSync('git', ['-C', root, ...args], { env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  run('read-tree', 'HEAD');
+  for (const [relative, content] of Object.entries(files)) write(root, relative, content);
+  run('add', '-A');
+  const tree = run('write-tree');
+  git(root, 'reset', '--quiet', '--hard', 'HEAD');
+  git(root, 'clean', '--quiet', '-fd');
+  return { tree, objectDirectory };
+}
+
+const listing = (directory) => readdirSync(directory, { recursive: true }).sort();
+
+async function privateIntegrity(t, root, files, extra = {}) {
+  const { tree, objectDirectory } = privateTree(t, root, files);
+  const before = [listing(objectDirectory), listing(join(root, '.git', 'objects'))];
+  const data = await operation('ci-integrity', {
+    cwd: root,
+    baseRef: 'main',
+    tree,
+    objectDirectory,
+    ...extra,
+  });
+  assert.deepEqual(
+    [listing(objectDirectory), listing(join(root, '.git', 'objects'))],
+    before,
+    'nothing is written',
+  );
+  return data;
+}
+
+// Invariant: a candidate tree that exists only in a private object directory is checked like any
+// other tree, read-only.
+test('ci-integrity: a tree in a private objectDirectory is compared without writing', async (t) => {
+  const root = integrityRepository(t);
+  const source = { 'src/index.js': 'export const candidate = 1;\n' };
+  const unknown = privateTree(t, root, source);
+  const without = await operation('ci-integrity', {
+    cwd: root,
+    baseRef: 'main',
+    tree: unknown.tree,
+  });
+  assert.equal(without.status, 'missing', 'the tree is absent from the real object store');
+
+  assert.equal((await privateIntegrity(t, root, source)).status, 'ok');
+  for (const [files, path] of [
+    [{ '.github/workflows/ci.yml': workflow({ on: 'on: push\n' }) }, '.github/workflows/ci.yml'],
+    [{ 'package.json': JSON.stringify({ scripts: { test: 'true' } }) }, 'package.json'],
+  ]) {
+    const data = await privateIntegrity(t, root, files);
+    assert.equal(data.status, 'changed', path);
+    assert.deepEqual(
+      data.differences.map((difference) => difference.path),
+      [path],
+    );
+  }
+});
+
+test('ci-integrity: a dependency-only manifest change counts only for sharded CI', async (t) => {
+  const cwd = baseRepository(t, SHARD_FIXTURE_FILES);
+  const manifest = JSON.parse(SHARD_FIXTURE_FILES['package.json']);
+  const dependencies = {
+    'package.json': JSON.stringify({ ...manifest, devDependencies: { added: '1.0.0' } }),
+  };
+  assert.equal((await privateIntegrity(t, cwd, dependencies)).status, 'ok');
+  const sharded = await privateIntegrity(t, cwd, dependencies, { sharded: true });
+  assert.equal(sharded.status, 'changed');
+  const runner = await privateIntegrity(
+    t,
+    cwd,
+    { 'scripts/shard-tests.mjs': 'export {};\n' },
+    { sharded: true },
+  );
+  assert.equal(runner.status, 'changed');
+  assert.deepEqual(
+    runner.differences.map((difference) => difference.path),
+    ['scripts/shard-tests.mjs'],
+  );
+});
+
+test('ci-integrity: a relative, missing or non-directory objectDirectory is refused', async (t) => {
+  const root = integrityRepository(t);
+  const tree = git(root, 'rev-parse', 'HEAD');
+  for (const objectDirectory of [
+    '.git/objects',
+    '',
+    join(root, 'absent'),
+    join(root, 'tracked.txt'),
+  ]) {
+    const envelope = await executeOperation(
+      'ci-integrity',
+      { cwd: root, baseRef: 'main', tree, objectDirectory },
+      deps(),
+    );
+    assert.equal(envelope.error?.code, 'INVALID_INPUT', objectDirectory);
+  }
+});
+
+function pushEvidence(checks, event = 'push') {
+  return matchEvidence({ detection: DETECTION, checks, headSha: HEAD_SHA, event });
+}
+
+const pushRun = (name, overrides = {}) => check(name, { event: 'push', ...overrides });
+
+// Invariant: `event: push` proves one base commit from its push runs only, with the same outcomes as
+// pull request evidence.
+test('evidence: push runs prove a base commit and a pull_request run never stands in', () => {
+  const first = pushRun('Unit tests (22)');
+  const complete = pushEvidence([first, pushRun('Unit tests (24)')]);
+  assert.equal(complete.evidence, true, JSON.stringify(complete));
+  for (const [second, reason] of [
+    [[check('Unit tests (24)')], 'missing'],
+    [[pushRun('Unit tests (24)', { conclusion: 'FAILURE' })], 'not-success'],
+    [[pushRun('Unit tests (24)', { status: 'IN_PROGRESS', conclusion: null })], 'pending'],
+    [[pushRun('Unit tests (24)'), pushRun('Unit tests (24)')], 'ambiguous'],
+  ]) {
+    const result = pushEvidence([first, ...second]);
+    assert.equal(result.evidence, false, reason);
+    assert.equal(result.reason, reason);
+  }
+  const onlyPullRequest = pushEvidence([check('Unit tests (22)'), check('Unit tests (24)')]);
+  assert.equal(onlyPullRequest.reason, 'missing');
+});
+
+test('evidence: the default event stays pull_request and an unknown event is refused', async () => {
+  const checks = [pushRun('Unit tests (22)'), pushRun('Unit tests (24)')];
+  assert.equal(evidence(checks).reason, 'missing');
+  assert.equal(pushEvidence(checks, 'pull_request').reason, 'missing');
+  for (const event of ['workflow_dispatch', '', null]) {
+    const envelope = await executeOperation('ci-evidence-match', {
+      detection: DETECTION,
+      checks,
+      headSha: HEAD_SHA,
+      event,
+    });
+    assert.equal(envelope.error?.code, 'INVALID_INPUT', JSON.stringify(event));
   }
 });

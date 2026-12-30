@@ -95,6 +95,8 @@ import {
   buildGithubCommandPlan,
   buildGithubPlanMarkerPagePlan,
   buildGithubRepositoryReadPlan,
+  readGithubBaseRequiredChecks,
+  readGithubCommitChecks,
   readGithubRequiredPolicy,
   buildGithubReviewThreadCommentsPlan,
   buildGithubReviewThreadsPagePlan,
@@ -244,6 +246,8 @@ const REMOTE_OPERATIONS = new Set([
   'pr-list',
   'pr-status-read',
   'pr-required-policy-read',
+  'base-required-checks-read',
+  'commit-checks-read',
   'pr-checks-wait',
   'pr-wake-wait',
   'pr-draft-classify',
@@ -414,6 +418,8 @@ const CAPABILITY_BY_OPERATION = Object.freeze({
   'pr-approval-evidence-read': 'prApprovalEvidenceRead',
   'pr-list': 'pullRequestList',
   'pr-status-read': 'pullRequestStatus',
+  // `pr-required-policy-read`, `base-required-checks-read` and `commit-checks-read` have no entry:
+  // they answer before the probe and state a provider without them as `unavailable` evidence.
   'pr-checks-wait': 'pullRequestChecksWait',
   // The wake wait rides the status read's transport, `gt api` on Forgejo.
   'pr-wake-wait': 'pullRequestStatus',
@@ -2935,15 +2941,17 @@ function definitiveHttpRefusal(status) {
   return status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
 
+function ghStatedWriteRefusal(plan, label, result) {
+  return (
+    (PR_WRITE_MUTATIONS.has(label) || ISSUE_LABEL_MUTATIONS.has(label)) &&
+    ghStatedRefusal(plan, result)
+  );
+}
+
 // The final HTTP status in gh's own stderr summary can prove a refusal. A status quoted
 // inside an error message must not override the status gh received from the forge.
-function ghStatedWriteRefusal(plan, label, result) {
-  if (
-    plan.executable !== 'gh' ||
-    result?.timedOut === true ||
-    !(PR_WRITE_MUTATIONS.has(label) || ISSUE_LABEL_MUTATIONS.has(label))
-  )
-    return false;
+function ghStatedRefusal(plan, result) {
+  if (plan.executable !== 'gh' || result?.timedOut === true) return false;
   const status = [
     ...(result?.stderr ?? '').matchAll(/^gh:[^\r\n]*\(HTTP (\d{3})\)[ \t]*\r?$/gm),
   ].at(-1)?.[1];
@@ -3693,10 +3701,12 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
       pullRequestUpdate: pullEdit('--body') && gtApiTransport,
       pullRequestTitleUpdate: pullEditTitle,
       // Forgejo has no draft flag of its own: a pull request is a draft while its title carries a
-      // work-in-progress prefix. Marking it ready is therefore one title edit, and it is offered only
-      // where the installed gt both edits titles and states in `gt pr ready --help` that its drafts are
-      // that prefix. The edit is confirmed by one raw `pr-read`, so the transport is required too.
-      pullRequestMarkReady: pullEditTitle && pullReady('WIP') && gtApiTransport,
+      // work-in-progress prefix, which gt keeps on a title edit unless `--ready` is given. Marking it
+      // ready is therefore one edit with both flags, and it is offered only where the installed gt has
+      // both and states in `gt pr ready --help` that its drafts are that prefix. The edit is confirmed
+      // by one raw `pr-read`, so the transport is required too.
+      pullRequestMarkReady:
+        pullEditTitle && pullEdit('--ready') && pullReady('WIP') && gtApiTransport,
       prComment: gtApiTransport,
       comments: gtApiTransport,
       labels: labelCreateSupported && issueLabelAdd && issueLabelRemove,
@@ -4873,6 +4883,53 @@ function flattenForgejoPullRequestStatus(pull, statuses, headCommittedAt) {
   };
 }
 
+// The check list of one rollup, reruns collapsed. `identityOf` returns the identity fields of a
+// node; they sit before `supersededRuns`, which stays every check's last key.
+function reportedChecks(rollup, identityOf) {
+  const { runs, supersededCount } = latestCheckRuns(rollup);
+  const checks = runs.map(({ node, supersededRuns }) => ({
+    ...statusCheck(node),
+    ...identityOf(node),
+    supersededRuns,
+  }));
+  return { checks, supersededCount };
+}
+
+// The two CI reads of a branch rather than a pull request. Both answer before the capability probe
+// and state missing evidence as `availability: 'unavailable'`, so a provider without them is asked
+// nothing.
+const BRANCH_CI_READS = new Set(['base-required-checks-read', 'commit-checks-read']);
+
+async function readBranchCi(operation, input, repository, runner) {
+  const supported = repository.provider === 'github';
+  const unsupported = { availability: 'unavailable', reason: 'unsupported-provider' };
+  if (operation === 'base-required-checks-read') {
+    return supported
+      ? readGithubBaseRequiredChecks(input, repository, runner)
+      : { result: { ...unsupported, baseRef: input.baseRef, required: null }, commands: [] };
+  }
+  const commitSha = requireCommitOid(input.commitSha, 'commitSha');
+  const missing = { commitSha, checks: null, supersededCheckCount: null };
+  if (!supported) return { result: { ...unsupported, ...missing }, commands: [] };
+  const { nodes, reason, commands } = await readGithubCommitChecks(commitSha, repository, runner);
+  if (nodes === undefined) {
+    return { result: { availability: 'unavailable', reason, ...missing }, commands };
+  }
+  const { checks, supersededCount } = reportedChecks(nodes, (node) =>
+    checkIdentity(node, commitSha),
+  );
+  return {
+    result: {
+      availability: 'available',
+      reason: null,
+      commitSha,
+      checks,
+      supersededCheckCount: supersededCount,
+    },
+    commands,
+  };
+}
+
 // The merge state is read from the forge, never inferred from the check list: a protected branch can
 // additionally require an approval, an up-to-date branch, or linear history, so "all checks green"
 // and "mergeable" are different statements and both travel in this envelope.
@@ -4894,13 +4951,10 @@ function normalizePullRequestStatus(item, repository, { includeCheckIdentity = f
   // through cannot restore that defect: `upperCaseField(false)` is `undefined`, which omits the
   // field, and an unstated mergeability fails closed everywhere it is consumed.
   const mergeable = upperCaseField(item.mergeable);
-  const { runs, supersededCount } = latestCheckRuns(Array.isArray(rollup) ? rollup : []);
-  // The identity sits before `supersededRuns`, which stays every check's last key.
-  const checks = runs.map(({ node, supersededRuns }) => ({
-    ...statusCheck(node),
-    ...(includeCheckIdentity ? checkIdentity(node, item.rollupHeadSha) : {}),
-    supersededRuns,
-  }));
+  const { checks, supersededCount } = reportedChecks(
+    Array.isArray(rollup) ? rollup : [],
+    includeCheckIdentity ? (node) => checkIdentity(node, item.rollupHeadSha) : () => ({}),
+  );
   const headCommittedAt = headCommitTimestamp(item, headSha);
   return {
     number: requireNumber(item.number ?? item.index, 'provider pull-request number'),
@@ -5375,10 +5429,11 @@ function normalizeProviderData(operation, raw, repository, input = {}, metadata 
     }
     // Both providers report the transition as prose, so the record states what was asked and what
     // the CLI said. On GitHub `ready: true` is `gh pr ready`'s success, which is GraphQL's own
-    // transition. On Forgejo it is what the read-back after the title edit states (`metadata.ready`,
-    // see the Forgejo `pr-mark-ready` branch of `executeOperation`), and the title is the redacted
-    // final title that edit set. `output` is what the CLI wrote to stdout; `gh pr ready` writes its
-    // confirmation to stderr, so an empty `output` is the normal success there.
+    // transition. On Forgejo it is what the read-back after the `--ready` edit states
+    // (`metadata.ready`, see the Forgejo `pr-mark-ready` branch of `executeOperation`), and the title
+    // is the redacted final title that edit set. `output` is what the CLI wrote to stdout;
+    // `gh pr ready` writes its confirmation to stderr, so an empty `output` is the normal success
+    // there.
     case 'pr-mark-ready': {
       const payload = input.payload ?? input;
       return {
@@ -5832,6 +5887,152 @@ async function executeIssueStateWait(input, repository, runner, options = {}) {
       observedWaitMs: waitedMs,
     },
     commands: [first.command, final.command],
+  };
+}
+
+// `pr-update-title`'s optional `payload.expectedTitle`: the title the caller judged, as the forge
+// returned it. Undefined where the caller sent none, which keeps the unguarded edit.
+function expectedPullRequestTitle(input) {
+  const { expectedTitle } = input.payload ?? input;
+  if (expectedTitle !== undefined && typeof expectedTitle !== 'string') {
+    fail('INVALID_PAYLOAD', 'payload.expectedTitle must be a string', {
+      field: 'payload.expectedTitle',
+    });
+  }
+  return expectedTitle;
+}
+
+// The raw pull request of one `pr-read`, whose `title` and `draft` are the forge's own statement.
+async function readRawPullRequest(plan, runner, label) {
+  const result = await runChecked(runner, plan, label);
+  return isGtApiIncludePlan(plan)
+    ? gtApiSuccess(result, label).body
+    : parseCommandOutput(result, plan, label).raw;
+}
+
+// Fails unless the read-back after a `keepDraft` title edit states the boolean `draft: true`.
+function assertDraftKept(draft, input) {
+  if (draft === true) return;
+  fail(
+    typeof draft === 'boolean' ? 'COMMAND_FAILED' : 'INVALID_PAYLOAD',
+    typeof draft === 'boolean'
+      ? 'pr-update-title edited the title but the pull request is no longer a draft'
+      : 'pr-update-title read-back states no draft flag',
+    {
+      number: prNumber(input),
+      step: 'draft-read-back',
+      titleEdited: true,
+      ...(typeof draft === 'boolean' ? { draft } : {}),
+    },
+    false,
+  );
+}
+
+// `pr-update-title` under `payload.expectedTitle`: read, compare, edit, confirm. Neither forge has a
+// conditional title update, so the window between the read and the edit stays open. A failure after
+// the edit was sent states `titleEdited: true` where the forge applied it, otherwise
+// `mutationMayHaveSucceeded`, and is never retryable: the caller has to read again first.
+async function executeExpectedTitleUpdate(expectedTitle, input, repository, runner, plan) {
+  const operation = 'pr-update-title';
+  const number = prNumber(input);
+  const github = repository.provider === 'github';
+  const keepDraft = !github && (input.payload ?? input).keepDraft === true;
+  // The title the adapter sends, which `keepDraft` normalizes, and not the requested one.
+  const sentTitle = github ? JSON.parse(plan.stdin).title : plan.args.at(-1);
+  const readPlan = buildCommandPlan('pr-read', input, repository);
+
+  const current = await readRawPullRequest(readPlan, runner, `${operation} precondition`);
+  if (typeof current?.title !== 'string') {
+    fail('INVALID_PAYLOAD', 'pr-update-title precondition read states no title', {
+      number,
+      step: 'title-precondition',
+    });
+  }
+  if (current.title !== expectedTitle) {
+    fail('STALE_WRITE', 'pull-request title changed after the caller read it', {
+      number,
+      step: 'title-precondition',
+      expectedTitle: redact(expectedTitle),
+      actualTitle: redact(current.title),
+      conditionalWriteAvailable: false,
+    });
+  }
+
+  let sent;
+  let edited;
+  try {
+    const result = await runChecked(
+      async (command) => {
+        sent = await runner(command);
+        return sent;
+      },
+      plan,
+      operation,
+    );
+    edited = parseCommandOutput(result, plan, operation);
+  } catch (error) {
+    if (!(error instanceof RemoteTrackerError)) throw error;
+    const applied = sent?.status === 0;
+    const refused = error.code === 'CLI_MISSING' || ghStatedRefusal(plan, sent);
+    throw new RemoteTrackerError(
+      error.code,
+      error.message,
+      {
+        ...error.details,
+        number,
+        step: 'title-edit',
+        ...(applied ? { titleEdited: true } : { mutationMayHaveSucceeded: !refused }),
+      },
+      false,
+    );
+  }
+
+  // GitHub answers the edit with the updated record; `gt pr edit` states no title, so it is read.
+  let confirmed = edited.raw;
+  if (!github) {
+    try {
+      confirmed = await readRawPullRequest(readPlan, runner, `${operation} read-back`);
+    } catch (error) {
+      fail(
+        'COMMAND_FAILED',
+        'pr-update-title edited the title but could not read it back',
+        {
+          number,
+          step: 'title-read-back',
+          titleEdited: true,
+          cause: {
+            code: error?.code ?? 'COMMAND_FAILED',
+            message: error?.message ?? 'unexpected failure',
+          },
+        },
+        false,
+      );
+    }
+  }
+  if (keepDraft) assertDraftKept(confirmed?.draft, input);
+  if (confirmed?.title !== sentTitle) {
+    fail(
+      'COMMAND_FAILED',
+      'pr-update-title edited the title but the forge does not state the new title',
+      { number, step: 'title-read-back', titleEdited: true },
+      false,
+    );
+  }
+  const read = redact(readPlan);
+  const command = redact(plan);
+  return {
+    result: {
+      ...normalizeRemoteData(operation, edited.raw, repository, input),
+      ...(github ? {} : { title: redact(sentTitle) }),
+      ...(keepDraft ? { draft: true } : {}),
+    },
+    command,
+    steps: [
+      { step: 'title-precondition', command: read },
+      { step: 'title-edit', command },
+      ...(github ? [] : [{ step: 'title-read-back', command: read }]),
+    ],
+    conditionalWriteAvailable: false,
   };
 }
 
@@ -12166,6 +12367,15 @@ export async function executeOperation(operation, input = {}, options = {}) {
       if (options.apply === true)
         fail('INVALID_PAYLOAD', 'pr-required-policy-read rejects --apply');
     }
+    if (BRANCH_CI_READS.has(operation)) {
+      if (operation === 'base-required-checks-read') {
+        if (!isUsableBranchName(requireString(input.baseRef, 'baseRef')))
+          fail('INVALID_PAYLOAD', 'baseRef must be a plain branch name', { field: 'baseRef' });
+      } else {
+        requireCommitOid(input.commitSha, 'commitSha');
+      }
+      if (options.apply === true) fail('INVALID_PAYLOAD', `${operation} rejects --apply`);
+    }
     const contentRead = REPOSITORY_CONTENT_READS.has(operation)
       ? validateRepositoryContentReadInput(operation, input)
       : undefined;
@@ -12202,6 +12412,10 @@ export async function executeOperation(operation, input = {}, options = {}) {
         data: repository,
         dryRun: false,
       };
+    }
+    if (BRANCH_CI_READS.has(operation)) {
+      const evidence = await readBranchCi(operation, input, repository, runner);
+      return { ok: true, operation, provider: repository.provider, data: evidence, dryRun: false };
     }
     if (operation === 'pr-required-policy-read') {
       const evidence =
@@ -12598,6 +12812,8 @@ async function executeProbedOperation(
       THREAD_WRITE_OPERATIONS.has(operation) ? { ...input, probe } : input,
       activeRepository,
     );
+    const expectedTitle =
+      operation === 'pr-update-title' ? expectedPullRequestTitle(input) : undefined;
     const preview = redact(plan);
     if (dryRun) {
       return {
@@ -12896,6 +13112,21 @@ async function executeProbedOperation(
         dryRun: false,
       };
     }
+    if (expectedTitle !== undefined) {
+      return {
+        ok: true,
+        operation,
+        provider: activeRepository.provider,
+        data: await executeExpectedTitleUpdate(
+          expectedTitle,
+          input,
+          activeRepository,
+          runner,
+          plan,
+        ),
+        dryRun: false,
+      };
+    }
     // Forgejo's `pr-update-title` under `keepDraft` writes a `WIP: ` title (see the adapter), and a
     // title is not proof that the pull request stayed a draft: an operator may have removed the
     // default from `WORK_IN_PROGRESS_PREFIXES`. So the edit is followed by exactly one `pr-read`,
@@ -12943,21 +13174,7 @@ async function executeProbedOperation(
           false,
         );
       }
-      if (draft !== true) {
-        fail(
-          typeof draft === 'boolean' ? 'COMMAND_FAILED' : 'INVALID_PAYLOAD',
-          typeof draft === 'boolean'
-            ? 'pr-update-title edited the title but the pull request is no longer a draft'
-            : 'pr-update-title read-back states no draft flag',
-          {
-            number: prNumber(input),
-            step: 'draft-read-back',
-            titleEdited: true,
-            ...(typeof draft === 'boolean' ? { draft } : {}),
-          },
-          false,
-        );
-      }
+      assertDraftKept(draft, input);
       return {
         ok: true,
         operation,
@@ -12974,13 +13191,14 @@ async function executeProbedOperation(
         dryRun: false,
       };
     }
-    // Forgejo's `pr-mark-ready` is a title edit (see the adapter), and a title edit is not proof of
-    // the transition: an instance whose `WORK_IN_PROGRESS_PREFIXES` an operator extended keeps a
-    // pull request a draft under a title this adapter cannot recognize. So the edit is followed by
-    // exactly one `pr-read`, and `ready` is what that read states — the raw object's boolean
-    // `draft`, which the forge computes from the stored title. A read that does not state a boolean
-    // is no confirmation. Both failures are structured and name the step: the edit has been applied
-    // by then, so a caller reports the pull request as still a draft rather than retrying blind.
+    // Forgejo's `pr-mark-ready` is one title edit with `--ready` (see the adapter), and that edit is
+    // not proof of the transition: an instance whose `WORK_IN_PROGRESS_PREFIXES` an operator
+    // extended keeps a pull request a draft under a title this adapter cannot recognize. So the edit
+    // is followed by exactly one `pr-read`, and `ready` is what that read states — the raw object's
+    // boolean `draft`, which the forge computes from the stored title. A read that does not state a
+    // boolean is no confirmation. Both failures are structured and name the step: the edit has been
+    // applied by then, so a caller reports the pull request as still a draft rather than retrying
+    // blind.
     if (operation === 'pr-mark-ready' && activeRepository.provider === 'forgejo') {
       // A failed edit keeps its own code and retryability, and states which step failed and that
       // nothing was edited, so a caller can tell it from a failed confirmation below.

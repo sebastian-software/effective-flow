@@ -35,8 +35,10 @@
 //     read-only Phase 0 route eligibility; writes no attempt or state file. Data status:
 //     "not-needed" (no System-State at the fetched target tip), "qualified", or "unsupported"
 //     with reason provider-unsupported, merge-method-unsupported, head-guard-unproven,
-//     origin-unsupported or object-format-unsupported. A failed version read, target read or
-//     unproven System-State fails the call (ELIGIBILITY_UNPROVEN).
+//     origin-unsupported, object-format-unsupported or, on Gitea only and with or without
+//     System-State, affected-deltas-unqualified-provider (the head brings an archived delta plan
+//     the target lacks; an inconclusive check changes nothing). A failed version read, target
+//     read or unproven System-State fails the call (ELIGIBILITY_UNPROVEN).
 //
 // Hidden-mode operations also take {cwd, tool, mode?}. They return private data.
 //   pending-record {artifactDir, file, planCwd?, supersedes?}

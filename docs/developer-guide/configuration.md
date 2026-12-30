@@ -152,7 +152,7 @@ each non-destructive or bounded helper operation: the runtime-state helper opera
 `presence list`, `presence release`, `planning-claim key`, `planning-claim acquire`,
 `planning-claim release`, `planning-claim list`, `command-run eligibility`, `command-run register`,
 `command-run attach`, `command-run complete`, `command-run release`, `command-run show`, `command-run list`, `pr-wake list`, `pr-watch qualification`), `config-resolve.mjs resolve`, `config-resolve.mjs no-ci-policy`,
-`config-resolve.mjs conflict-validation`, `config-resolve.mjs review-fix-validation`, the read-only `conflict-validation.mjs` operations, the router's read-only `tool-name-suggest.mjs suggest`, the read-only `structure-gate.mjs preflight`, the read-only `issue-plan.mjs lookup` and `gate`, the read-only `issue-state-sync.mjs discover` and `plan` (never `apply` or `advance`),
+`config-resolve.mjs conflict-validation`, `config-resolve.mjs review-fix-validation`, `config-resolve.mjs candidate-validation`, the read-only `conflict-validation.mjs` operations, the router's read-only `tool-name-suggest.mjs suggest`, the read-only `structure-gate.mjs preflight`, the read-only `issue-plan.mjs lookup` and `gate`, the read-only `issue-state-sync.mjs discover` and `plan` (never `apply` or `advance`),
 and the read-only `remote-tracker.mjs` operations (never a mutation or `thread-ledger-record`;
 `pr-acceptance-sources` also writes its private no-clobber review snapshot below `.effective-flow/`
 (with `prStatement`, additionally the trusted pull request's title and body to
@@ -178,7 +178,7 @@ it commits only the listed paths and answers `HOOKS_UNTRUSTED` for a fork head o
 configuration, which falls back to a prompting commit. Users must not accept Claude Code's "don't ask again" suggestion for a helper call,
 since it widens the rule to `node <helper> *` or `node *`. The rules live below the main checkout;
 whether Claude Code applies them in a session started inside a linked worktree is unverified.
-The step writes 131 rules in all. `merge-gate delete-temporary` deletes only the calling run's own temporary files below `.effective-flow/`: a wisdom file and its repair checkpoint under a run token that wisdom file holds, a handoff or round-delegation pair under the path and digest its `build` returned, at most 64 items per call, refusing symlinks, multiply linked and changed files. Its proofs guard against wrong targets, not against a local process that reads the runtime directory. `merge-gate prune-temporary` removes other runs' leftovers and never gets a rule. `pr-watch qualification` only reads the shipped T3 PR-watch qualification record. `command-run eligibility` only reads the shipped qualification table and, for an `autopilotRun`, that run's ledger, the concept run record and Git's repository facts, `command-run register` creates one record below `.effective-flow/command-runs/` (no-clobber, at most 16 KiB), `attach`, `complete` and `release` change only the caller's own token-matched record, and `show` and `list` only read and never return a token; `command-run prune` removes other runs' records and logs and never gets a rule. Codex and the portable build outside Claude Code write nothing. Source:
+The step writes 134 rules in all. `merge-gate delete-temporary` deletes only the calling run's own temporary files below `.effective-flow/`: a wisdom file and its repair checkpoint under a run token that wisdom file holds, a handoff or round-delegation pair under the path and digest its `build` returned, at most 64 items per call, refusing symlinks, multiply linked and changed files. Its proofs guard against wrong targets, not against a local process that reads the runtime directory. `merge-gate prune-temporary` removes other runs' leftovers and never gets a rule. `pr-watch qualification` only reads the shipped T3 PR-watch qualification record. `command-run eligibility` only reads the shipped qualification table and, for an `autopilotRun`, that run's ledger, the concept run record and Git's repository facts, `command-run register` creates one record below `.effective-flow/command-runs/` (no-clobber, at most 16 KiB), `attach`, `complete` and `release` change only the caller's own token-matched record, and `show` and `list` only read and never return a token; `command-run prune` removes other runs' records and logs and never gets a rule. Codex and the portable build outside Claude Code write nothing. Source:
 [`src/shared/setup-allowlist.md`](../../src/shared/setup-allowlist.md); the full rule list
 (`RULE_ENTRIES`) is in
 [`src/scripts/claude-settings-core.mjs`](../../src/scripts/claude-settings-core.mjs).
@@ -597,9 +597,37 @@ review findings onto the pull request it just created. `delivery.prReview` keeps
 review-publication concept, not to the gate, and renaming it would recreate the confusion the
 `pr-review` → `merge-gate` tool rename removed.
 
+### Candidate validation (`validation.candidateMode`)
+
+`validation.candidateMode` (`full` or `quick`, default `full`) governs the candidate of `build`,
+`fix` and `refactor`. `config-resolve.mjs candidate-validation` takes `{ cwd, tool, mode?, baseRef }`,
+shares the implementation of `conflict-validation`, guards only this row and reports it under
+`data.candidateValidation`. `baseRef` is the run's resolved delivery base. The owning contract is
+[`candidate-validation`](../../src/shared/candidate-validation.md), with the refactor additions in
+[`candidate-validation-refactor`](../../src/shared/candidate-validation-refactor.md); the workflows
+load it lazily and only where the resolved value is `quick` or a mode is recorded. Without `quick`
+they make no further helper or forge call.
+
+The contract reads these helper operations and inputs:
+
+- `conflict-validation.mjs ci-detect` with the Boolean `sharded: true`, which admits the sharded
+  contract without the conflict path, and `ci-integrity` with `objectDirectory`, the private object
+  directory of the diff baseline, because the candidate is validated before it is committed;
+- `conflict-validation.mjs ci-evidence-match` with `event: "push"`, for the refactor baseline;
+- `remote-tracker.mjs base-required-checks-read` and `commit-checks-read`, both GitHub only and
+  `unsupported-provider` on Gitea.
+
+`apply-issues` adds the control line `Delivery: pull-request origin/<base>`
+([`caller-owned-commit`](../../src/shared/caller-owned-commit.md)). `build-run` records a suite left
+to CI as the receipt outcome `deferred-ci`, accepted only on the PR lane. `setup` asks the key in
+Guided block 11, and `setup status` carries its proposal as `candidateValidation`, decided from a
+CI observation that also accepts the sharded contract and withheld with `completion-not-pr` while
+`delivery.completion` is not `pr`. The decision is in the
+[ADR](../adr/merge-gate-conflict-validation.md).
+
 ### Capacity wait budget (`validation.capacityWaitBudgetMinutes`)
 
-`validation.capacityWaitBudgetMinutes` is the one `validation.*` key. `config-resolve` validates it
+`config-resolve` validates `validation.capacityWaitBudgetMinutes`
 as a non-negative integer of at most one year (a transitional JSON value must be a JSON number) and
 reports a valid entry with a `minutes` field; an invalid entry yields an `invalid-value`
 diagnostic. An unset key stays unreported: the owning run applies the default of 120 minutes, and

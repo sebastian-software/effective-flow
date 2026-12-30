@@ -303,6 +303,47 @@ Coordination between concurrent gates, such as agreeing on a merge order, is not
   `mergeGate.conflictValidation: quick`, under the same CI-detection precondition, each proposal
   gated only on its own key, and never switches either on its own.
 
+**Candidate validation of `build`, `fix` and `refactor` (AD11).** The same trade applies to the
+candidate these three workflows produce, which they validated with the full suite locally although
+the pull request's required CI job runs it again, in `build` and `fix` partly on a tree that review
+corrections later replace. Under `quick` every other established check and the tests affected by the
+change run locally, and the full suite runs only in pull-request CI. The report says so and never
+calls the suite passed. The contract is
+[`candidate-validation`](../../src/shared/candidate-validation.md).
+
+- _One key._ `validation.candidateMode` (`full` or `quick`, default `full`) governs all three
+  workflows, so it lies under `validation.*` and not under a gate key.
+  `config-resolve.mjs candidate-validation` applies the base-blob guard of AD1 to that one row, on
+  the run's resolved delivery base.
+- _Conditions._ The mode is `quick` only when the base confirms the setting, the run delivers
+  through a pull request, it does not run under `Validation: targeted`, the provider is GitHub,
+  `ci-detect` finds a test job (the sharded contract allowed), every expected instance is a required
+  check of the base branch (for sharded CI the aggregate job), and `ci-integrity` holds between the
+  base commit and the validated tree. `refactor` also needs its test baseline from CI. Otherwise the
+  mode is `full`, and where `quick` is configured the report names the first unmet condition.
+  Integrity is checked again on every later validation; a failure switches to `full` for good. These
+  workflows open a new pull request, so with the `sharded` input a job whose `types` omit `opened`
+  is not detected. A run delegated by a workflow that integrates the commit itself delivers through
+  a pull request only where the `Delivery:` line below says so, so a finding that `apply-review` runs
+  stays `full`.
+- _No commit marker, and the merge gate is unchanged._ `quick` requires a required check, so the
+  forge itself blocks a merge without a green test job. A marker would let a later CI or test-script
+  change in the same pull request block the gate for good, and a later round that changes those
+  files validates `full` itself. A `quick` candidate is therefore never merged locally.
+- _Refactor's baseline is base-branch CI._ Every expected instance must have passed in a `push` run
+  at the newest base commit the baseline contains. This reads forge results for one commit and
+  stores nothing. A later failure of an affected test is attributed by running it once on the
+  unchanged baseline commit before it counts as a regression.
+- _Issue runs of `apply`._ `apply-issues` runs the three workflows with `Commit: caller-owned`, so
+  they cannot know that a pull request follows. It announces that with
+  `Delivery: pull-request origin/<base>`; each workflow still decides its own mode. `iterate` keeps
+  `Validation: targeted` and never sends the line.
+- _Sharded CI._ The sharded contract of AD6 now also serves these workflows, through a neutral
+  `sharded` input of `ci-detect`, because the trade needs a detectable test job and a repository
+  that shards its suite, this one included, has no other. A candidate is validated once before
+  delivery and its required aggregate job blocks the merge. Review-fix rounds keep the unsharded
+  contract: their eligibility and evidence rules are unchanged.
+
 ## Consequences
 
 - A repository that does not opt in keeps today's local validation, except that environment
@@ -321,8 +362,14 @@ Coordination between concurrent gates, such as agreeing on a merge order, is not
   Make) resolves conflicts under `full`.
 - Forgejo keeps `full` until check identity is verified there, and gets no proposal.
 - Detection rejects every workflow shape it cannot prove, so a repository with a conditional, piped
-  or indirect test step, or with any pre-test step off the allowlist, stays on `full`; this
-  repository's own CI job is one of them.
+  or indirect test step, or with any pre-test step off the allowlist, stays on `full`. This
+  repository's sharded CI qualifies only through the sharded contract, for conflict commits (AD6)
+  and candidates (AD11); its review-fix rounds stay `full`.
+- A `quick` candidate can fail outside its affected tests only after the push, which costs another
+  CI round. On Gitea these workflows stay `full`.
+- The accepted root `test` script of the sharded contract includes the bounded
+  `node --test --test-concurrency=4` as well as the unbounded text, so `quick` commits made under
+  the older text keep their evidence.
 - A `quick` review-fix round depends on the same CI evidence on the final head, and a pull request
   that changes a workflow, a manifest or a test script validates it `full`. Where a detected job
   is no required check, the round stays `full`.

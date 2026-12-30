@@ -1,10 +1,10 @@
 // Read-only setup status: the deterministic part of `setup status`. One `status` call diagnoses the
 // Effective Flow configuration of a checkout, the ignore state of `.effective-flow/`, the central
 // domain-owner skills the configuration disables, the installed version against the latest
-// published release, and whether setup would propose `mergeGate.conflictValidation: quick` and
-// `iterate.reviewFixValidation: quick`. It writes nothing, asks nothing and repairs nothing; every
-// finding only names the setup invocation form, or the manual step, that would fix it. `setup`
-// stays the only writer.
+// published release, and whether setup would propose `mergeGate.conflictValidation: quick`,
+// `iterate.reviewFixValidation: quick` and `validation.candidateMode: quick`. It writes nothing,
+// asks nothing and repairs nothing; every finding only names the setup invocation form, or the
+// manual step, that would fix it. `setup` stays the only writer.
 //
 // Input (one JSON object): `{ "cwd": "<absolute directory>", "skillRoot"?: "<absolute directory>" }`.
 // `skillRoot` is the loaded skill's directory in its symlinked install form; without it the
@@ -165,6 +165,11 @@
 //                        read `iterate.reviewFixValidation`, and `proposal` always carries the
 //                        required-check condition, because a review-fix round is eligible only when
 //                        every detected job is a required check, whatever `requireAllChecks` says
+//   candidateValidation  the setup proposal of `validation.candidateMode: quick`: the same fields,
+//                        states and reasons, but from its own CI observation, which also accepts the
+//                        sharded contract, and with the further not-proposed reason
+//                        `completion-not-pr` while `delivery.completion` is not `pr`; `proposal`
+//                        always carries the pull-request and required-check conditions
 //
 // The remediation texts are frozen data in this module (`REMEDIATIONS`): they name a setup
 // invocation form or a manual step, never an inline fix. The configuration comes from one
@@ -1560,15 +1565,17 @@ async function allowlistSection(skillRoot, configuration, env, fs) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Validation-mode proposals (read-only): `mergeGate.conflictValidation` and
-// `iterate.reviewFixValidation`
+// Validation-mode proposals (read-only): `mergeGate.conflictValidation`,
+// `iterate.reviewFixValidation` and `validation.candidateMode`
 
 const CONFLICT_VALIDATION_KEY = 'mergeGate.conflictValidation';
 const REVIEW_FIX_VALIDATION_KEY = 'iterate.reviewFixValidation';
+const CANDIDATE_VALIDATION_KEY = 'validation.candidateMode';
 const VALIDATION_MODE_VALUES = Object.freeze(['full', 'quick']);
 const REQUIRE_ALL_CHECKS_KEY = 'mergeGate.requireAllChecks';
 const REMOTE_TOOL_OVERRIDE_KEY = 'tracker.remoteToolOverride';
 const DELIVERY_BASE_KEY = 'delivery.baseBranch';
+const DELIVERY_COMPLETION_KEY = 'delivery.completion';
 const ORIGIN_PREFIX = 'origin/';
 const ORIGIN_HEAD_REF = 'refs/remotes/origin/HEAD';
 const ORIGIN_REMOTE_PREFIX = 'refs/remotes/origin/';
@@ -1601,18 +1608,41 @@ export const REVIEW_FIX_VALIDATION_TEXT = Object.freeze({
     'To accept, run `effective-flow setup set iterate.reviewFixValidation to quick` (a Targeted request).',
 });
 
-// One entry per proposed key: the key, its fixed text, and whether the required-check sentence
-// is unconditional.
+// The fixed parts of the candidate proposal text, in the same roles; `requiredCheck` also carries the
+// pull-request condition.
+export const CANDIDATE_VALIDATION_TEXT = Object.freeze({
+  localOnly:
+    'Under `quick` a `build`, `fix` or `refactor` run skips only the test commands named above locally and runs the tests affected by its change instead: the full suite runs only in the pull request’s CI, so a failure outside the affected tests shows up after the push and costs another CI round. What the local `full` run checks beyond those jobs is not derivable statically from the workflows; every check of it other than those test commands still runs locally.',
+  requiredCheck:
+    'It applies only to a run delivered through a pull request, and every detected job must also be a required check of the base branch, for sharded CI its aggregate job; otherwise the run stays `full`.',
+  accept:
+    'To accept, run `effective-flow setup set validation.candidateMode to quick` (a Targeted request).',
+});
+
+// One entry per proposed key: the key, its fixed text, whether the required-check sentence is
+// unconditional, whether its CI observation accepts the sharded contract, and whether it is
+// withheld while runs do not deliver through a pull request.
 const VALIDATION_PROPOSALS = Object.freeze({
   conflictValidation: Object.freeze({
     key: CONFLICT_VALIDATION_KEY,
     text: CONFLICT_VALIDATION_TEXT,
     alwaysRequiredCheck: false,
+    sharded: false,
+    needsPullRequest: false,
   }),
   reviewFixValidation: Object.freeze({
     key: REVIEW_FIX_VALIDATION_KEY,
     text: REVIEW_FIX_VALIDATION_TEXT,
     alwaysRequiredCheck: true,
+    sharded: false,
+    needsPullRequest: false,
+  }),
+  candidateValidation: Object.freeze({
+    key: CANDIDATE_VALIDATION_KEY,
+    text: CANDIDATE_VALIDATION_TEXT,
+    alwaysRequiredCheck: true,
+    sharded: true,
+    needsPullRequest: true,
   }),
 });
 
@@ -1712,8 +1742,9 @@ function proposalText(spec, { explicit, baseRef, baseCommit, jobs, requireAllChe
 
 // The key-independent half of a proposal: the origin provider, the delivery base and one
 // `ci-detect` on the local `origin/<base>`, returned as the state and fields a proposal takes over.
+// `sharded` lets the detection accept the sharded contract as well.
 // Reads Git only; never fetches. A Git failure carries no provider, as before the split.
-async function observeCi(checkoutRoot, values, deps) {
+async function observeCi(checkoutRoot, values, sharded, deps) {
   try {
     const { remote, provider } = await originProvider(deps.context, checkoutRoot, values);
     if (!remote) {
@@ -1730,7 +1761,7 @@ async function observeCi(checkoutRoot, values, deps) {
       };
     }
     const detection = await detectCi(
-      { cwd: checkoutRoot, baseRef },
+      { cwd: checkoutRoot, baseRef, sharded },
       { runner: deps.runner, env: deps.env },
     );
     const jobs = detection.detectedJobs.map((job) => ({
@@ -1766,7 +1797,8 @@ async function observeCi(checkoutRoot, values, deps) {
 
 // Whether setup proposes `quick` for one key of VALIDATION_PROPOSALS: the key is `full` or absent,
 // the origin remote is GitHub, and `ci-detect` finds a test job on the local `origin/<base>`.
-// `observe` runs that CI observation at most once for all keys.
+// A key that needs a pull request is withheld first unless `delivery.completion` is `pr`.
+// `observe(sharded)` runs each CI observation at most once for all keys.
 async function validationProposalSection(spec, values, observe) {
   const entry = setValue(values, spec.key);
   const present = Object.hasOwn(values, spec.key);
@@ -1782,7 +1814,10 @@ async function validationProposalSection(spec, values, observe) {
   if (present && value === null) {
     return validationProposalResult('not-proposed', { ...known, reason: 'invalid-value' });
   }
-  const { state, extra } = await observe();
+  if (spec.needsPullRequest && setValue(values, DELIVERY_COMPLETION_KEY)?.value !== 'pr') {
+    return validationProposalResult('not-proposed', { ...known, reason: 'completion-not-pr' });
+  }
+  const { state, extra } = await observe(spec.sharded);
   if (state !== 'proposed') return validationProposalResult(state, { ...known, ...extra });
   const proposal = proposalText(spec, {
     explicit: value === 'full',
@@ -1794,7 +1829,8 @@ async function validationProposalSection(spec, values, observe) {
   return validationProposalResult('proposed', { ...known, ...extra, proposal });
 }
 
-// Both proposals, keyed as in VALIDATION_PROPOSALS, sharing one CI observation.
+// Every proposal, keyed as in VALIDATION_PROPOSALS. Keys with the same `sharded` flag share one CI
+// observation; the two flags never do, so the unsharded proposals keep the unsharded contract.
 async function validationProposalSections(setupData, configuration, deps) {
   const sections = {};
   if (configuration.state === 'error') {
@@ -1815,10 +1851,12 @@ async function validationProposalSections(setupData, configuration, deps) {
     return sections;
   }
   const values = setupData?.values ?? {};
-  let observation = null;
-  const observe = () => {
-    observation ??= observeCi(checkoutRoot, values, deps);
-    return observation;
+  const observations = new Map();
+  const observe = (sharded) => {
+    if (!observations.has(sharded)) {
+      observations.set(sharded, observeCi(checkoutRoot, values, sharded, deps));
+    }
+    return observations.get(sharded);
   };
   for (const [field, spec] of Object.entries(VALIDATION_PROPOSALS)) {
     sections[field] = await validationProposalSection(spec, values, observe);
@@ -1849,11 +1887,8 @@ export async function setupStatus(input, deps = {}) {
   const domainOwners = domainOwnersSection(projectionOutcome, setupData);
   const version = await versionSection(projectionOutcome, deps);
   const allowlist = await allowlistSection(input.skillRoot, configuration, env, fs);
-  const { conflictValidation, reviewFixValidation } = await validationProposalSections(
-    setupData,
-    configuration,
-    { context, runner, env },
-  );
+  const { conflictValidation, reviewFixValidation, candidateValidation } =
+    await validationProposalSections(setupData, configuration, { context, runner, env });
 
   // Every setup-fixable finding with its form; domain owners and the version never are.
   const fixable = [
@@ -1881,6 +1916,7 @@ export async function setupStatus(input, deps = {}) {
     allowlist,
     conflictValidation,
     reviewFixValidation,
+    candidateValidation,
   };
 }
 

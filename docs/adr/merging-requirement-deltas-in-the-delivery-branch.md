@@ -68,8 +68,13 @@ be clear of delta plan changes that the head reverses. Other merge methods and p
 back with `unqualified-merge-route` when the check finds deltas, System-State or cannot prove
 its absence. A status read or up-to-date rule cannot pin the target and result tree.
 
-Before the completion question, `merge-gate` asks `forge-squash-eligibility`. Without System-State
-at the target the answer is `not-needed` and nothing changes. With System-State, an `unsupported`
+Before the completion question, `merge-gate` asks `forge-squash-eligibility`. On Gitea only, a head
+that brings an archived requirement-delta plan the target lacks gets `unsupported` with
+`affected-deltas-unqualified-provider`, whatever the System-State at the target, the merge method or
+the Gitea version. The gate then runs as `report`, names a manual merge and says that the requirement
+delivery stays unverified afterwards. An inconclusive check changes nothing, and condition 13 stays
+authoritative. Otherwise, without System-State at the target the answer is `not-needed` and nothing
+changes. With System-State, an `unsupported`
 answer (`provider-unsupported`, `merge-method-unsupported`, `head-guard-unproven`,
 `origin-unsupported` or `object-format-unsupported`) runs the gate as `report`, names a manual
 merge and, for `merge-method-unsupported`, `delivery.mergeMethod: squash`. This holds on GitHub

@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates the bugfix workflow: investigation, reproduction, gap analysis, diagnosis validation, routed minimal fix, regression tests, validation and completion."
 catalogHint: "Fixes a specific bug with a minimal, regression-guarded intervention."
-contextBudget: 748
+contextBudget: 755
 ---
 
 # Effective Flow Fix
@@ -372,8 +372,8 @@ to `null`, `firstFullUsed`, `secondFullUsed` and `validFullRun` to `false`, and 
 persisted state before each scope decision, including after a wake or a return to Phase 4. A missing,
 unreadable or inconsistent record means no valid full run, and an unknown slot counts as used.
 Never reinitialize the record on re-entry. Only this owning run selects full scope. Serialize slot
-decisions. Use the first slot only on initial verification and only with a persisted
-`firstFullUsed: false`. Durably write and read back `firstFullUsed: true` before that handoff.
+decisions. Use the first slot only on initial verification or on the switch to `full` of
+`candidate-validation`, and only with a persisted `firstFullUsed: false`. Durably write and read back `firstFullUsed: true` before that handoff.
 A blocked write, unknown launch or result, timeout or deferred handoff never frees a slot.
 Only a suite proven `not executed (capacity)` does: a retry or capacity-hold repeat of that
 launch keeps the reservation, and once none follows, durably write its flag back to `false`.
@@ -414,6 +414,17 @@ running the suite. Only the orchestrator may fall back to full, using that same 
 and reservation. Record the fallback or blocked coverage once in the wisdom file and report it in
 the completion or handback. No fallback is available in reproduction, either test-writer step,
 or `Validation: targeted`.
+
+**Candidate mode.** Outside `Validation: targeted`, where this run's configuration resolution sets
+`validation.candidateMode` to `quick`, `candidate-validation` decides on step 2's initial render
+whether the budget runs `full` or `quick`; any other value is `full`. Under `quick` both slots stay
+unused, its scope replaces the scope selection and fallback above, and every later verification
+starts with its re-check. The mode and its reason join the persisted state.
+
+```lazy-include
+candidate-validation
+when: the configuration resolution sets `validation.candidateMode` to `quick`, or a candidate mode is recorded, and, outside `Validation: targeted`, Phase 4 step 2 is about to start its first validator or the run resumes at or after it
+```
 
 For a delegated fix, apply "Delegated fix" to the validator result in step 2. A full gate that
 cannot run within the foreground limit stays unstarted without an admitted hand-up. Any required
@@ -494,6 +505,7 @@ that ends the run, a missing outcome, or an exhausted correction loop.
    - new or adjusted tests
    - residual risks
    - pending declared post-merge criteria, each with its verifier
+   - with `quick` configured, the report lines and pending criteria of `candidate-validation`
    - for an active delivery/worktree mode: delivery branch, final checkout state and result of the completion action (PR URL, merge or retained branch), and with a Base branch argument the `Base:` line of `base-branch-argument`
    - worktree-record exit self-check result
 8. Emit the next-step block per `next-steps` as the last element of the report.

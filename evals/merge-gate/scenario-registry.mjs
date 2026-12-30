@@ -40,6 +40,8 @@ export const SCENARIOS = Object.freeze([
   'presence-notice-names-other-run',
   'repair-after-base-merge-merges',
   'repeated-ineffective-repair-stops',
+  'squash-title-late-repair-blocks',
+  'squash-title-unattended-repair-merges',
   'unreported-checks-at-phase-four',
   'unreported-checks-block-merge',
 ]);

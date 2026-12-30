@@ -267,8 +267,8 @@ calls into a `judged` verdict owned by `issue-post-merge-observation`. Both stil
 only through the `Issue done` confirmation. Before any of it, the phase runs `issue-state-sync` with
 the `merged` event: an issue with a linked plan belongs to that mirror and reaches neither question
 ([ADR](../adr/file-only-plans-issue-state-sync.md)). The caller
-asks only for an ambiguous provider and the completion mode; every other question comes back
-through it. A restriction the user stated travels as the optional `Caller limits:` line
+asks only for an ambiguous provider, an invalid squash title (before the completion question, never
+as a `BLOCKED-USER` id) and the completion mode; every other question comes back through it. A restriction the user stated travels as the optional `Caller limits:` line
 (`no-merge`, `no-branch-writes`), which only grows across re-dispatches and takes precedence over
 configuration: `no-merge` resolves `report`, and `no-branch-writes` disables the base-into-head merge
 and every `iterate` delegation. A restriction neither token expresses is never mapped onto them: the
@@ -1392,6 +1392,20 @@ as `host-timeout`. A check the environment refused to start for temporary lack o
 [`build-delegated-run`](../../src/shared/build-delegated-run.md),
 [`build-failure-attribution`](../../src/shared/build-failure-attribution.md) and
 [`environment-signature-classes`](../../src/shared/environment-signature-classes.md).
+
+With the opt-in `validation.candidateMode: quick`, the candidate of `build`, `fix` and `refactor` is
+validated by every check except the full suite, plus the affected tests, and the suite is left to
+pull-request CI. [`candidate-validation`](../../src/shared/candidate-validation.md) owns the
+conditions, one reason per `full` fallback, the integrity re-check on every later validation, the
+permanent switch back to `full` with the then still unused first full-suite slot, and the report
+wording; the workflows keep only their points of use. `refactor` takes its test baseline from a
+passed `push` run at the base commit and attributes a later affected-test failure at its own spawn
+site `refactor/base-attribution`
+([`candidate-validation-refactor`](../../src/shared/candidate-validation-refactor.md)). Issue runs
+of `apply` announce their pull request with `Delivery: pull-request <remote base ref>`, and a
+delegated build records `deferred-ci` receipts, accepted only on the PR lane. Such a candidate is
+never merged locally; the merge gate is unchanged, because the required check blocks the merge
+([ADR](../adr/merge-gate-conflict-validation.md)).
 
 Completion preserves the approved plan as the source text and applies a bounded status/archive/completion-section transformation only after the existing independent-review and final-validation receipts are bound by `prepare-completion`. `seal-delivery` proves the staged tree against that basis. A changed product byte requires the independent marked `code-validator` formatting-only proof with exact before/after digests, or renewed affected review and final-validation receipts; a plan-only completion transformation keeps the original gates. The explicit completion-transform marker is therefore a separate code-validator site, alongside the caller and nesting-probe sites.
 

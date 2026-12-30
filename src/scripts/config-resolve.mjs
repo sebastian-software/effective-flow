@@ -14,6 +14,9 @@
 //   node config-resolve.mjs review-fix-validation   (one JSON object on stdin: { cwd, tool, mode?, baseRef })
 //   the identical guard and output shape, as `data.reviewFixValidation`, for the single row
 //   `iterate.reviewFixValidation`.
+//   node config-resolve.mjs candidate-validation   (one JSON object on stdin: { cwd, tool, mode?, baseRef })
+//   the identical guard and output shape, as `data.candidateValidation`, for the single row
+//   `validation.candidateMode`; `baseRef` is the run's resolved delivery base.
 // Writes exactly one JSON envelope line to stdout and exits non-zero on failure: 2 for invalid
 // input, 3 for an unverifiable or unsafe runtime-state root, 1 otherwise. Input never travels as
 // command-line arguments; only the operation name does. Git runs through an injected runner

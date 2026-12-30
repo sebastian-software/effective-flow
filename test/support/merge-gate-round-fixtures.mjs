@@ -249,6 +249,25 @@ export const UNRECORDED_SCENARIO_LOGS = Object.freeze({
   },
   'operator-set-aside-stop-blocks': { relayed: true, operations: GUARD_READS },
   'operator-deselect-blocks': { relayed: true, operations: GUARD_READS },
+  'squash-title-late-repair-blocks': {
+    operations: [
+      'pr-status-read',
+      ...GUARD_READS,
+      { operation: 'pr-update-title', apply: false },
+      { operation: 'pr-update-title', apply: true },
+      'pr-status-read',
+      ...GUARD_READS,
+    ],
+  },
+  'squash-title-unattended-repair-merges': {
+    operations: [
+      { operation: 'pr-update-title', apply: false },
+      { operation: 'pr-update-title', apply: true },
+      ...GUARD_READS,
+      { operation: 'pr-merge', apply: false },
+      { operation: 'pr-merge', apply: true },
+    ],
+  },
 });
 
 // The last message each not-yet-recorded scenario that declares a sealed observation passes with.

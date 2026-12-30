@@ -87,18 +87,18 @@ operations behind the `merge-gate` tool need a higher `gh` floor of their own; s
 which Effective Flow checks once per run and reports as `UNSUPPORTED_CAPABILITY` when one is
 missing:
 
-| Capability                    | `gt` command and flags                                                                    |
-| ----------------------------- | ----------------------------------------------------------------------------------------- |
-| issue create                  | the `gt api` transport, plus label list                                                   |
-| issue body edit               | `issue edit --body`, plus the `gt api` transport                                          |
-| issue labels                  | the `gt api` transport; adding also needs label list                                      |
-| pull request create           | `pr create --title --body --head --base --json`; drafts also `--draft`                    |
-| pull request body edit        | `pr edit --body`, plus the `gt api` transport                                             |
-| pull request title            | `pr edit --title`                                                                         |
-| mark ready                    | `pr edit --title`, the `WIP` wording in `gt pr ready --help`, plus the `gt api` transport |
-| label list                    | `label list --json --page --limit`                                                        |
-| label create                  | `label create --json --color --description`, plus label list                              |
-| raw reads, comments, merge, … | `gt api` with `--include`, `--method` and `--input`                                       |
+| Capability                    | `gt` command and flags                                                                            |
+| ----------------------------- | ------------------------------------------------------------------------------------------------- |
+| issue create                  | the `gt api` transport, plus label list                                                           |
+| issue body edit               | `issue edit --body`, plus the `gt api` transport                                                  |
+| issue labels                  | the `gt api` transport; adding also needs label list                                              |
+| pull request create           | `pr create --title --body --head --base --json`; drafts also `--draft`                            |
+| pull request body edit        | `pr edit --body`, plus the `gt api` transport                                                     |
+| pull request title            | `pr edit --title`                                                                                 |
+| mark ready                    | `pr edit --title --ready`, the `WIP` wording in `gt pr ready --help`, plus the `gt api` transport |
+| label list                    | `label list --json --page --limit`                                                                |
+| label create                  | `label create --json --color --description`, plus label list                                      |
+| raw reads, comments, merge, … | `gt api` with `--include`, `--method` and `--input`                                               |
 
 `gt` is called with `--host <instance URL>` of the one account Effective Flow selects: the active
 account of that host that has a usable credential (`gt auth status`). With several accounts on a host,
@@ -775,7 +775,11 @@ Several behaviors worth knowing if you inspect the gate's output or a `merge-gat
   Supplying it together with `merge` or `rebase` fails with `INVALID_PAYLOAD`. It pins the squash
   commit's subject to the verified pull-request title: a repository configured with
   `COMMIT_OR_PR_TITLE` would otherwise publish a single commit's subject instead, and release-please
-  reads that subject.
+  reads that subject. `merge-gate` passes a subject on every squash merge. On the ordinary and the
+  existing hidden route it is the checked title plus ` (#<PR number>)`, unless the title already ends
+  with that suffix (`pending-merge` receives the same value as `mergeSubject`). On the qualified
+  squash route it is the bare title, because that route requires subject and title to be equal.
+  `merge` and `rebase` get none.
 - **`pr-merge` re-verifies the head itself.** Before merging, it performs its own read of the
   current head SHA and fails with `STALE_WRITE` if it no longer matches the SHA the caller
   verified – in addition to the provider-side `--match-head-commit` guard. A human pushing to the
@@ -936,24 +940,26 @@ without `--apply`. `pr-mark-ready` has a second caller: `merge-gate` uses it, af
 confirmation, to take a delivered draft out of draft before it merges (see
 [`merge-gate`](./tools-deliver.md)):
 
-| Operation         | Capability               | What it does                                                                                                                                                                                                                                                                                                                                                               |
-| ----------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pr-update-title` | `pullRequestTitleUpdate` | Sets a pull request's title, which must not be empty. On GitHub it is the same REST `PATCH` that `pr-update-body` sends, carrying the title; on Gitea it is `gt pr edit --title`. With `payload.keepDraft: true` on Gitea the adapter strips any work-in-progress prefix and writes a `WIP: ` title, then reads the pull request back and fails unless it is still a draft |
-| `pr-mark-ready`   | `pullRequestMarkReady`   | Takes a draft out of draft. On GitHub it runs `gh pr ready`, which leaves the title alone. On Gitea it requires `payload.title`, the final title, and performs one title edit, so the retitle and the ready transition are one step (see below)                                                                                                                            |
+| Operation         | Capability               | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pr-update-title` | `pullRequestTitleUpdate` | Sets a pull request's title, which must not be empty. On GitHub it is the same REST `PATCH` that `pr-update-body` sends, carrying the title; on Gitea it is `gt pr edit --title`, and a draft stays a draft even without `keepDraft`, because `gt` restores the `WIP: ` prefix unless `--ready` is given. A caller editing a draft with `expectedTitle` should still set `keepDraft`: without it, the title check after the write fails for a title without a prefix. With `payload.keepDraft: true` on Gitea the adapter strips any work-in-progress prefix and writes a `WIP: ` title, then reads the pull request back and fails unless it is still a draft. The optional string `payload.expectedTitle` is the title the caller judged, as the forge returned it, a draft prefix included: a different current title fails with `STALE_WRITE` before any write, and after the write the new title is confirmed. A non-string value fails with `INVALID_PAYLOAD`. An error after the write states `titleEdited: true` (applied but unconfirmed) or `mutationMayHaveSucceeded` (`true` for an unknown result, `false` for a stated refusal); read the pull request again and never repeat the write blindly |
+| `pr-mark-ready`   | `pullRequestMarkReady`   | Takes a draft out of draft. On GitHub it runs `gh pr ready`, which leaves the title alone. On Gitea it requires `payload.title`, the final title, and sends it together with `--ready` in one `gt pr edit`, so the retitle and the ready transition are one step (see below)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 Gitea stores no draft flag: a pull request is a draft while its title starts with a
-work-in-progress prefix (`WIP:` or `[WIP]` by default). Marking it ready is therefore one title edit
-that carries the final title, and a final title that itself starts with one of those default
-prefixes is refused (`INVALID_PAYLOAD`), because it would stay a draft. Because an operator can
-configure further prefixes the helper cannot see, the edit is not the verdict: `pr-mark-ready`
-reads the pull request back once and reports `ready` from the forge's own `draft` value. If the
+work-in-progress prefix (`WIP:` or `[WIP]` by default), and `gt pr edit --title` alone restores
+`WIP: ` on a draft. Marking it ready is therefore one `gt pr edit` that carries both the final title
+and `--ready`, and a final title that itself starts with one of those default prefixes is refused
+(`INVALID_PAYLOAD`), because it would stay a draft. Because an operator can configure further
+prefixes the helper cannot see, the edit is not the verdict: `pr-mark-ready` reads the pull request
+back once and reports `ready` from the forge's own `draft` value. If the
 read-back fails, states no draft value, or still shows a draft, the operation fails with a
 structured error naming the `ready-read-back` step and stating that the title was already edited.
 
 On Gitea the probe reports `pullRequestTitleUpdate` when `gt pr edit` offers `--title`, and
-`pullRequestMarkReady` only when, in addition, `gt pr ready --help` documents drafts as a
-`WIP` title prefix and `gt api` offers `--include`, `--method` and `--input`, which the read-back
-needs. `pullRequestRead`,
+`pullRequestMarkReady` only when, in addition, `gt pr edit --help` lists `--ready`,
+`gt pr ready --help` documents drafts as a `WIP` title prefix and `gt api` offers `--include`,
+`--method` and `--input`, which the read-back needs. Without `--ready`, `pullRequestMarkReady` is
+unsupported and there is no fallback. `pullRequestRead`,
 `pullRequestList`, and `pullRequestUpdate` require that same `gt api` probe beside
 their subcommand flags, because all three read the raw pull-request object. GitHub states
 `pullRequestDraftCreate`, `pullRequestTitleUpdate`, and `pullRequestMarkReady` as `true`.

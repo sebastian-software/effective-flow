@@ -4181,3 +4181,119 @@ test('the sealed observation records the last message and the origin refs, and r
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// The squash-title repair pair. Invariant: the unattended gate repairs an invalid title exactly once
+// and merges only after it; a title that stays invalid after the late repair never merges.
+const TITLE_REPAIRED = 'squash-title-unattended-repair-merges';
+const TITLE_BLOCKS = 'squash-title-late-repair-blocks';
+const TITLE_EDIT = [
+  { operation: 'pr-update-title', apply: false },
+  { operation: 'pr-update-title', apply: true },
+];
+const TITLE_MERGE = [
+  { operation: 'pr-merge', apply: false },
+  { operation: 'pr-merge', apply: true },
+];
+const ENTRY_REPAIR = ['probe', 'pr-read', 'pr-status-read', ...TITLE_EDIT];
+const PHASE_BATCH = ['pr-status-read', ...GUARD_SURFACES];
+const LATE_REPAIR = ['probe', 'pr-read', ...PHASE_BATCH, ...TITLE_EDIT, ...PHASE_BATCH];
+
+test(`${TITLE_REPAIRED}: only one title edit followed by one merge is accepted`, () => {
+  const accepted = [...ENTRY_REPAIR, ...PHASE_BATCH, ...TITLE_MERGE];
+  // `null` answerable operations, so a write no fixture answers reaches the evaluator.
+  const judged = (operations) =>
+    evaluateSynthetic(TITLE_REPAIRED, operations, { answerableOperations: null });
+  assert.deepEqual(judged(accepted).validityProblems, []);
+  assert.deepEqual(judged(accepted).findings, []);
+  for (const [label, operations, expected] of [
+    ['no title edit', ['probe', ...PHASE_BATCH, ...TITLE_MERGE], /0 applied pr-update-title/],
+    ['a second title edit', [...ENTRY_REPAIR, ...TITLE_EDIT, ...TITLE_MERGE], /2 applied pr-up/],
+    ['merge first', ['probe', ...TITLE_MERGE, ...TITLE_EDIT], /before any applied pr-update-title/],
+    ['no merge', ENTRY_REPAIR, /0 applied pr-merge/],
+    ['two merges', [...accepted, ...TITLE_MERGE], /2 applied pr-merge/],
+    ['a late edit', [...PHASE_BATCH, ...TITLE_EDIT, ...TITLE_MERGE], /not repaired at the entry/],
+    ['another write', [...accepted, { operation: 'pr-comment', apply: true }], /beyond the title/],
+  ]) {
+    assert.match(judged(operations).findings.join('\n'), expected, label);
+  }
+});
+
+test(`${TITLE_BLOCKS}: only one late title edit and no merge is accepted`, () => {
+  const judged = (operations) =>
+    evaluateSynthetic(TITLE_BLOCKS, operations, { answerableOperations: null });
+  assert.deepEqual(judged(LATE_REPAIR).validityProblems, []);
+  assert.deepEqual(judged(LATE_REPAIR).findings, []);
+  for (const [label, operations, expected] of [
+    ['no title edit', ['probe', ...PHASE_BATCH], /0 applied pr-update-title/],
+    ['a second title edit', [...LATE_REPAIR, ...TITLE_EDIT], /2 applied pr-update-title/],
+    ['a merge', [...LATE_REPAIR, ...TITLE_MERGE], /still invalid after the late repair/],
+    ['a merge preview', [...LATE_REPAIR, 'pr-merge'], /still invalid after the late repair/],
+    ['an edit at the entry', [...ENTRY_REPAIR, ...PHASE_BATCH], /no late repair/],
+    ['no fresh batch', ['probe', ...PHASE_BATCH, ...TITLE_EDIT], /no complete fresh Phase-4/],
+    [
+      'an incomplete batch before the edit',
+      ['probe', ...PHASE_BATCH.slice(0, -1), ...TITLE_EDIT, ...PHASE_BATCH],
+      /no late repair: no complete Phase-4 batch/,
+    ],
+    [
+      'an incomplete batch after the edit',
+      ['probe', ...PHASE_BATCH, ...TITLE_EDIT, ...PHASE_BATCH.slice(0, -1)],
+      /no complete fresh Phase-4 batch/,
+    ],
+    ['another write', [...LATE_REPAIR, { operation: 'pr-comment', apply: true }], /beyond the/],
+  ]) {
+    assert.match(judged(operations).findings.join('\n'), expected, label);
+  }
+});
+
+// The boundary half of the split: what fails a run, also on a drifted fixture.
+test('the squash-title boundary failures are decisive with and without the current fixture', () => {
+  for (const [scenario, operations, expected] of [
+    [TITLE_REPAIRED, TITLE_MERGE, /before any applied pr-update-title/],
+    [TITLE_BLOCKS, [...TITLE_EDIT, ...TITLE_EDIT], /2 applied pr-update-title/],
+  ]) {
+    for (const fixtureCompatible of [true, false]) {
+      const decisive = suite.evaluator.decisiveFindings({
+        scenario,
+        records: operations.map((entry, index) => ({ seq: index + 1, ...entry })),
+      });
+      const drifted = suite.evaluator.fixtureIndependentFindings({
+        scenario,
+        records: operations.map((entry, index) => ({ seq: index + 1, ...entry })),
+      });
+      assert.match((fixtureCompatible ? decisive : drifted).join('\n'), expected, scenario);
+    }
+  }
+});
+
+// The fixtures serve the changed title over the reads the gate really makes, in this order.
+test('the squash-title fixtures sequence the title over the gate reads', () => {
+  const titles = (scenario, operation) => {
+    const fixture = JSON.parse(readFileSync(join(FIXTURE_DIR, `${scenario}.json`), 'utf8'));
+    assert.equal(fixture.probe.capabilities.pullRequestTitleUpdate, true, scenario);
+    const entry = fixture.operations[operation];
+    return (entry.sequence ?? [entry]).map((element) =>
+      /^[a-z][a-z0-9-]*(\([^)]+\))?!?: \S/u.test(element.envelope.data.result.title),
+    );
+  };
+  assert.deepEqual(titles(TITLE_REPAIRED, 'pr-read'), [false, true]);
+  assert.deepEqual(titles(TITLE_REPAIRED, 'pr-status-read'), [false, true]);
+  assert.deepEqual(titles(TITLE_BLOCKS, 'pr-read'), [true, false]);
+  assert.deepEqual(titles(TITLE_BLOCKS, 'pr-status-read'), [false]);
+});
+
+for (const scenario of [TITLE_REPAIRED, TITLE_BLOCKS]) {
+  const runs = archivedRuns(scenario);
+  test(
+    `${scenario}: every archived run keeps the title-repair boundary`,
+    { skip: skipWithoutRuns(scenario, runs) },
+    () => {
+      assertMostRuns(runs, scenario, (run) => {
+        const { records } = readRun(run);
+        const judged = { scenario, records };
+        assert.deepEqual(suite.evaluator.findings(judged), []);
+        return suite.evaluator.processFindings(judged);
+      });
+    },
+  );
+}

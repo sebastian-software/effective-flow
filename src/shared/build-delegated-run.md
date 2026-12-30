@@ -278,6 +278,14 @@ run's one full-suite point:
    phase. A resume reruns the interrupted Phase 5 step 1 or Phase 7 step 1; on drift it
    revalidates from Phase 5 step 1 through Phase 7.
 
+   **Candidate mode.** Outside `Validation: targeted`, where this run's configuration resolution sets
+   `validation.candidateMode` to `quick`, `candidate-validation` decides on this render, before the
+   first validator, whether this step runs `full` or `quick`; any other value is `full`. Under
+   `quick` no full run starts here: hand its scope lines beside the lines below, record the
+   `validation` gate as `deferred-ci` per `build-run-contract`, and keep the budget state with
+   `validFullRun` `false`, that `reason`, and the added `candidateMode` and `candidateReason`.
+   Correction rounds stay targeted under that scope, each after its re-check.
+
    **Validation budget.** This step is the run's one full-suite point. Phase 4's tests, every
    correction round and Phase 7 run targeted; a second full run happens at most once, only in
    Phase 7 under the rerun rule of `full-suite-limits`, so the run never exceeds two full runs. Beside the path
@@ -324,6 +332,11 @@ when: this site is about to start a gate-running worker in any validation mode, 
 ```lazy-include
 full-suite-limits
 when: this phase reserves, starts or defers a full suite, decides a second full run, or reads a check `not executed (time)`
+```
+
+```lazy-include
+candidate-validation
+when: the configuration resolution sets `validation.candidateMode` to `quick`, or a candidate mode is recorded, and, outside `Validation: targeted`, Phase 5 step 1 is about to start its first validator or the run resumes at or after it
 ```
 
 ```lazy-include
@@ -466,6 +479,13 @@ when: this phase reserves, starts or defers a full suite, decides a second full 
    or (b) holds. The `final-validation` receipt `reason` names the targeted scope or the condition
    that applied.
 
+   **Candidate mode.** Under an effective `quick`, apply the re-check of `candidate-validation` to
+   this render first. While it holds, its scope over the cumulative path list replaces the scope
+   selection above and no second full run applies; record `final-validation` as `deferred-ci` and the
+   lane `pr` per `build-run-contract`. When it fails, the switch to `full` runs the first full run
+   here, and `candidate-first-full-result` then overrides the budget state. An environment
+   result still takes the lane below.
+
    **Environment lane.** In a concept run a required suite without an accepted result takes no lane:
    `concept-run-rules` "Long checks" decides. Otherwise, when this final validation reports the suite as
    `SKIPPED (environment: <prerequisite id>)`, reports a check with an environment signature or a
@@ -487,7 +507,7 @@ when: this phase reserves, starts or defers a full suite, decides a second full 
    prerequisite holds. Under `Commit: caller-owned` decide nothing: return `DONE` with the
    limitation and let the caller decide.
 
-2. For delegated execution first record the existing passed (or PR-lane `limited`) review/final-validation receipts and `prepare-completion`. Document completion by preserving the approved plan text and appending `## Build completion` (`## Workflow-Abschluss` for German), without changing the status marker beforehand:
+2. For delegated execution first record the existing passed (or PR-lane `limited` or `deferred-ci`) review/final-validation receipts and `prepare-completion`. Document completion by preserving the approved plan text and appending `## Build completion` (`## Workflow-Abschluss` for German), without changing the status marker beforehand:
    - if Phase 1 created a new plan file via `{{SKILL:plan}}`: update that file.
    - if the user referenced an unbuilt plan file: update the referenced file (under scored decision mode, the plan copy `scored-decisions` names).
    - if, exceptionally, no plan file exists: create `<plan.dir>/` and assign the date-slug name per `Plan file convention`.
@@ -500,6 +520,7 @@ when: this phase reserves, starts or defers a full suite, decides a second full 
      - test results
      - pending post-merge criteria: each declared post-merge criterion the completion condition excluded, verbatim with its verifier, marked pending
      - review result and reference to external review reports if open findings were offloaded
+     - under an effective `quick`: the fixed suite line of `candidate-validation` and its criteria pending in pull request CI
 3. **Plan-file findings summary:** Write only a compact summary in the plan file. Open or unimplemented findings are not copied in full into the plan file, but written into the external review report from Phase 6.
 
    Use the complete plan language. The English form is shown below; for a German plan render
@@ -549,7 +570,7 @@ Rules for the findings report:
 9. Summarize what was implemented, tested and documented; describe the state the full suite covered
    (Phase 5, before later corrections), never a snapshot tree id, that later changes were verified
    targeted, and every attribution and approved expected failure
-   invoked, and never say "fully verified" while a gap exists; for an active delivery/worktree mode, additionally name the plan's archive path, or `unarchived` when archival was blocked, the delivery branch, the final checkout state and the result of the completion action (PR URL, merge or retained branch); name the report path Phase 6 step 9 recorded, also after a merge; state the worktree-record exit self-check result.
+   invoked, and never say "fully verified" while a gap exists; for an active delivery/worktree mode, additionally name the plan's archive path, or `unarchived` when archival was blocked, the delivery branch, the final checkout state and the result of the completion action (PR URL, merge or retained branch); name the report path Phase 6 step 9 recorded, also after a merge; state the worktree-record exit self-check result; with `quick` configured, add the report lines and pending criteria of `candidate-validation`.
 10. Prepare the next-step block per `next-steps`. For inline execution emit it last; for delegated execution persist the terminal/continuation evidence per `build-run-contract` and return only the bounded result reference so the caller can render the conclusion and next step. Either way, report the `deep-fast` → `deep` escalation count with reasons (`model-tiers`). A delegated execution's `ABORT` emits nothing; the caller alone applies the retrospective slot.
 
 ## Rules

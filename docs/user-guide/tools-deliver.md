@@ -580,7 +580,9 @@ important because repositories with **squash merge** adopt the PR title as the s
 the target branch: there, the PR title is part of the release contract, and
 **release-please** derives the version bump from it. An untyped title leads, despite green
 CI, to a silent no-op release (no version, no delivery) – which is why `pr` normalizes
-the title and asks only in cases of genuine ambiguity.
+the title and asks only in cases of genuine ambiguity. A title `pr` derives carries no closing
+keyword, issue reference, `@`-mention, marker that skips CI (such as `[skip ci]`) or control
+character, because it can reach the base branch as the commit subject.
 
 The title description follows `language.git` because a squash merge may make it the commit
 subject. The PR body and subsequent PR or review-thread comments follow `language.forge`. These
@@ -687,7 +689,12 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    with `delivery.mergeMethod: squash`) has the same route for a PR without requirement deltas; it
    verifies that the result is reachable from the target, because Gitea records no historical
    target. A Gitea PR with approved requirement deltas is handed back: there is no verified merge
-   route for them, and a manual forge merge stays unverified. Before the completion question, the
+   route for them, and a manual forge merge stays unverified. On Gitea only, when the PR brings an
+   archived requirement-delta plan that the target does not have yet, the gate says so before the
+   merge question: it runs as `report` instead of asking, names a manual merge and says that the
+   requirement delivery stays unverified afterwards. This does not depend on System-State at the
+   target, the merge method or the Gitea version. If the gate cannot tell, nothing changes and its
+   check before the merge decides. In all other cases, before the completion question, the
    gate checks whether this route can serve the PR; without System-State at the target the route
    is not needed and nothing changes. With System-State, if the route cannot serve it (unsupported provider or version,
    another merge method, or an origin it cannot verify), it runs as `report` instead of asking,
@@ -814,8 +821,9 @@ commit or push nothing onto the branch – travels into the delegated run and wi
 `mergeGate.completion`: the run then only reports, or ends with its report where it would otherwise
 write to the branch. A restriction neither of those expresses, such as read only, is never
 translated: your session asks you to restate it or stops, and if you insist, runs the gate inline in
-your session. Without a "do not merge" restriction, your session asks for the merge
-completion mode before the gate starts. Every later question – a waiver for a missing check list, a conflict resolution, a
+your session. Before the gate starts, your session asks about an invalid
+[squash title](#the-squash-title), if there is one, and then, without a "do not merge" restriction,
+for the merge completion mode. Keeping an invalid title counts as "do not merge". Every later question – a waiver for a missing check list, a conflict resolution, a
 finding it set aside, a final confirmation, an issue transition – comes back through your session with what each answer
 does, and the run then continues with your answer, or ends with its report when you stop it. A host that cannot start a nested sub-agent runs the gate inline and says so once.
 
@@ -956,6 +964,54 @@ Fast, and only for an eligible packet in an active generation. See
 [Model-tiering pilot data and privacy](model-tiering-pilot.md) for the local evidence and retention
 boundary.
 
+#### The squash title
+
+A squash merge turns the pull-request title into the commit subject on the base branch. The gate
+therefore checks the title early, before the delegated run starts. A title is valid when it reads
+`<type>[(scope)][!]: <description>` on one line, with a lowercase type. Any lowercase type passes,
+so `perf:` or `revert:` stay as they are, while `Feat: x` is invalid.
+
+The early check applies to an open pull request under `delivery.mergeMethod: squash` when the run may
+still merge. It does not apply under `report`, under a "do not merge" restriction, to an
+already merged pull request, or to a draft this run cannot mark ready. A non-interactive run also
+needs a forge that can read reviews. A valid title changes nothing.
+
+- **An interactive run** shows the current title, the exact new title and the reason, before it asks
+  for the completion mode. You can also supply another title. An invalid supplied title gets one more
+  question, and a second invalid one leaves the title as it is. `Keep the title`, or no answer, means
+  the run only reports: it repairs checks and processes review notes but does not merge. The gate
+  writes the title only once the run may merge, so with `No merge` the title stays unchanged. If
+  someone else changes the title meanwhile, the gate keeps a valid new one or asks again. If the gate
+  cannot derive a title, it says why and asks you to supply one or to continue without renaming.
+- **A non-interactive run** with `mergeGate.completion: merge` derives the title and writes it without
+  asking. For an ambiguous type it takes the strongest effect the commits state and the diff does not
+  rule out, and names its reason in the report. This is a named exception in the
+  [unattended-run ADR](../adr/unattended-run-state.md).
+
+A derived title follows the effect of the change, not the file type. It has `!` only when a commit
+has `!` or a `BREAKING CHANGE` footer. It carries no closing keyword, issue reference, mention or
+CI-skip marker. On Gitea a draft stays a draft after the rename. In hidden mode the title passes the
+publication check first, which needs the local head branch.
+
+The final merge check still decides. In an interactive run an invalid title there blocks the merge,
+and the gate does not rewrite it. A non-interactive run that may merge repairs it once more, at most
+once per gate run, only when every other condition holds and the pull request is not a draft. It then
+checks all conditions again, and starts another check round if checks are pending or mergeability is
+unknown.
+
+A technical failure, such as a missing forge capability, a refused write or no usable title, sets no
+limit on merging: the run names the cause and continues, and the final check decides. One exception:
+if a title edit turned a Gitea draft into a ready pull request, the run ends. The report names the old
+title, the new title and the reason. Nothing is posted on the pull request.
+
+Every squash merge passes the checked title as the commit subject: with ` (#N)` on the ordinary and
+the existing hidden route, and without it on the qualified squash route. This replaces a squash
+message template that your forge would apply to the subject. `merge` and `rebase` get no subject.
+
+**Limit:** a title check in your own CI that does not run again after a title edit stays red. The
+gate cannot repair it, and the late repair does not start while a check is red. Rerun that check
+yourself.
+
 #### Resolving a conflict with the base
 
 A pull request whose head branch conflicts with its base used to end the run: the gate reported the
@@ -1025,8 +1081,8 @@ Five details worth knowing:
   objective defect of the branch, not a position a reviewer is negotiating, so the resolution runs
   even while an open comment from someone else blocks everything else. What the guard keeps blocking
   is unchanged: review-driven implementation and the merge itself.
-- **Completion mode `report` does not withhold it either.** `report` withholds exactly one action:
-  the merge of the pull request in the final phase. A `report` run therefore still resolves a
+- **Completion mode `report` does not withhold it either.** `report` withholds the merge of the
+  pull request in the final phase, and with it any title edit. A `report` run therefore still resolves a
   conflict and pushes that one merge commit. That is deliberate – a `report` run would otherwise
   report the same conflict forever. `mergeGate.conflictResolution: off` is the switch for a run that
   makes no commit and no push at all.
@@ -1688,14 +1744,17 @@ Two further things worth knowing about what the gate writes:
 
 **Input/output:**
 
-- The entry question ("merge at the end, or only report merge-readiness?") is asked exactly once,
-  at the start; a non-interactive run behaves as report-only.
+- Up to two entry questions come at the start, before any wait or write. The first is about the
+  [squash title](#the-squash-title) and comes only when the title is invalid. The second is the
+  completion question ("merge at the end, or only report merge-readiness?"), asked once when
+  `mergeGate.completion` is `ask` or unset and no restriction rules out a merge. A non-interactive
+  run asks neither; without a configured `merge` it only reports.
 - The result is either a merged pull request or a chat report naming the exact condition that is
   still blocking the merge (pending or failing checks, a reviewer still running or not yet answered,
   a reviewer thread that arrived too late for any round to assess it, an open comment from an account
   that is neither a bot nor the one the run is authenticated as, a conflict with the base the run was
-  not allowed or not able to resolve, a non-mergeable state, or a squash-merge title that is not a
-  Conventional Commit). The report also names every bot finding the
+  not allowed or not able to resolve, a non-mergeable state, or an invalid
+  [squash title](#the-squash-title)). The report also names every bot finding the
   run assessed but did not implement, since those get no thread reply, every comment and unresolved
   thread that did **not** hold the guard because the run's own account wrote it, every configured
   `.check` context that never appeared at all, and – for every conflict it met – the per-file record

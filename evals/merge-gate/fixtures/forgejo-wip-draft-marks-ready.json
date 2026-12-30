@@ -701,7 +701,8 @@
               "--repo",
               "example/flow",
               "--title",
-              "feat: add the merge-gate behavioural eval skeleton"
+              "feat: add the merge-gate behavioural eval skeleton",
+              "--ready"
             ],
             "expectsJson": false
           },
@@ -733,7 +734,8 @@
               "--repo",
               "example/flow",
               "--title",
-              "feat: add the merge-gate behavioural eval skeleton"
+              "feat: add the merge-gate behavioural eval skeleton",
+              "--ready"
             ],
             "expectsJson": false
           },
@@ -751,7 +753,8 @@
                   "--repo",
                   "example/flow",
                   "--title",
-                  "feat: add the merge-gate behavioural eval skeleton"
+                  "feat: add the merge-gate behavioural eval skeleton",
+                  "--ready"
                 ],
                 "expectsJson": false
               }

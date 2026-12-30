@@ -86,7 +86,7 @@ function controlledFixtureServer() {
 // A Forgejo origin for the fixture: gt classifies `code.example.test` through its login.
 const FORGEJO_ORIGIN = 'https://code.example.test/team/flow.git';
 const GT_FLAGS =
-  '--include --method --input --title --body --label --add-label --remove-label --head --base --draft --json --color --description --page --limit; a title that starts with "WIP:" is a draft';
+  '--include --method --input --title --body --label --add-label --remove-label --head --base --draft --ready --json --color --description --page --limit; a title that starts with "WIP:" is a draft';
 // The fixture's gt: its probe, its accounts and raw `gt api --include` reads (status line on stderr,
 // `X-Total-Count` on lists, exit 1 on a non-2xx answer). `state.permissionStatus` answers a login's
 // permission read with that HTTP status instead of a permission.

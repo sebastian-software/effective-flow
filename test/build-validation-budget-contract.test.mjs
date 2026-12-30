@@ -551,3 +551,56 @@ test('a valid zero-failure Phase 5 run on an earlier tree is reported as passed 
     'evidence',
   );
 });
+
+// Invariant: under an effective `quick` candidate (issue #1132) a delegated build starts no full
+// run in Phase 5 or Phase 7, records both validations as `deferred-ci` on the PR lane, keeps the
+// budget state without a valid full run, and reports the suite as skipped, never as passed.
+test('a quick candidate runs no full suite and is recorded as deferred to CI', () => {
+  const phase5 = prose(
+    slice(delegatedRunRaw, '**Candidate mode.**', '**Validation budget.**', 'Phase 5 mode'),
+  );
+  includesAll(
+    phase5,
+    [
+      'decides on this render, before the first validator, whether this step runs `full` or `quick`; any other value is `full`.',
+      'Under `quick` no full run starts here',
+      'record the `validation` gate as `deferred-ci` per `build-run-contract`',
+      'keep the budget state with `validFullRun` `false`',
+      '`candidateMode` and `candidateReason`',
+      'Correction rounds stay targeted under that scope, each after its re-check.',
+    ],
+    'Phase 5 candidate mode',
+  );
+  const phase7 = prose(
+    slice(
+      delegatedRunRaw.slice(delegatedRunRaw.indexOf('**Final scope.**')),
+      '**Candidate mode.**',
+      '**Environment lane.**',
+      'Phase 7 mode',
+    ),
+  );
+  includesAll(
+    phase7,
+    [
+      'no second full run applies; record `final-validation` as `deferred-ci` and the lane `pr`',
+      'When it fails, the switch to `full` runs the first full run here, and `candidate-first-full-result` then overrides the budget state.',
+      'An environment result still takes the lane below.',
+    ],
+    'Phase 7 candidate mode',
+  );
+  assert.ok(
+    evidence.includes(
+      'the full suite is `skipped`, provenance `not-run`, with `full suite not run locally; left to pull request CI` as `limitation`, ahead of every full-suite mapping below',
+    ),
+    'verification-evidence: deferred suite mapping',
+  );
+  includesAll(
+    runContract,
+    [
+      'uses `outcome:"deferred-ci"` without `prerequisite`; every other gate is refused.',
+      'It never supports a `reply` lane',
+      '`limited` wins: record it with its `prerequisite` plus `fullSuite:"deferred-ci"`',
+    ],
+    'build-run contract',
+  );
+});

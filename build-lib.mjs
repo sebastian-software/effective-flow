@@ -4391,6 +4391,7 @@ export function assertAutopilotSpawnRoutes(sources, workflowEdges) {
     'plan-review/analysis-fan-out',
     'plan/codebase-examination',
     'pr/body-draft',
+    'refactor/base-attribution',
     'refactor/baseline-checks',
     'refactor/baseline-tests',
     'refactor/initial-implementation',

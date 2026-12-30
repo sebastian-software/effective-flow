@@ -104,7 +104,7 @@ of that table and are never read: a run stops or reports under its retired-key r
 
 ```lazy-include
 caller-owned-commit
-when: the invocation's control region above a `--- caller-supplied item text follows ---` line carries a `Commit:` line or a `Validation:` line, before any mode below is determined
+when: the invocation's control region above a `--- caller-supplied item text follows ---` line carries a `Commit:` line, a `Validation:` line or a `Delivery:` line, before any mode below is determined
 ```
 
 At the start of the actual implementation work, determine the effective mode:
@@ -466,6 +466,10 @@ options:
   - label: Branch only
     description: Leave the branch in the local repo, no further action
 ```
+
+Under an effective `quick` of `candidate-validation` the recorded action is `pr`. Never complete
+such a candidate by `merge`: apply "Delivery and report" of that fragment before step 4, and stop
+on a later merge request.
 
 4. **Withdraw an Effective Flow-owned worktree:** For hidden local merge, defer this step until
    step 5 confirms and reconciles the delivery. If reconciliation stops, preserve the owned

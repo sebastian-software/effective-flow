@@ -125,8 +125,8 @@ when: Entry step 4 has validated the fresh snapshot, before Entry step 5 or the 
 ```
 
 5. **Completion source.** Except in observer-only mode, read `mergeGate.completion` yourself and
-   apply Phase 0 step 3. A `no-merge` limit, which the caller also passes when its forge squash
-   eligibility resolved `report`, resolves `report` there before anything else in this step and
+   apply Phase 0 step 3. Its squash title check never runs here. A `no-merge` limit, which the
+   caller also passes when its forge squash eligibility resolved `report`, resolves `report` there before anything else in this step and
    skips the eligibility call; so does an `unsupported` eligibility of this run's own call. Neither
    the configuration conflict nor a missing `Completion answer:` then returns `ABORT`.
    A configured `merge` or `report` together with a passed `Completion answer:`
@@ -203,9 +203,9 @@ authority limits; a worker that cannot honor it returns `ABORT`.
   with its report and Phase 6, names the limit as the blocking condition, and makes no commit, no
   push and no merge. That covers trigger (b) and trigger (c) of Phase 2 step 1 exactly as trigger (a), while the
   ancestry check's fetch, which updates refs and touches no branch, stays permitted under
-  `no-branch-writes` and in `report` mode. It withholds no write outside the head branch: a bot trigger comment, the
-  confirmed `pr-mark-ready` of "Draft ready for review" and Phase 5.5's `issueClose` stay governed
-  by their own rules.
+  `no-branch-writes` and in `report` mode. It withholds no write outside the head branch: a bot
+  trigger comment, the squash title edit, the confirmed `pr-mark-ready` of "Draft ready for review"
+  and Phase 5.5's `issueClose` stay governed by their own rules.
 
 ## `effective-delivery` stays out of this run
 
@@ -652,6 +652,8 @@ gate run inline generates it at the start. Use
   any qualifying sighting reported a check list. Append or merge this record after every applicable
   fresh read and never shorten it from a later snapshot
 - the merge preconditions verified in Phase 4 and the merge result or the blocking condition
+- the late title repair, once per gate run, recorded before its write: the old title, the new title
+  with its reason, and the result
 - per "Draft ready for review": every `merge-proof-local` result, the class with its blocker count
   and `appendixTrust`, why no question was posed or the answer, and the ready step's result
 - per Phase-4 evaluation, condition 12's helper result, its error code or hidden mode; the
@@ -720,8 +722,8 @@ when: the forge preflight reports both `reviewThreadReplies` and `reviewThreadRe
 checks repaired through `{{SKILL:iterate}}`, brings the head branch forward under any trigger
 of Phase 2 step 1, posts a configured bot trigger where a bot has **not started**, has the bot
 threads answered and resolved through `{{SKILL:iterate}}`, and – where the head branch conflicts with its base and `mergeGate.conflictResolution` allows it – resolves that
-conflict and pushes the resulting merge commit. `report` withholds exactly one action: the merge in
-Phase 5. What differs is the ending, not the work.
+conflict and pushes the resulting merge commit. `report` withholds only the merge in Phase 5 and the
+squash title edit that prepares it. What differs is the ending, not the work.
 
 **The conflict resolution is explicitly among the things `report` does not withhold**, and that is a
 deliberate cost rather than an oversight: a run the operator asked only to _report_ still writes one
@@ -729,7 +731,7 @@ semantic merge commit onto the head branch. The alternative is worse in practice
 would otherwise report the same conflict forever, which is the very state the operator invoked the
 gate to clear. An operator who wants no commit and no push at all in such a run sets
 `mergeGate.conflictResolution: off`, which is the switch for exactly that, instead of giving this
-rule a second exception.
+rule another exception.
 
 ### Phase 1: Read the state fresh and set the human-comment guard once
 
@@ -1293,6 +1295,10 @@ precedence over a condition 2 that only still-pending checks leave unmet, which 
 any other unmet condition still ends the run. Its `missing` wait and the evaluation after it
 happen once per round and open no round; the `pending` route below starts a counted Phase-2 round.
 
+**The title-repair return.** In the Phase-4 batch that follows a late title repair, checks pending
+again, or condition 3 unmet solely because mergeability is absent or `UNKNOWN`, start a new Phase-2
+round, counted like any other. Any other unmet condition still ends the run.
+
 **The ready-step return** of "Draft ready for review" starts a Phase-2 round, counted like any
 other, and is that subsection's only exception to ending the run. On an unqualified merge state `BEHIND` – which
 starts it as its step 7 states – that round's trigger (a) brings
@@ -1377,6 +1383,7 @@ review surfaces, merge its candidates into the wisdom record, and evaluate every
 four results; never evaluate a partial batch. Any unmet condition ends the run with a report naming
 exactly that condition, and merges nothing – with the exceptions condition 11 states for itself,
 the counted Phase-2 round beside a confirmation gap (`concept-delivery`),
+condition 9's late title repair and the title-repair return of "Round accounting",
 the ready-step return of "Draft ready for review" – pending checks or bots, absent or `UNKNOWN`
 mergeability, or an unqualified merge state `BEHIND`, as its step 7 states –
 which starts a new Phase-2 round, and the
@@ -1433,12 +1440,15 @@ the draft-ready path, including a new batch after marking ready; only a confirma
 8. `VERIFIED_HEAD_SHA` is set and the freshly read head SHA equals it. An unset value means no
    Phase-2 round ever completed, or a Phase-3 restart discarded it: that is a blocking condition,
    never a reason to verify the merge against the head just read;
-9. for `delivery.mergeMethod: squash`, the pull-request title parses as a Conventional Commit
-   (`<type>[(scope)][!]: <description>`). On a squash merge the title becomes the subject of the
-   single commit and is therefore the release signal; an untyped title would silently drop the
-   change from the changelog. Report the invalid title as the blocking condition – do not rewrite it
-   here. While the draft trigger of "Draft ready for review" holds, check the classification's
-   `readyTitle` instead of the read title.
+9. for `delivery.mergeMethod: squash`, the title this batch's `pr-status-read` states is **valid** as
+   Phase 0 step 3 of `{{SKILL:merge-gate}}` defines it. On a squash merge the title becomes the
+   subject of the single commit and is therefore the release signal; an untyped title would silently
+   drop the change from the changelog. While the draft trigger of "Draft ready for review" holds,
+   check the classification's `readyTitle` instead of the read title. Report an invalid title as the
+   blocking condition and do not rewrite it, except for one **late title repair**: where the run is
+   non-interactive, its mode is `merge`, the pull request is not a draft, every other condition holds
+   and the wisdom file records no late title repair, apply "Late repair" of
+   `merge-gate-squash-title`;
 
 10. when the `mergeGate.bots` row is absent, the empty default produces no configured-reviewer verdict
     and this condition is satisfied. Otherwise apply
@@ -1553,6 +1563,11 @@ when: a Phase-4 evaluation's fresh read states `checksReported: false`
 ```
 
 ```lazy-include
+merge-gate-squash-title
+when: condition 9 calls for the late title repair
+```
+
+```lazy-include
 merge-gate-draft-ready
 when: a fresh Phase-4 read states `draft: true`, condition 3's mergeable half holds and all conditions other than 3, 9 and 12 hold, a confirmation gap of condition 13 counting as held, or this run is re-evaluating its ready step
 ```
@@ -1579,10 +1594,10 @@ If all Phase-4 conditions hold, apply the requirement-delta merge-route decision
 batch before reporting readiness or making any `pr-merge` call. On the remaining hidden route,
 apply "Hidden delivery" and hand back a pending or unverified delivery before a forge merge preview.
 In mode `report`, or when any Phase-4 condition failed, report the exact unmet condition and perform
-no merge. In mode `report` that is the only thing withheld: the repairs, any conflict resolution and
-its pushed merge commit, any bot trigger Phase 3 posted, and the delegated `{{SKILL:iterate}}` rounds
-of the earlier phases have already happened, and the run ends by reporting whether the pull request
-is merge-ready and what a merge run would still need.
+no merge. Mode `report` withholds only what "`report` scopes the merge, not the run" names: the
+repairs, any conflict resolution and its pushed merge commit, any bot trigger Phase 3 posted, and
+the delegated `{{SKILL:iterate}}` rounds of the earlier phases have already happened, and the run
+ends by reporting whether the pull request is merge-ready and what a merge run would still need.
 
 For the qualified route, run `forge-squash-merge` then `forge-squash-verify` under "Qualified forge
 squash". Retain both results for Phase 6, including a failure before a claim. Only a verified
@@ -1591,7 +1606,9 @@ request. Report a definitive policy refusal as policy, even when the verifier re
 
 The following steps apply to the existing routes. On the eligible merge path call `pr-merge` with
 `delivery.mergeMethod` and `VERIFIED_HEAD_SHA` as the expected head outside hidden mode.
-Inspect the dry-run preview and repeat with `--apply`.
+For `squash` also pass the **pinned subject** as `payload.subject`: the title condition 9 checked
+plus ` (#<PR number>)`, unless it already ends with that suffix. Pass no subject for `merge` or
+`rebase`. Inspect the dry-run preview and repeat with `--apply`.
 On the remaining hidden route use only `pending-merge` as specified in "Hidden delivery", which holds its lock
 from the fresh local evidence check through mutation.
 
@@ -1748,6 +1765,7 @@ when: Phase 6 step 1 is about to remove this run's temporary files on a final ex
 
    - the rendered `wait` slot on a final host-pr-watch report-and-stop;
    - the merge result, or the precise blocking condition – for a stale reviewer verdict, the fragment's stale-verdict item;
+   - for a title repair, late or at the entry of an inline run, the line under "Report" in `merge-gate-squash-title`;
    - for a draft, the wisdom record of "Draft ready for review", and after a ready step without a
      merge, that the pull request is ready for review but not merged;
    - condition 12: in hidden mode that it did not apply; otherwise, where `merge-gate-plan-closeout`
@@ -1755,7 +1773,8 @@ when: Phase 6 step 1 is about to remove this run's temporary files on a final ex
    - condition 13's checked OID pair, affected status and System-State classification, failure
      and repair, or its local evidence outcome. For a qualified squash report the durable verdict
      and facts under "Qualified forge squash", including a known merge even when delivery is
-     blocked. Name a forge policy refusal as policy, and a route refusal as `unqualified-merge-route`;
+     blocked. Name a forge policy refusal as policy, and a route refusal as `unqualified-merge-route`,
+     except where "Gitea delta report" in `requirement-deltas` sets the reason and repairs;
      a Gitea delta block carries the Gitea notice of that section, and a loaded `concept-delivery` adds
      its "Report" items.
    - after a confirmed merge, the lifecycle receipt result — absent (with the outcome of
@@ -1860,6 +1879,8 @@ when: Phase 6 step 1 is about to remove this run's temporary files on a final ex
   a consumed relayed answer; never in a non-interactive run, and never for a draft its step 3
   excludes. That confirmed `pr-mark-ready` is
   a forge write of its own, outside the discussion and head-branch bounds above.
+- Edit the pull-request title only through `merge-gate-squash-title`, a forge write of its own like
+  the ready step: at entry, or once under condition 9; never from a relayed run.
 - This workflow holds **no lock of its own**: `{{SKILL:iterate}}`'s commit mutex protects the index,
   two concurrent gate runs on one pull request could both wait, and that is out of scope – the merge
   SHA guard makes the second merge fail closed rather than duplicate work.
@@ -1872,9 +1893,9 @@ when: Phase 6 step 1 is about to remove this run's temporary files on a final ex
   confirmation", never where the resolved completion mode is not `merge`; a decline, an unanswered
   question, and a non-interactive delegated run each end the run with a report.
 - Count an `implemented` body finding only where the head moved in that round.
-- `report` withholds the merge and nothing else: repairs, the conflict resolution with its pushed
-  merge commit, the bot trigger, and the delegated `{{SKILL:iterate}}` rounds still run, unless a
-  `no-branch-writes` caller limit withholds them per "Caller limits".
+- Mode `report` follows "`report` scopes the merge, not the run": repairs, the conflict resolution
+  with its pushed merge commit, the bot trigger, and the delegated `{{SKILL:iterate}}` rounds still
+  run, unless a `no-branch-writes` caller limit withholds them per "Caller limits".
 - After a pilot observation reservation, no controlled or exceptional path returns before the
   observation finalizer has run exactly once. Observation or pilot-control failure never changes
   the merge/report result and never activates an execution profile.

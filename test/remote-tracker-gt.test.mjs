@@ -84,7 +84,7 @@ function gtApi(status, body, headers = {}) {
 
 const GENERIC_HELP =
   'Flags: --include --method --input --header --title --body --head --base --draft --label ' +
-  '--add-label --remove-label --json --page --limit --repo --host --color --description';
+  '--add-label --remove-label --json --page --limit --repo --host --color --description --ready';
 const PR_READY_HELP =
   'Mark a pull request ready. Gitea treats a pull request as a draft while its title starts ' +
   'with "WIP:" or "[WIP]".';
@@ -110,7 +110,9 @@ function createGt(options = {}) {
     if (args.at(-1) === '--help') {
       const name = args.slice(0, -1).join(' ');
       if (name === 'api' && options.apiHelp !== undefined) return options.apiHelp;
-      const help = name === 'pr ready' ? (options.prReadyHelp ?? PR_READY_HELP) : GENERIC_HELP;
+      let help = GENERIC_HELP;
+      if (name === 'pr ready') help = options.prReadyHelp ?? PR_READY_HELP;
+      if (name === 'pr edit') help = options.prEditHelp ?? GENERIC_HELP;
       return { status: 0, stdout: help, stderr: '' };
     }
     if (args[0] === 'auth') {
@@ -1341,4 +1343,107 @@ test('a 401 from gt stays a part error of the Gitea snapshot, never AUTH_FAILED'
   assert.equal(runner.gt('auth').length, 1, 'the probe ran');
   assert.equal(snapshot.data.parts['viewer-read'].error.code, 'COMMAND_FAILED');
   assert.equal(snapshot.data.parts['pr-read'].ok, true);
+});
+
+// --- the draft state lives in the title (issue #1135) -------------------------------------------
+
+const DRAFT_PREFIX = /^(?:WIP:|\[WIP\])\s*/i;
+
+// Pull request 12 behind a `gt` 2.1.0 that keeps its title: `pr edit --title` on a draft restores
+// `WIP: ` unless the new title already has a prefix or `--ready` is given, which strips it. Every
+// read computes `draft` from the stored title, as Gitea does.
+function createDraftGt(options = {}) {
+  const stored = { title: 'WIP: feat: add the gate' };
+  const isDraft = () => DRAFT_PREFIX.test(stored.title);
+  const runner = createGt({
+    ...options,
+    commands: {
+      'pr edit': ({ args }) => {
+        const title = flagValue(args, '--title') ?? stored.title;
+        if (args.includes('--ready')) stored.title = title.replace(DRAFT_PREFIX, '');
+        else if (isDraft() && !args.includes('--draft') && !DRAFT_PREFIX.test(title)) {
+          stored.title = `WIP: ${title}`;
+        } else stored.title = title;
+        return { status: 0, stdout: '', stderr: '' };
+      },
+    },
+    routes: {
+      'GET repos/team/flow/pulls/12': (request) =>
+        gtApi(200, pull({ title: stored.title, draft: isDraft() }))(request),
+    },
+  });
+  return { runner, stored, isDraft };
+}
+
+// Invariant: marking a Gitea draft ready ends the draft in one edit that carries the final title
+// and `--ready`, confirmed by one read, with no second write.
+test('pr-mark-ready ends the draft of a gt that restores the WIP prefix', async () => {
+  const { runner, stored } = createDraftGt();
+  const envelope = await executeOperation(
+    'pr-mark-ready',
+    { repository, number: 12, payload: { title: 'feat: publish the plan' } },
+    apply(runner),
+  );
+  assertOk(envelope);
+  assert.equal(envelope.data.result.ready, true);
+  assert.equal(stored.title, 'feat: publish the plan');
+  assert.equal(runner.calls.length, 2, 'one edit and one read, no other call');
+  const [edit, read] = runner.calls;
+  assert.deepEqual(edit.args.slice(0, 2), ['pr', 'edit']);
+  assert.equal(flagValue(edit.args, '--title'), 'feat: publish the plan');
+  assert.equal(edit.args.includes('--ready'), true);
+  assert.equal(read.args[0], 'api');
+});
+
+// Invariant: a retitle under `keepDraft` leaves a draft with exactly one `WIP: ` prefix, whether or
+// not the requested title already carries one.
+test('pr-update-title with keepDraft keeps a gt draft with exactly one WIP prefix', async () => {
+  for (const title of ['feat: retitled', 'WIP: feat: retitled', '[WIP] WIP: feat: retitled']) {
+    const { runner, stored, isDraft } = createDraftGt();
+    const envelope = await executeOperation(
+      'pr-update-title',
+      { repository, number: 12, payload: { title, keepDraft: true } },
+      apply(runner),
+    );
+    assertOk(envelope);
+    assert.equal(stored.title, 'WIP: feat: retitled', title);
+    assert.equal(isDraft(), true, title);
+  }
+});
+
+// Invariant: a plain retitle never ends a draft as a side effect.
+test('pr-update-title without keepDraft leaves a gt draft a draft', async () => {
+  const { runner, stored, isDraft } = createDraftGt();
+  const envelope = await executeOperation(
+    'pr-update-title',
+    { repository, number: 12, payload: { title: 'feat: retitled' } },
+    apply(runner),
+  );
+  assertOk(envelope);
+  assert.equal(stored.title, 'WIP: feat: retitled');
+  assert.equal(isDraft(), true);
+});
+
+// Invariant: without `gt pr edit --ready` the adapter cannot end a draft, so it says so before any
+// write, while plain title edits stay supported.
+test('a gt without pr edit --ready cannot mark ready but still edits titles', async () => {
+  const options = { prEditHelp: 'Flags: --title --body --add-label --remove-label --repo' };
+  const probe = await probeProvider(unprobedRepository, createGt(options));
+  assert.equal(probe.capabilities.pullRequestMarkReady, false);
+  assert.equal(probe.capabilities.pullRequestTitleUpdate, true);
+
+  const { runner, stored } = createDraftGt(options);
+  const envelope = await executeOperation(
+    'pr-mark-ready',
+    { cwd: process.cwd(), repository, number: 12, payload: { title: 'feat: publish the plan' } },
+    { runner, apply: true },
+  );
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, 'UNSUPPORTED_CAPABILITY');
+  assert.equal(envelope.error.details.capability, 'pullRequestMarkReady');
+  assert.equal(stored.title, 'WIP: feat: add the gate');
+  assert.equal(
+    runner.gt('pr', 'edit').every((call) => call.args.at(-1) === '--help'),
+    true,
+  );
 });

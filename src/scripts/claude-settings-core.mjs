@@ -186,13 +186,14 @@ export const NEVER_ALLOWLISTED_OPERATIONS = Object.freeze([
 ]);
 
 // Every `config-resolve.mjs` operation reads only: `resolve`, and `no-ci-policy`,
-// `conflict-validation` and `review-fix-validation`, which also read one Git blob of the base
-// branch's remote-tracking ref.
+// `conflict-validation`, `review-fix-validation` and `candidate-validation`, which also read one Git
+// blob of the base branch's remote-tracking ref.
 export const CONFIG_RESOLVE_ALLOWLISTED_OPERATIONS = Object.freeze([
   'resolve',
   'no-ci-policy',
   'conflict-validation',
   'review-fix-validation',
+  'candidate-validation',
 ]);
 
 // Every `conflict-validation.mjs` operation reads only: `ci-detect` and `ci-integrity` read Git
@@ -276,6 +277,8 @@ export const REMOTE_TRACKER_READ_OPERATIONS = Object.freeze([
   'pr-list',
   'pr-status-read',
   'pr-required-policy-read',
+  'base-required-checks-read',
+  'commit-checks-read',
   'pr-checks-wait',
   'pr-wake-wait',
   'pr-draft-classify',

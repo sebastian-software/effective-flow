@@ -20,6 +20,7 @@
 - **Capacity hold**: The state of a concept-run thread that keeps its run open and tries again later because no test capacity was free. Avoid: blocker, retry, capacity pause.
 - **Decision ID**: The name `<package>-D<n>` of one scored decision of a concept run, in the report and in the archived plan. Avoid: finding ID, site ID.
 - **Security stop**: The end of unattended planning because of an externally exploitable weakness in existing code; it ends a whole concept run, or only the affected issue in Issue Buddy. Avoid: blocker, not-ready.
+- **Candidate validation mode**: Whether `build`, `fix` or `refactor` validates its change with the full local suite (`full`) or leaves that suite to pull request CI (`quick`). Avoid: test mode.
 
 ## Delivery terms
 

@@ -25,7 +25,7 @@
 - [Issue assessment rubric](../adr/issue-assessment-rubric.md) — Triage and backlog audit share item criteria, and planning readiness has a single owner.
 - [Project language policy](../adr/language-policy.md) — The project language and surface overrides determine the language of human-readable output.
 - [Mechanics helpers import owning cores](../adr/mechanics-helpers-import-owning-cores.md) — Mechanics helpers import the core that owns each rule.
-- [Merge gate conflict validation](../adr/merge-gate-conflict-validation.md) — Conflict validation uses the policy configured on the verified base.
+- [Merge gate conflict validation](../adr/merge-gate-conflict-validation.md) — CI-backed `quick` validation of conflict commits, review fixes and candidates is a base-confirmed opt-in.
 - [Merge gate coordination](../adr/merge-gate-coordination.md) — The overlap notice remains active, and direct coordination awaits host qualification.
 - [Merge gate no-CI policy](../adr/merge-gate-no-ci-policy.md) — A base-specific policy governs the case where CI reports no checks.
 - [Merging requirement deltas in the delivery branch](../adr/merging-requirement-deltas-in-the-delivery-branch.md) — Delivery checks approved requirement deltas against the pinned target and candidate.
@@ -44,7 +44,7 @@
 - [T3 delegate_task as a delegation transport](../adr/t3-delegate-task-transport.md) — The T3 transport delegates eligible worker leaves within the selected provider instance.
 - [T3 Code publication thread](../adr/t3-publication-thread.md) — T3 pull-request publication can use a dedicated thread bound to the verified delivery worktree.
 - [Top-level gate runs](../adr/top-level-gate-runs.md) — A qualified top-level orchestrator, interactive or a thread of an open concept run, can run and attest an eligible combined gate.
-- [Unattended run state](../adr/unattended-run-state.md) — Unanswered questions in unattended runs become open points or stop the run, subject to Automation's scoped scored decisions.
+- [Unattended run state](../adr/unattended-run-state.md) — Unanswered questions in unattended runs become open points or stop the run, subject to Automation's scoped scored decisions; configuration authorizes `merge-gate`'s title repair.
 
 ## Capabilities
 

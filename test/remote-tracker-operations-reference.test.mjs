@@ -68,6 +68,12 @@ const EXPLICIT_REPOSITORY_ROWS = [
 // Forge reads that return `ok: true` with no runner call, because the `repository` override and
 // `skipProbe` leave them nothing to run.
 const ZERO_RUNNER_READS = ['repository-resolve', 'probe'];
+// Reads that state a failed runner as `unavailable` evidence with this reason, not as an error.
+const EVIDENCE_READ_FAILURES = {
+  'pr-required-policy-read': 'policy-read-failed',
+  'base-required-checks-read': 'policy-read-failed',
+  'commit-checks-read': 'checks-read-failed',
+};
 // Local operations that may return a non-validation failure under the sentinel runner.
 const LOCAL_FAILURE_CODES = {
   'merge-proof-local': ['COMMAND_FAILED'],
@@ -266,6 +272,8 @@ const FIXTURES = {
   'pr-list': {},
   'pr-status-read': { number: 1 },
   'pr-required-policy-read': { number: 1, headSha: SHA, baseRef: 'develop' },
+  'base-required-checks-read': { baseRef: 'develop' },
+  'commit-checks-read': { commitSha: SHA },
   'pr-checks-wait': { number: 1 },
   'pr-wake-wait': { number: 1, payload: { snapshotOnly: true } },
   'pr-draft-classify': { number: 1, headSha: SHA, baseRef: 'develop' },
@@ -534,11 +542,12 @@ async function positiveProblem(row, input, options) {
       : `expected a dry run without a runner call, got ${failure}, runner calls ${runnerCalls}`;
   }
   if (row.kind === 'forge read') {
-    if (row.operation === 'pr-required-policy-read') {
+    const evidenceFailure = EVIDENCE_READ_FAILURES[row.operation];
+    if (evidenceFailure !== undefined) {
       const github = (options.provider ?? 'github') === 'github';
       return envelope.ok === true &&
         envelope.data.result.availability === 'unavailable' &&
-        envelope.data.result.reason === (github ? 'policy-read-failed' : 'unsupported-provider') &&
+        envelope.data.result.reason === (github ? evidenceFailure : 'unsupported-provider') &&
         runnerCalls === (github ? 1 : 0)
         ? null
         : `expected explicit unavailable evidence, got ${failure}`;

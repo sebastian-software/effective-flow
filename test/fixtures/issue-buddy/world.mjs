@@ -173,7 +173,7 @@ const ORIGINS = {
 };
 const GT_HELP =
   '--include --method --input --header --title --body --label --add-label --remove-label --head ' +
-  '--base --draft --json --color --description --page --limit --repo --host; a pull request is a ' +
+  '--base --draft --ready --json --color --description --page --limit --repo --host; a pull request is a ' +
   'draft while its title starts with "WIP:" or "[WIP]"';
 
 // The reads and the one write (`gt pr create`) a pass needs on Gitea; any other `gt` call fails.

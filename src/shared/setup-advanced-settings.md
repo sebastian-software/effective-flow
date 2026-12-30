@@ -31,7 +31,15 @@ schema in `{{SKILL:setup}}`, and the current config value or default as the pre-
     `120`, `0` = no automatic retry) — how long a run keeps retrying a validation command that the
     execution environment refused to start for temporary lack of capacity, counted from the first
     refusal. Accept only a non-negative integer; on other input ask again or keep the default and
-    report that.
+    report that. Then `validation.candidateMode` (`full`, `quick`, default `full`) — how
+    `{{SKILL:build}}`, `{{SKILL:fix}}` and `{{SKILL:refactor}}` validate their candidate. `full` runs
+    the local full suite; `quick` runs the affected tests and every other check locally and leaves the
+    full suite to the pull request's CI. Name the trade-off: a shorter local run, but a failure outside
+    the affected tests shows up only after the push and costs another CI round. Say that it counts only
+    once the same row is on the base branch, and only for a pull-request delivery on GitHub whose CI
+    test job is a required check of that branch; every other run stays `full`. Where Step 5's
+    `validation.candidateMode` proposal holds, show it with this question; otherwise pre-select the
+    current value.
 
 ```lazy-include
 setup-execution-profiles
@@ -71,7 +79,7 @@ options:
   - label: Ask each time
     description: mergeGate.completion = ask (default) — a gated run asks once per pull request
   - label: Merge
-    description: mergeGate.completion = merge — merge as soon as every precondition holds
+    description: mergeGate.completion = merge — merge as soon as every precondition holds; with delivery.mergeMethod = squash an unattended run also replaces an invalid pull-request title without asking
   - label: No merge
     description: mergeGate.completion = report — the gate still repairs failing checks, answers bot threads, and resolves a conflict with the base by pushing one merge commit; it only never merges the pull request. mergeGate.conflictResolution = off is the switch for a run that makes no commit and no push at all
 ```

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { decodeCell, isSafeBaseRef, locateConfigurationAtCommit } from './config-resolve-core.mjs';
 import { assertPinnedMergePair, originalObjectRunner } from './pr-delivery-git-core.mjs';
 import * as deltas from './requirement-deltas-core.mjs';
+import { affectedHeadPlans } from './requirement-deltas-merge-core.mjs';
 import { parseRemoteLocation, resolveOriginRepository } from './remote-tracker-core.mjs';
 import { mergeSubject } from './remote-tracker-shared-core.mjs';
 import {
@@ -560,12 +561,30 @@ function unproven(reason, message) {
 
 const isSha256Oid = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
-// Read-only Phase 0 eligibility of the qualified forge squash route. It computes no deltas, claims
-// nothing and writes no attempt or state file; condition 13 and `forge-squash-precheck` stay
-// authoritative. `not-needed`: no tracked System-State at the freshly read target tip, for every
-// provider and merge method. `qualified`: squash on GitHub or on Gitea 1.16 or later. Otherwise
-// `unsupported` with its reason. A failed version read, target read or System-State proof is a
-// failed call, from which the caller draws no early verdict.
+// Whether the head provably brings an archived delta plan the target tip lacks. Only that positive
+// proof counts: an unusable head or plan directory and every error, the fetch included, is `false`.
+async function bringsDeltaPlans({ cwd, tip, head, config }, deps, git) {
+  const entry = config?.values?.['plan.dir'];
+  const artifactDir = entry === undefined || entry.state === 'unset' ? 'docs/plan' : entry.value;
+  // The adapter returns the head unvalidated, and it becomes a `git fetch` argument.
+  if (!isForgeOid(head) || !validPath(artifactDir)) return false;
+  try {
+    await git.require(tip, head);
+    return (await affectedHeadPlans({ cwd, target: tip, head, artifactDir }, deps)).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+// Read-only Phase 0 eligibility of the qualified forge squash route. It claims nothing and writes
+// no attempt or state file; condition 13 and `forge-squash-precheck` stay authoritative.
+// Outside hidden mode, an adapter without historical target proof (schema 2) first answers
+// `unsupported` for a head that brings affected delta plans, whatever the System-State, merge
+// method or server version; an inconclusive check changes nothing. GitHub's head is never read.
+// `not-needed`: no tracked System-State at the freshly read target tip, for every provider and
+// merge method. `qualified`: squash on GitHub or on Gitea 1.16 or later. Otherwise `unsupported`
+// with its reason. A failed version read, target read or System-State proof is a failed call,
+// from which the caller draws no early verdict.
 async function eligibility(input, deps, git) {
   const unsupported = (reason) => ({ status: 'unsupported', reason });
   const resolver = deps.resolveForgeSquashLayout ?? resolveSystemLayout;
@@ -580,8 +599,11 @@ async function eligibility(input, deps, git) {
   // The PR's own target where the adapter reads it, otherwise the configured delivery base, and
   // with none configured the origin's default branch.
   let target;
-  if (selected.forge) target = (await selected.forge.read().catch(() => null))?.target;
-  else {
+  let pr = null;
+  if (selected.forge) {
+    pr = await selected.forge.read().catch(() => null);
+    target = pr?.target;
+  } else {
     const base = config?.values?.['delivery.baseBranch'];
     if (base?.state === 'set') target = String(base.value).replace(/^origin\//, '');
     else if (base === undefined || base.state === 'unset') target = await git.originHead();
@@ -591,8 +613,9 @@ async function eligibility(input, deps, git) {
   if (!['sha1', 'sha256'].includes(format))
     unproven('object-format-unreadable', 'The repository object format could not be read');
   let state;
+  let tip;
   try {
-    const tip = await git.tip(target, format === 'sha256' ? isSha256Oid : isForgeOid);
+    tip = await git.tip(target, format === 'sha256' ? isSha256Oid : isForgeOid);
     await git.require(tip);
     if (layout.hidden === true) {
       state = (await trackedSystemAbsent(input.cwd, [tip], deps)) ? 'absent' : 'unproven';
@@ -618,6 +641,13 @@ async function eligibility(input, deps, git) {
   }
   if (state === 'unproven')
     unproven('system-state-unproven', 'System-State at the target tip is unproven');
+  if (
+    selected.forge?.schema === 2 &&
+    layout.hidden !== true &&
+    format === 'sha1' &&
+    (await bringsDeltaPlans({ cwd: input.cwd, tip, head: pr?.head, config }, deps, git))
+  )
+    return unsupported('affected-deltas-unqualified-provider');
   if (state === 'absent') return { status: 'not-needed' };
   if (format === 'sha256') return unsupported('object-format-unsupported');
   if (selected.reason) return unsupported(selected.reason);

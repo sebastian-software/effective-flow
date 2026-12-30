@@ -241,6 +241,7 @@ per-agent and per-tool skill rows demonstrate optional overrides.
 | mergeGate.bots                       | (empty)                    |
 | mergeGate.botAccounts                | (empty)                    |
 | iterate.reviewFixValidation          | full                       |
+| validation.candidateMode             | full                       |
 | language.project                     | en                         |
 | language.source                      | en                         |
 | language.documentation.user          | en                         |
@@ -429,9 +430,12 @@ validates it in full.
 | `noCiPolicy.bases`      | Comma list of exact base branch names | `(unset)` | Base branches of a repository that intentionally runs no CI; the declared no-CI policy applies to them                       |
 | `noCiPolicy.unattended` | `true` / `false`                      | `false`   | Lets a non-interactive run merge on the policy too; only a literal `true` grants it                                          |
 
-`mergeGate.completion: ask` (or an unset key) poses the entry question exactly once, at the start of
-a gated run; a non-interactive delegation cannot be asked and behaves as `report`. Telling your
-session not to merge resolves `report` whatever this key says, and nothing is asked. An empty
+`mergeGate.completion: ask` (or an unset key) poses the completion question exactly once, at the start
+of a gated run; a non-interactive delegation cannot be asked and behaves as `report`. Telling your
+session not to merge resolves `report` whatever this key says, and the completion question is not
+asked. Under `delivery.mergeMethod: squash` an invalid pull-request title gets its own question before
+it; see [The squash title](./tools-deliver.md#the-squash-title). `mergeGate.completion: merge` also
+authorizes a non-interactive run to replace an invalid title without asking. An empty
 `mergeGate.bots` list means no automatic reviewer is expected, so the bot round is skipped rather
 than blocking the merge forever. Under `mergeGate.requireAllChecks: true` every reported check
 counts; under `false` only the checks the forge marks as required count, so a red optional check is
@@ -521,9 +525,9 @@ are executed by this gate at all.
 
 The default `auto` **changes behavior when you upgrade**: a project that never configured this key
 gets automatic conflict resolution, and `off` restores the branch behavior of an earlier generation
-exactly. Note also that completion mode `report` does not withhold it. `report` withholds exactly one
-action, the merge of the pull request itself, so a `report` run still resolves a conflict and pushes
-that one merge commit; `conflictResolution: off` is the switch for a run that makes no commit and no
+exactly. Note also that completion mode `report` does not withhold it. `report` withholds only
+the merge of the pull request itself and the squash title edit that prepares it, so a `report` run
+still resolves a conflict and pushes that one merge commit; `conflictResolution: off` is the switch for a run that makes no commit and no
 push at all. What the resolver does with a conflict, and where it refuses to guess, is described
 under [`/effective-flow merge-gate`](./tools-deliver.md#resolving-a-conflict-with-the-base).
 
@@ -698,8 +702,9 @@ Decision record: [merge-gate conflict validation](../adr/merge-gate-conflict-val
 
 ## Block `validation`
 
-One optional key, read by every workflow that validates locally (`build`, `iterate`, `merge-gate`,
-`autopilot` and the workers they start).
+Two optional keys. `capacityWaitBudgetMinutes` is read by every workflow that validates locally
+(`build`, `iterate`, `merge-gate`, `autopilot` and the workers they start);
+[`candidateMode`](#candidate-validation-validationcandidatemode) by `build`, `fix` and `refactor`.
 
 | Key                         | Values                       | Default | Meaning                                                                                                                    |
 | --------------------------- | ---------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -725,6 +730,70 @@ retried unchanged after 1, 2, 5, then 10 minutes.
   is retried under the same window, in interactive sessions too.
 - Setting it: `/effective-flow setup` asks it in the advanced settings (block 11), or use
   `/effective-flow setup set validation.capacityWaitBudgetMinutes to 30`.
+
+### Candidate validation (`validation.candidateMode`)
+
+| Key             | Values           | Default | Meaning                                                            |
+| --------------- | ---------------- | ------- | ------------------------------------------------------------------ |
+| `candidateMode` | `full` / `quick` | `full`  | How `build`, `fix` and `refactor` validate the change they produce |
+
+`full` is each workflow's own validation budget, unchanged. Under `quick` the run executes every
+other established check and the tests affected by its change locally, and leaves the full test suite
+to the pull request's CI. The same applies to the issues that `/effective-flow apply` implements
+through these workflows; a review finding that `apply` implements always validates `full`. The other
+workflows do not read the key. A run under `Validation: targeted` never consults the setting and
+prints no line about it.
+
+**When `quick` applies.** All conditions must hold; otherwise the run validates `full`:
+
+| Condition                                                                                   | Reason in the report          |
+| ------------------------------------------------------------------------------------------- | ----------------------------- |
+| the row is also on the run's base branch (in hidden mode the local file counts)             | `not-confirmed-on-base`       |
+| the run delivers through a pull request                                                     | `no-pull-request-delivery`    |
+| the forge is GitHub                                                                         | `provider-not-github`         |
+| a CI test job that also runs when the pull request is opened is detected; sharded CI counts | `no-ci-test-job`              |
+| that job is a required check of the base branch (for sharded CI, the aggregate job)         | `test-job-not-required`       |
+| the change leaves the compared CI definition (see below) as is                              | `ci-definition-not-confirmed` |
+| `refactor` only: a passed CI run of the base commit supplies the test baseline              | `no-base-ci-result`           |
+
+**What is compared.** Only the CI workflows, the local actions and reusable workflows they use, and
+the root manifests; in `package.json` only the `scripts` and `workspaces` entries, so a change to
+dependencies alone keeps `quick`. Repository files that a test script calls are not compared. With
+sharded CI the whole `package.json` and the shard runner files are compared too.
+
+A test suite
+that cannot be run apart from the other checks also gives `full` (`suite-not-separable`). The CI
+definition is checked again after every later change, and a switch to `full` is permanent for the
+run.
+
+**What you see.** Where `quick` is configured, the report carries one line,
+`Candidate validation: quick` or `Candidate validation: full (<reason id>: <what was unmet>)` with
+the first unmet condition. Without the setting there is no line. Under `quick` the report, the
+plan's completion section and the verification record say
+`full suite not run locally; left to pull request CI`, never that the suite passed. An acceptance
+criterion that only the full suite can confirm is listed as pending in pull request CI, is not
+ticked and does not block the commit.
+
+**Delivery.** `quick` records the pull request as the completion action. Such a change is never
+merged locally: asking for a merge afterwards stops the run and keeps worktree and branch, and a
+fresh run with merge delivery is the way to a full validation. If you keep only the branch, or the
+pull request cannot be opened, the report follows the suite line with
+`No pull request exists, so the full suite has not run anywhere.`
+
+**Gitea.** On Gitea these workflows always validate `full`, and the report names the provider as the
+reason, because Effective Flow cannot read the required checks of a branch there.
+
+**Trade-off.** A failure outside the affected tests shows up only after the push and costs another
+CI round. Turn it on where CI runs the whole suite on every pull request and the base branch
+requires that check.
+
+**Setting it.** `/effective-flow setup` asks in the advanced settings (block 11) and accepts
+`/effective-flow setup set validation.candidateMode to quick`. Setup and `setup status` also propose
+`quick` where the CI evidence and `delivery.completion: pr` allow it, but never switch it on. The row
+takes effect once it is on the base branch, so the pull request that introduces it still validates
+`full`.
+
+Decision record: [merge-gate conflict validation](../adr/merge-gate-conflict-validation.md).
 
 ## Block `plan`
 
@@ -1008,6 +1077,7 @@ rows `plan.dir`, `concept.dir`, `system.dir`, `tracker.mode`, and `delivery.prRe
 | `mergeGate.maxRounds`               | `10`                         |
 | `mergeGate.botWaitMinutes`          | `10`                         |
 | `iterate.reviewFixValidation`       | `full`                       |
+| `validation.candidateMode`          | `full`                       |
 | `language.project`                  | `en`                         |
 | `worktree.enabled`                  | `true`                       |
 | `delivery.completion`               | `merge`                      |

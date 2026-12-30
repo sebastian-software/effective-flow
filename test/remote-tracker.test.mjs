@@ -207,7 +207,7 @@ function gtProbeResults(overrides = {}) {
     help('api', '--include --input --method'),
     help('issueEdit', '--body'),
     help('pullCreate', '--title --body --head --base --draft --json'),
-    help('pullEdit', '--body --title'),
+    help('pullEdit', '--body --title --ready'),
     help(
       'pullReady',
       'Gitea treats a pull request as a draft while its title starts with "WIP:" or "[WIP]"; gt removes or adds that marker.',
@@ -15041,6 +15041,15 @@ test('the probes report the title-update and mark-ready capabilities', async () 
   assert.equal(silentDraft.capabilities.pullRequestTitleUpdate, true);
   assert.equal(silentDraft.capabilities.pullRequestMarkReady, false);
 
+  // gt keeps the WIP prefix on a title edit unless `--ready` is given, so without that flag the
+  // draft cannot be ended, while plain title edits stay supported.
+  const noReadyFlag = await probeProvider(
+    forgejoRepository,
+    fakeRunner(gtProbeResults({ pullEdit: { status: 0, stdout: '--body --title', stderr: '' } })),
+  );
+  assert.equal(noReadyFlag.capabilities.pullRequestTitleUpdate, true);
+  assert.equal(noReadyFlag.capabilities.pullRequestMarkReady, false);
+
   const noTitle = await probeProvider(
     forgejoRepository,
     fakeRunner(gtProbeResults({ pullEdit: { status: 0, stdout: '--body', stderr: '' } })),
@@ -15260,6 +15269,7 @@ test('Forgejo pr-mark-ready is one title edit carrying the final title', async (
       'team/flow',
       '--title',
       'feat: publish the plan before implementation',
+      '--ready',
     ],
     expectsJson: false,
   });
@@ -24897,4 +24907,487 @@ test('the token on stdout of gh auth token reaches no envelope: success, failure
   assert.equal(waiting.ok, true, JSON.stringify(waiting.error));
   assert.ok(waiting.data.commands.some((command) => command.args?.[0] === 'auth'));
   named('bounded-wait time-out', waiting);
+});
+
+// `pr-update-title` under `payload.expectedTitle`: the guarded edit both title repairs use.
+const JUDGED_TITLE = 'add the gate';
+const REPAIRED_TITLE = 'feat: add the gate';
+
+function titleAnswer(provider, title, extra = {}) {
+  return provider === 'github'
+    ? { status: 0, stdout: JSON.stringify(githubPlanPull({ title, ...extra })), stderr: '' }
+    : { status: 0, stdout: JSON.stringify(forgejoPlanPull({ title, ...extra })), stderr: GT_OK };
+}
+
+async function guardedTitleUpdate(repository, results, payload = {}, options = { apply: true }) {
+  const runner = fakeRunner(results);
+  const envelope = await executeOperation(
+    'pr-update-title',
+    {
+      repository,
+      number: 7,
+      payload: { title: REPAIRED_TITLE, expectedTitle: JUDGED_TITLE, ...payload },
+    },
+    { skipProbe: true, runner, ...options },
+  );
+  return { envelope, runner };
+}
+
+const GT_EDITED = Object.freeze({ status: 0, stdout: 'edited', stderr: '' });
+const guardedProviders = [githubRepository, forgejoRepository];
+// The answers after the precondition read of a successful edit.
+const editAnswers = (provider, title) =>
+  provider === 'github'
+    ? [titleAnswer(provider, title)]
+    : [GT_EDITED, titleAnswer(provider, title)];
+
+test('pr-update-title with expectedTitle reads, writes and confirms the new title', async () => {
+  for (const repository of guardedProviders) {
+    const { provider } = repository;
+    const { envelope, runner } = await guardedTitleUpdate(repository, [
+      titleAnswer(provider, JUDGED_TITLE),
+      ...editAnswers(provider, REPAIRED_TITLE),
+    ]);
+    assert.equal(envelope.ok, true, JSON.stringify(envelope));
+    assert.equal(envelope.data.result.title, REPAIRED_TITLE);
+    assert.deepEqual(
+      envelope.data.steps.map((step) => step.step),
+      provider === 'github'
+        ? ['title-precondition', 'title-edit']
+        : ['title-precondition', 'title-edit', 'title-read-back'],
+    );
+    assert.equal(runner.calls.length, provider === 'github' ? 2 : 3);
+    assert.deepEqual(envelope.data.command, envelope.data.steps[1].command);
+  }
+  // A dry run stays one planned edit and reads nothing.
+  const { envelope, runner } = await guardedTitleUpdate(githubRepository, [], {}, {});
+  assert.equal(envelope.dryRun, true);
+  assert.equal(runner.calls.length, 0);
+});
+
+// Invariant: a title someone changed since the caller judged it is never overwritten.
+test('pr-update-title refuses a changed title before any write', async () => {
+  for (const repository of guardedProviders) {
+    const { envelope, runner } = await guardedTitleUpdate(repository, [
+      titleAnswer(repository.provider, 'fix: renamed by someone'),
+    ]);
+    assert.equal(envelope.error.code, 'STALE_WRITE');
+    assert.equal(envelope.error.retryable, false);
+    assert.equal(envelope.error.details.actualTitle, 'fix: renamed by someone');
+    assert.equal(runner.calls.length, 1, 'only the precondition read reaches the runner');
+  }
+  // The comparison uses the title as the forge returns it, a Gitea draft prefix included.
+  const { envelope, runner } = await guardedTitleUpdate(forgejoRepository, [
+    titleAnswer('forgejo', `WIP: ${JUDGED_TITLE}`, { draft: true }),
+  ]);
+  assert.equal(envelope.error.code, 'STALE_WRITE');
+  assert.equal(runner.calls.length, 1);
+});
+
+// Invariant: an applied edit that cannot be confirmed says so and is never retryable, so the caller
+// reads again instead of writing twice.
+test('pr-update-title reports an unconfirmed edit as titleEdited', async () => {
+  const unreadable = { status: 1, stdout: '', stderr: 'connection reset' };
+  const cases = [
+    ['GitHub states another title', githubRepository, [titleAnswer('github', JUDGED_TITLE)]],
+    ['GitHub answers garbage', githubRepository, [{ status: 0, stdout: 'not json', stderr: '' }]],
+    [
+      'Gitea states another title',
+      forgejoRepository,
+      [GT_EDITED, titleAnswer('forgejo', JUDGED_TITLE)],
+    ],
+    ['Gitea cannot be read back', forgejoRepository, [GT_EDITED, unreadable]],
+  ];
+  for (const [label, repository, answers] of cases) {
+    const { envelope } = await guardedTitleUpdate(repository, [
+      titleAnswer(repository.provider, JUDGED_TITLE),
+      ...answers,
+    ]);
+    assert.equal(envelope.ok, false, label);
+    assert.equal(envelope.error.details.titleEdited, true, label);
+    assert.equal(envelope.error.retryable, false, label);
+  }
+});
+
+// Invariant: an edit with an unknown result is marked as possibly applied; only GitHub's own stated
+// refusal proves that nothing was written.
+test('pr-update-title separates an unknown edit result from a refused one', async () => {
+  const unknown = { status: 1, stdout: '', stderr: 'connection reset' };
+  const refused = { status: 1, stdout: '', stderr: 'gh: Validation Failed (HTTP 422)' };
+  const timedOut = { ...refused, timedOut: true };
+  for (const [repository, answer, mayHaveSucceeded] of [
+    [githubRepository, unknown, true],
+    [githubRepository, timedOut, true],
+    [githubRepository, refused, false],
+    [forgejoRepository, unknown, true],
+  ]) {
+    const { envelope, runner } = await guardedTitleUpdate(repository, [
+      titleAnswer(repository.provider, JUDGED_TITLE),
+      answer,
+    ]);
+    const label = `${repository.provider} ${answer.stderr}`;
+    assert.equal(envelope.ok, false, label);
+    assert.equal(envelope.error.details.mutationMayHaveSucceeded, mayHaveSucceeded, label);
+    assert.equal(Object.hasOwn(envelope.error.details, 'titleEdited'), false, label);
+    assert.equal(envelope.error.retryable, false, label);
+    assert.equal(runner.calls.length, 2, label);
+  }
+});
+
+// Invariant: a Gitea draft keeps its draft state across the guarded rename: the normalized `WIP: `
+// title the adapter sends is the one confirmed, and a lost draft is stated.
+test('Forgejo pr-update-title with expectedTitle and keepDraft confirms the normalized draft title', async () => {
+  const judged = `[WIP] ${JUDGED_TITLE}`;
+  const written = `WIP: ${REPAIRED_TITLE}`;
+  const run = (readBack) =>
+    guardedTitleUpdate(
+      forgejoRepository,
+      [titleAnswer('forgejo', judged, { draft: true }), GT_EDITED, readBack],
+      { expectedTitle: judged, keepDraft: true },
+    );
+  const kept = await run(titleAnswer('forgejo', written, { draft: true }));
+  assert.equal(kept.envelope.ok, true, JSON.stringify(kept.envelope));
+  assert.equal(kept.runner.calls[1].args.at(-1), written);
+  assert.equal(kept.envelope.data.result.title, written);
+  assert.equal(kept.envelope.data.result.draft, true);
+
+  const unnormalized = await run(
+    titleAnswer('forgejo', `[WIP] ${REPAIRED_TITLE}`, { draft: true }),
+  );
+  assert.equal(unnormalized.envelope.error.details.titleEdited, true);
+
+  const lost = await run(titleAnswer('forgejo', written, { draft: false }));
+  assert.equal(lost.envelope.error.details.step, 'draft-read-back');
+  assert.equal(lost.envelope.error.details.draft, false);
+  assert.equal(lost.envelope.error.details.titleEdited, true);
+  assert.equal(lost.envelope.error.retryable, false);
+});
+
+test('pr-update-title rejects a non-string expectedTitle before any call', async () => {
+  for (const repository of guardedProviders) {
+    for (const expectedTitle of [null, 7, ['x']]) {
+      const { envelope, runner } = await guardedTitleUpdate(repository, [], { expectedTitle });
+      assert.equal(envelope.error.code, 'INVALID_PAYLOAD', JSON.stringify(expectedTitle));
+      assert.equal(envelope.error.details.field, 'payload.expectedTitle');
+      assert.equal(runner.calls.length, 0);
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// base-required-checks-read and commit-checks-read: the branch CI evidence of candidate validation
+
+const httpResponse = (body, code = 200, headers = '') => ({
+  status: code === 200 ? 0 : 1,
+  stdout: `HTTP/2 ${code}\r\ncontent-type: application/json\r\n${headers}\r\n${JSON.stringify(body)}`,
+  stderr: '',
+});
+
+const ACTIONS_APP_ID = 15368;
+const requiredRule = (...checks) => ({
+  type: 'required_status_checks',
+  parameters: {
+    required_status_checks: checks.map(([context, appId]) => ({
+      context,
+      ...(appId === undefined ? {} : { integration_id: appId }),
+    })),
+  },
+});
+const classicChecks = (...checks) => ({
+  enforcement_level: 'everyone',
+  contexts: checks.map(([context]) => context),
+  checks: checks.map(([context, appId = null]) => ({ context, app_id: appId })),
+});
+
+async function baseRequired({
+  rules = [],
+  classic,
+  protectedBranch = rules.length > 0 || classic !== undefined,
+  app = () => httpResponse({ slug: 'github-actions', id: ACTIONS_APP_ID }),
+  response,
+  baseRef = 'develop',
+} = {}) {
+  const calls = [];
+  const runner = async (plan) => {
+    calls.push(plan);
+    const endpoint = plan.args.at(-1);
+    const override = response?.(endpoint);
+    if (override) return override;
+    if (endpoint.includes('/rules/branches/')) return httpResponse(rules);
+    if (endpoint === 'apps/github-actions') return app();
+    if (endpoint.endsWith(`/branches/${encodeURIComponent(baseRef)}`))
+      return httpResponse({
+        name: baseRef,
+        protected: protectedBranch,
+        protection: {
+          enabled: classic !== undefined,
+          ...(classic === undefined ? {} : { required_status_checks: classic }),
+        },
+      });
+    assert.fail(`unexpected request ${endpoint}`);
+  };
+  const envelope = await executeOperation(
+    'base-required-checks-read',
+    { repository: githubRepository, baseRef },
+    { runner, skipProbe: true },
+  );
+  return { envelope, result: envelope.data?.result, calls };
+}
+
+const requiredList = (result) => result.required.map(({ context, app }) => [context, app]);
+
+test('base-required-checks-read lists rulesets, classic protection and both', async () => {
+  for (const [options, expected] of [
+    [{ rules: [requiredRule(['lint'])] }, [['lint', 'none']]],
+    [{ classic: classicChecks(['test']) }, [['test', 'none']]],
+    [
+      { rules: [requiredRule(['lint'])], classic: classicChecks(['test']) },
+      [
+        ['lint', 'none'],
+        ['test', 'none'],
+      ],
+    ],
+  ]) {
+    const { envelope, result, calls } = await baseRequired(options);
+    assert.equal(envelope.ok, true);
+    assert.equal(result.availability, 'available');
+    assert.equal(result.reason, null);
+    assert.equal(result.baseRef, 'develop');
+    assert.deepEqual(requiredList(result), expected);
+    assert.ok(
+      !calls.some((call) => call.args.at(-1).startsWith('apps/')),
+      'no binding, no app read',
+    );
+    assert.ok(calls.every((call) => !call.args.includes('POST') && !call.args.includes('PATCH')));
+  }
+});
+
+test('base-required-checks-read classifies the app binding of each context', async () => {
+  const rules = [requiredRule(['actions', ACTIONS_APP_ID], ['foreign', 99], ['open'])];
+  const { result } = await baseRequired({ rules });
+  assert.deepEqual(requiredList(result), [
+    ['actions', 'github-actions'],
+    ['foreign', 'other'],
+    ['open', 'none'],
+  ]);
+  const unresolved = await baseRequired({
+    rules,
+    app: () => httpResponse({ message: 'Not Found' }, 404),
+  });
+  assert.equal(unresolved.result.availability, 'available');
+  assert.deepEqual(requiredList(unresolved.result), [
+    ['actions', 'unresolved'],
+    ['foreign', 'unresolved'],
+    ['open', 'none'],
+  ]);
+});
+
+// Invariant: a context several sources require keeps its hardest binding, so a weaker source cannot
+// hide another app's requirement.
+test('base-required-checks-read merges one context from several sources by its hardest binding', async () => {
+  const { result } = await baseRequired({
+    rules: [requiredRule(['test']), requiredRule(['test', ACTIONS_APP_ID])],
+    classic: classicChecks(['test', -1]),
+  });
+  assert.deepEqual(requiredList(result), [['test', 'github-actions']]);
+  const other = await baseRequired({
+    rules: [requiredRule(['test', 99]), requiredRule(['test', ACTIONS_APP_ID])],
+  });
+  assert.deepEqual(requiredList(other.result), [['test', 'other']]);
+});
+
+test('base-required-checks-read reports an unprotected branch as an empty list', async () => {
+  const { result } = await baseRequired();
+  assert.equal(result.availability, 'available');
+  assert.deepEqual(result.required, []);
+});
+
+// Invariant: a read that cannot prove the complete required set is `unavailable`, never a shorter
+// or empty list.
+test('base-required-checks-read is unavailable on access failures, page limits and contradictions', async () => {
+  const forbidden = (match, code) => (endpoint) =>
+    match(endpoint) ? httpResponse({ message: 'Not Found' }, code) : null;
+  const rulesRead = (endpoint) => endpoint.includes('/rules/branches/');
+  const branchRead = (endpoint) => endpoint.endsWith('/branches/develop');
+  const full = Array.from({ length: 100 }, () => ({ type: 'deletion' }));
+  for (const [label, options] of [
+    ['403 rules', { response: forbidden(rulesRead, 403) }],
+    ['404 rules', { response: forbidden(rulesRead, 404) }],
+    ['403 branch', { response: forbidden(branchRead, 403) }],
+    ['404 branch', { response: forbidden(branchRead, 404) }],
+    ['page limit', { response: (path) => (rulesRead(path) ? httpResponse(full) : null) }],
+    ['protected by nothing', { protectedBranch: true }],
+    ['protection without protected', { classic: classicChecks(), protectedBranch: false }],
+    [
+      'other branch',
+      {
+        response: (path) =>
+          branchRead(path)
+            ? httpResponse({ name: 'main', protected: false, protection: { enabled: false } })
+            : null,
+      },
+    ],
+    [
+      'contexts without identity',
+      { classic: { enforcement_level: 'everyone', contexts: ['test'], checks: [] } },
+    ],
+    ['enforcement off', { classic: { ...classicChecks(['test']), enforcement_level: 'off' } }],
+  ]) {
+    const { envelope, result } = await baseRequired(options);
+    assert.equal(envelope.ok, true, label);
+    assert.equal(result.availability, 'unavailable', label);
+    assert.equal(result.required, null, label);
+    assert.equal(typeof result.reason, 'string', label);
+  }
+});
+
+test('base-required-checks-read refuses an invalid branch name and --apply before any call', async () => {
+  const runner = fakeRunner([]);
+  for (const baseRef of [undefined, '', '-x', 'a..b', 'HEAD', 'a b']) {
+    const envelope = await executeOperation(
+      'base-required-checks-read',
+      { repository: githubRepository, baseRef },
+      { runner, skipProbe: true },
+    );
+    assert.equal(envelope.error?.code, 'INVALID_PAYLOAD', JSON.stringify(baseRef));
+  }
+  for (const [operation, input] of [
+    ['base-required-checks-read', { baseRef: 'develop' }],
+    ['commit-checks-read', { commitSha: verifiedHead }],
+  ]) {
+    const envelope = await executeOperation(
+      operation,
+      { repository: githubRepository, ...input },
+      { runner, apply: true },
+    );
+    assert.equal(envelope.error?.code, 'INVALID_PAYLOAD', operation);
+  }
+  assert.equal(runner.calls.length, 0);
+});
+
+test('the branch CI reads are unsupported on Gitea without a forge call', async () => {
+  const runner = fakeRunner([]);
+  for (const [operation, input, data] of [
+    ['base-required-checks-read', { baseRef: 'develop' }, { baseRef: 'develop', required: null }],
+    [
+      'commit-checks-read',
+      { commitSha: verifiedHead },
+      { commitSha: verifiedHead, checks: null, supersededCheckCount: null },
+    ],
+  ]) {
+    const envelope = await executeOperation(
+      operation,
+      { repository: forgejoRepository, ...input },
+      { runner },
+    );
+    assert.equal(envelope.ok, true, operation);
+    assert.deepEqual(envelope.data.result, {
+      availability: 'unavailable',
+      reason: 'unsupported-provider',
+      ...data,
+    });
+  }
+  assert.equal(runner.calls.length, 0);
+});
+
+async function commitChecks(object, { errors, commitSha = verifiedHead } = {}) {
+  const runner = fakeRunner([
+    {
+      status: 0,
+      stdout: JSON.stringify({ data: { repository: { object } }, ...(errors ? { errors } : {}) }),
+      stderr: '',
+    },
+  ]);
+  const envelope = await executeOperation(
+    'commit-checks-read',
+    { repository: githubRepository, commitSha },
+    { runner, skipProbe: true },
+  );
+  return { envelope, result: envelope.data?.result, calls: runner.calls };
+}
+
+const commitObject = (nodes, extra = {}) => ({
+  __typename: 'Commit',
+  oid: verifiedHead,
+  statusCheckRollup: { contexts: { totalCount: nodes.length, nodes } },
+  ...extra,
+});
+
+test('commit-checks-read states the identity shape with workflowRunId and collapses reruns', async () => {
+  const nodes = [
+    identityCheckRun('test', '.github/workflows/ci.yml', {
+      databaseId: 10,
+      conclusion: 'FAILURE',
+      event: 'push',
+      run: 500,
+    }),
+    identityCheckRun('test', '.github/workflows/ci.yml', {
+      databaseId: 11,
+      event: 'push',
+      run: 501,
+    }),
+  ];
+  const { envelope, result } = await commitChecks(commitObject(nodes));
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.equal(result.availability, 'available');
+  assert.equal(result.commitSha, verifiedHead);
+  assert.equal(result.supersededCheckCount, 1);
+  assert.equal(result.checks.length, 1);
+  const [entry] = result.checks;
+  assert.equal(entry.typename, 'CheckRun');
+  assert.equal(entry.appSlug, 'github-actions');
+  assert.equal(entry.event, 'push');
+  assert.equal(entry.workflowPath, '.github/workflows/ci.yml');
+  assert.equal(entry.headSha, verifiedHead);
+  assert.equal(entry.workflowRunId, 501);
+  assert.equal(entry.conclusion, 'SUCCESS');
+  assert.equal(entry.supersededRuns, 1);
+});
+
+test('commit-checks-read is unavailable unless the rollup is provably complete', async () => {
+  const node = identityCheckRun('test', '.github/workflows/ci.yml', { databaseId: 1 });
+  const truncated = commitObject([node], {
+    statusCheckRollup: { contexts: { totalCount: 101, nodes: [node] } },
+  });
+  for (const [reason, object, options] of [
+    ['checks-truncated', truncated],
+    ['checks-not-reported', commitObject([], { statusCheckRollup: null })],
+    ['commit-not-found', null],
+    ['commit-mismatch', commitObject([node], { oid: movedHead })],
+    ['checks-unreadable', commitObject([node]), { errors: [{ message: 'boom' }] }],
+  ]) {
+    const { envelope, result } = await commitChecks(object, options);
+    assert.equal(envelope.ok, true, reason);
+    assert.equal(result.availability, 'unavailable', reason);
+    assert.equal(result.reason, reason);
+    assert.equal(result.checks, null, reason);
+    assert.equal(result.supersededCheckCount, null, reason);
+  }
+});
+
+// Invariant: a read that ran into its time bound is its own reason, apart from a refused access.
+test('commit-checks-read reports a timed out read as checks-read-timeout', async () => {
+  const runner = fakeRunner([{ status: null, timedOut: true, stdout: '', stderr: '' }]);
+  const envelope = await executeOperation(
+    'commit-checks-read',
+    { repository: githubRepository, commitSha: verifiedHead },
+    { runner, skipProbe: true },
+  );
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.deepEqual(envelope.data.result, {
+    availability: 'unavailable',
+    reason: 'checks-read-timeout',
+    commitSha: verifiedHead,
+    checks: null,
+    supersededCheckCount: null,
+  });
+  assert.equal(runner.calls.length, 1);
+});
+
+test('commit-checks-read refuses a short or non-hexadecimal SHA before any call', async () => {
+  for (const commitSha of ['abc123', 'HEAD', 'z'.repeat(40), '']) {
+    const { envelope, calls } = await commitChecks(null, { commitSha });
+    assert.equal(envelope.error?.code, 'INVALID_PAYLOAD', String(commitSha));
+    assert.equal(calls.length, 0);
+  }
 });
