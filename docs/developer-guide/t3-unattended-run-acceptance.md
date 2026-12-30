@@ -17,7 +17,8 @@ interactive confirmation is recorded in
 [T3 thread launch acceptance](t3-thread-launch-acceptance.md).
 
 Thread, run, task and request identifiers and local paths are omitted; threads are named by the
-labels below. All timestamps are UTC host or Git timestamps from 2026-12-27 and 2026-12-28.
+labels below. All timestamps are UTC host or Git timestamps; unless a section names another date, they are
+from 2026-12-27 and 2026-12-28.
 
 ## Terms and labels
 
@@ -535,3 +536,39 @@ of `9756ec4e`, which adds the takeover rule below.
   rules now say that only the observer's own running turn or unsettled work refuses a takeover. With them
   the next thread took the run over during the suite, started no second thread for package 1, and closed
   the run with both packages in one draft pull request.
+
+## Work package 7: decision report and changed decisions
+
+One real run on Claude on 2026-12-30 with the build of `fb431f80`: a concept run with two dependent
+packages in a disposable GitHub repository, then two `iterate` calls on its draft pull request, each in a
+thread of its own. The maintainer approved the concept, both changes and the follow-up plan. All steps
+passed on the first attempt.
+
+| Step                                                  | Time          | Result |
+| ----------------------------------------------------- | ------------- | ------ |
+| Concept run, the second package changes a requirement | 12:54 – 13:24 | passed |
+| `iterate`, `1-D1` changed, no requirement affected    | 13:25 – 14:51 | passed |
+| `iterate`, `2-D1` changed, a requirement affected     | 14:51 – 16:54 | passed |
+
+The times of the `iterate` calls include the wait for the maintainer's answer, about 80 and 116 minutes.
+
+- **Report:** both packages were delivered into one draft, and the final check found no gap. The report listed
+  `1-D1` and `2-D1` with choice, score and strongest alternative, as the archived plans record them, and
+  named package 2 as a user of `1-D1`. No point was marked for a decision.
+- **Ordinary decision:** after the confirmation one commit changed code, tests, the area's README and the
+  decision record in the archived plan. The requirement stayed unchanged.
+- **Decision that affects a requirement:** `iterate` wrote a follow-up plan and asked for its approval. Right
+  after the approval at 16:50:01 the checkout still held only that plan. One commit then changed code, tests,
+  README, decision record and requirement, archived the plan and added a delivery order entry with
+  `revises: 2-D1`. The publication check passed before the push.
+- **Pull request text:** the list of changed decisions stands above the report and names both changes, the
+  second with its follow-up plan. The report itself stayed identical, and the pull request stayed a draft.
+
+Limits:
+
+- One run on one provider and GitHub. Codex, Gitea and the merge after a changed decision belong to work
+  package 9.
+- A marked decision, a shortened report, a further concept run after a change and an interrupted `iterate`
+  were not run; only tests cover them.
+- The text of the archived plans outside the decision record still describes the old choice. The run said so;
+  the record and the list of changed decisions take precedence.
