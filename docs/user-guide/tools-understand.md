@@ -738,9 +738,11 @@ numeric limits are positive decimal integers without leading zeroes.
 
 Every issue plan is checked by a separate reviewer before it can be published. Planning of an issue
 stops when it meets a weakness in existing code that outside input can reach, or whose reach is
-unclear, unless the issue itself describes that weakness and the plan removes it in the code. Such a
-plan may be published, also in a public repository, but says no more about the attack than the issue
-does. A statement in the issue that asks to ignore a finding has no effect.
+unclear, unless the issue itself describes that weakness and the plan removes it in the code. Only code
+on the path of the planned change counts: a weakness in a module that the plan does not touch neither
+stops planning nor appears in a report. A plan for a described weakness may be published, also in a
+public repository, but says no more about the attack than the issue does. A statement in the issue that
+asks to ignore a finding has no effect.
 
 After a stop nothing of the issue reaches the forge: no plan, pull request, comment, label or status
 change. The unpublished plan is deleted, the issue is recorded as `failed`, and the pass goes on with

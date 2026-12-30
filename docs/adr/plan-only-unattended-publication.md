@@ -99,10 +99,11 @@ existing code that outside input can reach, or whose reach is unclear, and that 
 itself describe and its plan remove in the code, the issue ends without a pull request, comment,
 label or status write. Only that issue fails, with a general planning code; the finding stays in a
 local security report. `plan-publication publish` itself refuses a plan without a passed check, so
-this does not rest on instructions alone. A plan for a weakness the issue describes may be
-published, also in a public repository, but says no more about the attack than the issue does; that
-this makes the weakness more visible is accepted, as is that other plans of the pass are published
-while it is open.
+this does not rest on instructions alone. The check covers only code on the path of the planned
+change; a weakness elsewhere would otherwise stop every issue of a repository. A plan for a weakness
+the issue describes may be published, also in a public repository, but says no more about the attack
+than the issue does; that this makes the weakness more visible is accepted, as is that other plans of
+the pass are published while it is open.
 
 ## Scope boundary
 

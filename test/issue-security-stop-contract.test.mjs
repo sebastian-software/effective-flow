@@ -80,6 +80,22 @@ test('the question for a weakness in existing code has one source and two checks
   );
 });
 
+// Invariant: a single issue stops only at code on the path of its change; the limit has one text, binds
+// planner and reviewer alike and never reaches the check of a concept run.
+test('the reach of the rule for a single issue ends at the path of the planned change', () => {
+  assert.deepEqual(includers('issue-weakness-reach', 'include'), [
+    join('shared', 'issue-weakness-check.md'),
+    join('shared', 'unattended-planning.md'),
+  ]);
+  states(
+    flat(shared('issue-weakness-reach')),
+    'the files the plan changes, what they call and what calls them',
+    'A module that the plan neither changes nor calls and that does not use the changed code lies outside',
+    'is not reported and appears nowhere in the plan',
+    'When it is unclear whether code is on that path, it is.',
+  );
+});
+
 // Invariant: the rule covers a concept run and the issue form, and no other entry.
 test('the rule names its two forms and excludes the plan-file review of autopilot', () => {
   states(
@@ -188,7 +204,9 @@ test('an earlier step that reports a weakness stops native planning at once', ()
     'A described one stays an ordinary finding',
     'Only the planner records. The deep review gives it the finding in the session, not in a file',
     'with `outcome: "found"` and ends with exactly `ABORT: security-finding`, also when that call fails',
-    'The finding goes into no result text',
+    'With several, it records the most severe one',
+    'The finding goes into no result text, notes on the run included',
+    'neither what it is nor in which code it lies',
   );
   states(
     RULE,

@@ -508,6 +508,11 @@ const MAPPING = {
     'concept-package-planning-contract',
     'issue-security-stop-contract',
   ],
+  'src/shared/issue-weakness-reach.md': [
+    ...SHARED_SCANS,
+    'concept-package-planning-contract',
+    'issue-security-stop-contract',
+  ],
   'src/shared/issue-buddy-security-stop.md': [...SHARED_SCANS, 'issue-security-stop-contract'],
   'src/shared/issue-tracker.md': [...SHARED_SCANS],
   'src/shared/issue-weakness-check.md': [...SHARED_SCANS, 'issue-security-stop-contract'],

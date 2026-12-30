@@ -20,6 +20,10 @@ sets the outcome, and the plan's own review section and scores are no evidence.
 existing-weakness-question
 ```
 
+```include
+issue-weakness-reach
+```
+
 A weakness only the planned change would add is no `found`; the plan reviews own it.
 
 Its second task: choose the outcome. Without such a weakness it is `none`. Otherwise it is `named` only
