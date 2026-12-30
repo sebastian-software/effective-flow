@@ -689,7 +689,12 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    with `delivery.mergeMethod: squash`) has the same route for a PR without requirement deltas; it
    verifies that the result is reachable from the target, because Gitea records no historical
    target. A Gitea PR with approved requirement deltas is handed back: there is no verified merge
-   route for them, and a manual forge merge stays unverified. Before the completion question, the
+   route for them, and a manual forge merge stays unverified. On Gitea only, when the PR brings an
+   archived requirement-delta plan that the target does not have yet, the gate says so before the
+   merge question: it runs as `report` instead of asking, names a manual merge and says that the
+   requirement delivery stays unverified afterwards. This does not depend on System-State at the
+   target, the merge method or the Gitea version. If the gate cannot tell, nothing changes and its
+   check before the merge decides. In all other cases, before the completion question, the
    gate checks whether this route can serve the PR; without System-State at the target the route
    is not needed and nothing changes. With System-State, if the route cannot serve it (unsupported provider or version,
    another merge method, or an origin it cannot verify), it runs as `report` instead of asking,

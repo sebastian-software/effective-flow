@@ -206,6 +206,24 @@ async function squashHeadPlans(input, deps) {
   return mergePlans({ ...input, base, candidate: input.head }, deps);
 }
 
+// The well-formed archived delta plans `head` brings to the target tip `target`. A plan whose
+// archive path the tip already holds, in any version, is left out: a squash-merged parent pull
+// request still shows it from the merge base. Reads no approval and writes nothing; any unprovable
+// input throws. The caller has proven both object IDs as original commits.
+export async function affectedHeadPlans({ cwd, target, head, artifactDir }, deps) {
+  const pinned = { ...deps, runner: originalObjectRunner(deps.runner), strictCommitReads: true };
+  const input = { cwd, base: target, head, artifactDir };
+  await assertPinnedPlanDirectory(input, target, pinned);
+  await assertPinnedPlanDirectory(input, head, pinned);
+  const { plans } = await squashHeadPlans(input, pinned);
+  const tip = commitReader(makeContext(pinned), cwd, target);
+  const affected = [];
+  for (const plan of plans) {
+    if ((await tip.entry(plan.file)) === null) affected.push(plan);
+  }
+  return affected;
+}
+
 function squashPlanFailure(plan, blocker, repair) {
   return {
     ...failure('delta-approval-mismatch', null, plan.file),

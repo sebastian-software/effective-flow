@@ -426,7 +426,9 @@ test('qualified forge squash carries Gitea no-delta eligibility with reachabilit
 
 // Invariant: approved affected deltas reach a target only through a route with historical target
 // proof; a Gitea delta block hands back at condition 13, says no verified route exists and that a
-// manual forge merge stays unverified, and in Hidden Mode names the local-merge handover.
+// manual forge merge stays unverified, and in Hidden Mode names the local-merge handover. A
+// `merge-gate` report on Gitea then names that block, never a plan approval, as what stops the
+// merge; the rule narrows the report only and leaves every push and base sync gate in place.
 test('no forge route delivers affected deltas without historical target proof', () => {
   const contract = prose(source('src/shared/requirement-deltas.md'));
   const route = boundedSlice(contract, '##### Qualified forge squash', '#### Publication recheck');
@@ -448,11 +450,68 @@ test('no forge route delivers affected deltas without historical target proof', 
     contract,
     /On GitHub the qualified forge squash route merges pending deltas under its guarded attempt/,
   );
+
+  const rule = boundedSlice(contract, '###### Gitea delta report', '#### Publication recheck');
+  // Trigger: positive proof of a delta plan, never `affected: true`, which every failure sets.
+  assert.match(
+    rule,
+    /every `merge-gate` report on provider `forgejo`, from Phase 2 repair and loop exit as well as from condition 13/,
+  );
+  assert.match(
+    rule,
+    /when the precheck answers `affected-deltas-unqualified-provider` or the merge-time check returns non-empty `plans`\. `affected: true` alone never triggers it/,
+  );
+  assert.match(rule, /with empty or missing `plans`, report code, failures and repair as supplied/);
+  assert.match(rule, /It changes only the report, not which pushes and base syncs are allowed/);
+  // No approval mismatch is offered as a way to merge, not even as the top-level repair.
+  assert.match(
+    rule,
+    /Report `affected-deltas-unqualified-provider` as the reason the merge is blocked, instead of `unqualified-merge-route`/,
+  );
+  assert.match(
+    rule,
+    /Leave every `delta-approval-mismatch` failure and its repair out of that reason, whatever its `blocker` \(`plan-approval-missing` included\), also when it is the top-level `code` and `repair`/,
+  );
+  // A refused branch update keeps its real repair, and content failures keep the helper's text.
+  assert.match(
+    rule,
+    /stopped a push or base sync of this run, a delegated `iterate` round included, keep that failure and its repair as the reason for that stop, and say that the approval unblocks only the branch update, not the merge/,
+  );
+  assert.match(
+    rule,
+    /Report content failures, such as an unrealized or stale delta, with the helper's repair text verbatim/,
+  );
+
+  // Every sentence that demands the opposite names the rule as its exception.
+  assert.match(contract, /a `merge-gate` report follows "Gitea delta report" where that applies/);
+  assert.match(
+    contract,
+    /Where "Gitea delta report" applies, it replaces that reason and limits the reported repairs/,
+  );
+  assert.match(
+    route,
+    /except that "Gitea delta report" decides which repairs a `merge-gate` report names for the merge/,
+  );
+  assert.match(
+    prose(source('src/shared/merge-gate-delegated-run.md')),
+    /a route refusal as `unqualified-merge-route`, except where "Gitea delta report" in `requirement-deltas` sets the reason and repairs/,
+  );
+
+  // Publication keeps its approval gate: the base sync still needs the repair, on every provider.
+  assert.match(
+    route,
+    /Overlap or missing approval requires that repair before a base sync can authorize delivery/,
+  );
+  const recheck = contract.slice(contract.indexOf('#### Publication recheck'));
+  assert.match(recheck, /run the merge-time check on that pair/);
+  assert.doesNotMatch(recheck, /Gitea delta report/);
 });
 
 // Invariant: an `unsupported` forge squash eligibility in Phase 0 resolves `report` before the
 // step 3 completion question, poses no completion question, overrides a configured `merge`, and
-// names a manual merge; the delegated Entry and handoff honour the same resolution.
+// names a manual merge; the delegated Entry and handoff honour the same resolution. For the Gitea
+// delta block the line also says the delivery stays unverified, and offers no squash setting,
+// which would lead straight into the same block.
 test('merge gate resolves report before the completion question on unsupported forge squash eligibility', () => {
   const core = mergeGateCore(repositoryRoot);
   const step3 = prose(
@@ -464,7 +523,8 @@ test('merge gate resolves report before the completion question on unsupported f
     'forge-squash-eligibility',
     'With `ok: true` and `data.status: unsupported` the run degrades to `report` and poses no entry gate',
     'name a manual merge',
-    '`delivery.mergeMethod: squash`',
+    'only for `merge-method-unsupported` also `delivery.mergeMethod: squash`',
+    'for `affected-deltas-unqualified-provider` also that this forge has no verified merge route for requirement deltas and that their delivery stays unverified after the manual merge',
     'name route eligibility as the mode source',
     'apart from that degrade, a configured `merge` or `report` is used unchanged',
     '`ask` or an unset key poses the entry gate exactly once',
