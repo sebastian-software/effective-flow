@@ -1364,6 +1364,25 @@ test('the branch tells a pull request of a concept run from an ordinary one', as
   }
 });
 
+// Invariant: `plan.dir` may be the root of the repository, and the check runs for every pull request.
+test('a plan directory at the root of the repository works in every branch operation', async (t) => {
+  const plan = 'archive/2026-12-28-package-3.md';
+  const { world, range, find } = await branchWorld(t, {
+    [plan]: recordedPlan([entry('store')], { number: 3 }),
+  });
+  const root = { ...range, artifactDir: '.' };
+  const check = { runtimeRoot: world.repo, repository: REPOSITORY, pullRequest: 7 };
+  const { evidence, concepts } = await ok(call(world, 'pull-request-check', { ...root, ...check }));
+  assert.deepEqual([evidence, concepts], [['archived-plans'], [CONCEPT]]);
+  const found = await find('3-D1', { artifactDir: '.' });
+  assert.deepEqual([found.result, found.plan.path], ['found', plan]);
+  assert.equal((await call(world, 'changes-render', root)).ok, true);
+  for (const artifactDir of ['', './docs', 'docs/.', '..', 'docs/../plan', '/docs']) {
+    const refused = call(world, 'pull-request-check', { ...range, ...check, artifactDir });
+    assert.equal(await code(refused), 'INVALID_INPUT', artifactDir);
+  }
+});
+
 test('the newest run that recorded the pull request is found, open or closed', async (t) => {
   const world = await createWorld(t);
   await world.openRun();

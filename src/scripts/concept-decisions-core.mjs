@@ -1026,7 +1026,8 @@ const FIELDS = {
   runId: [(value) => typeof value === 'string' && RUN_ID.test(value), 'an autopilot run id'],
   planPath,
   followUpPlan: planPath,
-  artifactDir: [relativePath, 'a repository-relative directory'],
+  // A plan directory may be the root of the repository; a file path never holds a dot segment.
+  artifactDir: [(value) => value === '.' || relativePath(value), 'a repository-relative directory'],
   base: commit,
   head: commit,
   prHead: commit,
