@@ -1,6 +1,6 @@
 # Mark Gitea drafts ready with gt pr edit --ready
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Bugfix (`effective-flow fix`)
 **Issue:** #1135
@@ -102,15 +102,15 @@ The `gt` test suite also covers the combined call: `--ready --title` sends one w
 
 ## Acceptance criteria
 
-- [ ] On Gitea, `pr-mark-ready` runs exactly one `gt pr edit` with the final title and `--ready`, followed by one read; no second write command runs.
-- [ ] Against a fake `gt` that restores the draft prefix on a title edit, `pr-mark-ready` returns `ready: true` and the stored title has no prefix. The same test fails without the fix.
-- [ ] Against the same fake `gt`, `pr-update-title` with `keepDraft: true` leaves the pull request a draft with exactly one `WIP: ` prefix, for requested titles with and without a prefix.
-- [ ] Against the same fake `gt`, `pr-update-title` without `keepDraft` leaves a draft a draft.
-- [ ] When `gt pr edit --help` does not list `--ready`, the probe reports `pullRequestMarkReady: false` and `pullRequestTitleUpdate: true`, and `pr-mark-ready` fails with `UNSUPPORTED_CAPABILITY` before any write.
-- [ ] In the same situation, unattended plan publication stops with `UNSUPPORTED_CAPABILITY` for `pullRequestMarkReady` before any Git write.
-- [ ] GitHub commands for both operations are unchanged.
-- [ ] No comment in `src/scripts/` and no text in `docs/user-guide/remote-tracker.md` claims that a title edit through `gt` ends the draft state.
-- [ ] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass.
+- [x] On Gitea, `pr-mark-ready` runs exactly one `gt pr edit` with the final title and `--ready`, followed by one read; no second write command runs.
+- [x] Against a fake `gt` that restores the draft prefix on a title edit, `pr-mark-ready` returns `ready: true` and the stored title has no prefix. The same test fails without the fix.
+- [x] Against the same fake `gt`, `pr-update-title` with `keepDraft: true` leaves the pull request a draft with exactly one `WIP: ` prefix, for requested titles with and without a prefix.
+- [x] Against the same fake `gt`, `pr-update-title` without `keepDraft` leaves a draft a draft.
+- [x] When `gt pr edit --help` does not list `--ready`, the probe reports `pullRequestMarkReady: false` and `pullRequestTitleUpdate: true`, and `pr-mark-ready` fails with `UNSUPPORTED_CAPABILITY` before any write.
+- [x] In the same situation, unattended plan publication stops with `UNSUPPORTED_CAPABILITY` for `pullRequestMarkReady` before any Git write.
+- [x] GitHub commands for both operations are unchanged.
+- [x] No comment in `src/scripts/` and no text in `docs/user-guide/remote-tracker.md` claims that a title edit through `gt` ends the draft state.
+- [x] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass.
 
 ## Validation plan
 
@@ -123,7 +123,7 @@ The `gt` test suite also covers the combined call: `--ready --title` sends one w
 
 - **Verified:** the adapter, probe, callers, tests and documentation at `6d7cf2ca`; the help text of the installed `gt` 2.1.0; the `gt` source of all release tags.
 - **Taken from the issue, not repeated:** the failed run against Gitea 28.1.0 and the three dry-run results. The `gt` source confirms the described behavior.
-- **Assumption:** outdated eval evidence is acceptable for this fix, because CI reports it as visible debt and does not block on it ([test and release policy](../adr/pragmatic-test-release-policy.md)).
+- **Assumption:** outdated eval evidence is acceptable for this fix, because CI reports it as visible debt and does not block on it ([test and release policy](../../adr/pragmatic-test-release-policy.md)).
 
 ## Plan review
 

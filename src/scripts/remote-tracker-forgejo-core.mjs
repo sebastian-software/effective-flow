@@ -431,15 +431,17 @@ export function buildForgejoCommandPlan(operation, input, repository) {
         { expectsJson: false },
       );
     // `gt pr edit --title`, the same porcelain edit `pr-update-body` uses; the probe attests the
-    // flag. On Forgejo the title **is** the draft state (see `pr-mark-ready` below), so a new title
-    // without a work-in-progress prefix also takes a draft out of draft. A caller finishing a draft
-    // therefore sends the final title through `pr-mark-ready` alone, so one edit does both.
+    // flag. The forge derives the draft state from the title (see `pr-mark-ready` below), but gt keeps
+    // it on a title edit: on a draft it puts `WIP: ` back in front of a title without a prefix. So
+    // this operation never ends a draft; a caller finishing one sends the final title through
+    // `pr-mark-ready` alone, so one edit does both.
     //
-    // `payload.keepDraft: true` is the opposite request: retitle and stay a draft. The adapter
+    // `payload.keepDraft: true` states that intent: retitle and stay a draft. The adapter
     // strips every default prefix from the requested title and prepends `WIP: `, the prefix
-    // `gt pr create --draft` writes, so a caller never has to know that the title is the draft
-    // state. Like `pr-mark-ready`, the edit is not the verdict: `executeOperation` reads the pull
-    // request back once and fails unless the forge's own `draft` is `true`.
+    // `gt pr create --draft` writes, so the sent title is the stored one and a caller never has to
+    // know that the title is the draft state. Like `pr-mark-ready`, the edit is not the verdict:
+    // `executeOperation` reads the pull request back once and fails unless the forge's own `draft`
+    // is `true`. The title stays the last argument: `executeExpectedTitleUpdate` reads it there.
     case 'pr-update-title': {
       if (payload.keepDraft !== undefined && typeof payload.keepDraft !== 'boolean') {
         fail('INVALID_PAYLOAD', 'payload.keepDraft must be a boolean', {
@@ -468,9 +470,11 @@ export function buildForgejoCommandPlan(operation, input, repository) {
     // title starts with "WIP:" or "[WIP]""), and the probe requires that wording before it reports
     // this capability.
     //
-    // So marking ready is exactly one title edit, and it carries the final title rather than
-    // stripping the prefix off whatever title is there: the retitle and the transition cannot
-    // separate, and a failed edit leaves the pull request a draft. gt's own `gt pr ready`
+    // A `gt pr edit --title` alone keeps that state: gt restores `WIP: ` on a draft unless `--ready`
+    // is given. So marking ready is exactly one edit with `--title` and `--ready`, and it carries
+    // the final title rather than stripping the prefix off whatever title is there: the retitle and
+    // the transition cannot separate, and a failed edit leaves the pull request a draft. The probe
+    // requires the `--ready` flag too. gt's own `gt pr ready`
     // is not used, because it strips the prefix and keeps the draft-time title. A final title that
     // itself starts with a default prefix would leave the pull request a draft, so it is refused up
     // front. A prefix only an operator configured cannot be known here, which is why the edit is
@@ -485,7 +489,7 @@ export function buildForgejoCommandPlan(operation, input, repository) {
       }
       return mutationPlan(
         'gt',
-        ['pr', 'edit', String(prNumber(input)), ...gtTarget, '--title', title],
+        ['pr', 'edit', String(prNumber(input)), ...gtTarget, '--title', title, '--ready'],
         undefined,
         { expectsJson: false },
       );

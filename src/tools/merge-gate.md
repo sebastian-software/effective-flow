@@ -266,7 +266,7 @@ when: Phase 0 verifies a forge squash attempt or inventories hidden deliveries a
      nothing: a draft stays the unmet condition the report names.
    - **Forgejo** supports `pullRequestStatus`, `pullRequestChecksWait`, `pullRequestMerge`, `viewerRead`, `prReviewsRead`,
      and `issueCommentsRead`; `pullRequestMarkReady` only where the helper reports it, which needs a
-     `gt` that edits titles, documents its drafts as a work-in-progress title, and has that API transport. The helper performs bounded polling inside Phase 2. What stays unsupported there is `review-create`; the
+     `gt` that edits titles, offers `--ready` on that edit, documents its drafts as a work-in-progress title, and has that API transport. The helper performs bounded polling inside Phase 2. What stays unsupported there is `review-create`; the
      two thread writes are served only together, when both are among the routes the instance declares (Forgejo today none, Gitea both). `issueClose` is supported on **Forgejo**
      only where that transport is available; without it the Phase-5.5 offer is
      unavailable for forge issues.

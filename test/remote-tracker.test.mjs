@@ -207,7 +207,7 @@ function gtProbeResults(overrides = {}) {
     help('api', '--include --input --method'),
     help('issueEdit', '--body'),
     help('pullCreate', '--title --body --head --base --draft --json'),
-    help('pullEdit', '--body --title'),
+    help('pullEdit', '--body --title --ready'),
     help(
       'pullReady',
       'Gitea treats a pull request as a draft while its title starts with "WIP:" or "[WIP]"; gt removes or adds that marker.',
@@ -15041,6 +15041,15 @@ test('the probes report the title-update and mark-ready capabilities', async () 
   assert.equal(silentDraft.capabilities.pullRequestTitleUpdate, true);
   assert.equal(silentDraft.capabilities.pullRequestMarkReady, false);
 
+  // gt keeps the WIP prefix on a title edit unless `--ready` is given, so without that flag the
+  // draft cannot be ended, while plain title edits stay supported.
+  const noReadyFlag = await probeProvider(
+    forgejoRepository,
+    fakeRunner(gtProbeResults({ pullEdit: { status: 0, stdout: '--body --title', stderr: '' } })),
+  );
+  assert.equal(noReadyFlag.capabilities.pullRequestTitleUpdate, true);
+  assert.equal(noReadyFlag.capabilities.pullRequestMarkReady, false);
+
   const noTitle = await probeProvider(
     forgejoRepository,
     fakeRunner(gtProbeResults({ pullEdit: { status: 0, stdout: '--body', stderr: '' } })),
@@ -15260,6 +15269,7 @@ test('Forgejo pr-mark-ready is one title edit carrying the final title', async (
       'team/flow',
       '--title',
       'feat: publish the plan before implementation',
+      '--ready',
     ],
     expectsJson: false,
   });
