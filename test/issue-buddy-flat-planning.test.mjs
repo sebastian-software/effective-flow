@@ -152,7 +152,7 @@ function defaults(a) {
 // with the runtime state, `tree` the planning worktree the leaves work in.
 async function fixture(
   t,
-  { budget = 3, scored = true, language = 'en', provider = 'github' } = {},
+  { budget = 3, scored = true, language = 'en', provider = 'github', planDirectory = true } = {},
 ) {
   // The Gitea repository is private: its public proof is an anonymous `curl` the fixture has not.
   const visibility = provider === 'github' ? 'public' : 'private';
@@ -164,7 +164,7 @@ async function fixture(
   const { baseOid, eligible } = collected;
   const tree = path.join(world.container, 'planning');
   world.git(root, 'worktree', 'add', '-q', '-b', `issue-planning/${passId}`, tree, baseOid);
-  mkdirSync(path.join(tree, 'docs', 'plan'), { recursive: true });
+  if (planDirectory) mkdirSync(path.join(tree, 'docs', 'plan'), { recursive: true });
   const passPath = passRecordPath(root, passId);
   const readPass = () => JSON.parse(readFileSync(passPath, 'utf8'));
   writeFileSync(
@@ -297,6 +297,16 @@ test('production schedule completes independent gap/internal/deep review and one
   assert.deepEqual(ok(await f.call('close')), { closed: true, survivors: [] });
   assert.ok(!existsSync(f.directory));
   assert.ok(existsSync(f.plan));
+});
+
+test('the draft writer may create a missing plan directory', async (t) => {
+  const f = await fixture(t, { scored: false, budget: 0, planDirectory: false });
+  const draft = await until(f, (a) => a.site === 'flat-draft');
+  assert.ok(!existsSync(path.dirname(f.plan)));
+  mkdirSync(path.dirname(f.plan), { recursive: true });
+  await f.complete(draft);
+  assert.equal((await until(f, (a) => a.site === 'complete')).progress, 'complete');
+  assert.deepEqual(await f.check(), { state: 'clear' });
 });
 
 test('finite schedule reaches all six judgment groups, three fixed specialists each and both ladders', async (t) => {

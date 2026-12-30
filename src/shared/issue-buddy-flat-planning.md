@@ -184,8 +184,8 @@ weakness it saw returns exactly `ABORT: WEAKNESS_NOT_RECORDED`; writers and scor
 
 Writers have no findings-file write and report no weakness; the weakness check covers what they saw. They
 follow "Writing about a described weakness" of the same section, measured against the trusted issue text of the brief. Draft once, at the path of `effective-flow-mechanics.mjs name-allocate`
-as Entry `plan` of `unattended-planning` calls it, using the open plan header,
-required sections and naming rules there; record non-interactive blockers
+as Entry `plan` of `unattended-planning` calls it, creating a missing plan directory first and using the
+open plan header and naming rules there and the sections of `plan` Phase 3; record non-interactive blockers
 without guessing. Later writers revalidate the bound plan and findings before editing. Gap
 integration incorporates directly actionable findings and performs unattended plan validation;
 internal and batch integration apply joined findings and decisions. A changed batch plan gets full

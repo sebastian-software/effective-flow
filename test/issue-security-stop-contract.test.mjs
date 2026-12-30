@@ -302,6 +302,7 @@ test('the flat draft writer takes its plan path from the helper that owns the op
   );
   assert.equal(helper, 'effective-flow-mechanics');
   assert.ok(MECHANICS_OPERATIONS.includes(operation));
+  assert.match(flat(FLAT_ROUTE), /creating a missing plan directory first/);
 });
 
 test('the flat schedule ends with the weakness check and counts its two dispatches', () => {
