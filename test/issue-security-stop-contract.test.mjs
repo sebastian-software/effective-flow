@@ -97,6 +97,19 @@ test('the reach of the rule for a single issue ends at the path of the planned c
   );
 });
 
+// Invariant: only an effect that an outsider can cause stops an issue; a sign of an outside way that stays
+// unclear still stops it, and network input never becomes trusted through a document.
+test('outside input of a single issue ends where the caller already holds the rights', () => {
+  states(
+    flat(shared('issue-weakness-reach')),
+    'only when somebody without the rights the code runs with can cause its effect',
+    'a command that a person starts with their own rights is not outside input, unless the repository shows',
+    'something an outsider cannot create',
+    'With a sign of such a way that stays unclear, it counts',
+    'Input from a network or from another user stays outside input, whatever a document says about its senders',
+  );
+});
+
 // Invariant: a further effect of the described cause is covered only when the same correction removes it;
 // another cause at the same place still stops the issue.
 test('a described weakness is defined by place and cause, once for planner and reviewer', () => {
