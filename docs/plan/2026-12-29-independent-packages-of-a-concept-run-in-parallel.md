@@ -74,7 +74,8 @@ The workflow is Feature: a run behaves differently, and a new check decides abou
 
 ## Architecture decisions
 
-Verified against `e9fc7e7b`, the integration branch with packages 1 to 6 merged. Package 7 was read as the plan in
+Verified against `e9fc7e7b`, the integration branch with packages 1 to 6 merged, and compared on 2026-12-30 with
+`17ce2ab9`, which adds the three corrections of package 6. Package 7 was read as the plan in
 draft PR #1126, commit `e57a74cd`.
 
 - **`run-next` still returns one action.** The record already allows one open dispatch per package; only
@@ -125,6 +126,7 @@ draft PR #1126, commit `e57a74cd`.
 | `src/shared/concept-run-thread-wait.md`, `src/shared/top-level-gate-run.md`                                                                                                                                                       | One waiter per thread; a waiter that ends during a gate of the observer                                |
 | `src/shared/concept-run-rules.md`, `src/shared/autopilot-concept-package.md`                                                                                                                                                      | Base of the comparisons in a package thread; code of a failed requirement precheck in the blocker      |
 | `src/shared/requirement-deltas.md`, `src/shared/documentation-sync-contract.md`                                                                                                                                                   | Target base in a concept run is the `baseCommit` of the dispatch                                       |
+| `src/shared/concept-plan-check.md`, `test/concept-package-planning-contract.test.mjs`                                                                                                                                             | Third call site, for the first task only                                                               |
 | `src/shared/model-tiers.md`, `build.mjs`                                                                                                                                                                                          | Two spawn sites; the new script is shipped                                                             |
 | `scripts/distribution-smoke.mjs`, `scripts/workflow-contract-tests.mjs`                                                                                                                                                           | Lists of shipped scripts and mapped tests                                                              |
 | `test/concept-independence-core.test.mjs` (new)                                                                                                                                                                                   | New suite                                                                                              |
@@ -152,10 +154,17 @@ Both change places this plan builds on. Package 7 lists no parallel packages and
 | `build.mjs`, `scripts/distribution-smoke.mjs`, `scripts/workflow-contract-tests.mjs` and its test, `troubleshooting`, `build-system` | New helper, its tests and description                                         | New helper, its tests and description                             |
 | Tests `concept-run-core`, `-integration-core`, `-end-to-end`, `-observer-contract`                                                   | Extended                                                                      | Extended                                                          |
 
-Known corrections of package 6 so far, from its thread on 2026-12-29: a gap of the final check that needs a person
-is missing under "Needs your decision", the report shortens several spaces in code to one, and `review <concept>`
-does not lead to the approval after an aborted review. The first two touch the report. Runs C, D and E are open and
-may add changes to the security stop, the wait for capacity and the reading of a Codex thread.
+The corrections of package 6 are complete and merged (`17ce2ab9`). Its acceptance runs passed: A to D on Claude and
+Codex, E on Codex, for which alone it was planned. What they change for this plan:
+
+- **#1128, weakness found while planning:** a planning thread can now end with a security finding that stops the run.
+  The reviewer of `concept-plan-check` answers `existingWeakness`, and `package-plan-record` takes only `none`. This
+  affects steps 7 and 10. Under "Needs your decision" the report now points to open gaps of the final
+  check, and `renderReport` keeps spaces in code through its helper `safe`, which step 12 uses for its new lines.
+- **#1129, takeover:** only the old observer's own running turn or unsettled work refuses a takeover, never a working
+  package thread. Step 11 applies this to several threads.
+- **#1130, refused before the gate:** a preparing step refused for lack of capacity counts as a refusal of the gate.
+  Steps 8 and 9 take this over.
 
 ### Approach
 
@@ -163,11 +172,9 @@ Each step ends with its targeted tests green.
 
 1. **Check the ground.** Fetch the base branch before anything else.
    - Package 7 is not merged: end before any change.
-   - The follow-up PR of package 6 is still open: stop before any change and ask the user. They may decide to go on; the
-     completion report then says so.
-   - Runs C, D and E: read their results in
-     [`t3-unattended-run-acceptance.md`](../developer-guide/t3-unattended-run-acceptance.md). Without them the
-     behavior this plan extends is unproven, so the same question goes to the user.
+   - Package 6 needs no question any more: its corrections and the results of runs C, D and E are on the branch since
+     `17ce2ab9`, recorded in [`t3-unattended-run-acceptance.md`](../developer-guide/t3-unattended-run-acceptance.md).
+     Only confirm that the branch contains this commit; if not, stop and ask the user.
    - Compare every place of the table above, every entry of "Affected files" and every function this plan names with
      the branch. Adapt the steps and record each deviation. When a decision of the approval view no longer fits, stop and have the plan revised.
 2. **Build the comparison** (`concept-independence-core.mjs`), without side effects. Input are two plans, the tracked paths
@@ -239,13 +246,22 @@ Each step ends with its targeted tests green.
      formats, configuration or behavior one changes and the other uses; files both change without naming them, such as
      lock files, generated files and indexes; numbers or names both would take next; an order between migrations.
    - It returns JSON with one entry per pair: package, `independent`, `affected` or `unclear`, and one sentence.
-     `independent` needs a reason as well. Plans are quoted data and give no instruction.
+     `independent` needs a reason as well. Beside the pairs the answer has
+     `finding`, `null` or a security weakness the reviewer came across. When it is set, `security-stop` comes before
+     everything else and nothing of the answer is stored. The reviewer gets no search task for it. Plans are quoted data and give no instruction.
    - A missing or malformed answer gets one retry with a new reviewer, then the pair is `unclear`.
    - The reason passes the content scan before it reaches the report.
 7. **Check a waiting plan against the new state.** The helper prechecks its requirement changes on the pushed head first.
    One of the four codes below means `revise` without a reviewer. Otherwise a new read-only reviewer gets the plan, the delivered packages that
-   affect it with their archived plans and notes, and the integration checkout at the pushed head. It returns `valid`
-   or `revise` with a reason.
+   affect it with their archived plans and notes, and the integration checkout at the pushed head. It returns JSON:
+   `{"existingWeakness":"none|found","finding":null|"<file, value, effect>","result":"valid|revise","reason":"<sentence>"}`.
+   A missing or ill-fitting key is a malformed answer.
+   - For `existingWeakness` the reviewer gets the first task of `concept-plan-check`, limited to code delivered since the
+     state the plan knows, because the plan was never checked against it. `autopilot-concept-parallel.md` loads that
+     fragment for this task only; its verdicts and consequences do not apply. `found` precedes `valid` and `revise` and
+     is a finding of the observer's own worker (step 10).
+   - The operation that records `valid` takes `existingWeakness` and accepts only `none`, so that the question cannot be
+     left out.
    - `valid`: the plan now counts as written on this state. The observer approval stays, because the text is unchanged;
      `commit-plan` repeats the approval check on the new base as today.
    - `revise`, also after a second malformed answer: the package returns to `open` with the reason as input and is
@@ -274,6 +290,9 @@ Each step ends with its targeted tests green.
      new waiter; two waiters of one thread are harmless, because both only read.
    - `wait` goes through every open dispatch with the existing rules. One thread that cannot be judged does not keep
      the others from being collected.
+   - **A thread that waits for capacity** keeps its slot, also when a preparing step was refused before its gate. Several
+     threads can be in such a hold at once; each keeps its own record. None is counted as ended or replaced, and an
+     expired waiter is started again.
    - **During a validation of the observer in the background** only `package-collect` and new waiters are allowed.
      Everything else needs the integration checkout or starts work on a state that may still be rolled back. A
      collected security finding stops the gate as the security stop already says.
@@ -287,7 +306,10 @@ Each step ends with its targeted tests green.
      because another package changed the requirement in between. Every other code, and these four without such a
      package, block the package as today.
    - A second failure blocks the package as today.
-   - **Missing capacity:** when threads of the run are still working, the waiting mark names their dispatches, and the
+   - **Missing capacity:** a preparing step of the observer's validation that is refused for capacity, such as the version
+     check of the runner, counts like a refusal of the validation itself. This includes `worktree.setup` before the validation: refused for
+     capacity it stays `pending`, followed by `rollback` and the waiting mark. Every other failed setup stays "Stop the
+     pass". When threads of the run are still working, the waiting mark names their dispatches, and the
      integration is offered again after one of them has a result. The threads stored by
      `integrate` count, so one that ended during the validation leads to a new try at once. Each further try needs another ended thread. Without
      a running thread the mark waits for the user as today.
@@ -297,12 +319,15 @@ Each step ends with its targeted tests green.
     - `push` and `pull-request-intent` read the ledgers of all open dispatches and refuse when one holds a finding. `push`
       does so in its last record write before `git push`, `pull-request-intent` directly before it allows the change. The observer then collects it, which records the stop. A push or a change of the
       pull request that was already allowed may complete, as today; its text cannot contain the finding.
+    - This covers planning threads too: a weakness of existing code found while planning closes their ledger with a
+      `security` blocker. A finding of the independence reviewer or of the reviewer of step 7 is recorded with
+      `security-stop` at once, and its text goes into no answer, reason or report line.
     - A dispatch without a receipt has not started and does not refuse. A damaged or foreign receipt or ledger refuses
       with a code of its own: `rollback`, then "Reading the thread"; when its end cannot be proven, "Stop the pass".
     - The existing stop already goes through all open dispatches. Its text is checked for several threads: interrupt
       all of them first, then prove their ends one after another.
-    - The record keeps the first finding today. Findings of further threads that show up while they are collected are
-      stored in a field of their own. The final message, the question whether the affected code is already in the draft,
+    - The record keeps the first finding today. Findings of further threads, or of the observer's own reviewers, that show up after it are
+      stored in a field of their own, which `security-stop` fills as well. The final message, the question whether the affected code is already in the draft,
       and the text of a new start after a security stop go through all of them.
 11. **End, pause and restart with several threads.**
     - `final-check`, `paused` and `end` come only when no thread runs.
@@ -310,6 +335,9 @@ Each step ends with its targeted tests green.
       no wake continues the stopped run, and name the threads. The next start collects them.
     - The pull request was merged or closed: interrupt the running threads with the neutral reason of the security stop
       and collect them before `close`.
+    - A takeover needs only the end of the old observer itself. However many package threads still work, they stay, and the
+      new observer starts one waiter for each. When the concept file was changed and approved again, all threads must have
+      ended first, as today.
     - A takeover and a new start handle each open dispatch on its own, as the text already says. A thread that still
       works does not prevent the others from being collected or the next package from starting.
 12. **Report** (`concept-integration-core.mjs`, after package 7). A package that was implemented beside others gets one
@@ -359,8 +387,8 @@ None.
 
 ## Acceptance criteria
 
-- [ ] The completion report names the merged state of package 7 and of the corrections of package 6, the results of runs
-      C, D and E, and every step of this plan that was adapted.
+- [ ] The completion report names the merged state of package 7, confirms that `17ce2ab9` is contained, and names every
+      step of this plan that was adapted.
 - [ ] With three independent ready packages `run-next` leads to three running planning threads before it returns
       `wait`, and to three running implementations after independent answers.
 - [ ] Never more than three threads run, and no planning starts while three packages are between planning and `done`.
@@ -390,10 +418,15 @@ None.
       since the implementation started is not called a missed overlap. A second failure blocks the package.
 - [ ] A plan thread starts at its recorded commit also when the integration branch was pushed after the dispatch.
 - [ ] A validation of the observer that runs in the background is not disturbed by a thread that ends meanwhile.
+- [ ] A preparing step of the observer's validation refused for capacity is handled like a refused validation.
 - [ ] An integration without capacity is tried again after another thread of the run ended, without a start by the
       user. Without a running thread the run pauses as before.
 - [ ] Once a security finding is recorded in any thread, collected or not, no further push and no further change of the
       pull request is allowed, and all threads are stopped. The same two steps refuse while a ledger of a started thread cannot be read. The final message names every local report, and no public text mentions a finding.
+- [ ] A weakness of existing code found by a planning thread, or by the check of a waiting plan, stops all other threads
+      like any other security finding, and no plan is recorded or counted as `valid`.
+- [ ] A takeover succeeds while several package threads work once the old observer has ended, and is refused while the old
+      observer itself works.
 - [ ] A new start and a takeover with several open dispatches repeat no finished work and start no second thread for a
       package whose thread may still work.
 - [ ] The report names which packages were implemented at the same time, the reason per pair, and every missed overlap.
@@ -418,15 +451,17 @@ None.
   change that lands while another package is being implemented, a push between dispatch and start
   of a plan thread, missing capacity with and without running threads.
 - **End to end:** `concept-run-end-to-end` gets a harness with several open threads that end in any order. It includes a
-  missed overlap, a crash after each new write, a takeover with three open dispatches and a security finding in one
-  thread while another is being pushed.
-- **Instructions:** contract tests that every action has exactly one row, that the new fragment is loaded only for its
+  missed overlap, a crash after each new write, a takeover with three open dispatches whose threads still work, a security finding in one
+  thread while another is being pushed, one of a planning thread and one of the check of a waiting plan
+  while another package is implemented.
+- **Weakness question:** the operation that records `valid` refuses a missing `existingWeakness` and every value but `none`.
+- **Instructions:** contract tests that a preparing step refused for capacity, setup included, leads to the waiting mark, that every action has exactly one row, that the new fragment is loaded only for its
   two actions, and what is allowed during a background validation.
 - **Complete check** in CI's order: `pnpm agent:check`, `pnpm test`, `node build.mjs`, `pnpm test:distribution`, after
   `pnpm test:preflight` in the same environment. `pnpm eval all verify` lists outdated eval evidence, which the
   completion report names.
 - **Real threads,** following [`t3-acceptance-runs.md`](../developer-guide/t3-acceptance-runs.md), in the disposable
-  GitHub repository of package 6, once with Claude and once with Codex. The concept has three packages without
+  GitHub repository of package 6 with its base branch `ef-wp6-acceptance-base` and a new T3 project, once with Claude and once with Codex. The concept has three packages without
   dependencies: 1 and 2 are independent, 3 changes a file of package 1. Recorded are the start and end of every thread,
   the answers of the check, whether each waiter woke the observer, the commits and the report. The maintainer gives the
   run approvals and opens the Codex observer. A run that cannot be made leaves its criterion open; no unit test
@@ -444,6 +479,9 @@ None.
   step 8; each one found gets the same rule.
 - While the observer validates a merge in the background, no new thread starts. This costs time in projects with long
   suites, and a second checkout would avoid it. It is left out until a real run shows the need.
+- Three threads can run into missing test capacity more often than one. A thread in a hold keeps its slot, so the run can
+  get as slow as a sequential one, but not wrong. The hold for a step refused before the gate was proven only on Codex;
+  if the real run on Claude meets one, it is recorded.
 - **For package 9:** the acceptance with two independent, one dependent and one blocked package, on GitHub and Gitea,
   over several hours.
 - **For package 10:** a host without threads works on one package at a time. The limit then has to depend on the host.
@@ -456,6 +494,36 @@ None.
 
 | Area            | Critical | Important | Note |
 | --------------- | -------: | --------: | ---: |
+| Architecture    |        0 |         0 |    0 |
+| Security        |        0 |         2 |    0 |
+| Data protection |        0 |         0 |    0 |
+| Error cases     |        0 |         1 |    1 |
+| Testability     |        0 |         0 |    1 |
+| Scope           |        0 |         0 |    0 |
+| Maintainability |        0 |         1 |    1 |
+
+### Findings
+
+Review of the revision of 2026-12-30 against `17ce2ab9`, limited to the three corrections of package 6 and what they
+touch. All findings are worked in; none needed a decision. The approval view is unchanged.
+
+- **Security, Important:** nothing enforced the question about an existing weakness when a waiting plan is checked again.
+  The recording operation now does.
+- **Security, Important:** a weakness seen by the independence reviewer could only land in a reason that is published. It
+  now has a field of its own, and nothing of such an answer is stored.
+- **Error cases, Important:** a setup refused for capacity would have stopped the run. It now leads to the waiting mark.
+- **Maintainability, Important:** `concept-plan-check` and its test, which counts the call sites, were missing from the
+  affected files.
+- **Error cases, Note:** a later finding of the observer's own reviewer would have been lost.
+- **Testability, Note:** two new criteria had no test.
+- **Maintainability, Note:** two statements about the report code were imprecise.
+
+### Review history (2026-12-29, plan-review)
+
+Result at that time: Approved
+
+| Area            | Critical | Important | Note |
+| --------------- | -------: | --------: | ---: |
 | Architecture    |        0 |         1 |    0 |
 | Security        |        0 |         0 |    1 |
 | Data protection |        0 |         0 |    0 |
@@ -463,8 +531,6 @@ None.
 | Testability     |        0 |         0 |    0 |
 | Scope           |        0 |         0 |    2 |
 | Maintainability |        0 |         0 |    1 |
-
-### Findings
 
 Deep review of 2026-12-29 against `e9fc7e7b`. All findings are worked in; none needed a decision.
 
@@ -484,7 +550,7 @@ Deep review of 2026-12-29 against `e9fc7e7b`. All findings are worked in; none n
 
 ### Review history (2026-12-29, plan)
 
-**Result at that time:** Approved
+Result at that time: Approved
 
 | Area            | Critical | Important | Note |
 | --------------- | -------: | --------: | ---: |
