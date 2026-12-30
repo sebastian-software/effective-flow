@@ -2447,12 +2447,14 @@ async function planReviewedOperation(input, deps) {
 // The finished plan of a concept-package source, after the final check against the concept. The helper
 // reads the plan itself: it must still have the hash taken before that check (PLAN_CHANGED), lie in the
 // checkout `run-init` proved, name the run's concept package and integration branch, and pass the
-// observer's own plan checks. Malformed requirement deltas fail there through the approval view;
-// well-formed ones are recorded without the precheck, which the observer's `approve` runs.
+// observer's own plan checks. `existingWeakness` is the reviewer's answer about the code the plan builds
+// on: required, so that a planning run cannot end without having asked. Malformed requirement deltas
+// fail there through the approval view; well-formed ones are recorded without the precheck, which the
+// observer's `approve` runs.
 async function packagePlanRecordOperation(input, deps) {
   closed(
     input,
-    ['cwd', 'runId', 'checkout', 'planPath', 'planSha256', 'verdict', 'reason'],
+    ['cwd', 'runId', 'checkout', 'planPath', 'planSha256', 'existingWeakness', 'verdict', 'reason'],
     [],
     'input',
   );
@@ -2462,6 +2464,9 @@ async function packagePlanRecordOperation(input, deps) {
   if (!input.planPath.endsWith('.md')) invalid('planPath must name a Markdown plan');
   if (typeof input.planSha256 !== 'string' || !SHA256.test(input.planSha256)) {
     invalid('planSha256 must be a lowercase SHA-256 hex digest');
+  }
+  if (input.existingWeakness !== 'none') {
+    invalid('existingWeakness must be none; a found weakness is a security blocker, never a plan');
   }
   oneOf(input.verdict, OBSERVER_VERDICTS, 'verdict');
   text(input.reason, 'reason', MAX_REASON_LENGTH);
@@ -3274,8 +3279,9 @@ export function hasResidualMention(line) {
 
 // The body check's strip rules for one free-text field: footer lines dropped, the rest joined into
 // one line, closing keywords and `@`-mentions removed, footer tokens and `<!--` neutralized. Each
-// applied rule is reported by name, never with the stripped value.
-export function sanitizeField(value) {
+// applied rule is reported by name, never with the stripped value. `collapse` reduces the whitespace of
+// the joined line; its default spares nothing, code spans included.
+export function sanitizeField(value, collapse = (line) => line.replace(/\s+/g, ' ').trim()) {
   const applied = new Set();
   const kept = value.split(/\r?\n/).filter((line) => {
     if (FOOTER_LINE.test(line)) {
@@ -3284,7 +3290,7 @@ export function sanitizeField(value) {
     }
     return true;
   });
-  let result = kept.join(' ').replace(/\s+/g, ' ').trim();
+  let result = collapse(kept.join(' '));
   const strip = (pattern, replacement, rule) => {
     const next = result.replace(pattern, replacement);
     if (next !== result) applied.add(rule);

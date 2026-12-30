@@ -116,7 +116,7 @@ A concept's view is `concept-contract` "Approval view"; its digest covers only t
 receipt is `<RUNTIME_STATE_ROOT>/.effective-flow/plan-approvals/concept-<artifactId>.json`.
 
 - **Offer sites:** `concept` Phase 6 and the concept branch of `review <concept>` after
-  `concept-review` returns, its abort option included, each only in an interactive run of the
+  `concept-review` returns, a skipped review included, each only in an interactive run of the
   top-level session. The offer runs whenever `view` reports `ready`, whatever the concept status
   or the deep review's result. `concept-review` never offers it and never runs `view`,
   `receipt-write` or `verify`.

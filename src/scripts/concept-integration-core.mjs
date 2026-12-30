@@ -40,6 +40,7 @@ import * as fsPromises from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 import { CONCEPT_RUN_SITES, sanitizeField } from './autopilot-core.mjs';
+import { collapseWhitespace } from './capability-specs-core.mjs';
 import { MAX_CONCEPT_BYTES } from './concept-facts-core.mjs';
 import {
   ORDER_FILE_SUFFIX,
@@ -1828,6 +1829,7 @@ const WORDS = Object.freeze({
     title: '## Report of the unattended concept run',
     decisions: '### Needs your decision',
     noDecisions: 'No point is marked for your decision.',
+    gapsOpen: 'The final check below names open gaps. Decide whether they need a change.',
     package: (number) => `Work package ${number}`,
     states: {
       open: 'not started',
@@ -1889,6 +1891,8 @@ const WORDS = Object.freeze({
     title: '## Bericht des unbeaufsichtigten Konzeptlaufs',
     decisions: '### Braucht deine Entscheidung',
     noDecisions: 'Kein Punkt ist für deine Entscheidung markiert.',
+    gapsOpen:
+      'Die Abschlussprüfung unten nennt offene Lücken. Entscheide, ob sie eine Änderung brauchen.',
     package: (number) => `Arbeitspaket ${number}`,
     states: {
       open: 'nicht begonnen',
@@ -2057,6 +2061,16 @@ async function packageCommits(session, { dispatches }, { state, implementation }
 
 const bounded = (value) => truncateSummary(value, MAX_FIELD_LENGTH);
 
+// A plan links relative to its own file; in a pull request body such a link leads nowhere.
+// Only its label stays; code spans are matched first and kept as written.
+const CODE_OR_RELATIVE_LINK =
+  /(`+)(?!`).*?(?<!`)\1(?!`)|!?\[([^\][]{1,300})\]\((?![a-z][a-z0-9+.-]*:)[^()\s]{1,500}(?:\s+"[^"]{0,300}")?\)/gis;
+const withoutRelativeLinks = (text) =>
+  text.replace(CODE_OR_RELATIVE_LINK, (match, ticks, label) => (ticks ? match : label));
+
+// Several spaces in a code span are part of what a plan says, so only the text around it is reduced.
+const collapseOutsideCode = (line) => collapseWhitespace(line.replace(/\s/g, ' '));
+
 // Renders the report as a text between its two markers. Pure: `facts` holds everything it shows.
 // `drops` names what is left out for length. Every text of another thread, of a plan or of a commit is
 // one line without closing keywords, mentions and comments; one with a content finding is left out and
@@ -2067,7 +2081,7 @@ export function renderReport(facts, { language = 'en', drops = [] } = {}) {
   if (drops.includes('details')) return minimalReport(facts, words);
   const omitted = [];
   const safe = (value, number, label) => {
-    const { text: line } = sanitizeField(value);
+    const { text: line } = sanitizeField(value, collapseOutsideCode);
     const classes = [...scanText(value, 'report'), ...scanText(line, 'report')].map(
       (finding) => finding.class,
     );
@@ -2097,7 +2111,8 @@ export function renderReport(facts, { language = 'en', drops = [] } = {}) {
     const title = fields.title ? safe(fields.title, number, 'title') : null;
     const lines = [...bullet(words.state, words.states[state])];
     if (fields.summary && !drops.includes('plan-summaries')) {
-      lines.push(...bullet(words.summary, safe(fields.summary, number, words.summary)));
+      const summary = safe(withoutRelativeLinks(fields.summary), number, words.summary);
+      lines.push(...bullet(words.summary, summary));
     }
     if (implementation !== undefined) {
       const { archivePath } = implementation;
@@ -2127,7 +2142,8 @@ export function renderReport(facts, { language = 'en', drops = [] } = {}) {
     if (!drops.includes('notes')) {
       const deviations = planText === null ? null : deviationsOf(planText);
       if (deviations !== null) {
-        lines.push(...bullet(words.deviations, safe(deviations, number, words.deviations)));
+        const shown = safe(withoutRelativeLinks(deviations), number, words.deviations);
+        lines.push(...bullet(words.deviations, shown));
       }
       const shown = notes.map((note) => safe(note, number, words.notes)).filter(Boolean);
       if (shown.length > 0) {
@@ -2161,6 +2177,7 @@ export function renderReport(facts, { language = 'en', drops = [] } = {}) {
       : finalCheck.gaps.length === 0
         ? [words.checkPassed]
         : gaps.map((gap) => `- **${words.gap}:** ${gap}`);
+  const gapsOpen = (finalCheck?.gaps.length ?? 0) > 0;
   const openDeltas =
     packages.every(({ state }) => state !== 'done') &&
     packages.some(
@@ -2183,7 +2200,9 @@ export function renderReport(facts, { language = 'en', drops = [] } = {}) {
     ...(drops.length > 0 ? [''] : []),
     words.decisions,
     '',
-    ...(marked.length > 0 ? marked : [words.noDecisions]),
+    ...marked,
+    ...(gapsOpen ? [...(marked.length > 0 ? [''] : []), words.gapsOpen] : []),
+    ...(marked.length === 0 && !gapsOpen ? [words.noDecisions] : []),
     '',
     ...sections,
     ...(remaining.length > 0

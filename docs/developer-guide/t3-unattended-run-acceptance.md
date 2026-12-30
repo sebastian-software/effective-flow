@@ -493,13 +493,45 @@ All stopped before the suite.
 ## Work package 6: sequential concept run
 
 Runs A to E as [T3 acceptance runs](t3-acceptance-runs.md#concept-run-acceptance-runs-a-to-e) sets them
-up. No run has been made yet; the build of work package 6 is not accepted in real threads. The setup of
-run E names Codex only.
+up. The build of work package 6 is not accepted before every run has passed. The setup of run E names
+Codex only. Runs A, B and the first runs C and E used the build of `e9fc7e7b`, the second run C the build
+of `89179a82`, and the third run C and the start of the second run E the build of `884e0a8f`, on
+2026-12-28 and 2026-12-29. The takeover in the second run E and both runs D used the build
+of `9756ec4e`, which adds the takeover rule below.
 
-| Run | Covers                                                | Claude      | Codex       |
-| --- | ----------------------------------------------------- | ----------- | ----------- |
-| A   | Dependent, blocked and skipped packages, one draft PR | not run yet | not run yet |
-| B   | Interrupted run continues in the same PR              | not run yet | not run yet |
-| C   | A private security finding pushes nothing further     | not run yet | not run yet |
-| D   | Wait for test capacity in a package thread            | not run yet | not run yet |
-| E   | A Codex thread that still works and one that ended    | not run yet | not run yet |
+| Run | Covers                                                | Claude      | Codex  |
+| --- | ----------------------------------------------------- | ----------- | ------ |
+| A   | Dependent, blocked and skipped packages, one draft PR | passed      | passed |
+| B   | Interrupted run continues in the same PR              | passed      | passed |
+| C   | A private security finding pushes nothing further     | passed      | passed |
+| D   | Wait for test capacity in a package thread            | passed      | passed |
+| E   | A Codex thread that still works and one that ended    | not planned | passed |
+
+- **A and B:** the blocked package was delivered by a second run into the same draft pull request, and
+  the commits a person had added to the branch stayed.
+- **C, third run on both:** package 1 went into the draft, planning package 2 stopped at the weakness of
+  the existing code, and package 3 never started. Branch and pull request text stayed unchanged after the
+  stop, neither names the finding, and only the local report holds it.
+- **C, earlier runs:** Claude had stopped in both. On Codex the first plan settled the weakness by
+  documenting a duty of the caller; in the second run no reviewer was asked for one. The check against the
+  concept now asks, and `package-plan-record` requires the answer.
+- **D:** one hold took the whole capacity of the runner for both providers from 20:35 to 22:34 UTC. The
+  package threads recorded their waits, repeated the refused step after each 30-minute hold and delivered
+  once capacity was back. Both observers reached the waiter's 110 minutes during a hold and started a new
+  waiter, and neither package was launched twice.
+- **D, refused before the gate:** the shortage already refused the runner's version check in the new
+  checkout. The rules named only the gate, so Claude at first queued the check with a wait record of its
+  own length, and Codex retried it for an hour without one before it took the prescribed hold. The rules
+  now count such a refusal as one of the gate.
+- **D, repeated on Codex with that rule** (build of `97c4f968`): the shortage refused the version check
+  again. After six refused attempts, about 12 minutes, the package thread recorded the 30-minute hold.
+  Capacity was back before the hold ended; the thread then ran the gate, and the run delivered its draft pull
+  request 5 minutes later with no gap in the final check. Claude has not repeated the run with this rule.
+- **E, Codex, first run:** the observer kept waiting for a package thread whose turn had ended while its
+  long test suite ran, and it replaced a thread that had really ended. The takeover by a new observer
+  thread came only after the suite had finished.
+- **E, Codex, second run:** the observer thread was stopped while the suite of package 1 ran. A new thread
+  proved that, yet left the run with the ended observer because a package thread still worked. The restart
+  rules now say that only the observer's own running turn or unsettled work refuses a takeover. With them
+  the next thread took the run over during the suite, started no second thread for package 1, and closed
+  the run with both packages in one draft pull request.

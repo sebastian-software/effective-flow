@@ -81,11 +81,12 @@ approval and a fresh package ledger, never a second entry gate in the stopped on
 
 ### Consent by starting
 
-Starting a concept run is the user's consent to the run's threads, to the observer's pushes of the
-integration branch and to the publication of its concept, plans and report. A launched thread acts on
-that consent only through its one-time dispatch, the `Concept run package:` line of its own
-invocation, which the helper checks against the run record; without a match it does nothing, and it
-never pushes itself. Each text still passes the existing content check before it is published:
+Starting a concept run is the user's explicit request to launch the run's T3 Code threads, one for each
+package and stage, and the user's consent to the observer's pushes of the integration branch and to
+the publication of its concept, plans and report. A launched thread acts on that consent only through
+its one-time dispatch, the `Concept run package:` line of its own invocation, which the helper checks
+against the run record; without a match it does nothing, and it never pushes itself. Each text still
+passes the existing content check before it is published:
 
 - a finding in the concept stops the run;
 - a finding in a plan blocks that package;
@@ -158,6 +159,12 @@ capacity under `capacity-refusal-retry`, not by cancellation, and `run-check` st
    continues the same reserved full run in its original scope, spends no full-suite slot, and its
    result replaces the interrupted run's. The run keeps this line for its remaining checks. A further refusal starts the next hold.
 4. Drift, a failed call, a closed concept run or `HOLD_LIMIT` takes the capacity exit.
+
+**Refused before the gate.** A preparing step the gate needs, such as the runner's version check in a new
+checkout, can already be refused for capacity. That counts as the gate's own refusal: the same
+`Capacity wait:` window covers the step, and once it is spent the hold above follows at once. After a
+hold the one attempt starts with the refused step and goes on to the gate. Neither further retries nor
+a longer queue of the runner replaces the hold, whatever the runner's own instructions allow.
 
 The capacity exit is the workflow's own: the work is kept and nothing is published. `fix` and `docs`
 return `ABORT: waiting for capacity`, name the kept work and offer no automatic re-entry. The ledger

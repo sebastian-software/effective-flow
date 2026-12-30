@@ -227,6 +227,20 @@ P-DPR stays Yes, so the deep review always runs, except in the one case its row 
 - **Forwarding:** P-DPR's file-review handoff copies the received scored control lines verbatim,
   except `Decision budget:`, which is reduced by the decisions this run has written.
 
+### Weakness in existing code
+
+In a concept run (`data.conceptRun` of the "Recognition" `run-check`) this rule precedes every row
+above, also in the delegated deep review. It applies as soon as the codebase examination, a judgment
+or a review reports a security weakness of code that already exists and that the package calls,
+extends or stands beside, when untrusted input, a network boundary or an auth boundary reaches it or
+its reach is unclear; `concept-plan-check` asks its reviewer for one. End the run at once with exactly `ABORT: security-finding` and report the
+finding to the caller in the session, nowhere else.
+
+Never incorporate, score, defer or assume such a finding away. A documented precondition, a duty of
+the caller, a non-goal that protects the code and a narrower plan do not resolve it. Write nothing
+of it into the plan and take back what the plan already says about it. A weakness that only the
+planned change would add is an ordinary finding: correct the plan.
+
 ### Completion
 
 This Completion applies to every entry that ends in `DONE`: `plan`, the `plan-review` file
