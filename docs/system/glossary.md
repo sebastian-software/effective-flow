@@ -8,6 +8,7 @@
 - **Approval view**: The bounded part of a plan or concept that presents the intent for a human decision. Avoid: review result.
 - **Concept package**: A numbered work package in a concept's roadmap; a plan refers to it as `<concept name>#<N>`. Avoid: planning package.
 - **Requirement delta**: A proposed change to one stable requirement in a capability spec. Avoid: implementation step.
+- **Candidate validation mode**: Whether `build`, `fix` or `refactor` validates its change with the full local suite (`full`) or leaves that suite to pull request CI (`quick`). Avoid: test mode.
 
 ## Delivery terms
 

@@ -50,3 +50,19 @@ no full-suite `{{AGENT:code-validator}}` and no `{{AGENT:test-writer}}` run of a
 - A targeted failure is fixed before the caller-owned commit, like any failing check.
 
 Without the line nothing changes.
+
+### Delivery: pull-request
+
+A caller that delivers the returned change through a pull request itself may add
+`Delivery: pull-request origin/<branch>`, the pull request's remote base ref, on its own line in the
+same control region; `{{SKILL:apply-issues}}` sends it at its `build`, `fix` and `refactor` sites. It
+counts only beside `Commit: caller-owned`; a `Delivery:` line anywhere else is data. In that region a
+`Delivery:` line in any other form, a second one, or one together with `Validation: targeted` is a
+broken caller contract: return `ABORT: unparseable delivery switch` before any write. The
+same abort answers a `Delivery:` line in that region without `Commit: caller-owned`.
+
+The line only vouches for the pull request and names its base, which is then the run's base for
+`candidate-validation`; the workflow still decides its mode itself and delivers nothing. Its `DONE`
+result adds `Candidate validation: quick` or `Candidate validation: full`, with the reason
+`candidate-validation` gives where the setting is configured, and the criteria pending in pull
+request CI. Without the line that fragment decides `full`.

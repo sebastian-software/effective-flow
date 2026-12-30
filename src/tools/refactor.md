@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates the refactoring workflow: analysis, gap analysis, plan validation, baseline, routed refactoring, review, post-validation and before/after comparison."
 catalogHint: "Improves structure or readability without changing behavior."
-contextBudget: 1036
+contextBudget: 1050
 ---
 
 # Effective Flow Refactor
@@ -244,6 +244,16 @@ delivery/worktree mode and its verified execution-location receipt, then run any
 baseline is collected. Pass that receipt into phases 2–5 (baseline, refactoring and
 post-validation); each write-capable boundary revalidates it and roots every operation there.
 
+**Candidate mode.** Outside `Validation: targeted`, where this run's configuration resolution sets
+`validation.candidateMode` to `quick`, `candidate-validation` now decides whether the baseline and
+Phase 5 run `full` or `quick`; any other value is `full`. Under `quick` its refactor part replaces
+the wave below, the scopes of Phase 5 and the comparison and summary of Phase 6.
+
+```lazy-include
+candidate-validation
+when: the configuration resolution sets `validation.candidateMode` to `quick`, or a candidate mode is recorded, and, outside `Validation: targeted`, Phase 2 is about to start its baseline wave or the run resumes at or after it
+```
+
 Start the parallel wave with a batched `select` per "Executable model selection":
 
 1. `{{AGENT:code-validator}}`
@@ -379,7 +389,7 @@ when: Phase 4 aggregates review findings for the incorporation pass
 
 ### Phase 5: Post-validation
 
-Render the diff baseline, then start the parallel wave with a batched `select` per "Executable model selection":
+Render the diff baseline, under a decided `quick` apply the re-check of `candidate-validation`, then start the parallel wave with a batched `select` per "Executable model selection":
 
 1. `{{AGENT:code-validator}}` with the path list per "Diff baseline", for the non-test checks
    only: the test-writer owns the tests, so no combined gate containing the suite runs here
@@ -425,6 +435,10 @@ repeat. An incident the run survives leaves the status to the comparison.
    - build
    - an exactly unchanged pre-existing failure is no regression but is reported as unsuccessful,
      never as success
+   - where `candidate-validation` took the test baseline from CI, a failing test is no regression yet:
+     attribute it first per "Base attribution" of `candidate-validation-refactor` through
+     `{{AGENT:test-writer}}` at the baseline commit, also after a later switch to `full`
+     <!-- spawn-site:refactor/base-attribution -->
    - route a capacity refusal through **Capacity pause**, bound as `refactor-post-validation`, before finalizing the pilot or worktree
 2. If a required check Phase 5 could not repeat, completion is blocked: report it, finalize no
    external review state, finalize a reserved pilot record per "Pilot record", move an owned
@@ -453,7 +467,7 @@ repeat. An incident the run survives leaves the status to the comparison.
    - Run the worktree-record exit self-check.
    - finalize a reserved pilot record per "Pilot record" above
    - summarize what was refactored and state the worktree-record exit self-check result; for an active delivery/worktree mode, additionally name the delivery branch, the final checkout state and the result of the completion action (PR URL, merge or retained branch)
-   - confirm that the behavior stayed unchanged
+   - confirm that the behavior stayed unchanged; with `quick` configured, use the report lines and pending criteria of `candidate-validation` and its limit on this claim
    - list pending declared post-merge criteria, each with its verifier
    - emit the next-step block per `next-steps` as the last element of the report
 

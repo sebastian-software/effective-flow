@@ -31,7 +31,15 @@ schema in `{{SKILL:setup}}`, and the current config value or default as the pre-
     `120`, `0` = no automatic retry) — how long a run keeps retrying a validation command that the
     execution environment refused to start for temporary lack of capacity, counted from the first
     refusal. Accept only a non-negative integer; on other input ask again or keep the default and
-    report that.
+    report that. Then `validation.candidateMode` (`full`, `quick`, default `full`) — how
+    `{{SKILL:build}}`, `{{SKILL:fix}}` and `{{SKILL:refactor}}` validate their candidate. `full` runs
+    the local full suite; `quick` runs the affected tests and every other check locally and leaves the
+    full suite to the pull request's CI. Name the trade-off: a shorter local run, but a failure outside
+    the affected tests shows up only after the push and costs another CI round. Say that it counts only
+    once the same row is on the base branch, and only for a pull-request delivery on GitHub whose CI
+    test job is a required check of that branch; every other run stays `full`. Where Step 5's
+    `validation.candidateMode` proposal holds, show it with this question; otherwise pre-select the
+    current value.
 
 ```lazy-include
 setup-execution-profiles

@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 
 // Thin JSON CLI over conflict-validation-core.mjs:
-//   node conflict-validation.mjs ci-detect           (stdin: { cwd, baseRef, base?, commit? })
-//   node conflict-validation.mjs ci-integrity        (stdin: { cwd, baseRef, commit?, tree })
-//   node conflict-validation.mjs ci-evidence-match   (stdin: { detection, checks, headSha })
+//   node conflict-validation.mjs ci-detect           (stdin: { cwd, baseRef, base?, commit?, conflict?, sharded? })
+//   node conflict-validation.mjs ci-integrity        (stdin: { cwd, baseRef, commit?, tree, sharded?, objectDirectory? })
+//   node conflict-validation.mjs ci-evidence-match   (stdin: { detection, checks, headSha, event? })
 //   node conflict-validation.mjs quick-marker-scan   (stdin: { cwd, baseRef, headSha })
 // `baseRef` is the pull request's base branch name without a remote prefix; every Git operation
 // reads the commit of `refs/remotes/origin/<baseRef>` and never fetches. A `commit` (full object
 // id) pins `ci-detect` and `ci-integrity` to that commit's CI definition instead of the ref's. `tree`
-// is a full commit or tree object id, or `index` for the staged merge tree. `ci-evidence-match`
-// reads no Git at all.
+// is a full commit or tree object id, or `index` for the staged merge tree; `objectDirectory` is an
+// absolute private object directory that may hold it. `conflict` or `sharded` allows the sharded
+// contract in `ci-detect`; `sharded` also requires `opened` in an explicit `types` filter, because
+// the candidate's pull request is still to be opened. `ci-evidence-match` reads no Git at all; `event` is `pull_request`
+// (default) or `push`.
 // `quick-marker-scan` lists the commits in `<merge base>..headSha` that carry the quick trailer.
 // Writes exactly one JSON envelope line to stdout and exits 2 for invalid input and 1 for any other
 // failure. Input never travels as command-line arguments; only the operation name does. Git runs

@@ -1,6 +1,6 @@
 # Leave the full test suite to pull request CI in build, fix and refactor
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Issue:** #1132
@@ -158,23 +158,23 @@ All code references below were read at `origin/develop` commit `ce0b8bc49fdacddf
 
 ## Acceptance criteria
 
-- [ ] With `quick` in effect, `build`, `fix` and `refactor` start no local full suite for baseline or candidate, and report, plan completion and verification record say it was left to pull request CI and never call it passed.
-- [ ] Without the opt-in, all three workflows behave as before and make no additional forge or CI call.
-- [ ] With `quick` configured, each unmet condition of step 5, and a suite that cannot be separated, leads to `full` with exactly one reason line that names it.
-- [ ] A change to a CI workflow, a root manifest's test definition or a test script validates `full`, also when it first appears in a correction round.
-- [ ] The setting counts only when the same row is on the run's base branch; hidden mode keeps its existing rule.
-- [ ] `refactor` uses base-branch CI only when every expected instance passed in a `push` run at the evidence commit; otherwise baseline and post-validation run `full`.
-- [ ] A `refactor` test failure under a CI baseline reaches the implementer only after the same test passed on the baseline commit, or when the test does not exist there in the same form.
-- [ ] A criterion that only the excluded suite can confirm is reported as pending in pull request CI, is never ticked and does not block completion or the commit.
-- [ ] This repository's own CI qualifies through the sharded contract, and review-fix rounds keep the unsharded one.
-- [ ] An issue run of `effective-flow apply` uses `quick` under the same conditions, and its summary names the mode per issue and any suite left to pull request CI.
-- [ ] A `quick` candidate is never merged locally; a branch kept without a pull request is reported with the suite as not run.
-- [ ] The merge gate's conditions are unchanged, and an existing `quick` conflict commit keeps its evidence as long as the pull request's `package.json` has not changed since that commit.
-- [ ] On Gitea the workflows use `full` and name the provider as reason; the user guide states this.
-- [ ] `setup` offers the setting in Guided, Targeted and `setup status`.
-- [ ] `pnpm test` in a container limited to 512 processes and 4 GB finishes on a host with at least 24 cores without reaching either limit; the measured peaks are documented.
-- [ ] Contract tests cover `quick` with complete evidence and each fallback to `full`, for GitHub and Gitea.
-- [ ] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass.
+- [x] With `quick` in effect, `build`, `fix` and `refactor` start no local full suite for baseline or candidate, and report, plan completion and verification record say it was left to pull request CI and never call it passed.
+- [x] Without the opt-in, all three workflows behave as before and make no additional forge or CI call.
+- [x] With `quick` configured, each unmet condition of step 5, and a suite that cannot be separated, leads to `full` with exactly one reason line that names it.
+- [x] A change to a CI workflow, a root manifest's test definition or a test script validates `full`, also when it first appears in a correction round.
+- [x] The setting counts only when the same row is on the run's base branch; hidden mode keeps its existing rule.
+- [x] `refactor` uses base-branch CI only when every expected instance passed in a `push` run at the evidence commit; otherwise baseline and post-validation run `full`.
+- [x] A `refactor` test failure under a CI baseline reaches the implementer only after the same test passed on the baseline commit, or when the test does not exist there in the same form.
+- [x] A criterion that only the excluded suite can confirm is reported as pending in pull request CI, is never ticked and does not block completion or the commit.
+- [x] This repository's own CI qualifies through the sharded contract, and review-fix rounds keep the unsharded one.
+- [x] An issue run of `effective-flow apply` uses `quick` under the same conditions, and its summary names the mode per issue and any suite left to pull request CI.
+- [x] A `quick` candidate is never merged locally; a branch kept without a pull request is reported with the suite as not run.
+- [x] The merge gate's conditions are unchanged, and an existing `quick` conflict commit keeps its evidence as long as the pull request's `package.json` has not changed since that commit.
+- [x] On Gitea the workflows use `full` and name the provider as reason; the user guide states this.
+- [x] `setup` offers the setting in Guided, Targeted and `setup status`.
+- [x] `pnpm test` in a container limited to 512 processes and 4 GB finishes on a host with at least 24 cores without reaching either limit; the measured peaks are documented.
+- [x] Contract tests cover `quick` with complete evidence and each fallback to `full`, for GitHub and Gitea.
+- [x] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass.
 
 ## Validation plan
 
@@ -261,3 +261,41 @@ All findings are incorporated.
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Result:** `build`, `fix` and `refactor` have the opt-in `validation.candidateMode: quick`. When every condition holds, the run starts no local full suite, leaves it to the pull request's CI and says so. In every other case it validates `full` and names the first unmet condition. Without the opt-in nothing changes.
+
+**Architecture decisions:** as planned. The rules live in `src/shared/candidate-validation.md` and, for the parts only `refactor` needs, in `src/shared/candidate-validation-refactor.md`. Both load only when the setting is configured. The planning user accepted two additions during the build:
+
+- The build-run receipt has an optional field `fullSuite: "deferred-ci"` beside `limited`, for a run with both an environment result and an excluded suite.
+- A resumed run recorded as `quick` switches to `full` when the base branch no longer confirms the setting.
+
+**Refinements from the review:**
+
+- A CI workflow with an explicit `types` filter counts as a detected test job only when the filter contains `opened`, because these workflows usually open a new pull request.
+- A finding that `apply-review` runs never uses `quick`.
+- When a delegated `build` lost its mode record, an earlier `deferred-ci` receipt stays `deferred-ci`, unless a retained reservation proves a later switch to `full`. The plan had `passed` with the missing full run named.
+- A `Delivery:` line without `Commit: caller-owned` stops the run. The plan only said that such a line does not count.
+
+**Affected files:** resolver, CI helper, forge reads, build-run and setup scripts under `src/scripts/`; the two new fragments and the fragments and tools that use them under `src/shared/`, `src/tools/` and `src/agents/`; `build-lib.mjs`, `package.json` and the contract-test selector; tests; guides, glossary and the conflict-validation ADR under `docs/`.
+
+**Validation:** The full chain ran once in CI's order, before the review corrections: format check, 9,801 tests with 9,776 passed, 0 failed and 25 skipped, build and distribution suite. The state after the corrections was checked with the format check, 2,853 mapped contract tests, 1,032 tests of the affected files, the build and the distribution suite; none failed. The full suite did not run again on the final state; it runs in the pull request's CI.
+
+**Container measurement:** 512 processes and 4 GiB on a 24-core host with `--test-concurrency=4`: at most 310 processes and 1.57 GiB for all four commands, no limit reached. The format check needed `--threads=4`: with its default of 24 threads it exceeded 4 GiB and was killed before any test had started.
+
+**Eval evidence:** `pnpm eval all verify` reports no integrity error. All scenarios of `merge-gate`, `iterate`, `next-steps` and `focus` are stale, and `build-context` still has no recorded runs except the current `behavioural-archive-integrity`. How much of this debt comes from this change was not determined. Nothing was recorded again.
+
+**Not tried:** no real `quick` run of `build`, `fix` or `refactor` has taken place. The conditions and helper calls were checked by tests and, read-only, against this repository on GitHub. Gitea was checked by tests only.
+
+## Review findings
+
+**Date:** 2026-12-30
+**Reviewer:** Node.js reviewer, two passes (scripts and tests; prompts and guides), each with a pass after the corrections
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    15 |
+| Open / Not implemented |     0 |

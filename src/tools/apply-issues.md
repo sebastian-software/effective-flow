@@ -264,7 +264,7 @@ This is the start confirmation of this workflow, never an intent approval of a p
 | #<nr> | skipped: <reason> | <plan.path or –> | {{SKILL:plan}} #<nr> … |
 ```
 
-2. Per "Goal-driven completion control" (principle 1), declare the explicit completion condition for phases 4–5: every routed issue is transitioned at least to started or its failed transition reported, implemented via the matching implementation skill, and has either a newly created PR or a new commit on the specified target PR with one validated lifecycle receipt, and its delivery mirrored on the issue; container completion stays pending for `{{SKILL:merge-gate}}`. Every skipped issue is reported with its reason and unchanged on the tracker; the project-configured checks of the delegated workflows are green; nothing outside the chosen issues is changed.
+2. Per "Goal-driven completion control" (principle 1), declare the explicit completion condition for phases 4–5: every routed issue is transitioned at least to started or its failed transition reported, implemented via the matching implementation skill, and has either a newly created PR or a new commit on the specified target PR with one validated lifecycle receipt, and its delivery mirrored on the issue; container completion stays pending for `{{SKILL:merge-gate}}`. Every skipped issue is reported with its reason and unchanged on the tracker; the project-configured checks of the delegated workflows are green, or under `quick` their full suite is reported as left to pull request CI; nothing outside the chosen issues is changed.
 3. **Dropping the gate:** skip the following gate only when this run is itself a trusted non-interactive delegation. A top-level interactive `{{SKILL:apply}}` retains its approval gate here.
 4. Otherwise obtain the approval:
 
@@ -356,6 +356,8 @@ event and is a controlled stop for the worktree record.
    - At every site put `Commit: caller-owned`, `Execution root: <absolute path>`, the suppression
      line and the execution receipt above `--- caller-supplied item text follows ---`, so this run
      alone archives the plan, commits and delivers.
+   - At the Feature, Bugfix and Refactoring sites add `Delivery: pull-request origin/<plan.base>`
+     (`caller-owned-commit`) to that region: this run opens or updates the item's pull request.
    - At the Bugfix site, the top-level issue workflow owner with a live wisdom session may grant deferral under
      "Delegated fix" in `deferred-gate-continuation`. Add its control lines to that region. Carry no
      targeted-validation switch. For a
@@ -377,7 +379,12 @@ when: the top-level Bugfix dispatch starts a deferred full suite or reads a chec
 ```
 
 A deferred full suite started here is the routed fix run's full-suite point; its other rounds run
-targeted.
+targeted. The grant defers the suite only while that run validates `full`.
+
+Read each `DONE` for its `Candidate validation:` line, its reason and the criteria pending in pull
+request CI. A `DONE` without that line has an unreported mode and never a passed suite. After a
+`quick` one, only the plan's checkpoint and archival below may join the validated content before the
+commit; any other change fails the item.
 
 After a terminal `DONE`, reconcile original-criterion evidence once, perform any triggered
 continuation reassessment before another optional step, and persist the checkpoint in the plan file.
@@ -473,7 +480,7 @@ when: an issue workflow returns `ABORT: waiting for capacity`
 
 **Error cases:**
 
-- If delegation (`ABORT`), push, PR creation, or guarded receipt write fails: do **not** complete the container, report the failure with its short reason, and continue with the next issue. Preserve the in-progress/native state because resetting it would hide interrupted work. Task to `completed` with the addition `[failed]`.
+- If delegation (`ABORT`), push, PR creation, or guarded receipt write fails: do **not** complete the container, report the failure with its short reason, and continue with the next issue. Preserve the in-progress/native state because resetting it would hide interrupted work. Task to `completed` with the addition `[failed]`. When push or PR creation fails after a `quick` run, report that the full suite has not run anywhere.
   If the issue ran in a worktree this workflow created, call `worktree transition` to `failed`
   with the exact reason, whether the failure happened during delegation or afterwards during push
   or pull-request creation. Retain the worktree and the branch so the work stays recoverable —
@@ -488,6 +495,7 @@ Give a short status update after each completed issue.
 Report to the user:
 
 - processed issues with result (implemented / skipped / failed)
+- per implemented code issue its candidate validation mode with the returned reason, or that no mode was reported; for `quick` also `full suite not run locally; left to pull request CI` and the criteria pending there
 - created PRs with URL
 - skipped issues, each with its named reason and the gate's recommendation, a `retarget` with both branches, a `resolve` with its pull requests or plans
 - container entries retained for post-merge reconciliation, if containers were processed

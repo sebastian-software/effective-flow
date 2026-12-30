@@ -314,7 +314,7 @@ test('Validation: targeted parses fail-closed in the control region and needs ca
   // The including workflows load the fragment for a `Validation:` line too, not only for `Commit:`.
   assert.match(
     prose(readSource('shared', 'worktree-integration.md')),
-    /carries a `Commit:` line or a `Validation:` line, before any mode below is determined/,
+    /carries a `Commit:` line, a `Validation:` line or a `Delivery:` line, before any mode below is determined/,
   );
 });
 

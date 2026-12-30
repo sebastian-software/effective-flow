@@ -311,6 +311,22 @@ test('workflows keep one full-suite point and defer reruns to the fragment', () 
   }
 });
 
+// Invariant: under an effective `quick` candidate (issue #1132) the full-suite point starts no
+// local suite and keeps the first slot free, which alone never opens the second-run rule; the
+// switch to `full` uses that first slot and no workflow gets a second copy of the sentence.
+test('a quick candidate leaves the first full-suite slot unused until a switch to full', () => {
+  assert.ok(
+    fragment.includes(
+      'Under an effective `quick` of `candidate-validation` the point starts no local suite: the first slot stays unused until a switch to `full`, and that is not condition (a) below.',
+    ),
+  );
+  assert.ok(
+    prose(readSource('shared/candidate-validation.md')).includes(
+      'The first full-suite slot is still unused: an unused slot under `quick` is not condition (a) of the rerun rule, and condition (b) needs an earlier full run.',
+    ),
+  );
+});
+
 // Invariant: each workflow that may grant the second full run names where its first-run tree and
 // second-slot flag are kept, so the rerun rule's record exists at every such site.
 test('second-run sites name where the first-run tree and the slot flag are kept', () => {

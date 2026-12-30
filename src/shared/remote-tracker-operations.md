@@ -71,6 +71,8 @@ and workflow prose names keys only for its own step.
 | `pr-list`                            | forge read     | —                                                                                        | `state`, `head`, `planPath`, `planMarker`, `omitBody`, `limit`, `maxPages`                          | pull-request list                                                                               | `state` default `open`; `planPath` or `planMarker: true`: valid markers, no bodies   |
 | `pr-status-read`                     | forge read     | `number`                                                                                 | `includeCheckIdentity`                                                                              | `headSha`, `baseRef`, `draft`, `mergeState`, `checks`                                           | —                                                                                    |
 | `pr-required-policy-read`            | forge read     | `number`, `headSha`, `baseRef`                                                           | —                                                                                                   | `availability`, `reason`, `required`, `missing`                                                 | GitHub only; Forgejo returns unavailable.                                            |
+| `base-required-checks-read`          | forge read     | `baseRef`                                                                                | —                                                                                                   | `availability`, `reason`, `baseRef`, `required`                                                 | GitHub only; see list                                                                |
+| `commit-checks-read`                 | forge read     | `commitSha`                                                                              | —                                                                                                   | `availability`, `reason`, `commitSha`, `checks`, `supersededCheckCount`                         | GitHub only; see list                                                                |
 | `pr-checks-wait`                     | forge read     | `number`                                                                                 | `payload.timeoutMs`, `payload.timeoutMinutes`, `payload.intervalSeconds`, `payload.requiredOnly`    | `complete`, `timedOut`, `checkCount`, `checks`                                                  | default wait 20 minutes                                                              |
 | `pr-wake-wait`                       | forge read     | `number`, `payload.baseline` or `payload.snapshotOnly`                                   | `payload.timeoutMinutes`, `payload.intervalSeconds`, `payload.resultPath`                           | `fingerprint`, `changed`, `timedOut`, `headSha`, `waitId`                                       | default 20 minutes, clamped to 90; interval 45 s; digests only                       |
 | `pr-draft-classify`                  | forge read     | `number`, `headSha`, `baseRef`                                                           | —                                                                                                   | `class`, `draft`, `readyTitle`, `appendixTrust`                                                 | —                                                                                    |
@@ -321,3 +323,22 @@ policy reads and checks the exact PR head/base and repository around them. It co
 reported rollup, completed checks included, using exact names and app ids; unknown or ambiguous
 same-name sources cannot prove absence. It never derives policy from workflow files or an empty
 required-check porcelain projection. Callers refresh this evidence on each applicable resume.
+
+### CI evidence of a base branch
+
+`base-required-checks-read` and `commit-checks-read` are read-only, reject `--apply` and share the
+request limits above. `availability` is `available` or `unavailable`; an unavailable result names
+its `reason` and carries `null` instead of a list, so only an available empty list states that there
+is nothing. Forgejo returns `unsupported-provider` without a forge call.
+
+- `base-required-checks-read`: `baseRef` is a branch name without a remote prefix. `required` holds
+  one `{context, app}` per context that active branch rules or classic protection require, the
+  latter as the branch summary states it, which needs no admin rights. It proves only that a context
+  is required and judges no bypass rights. `app` is `github-actions`, `other`, `none` for a
+  requirement without an app binding, or `unresolved` when the host's id of that app could not be
+  read. For a context required more than once, `other` outranks `unresolved`, then
+  `github-actions`, then `none`.
+- `commit-checks-read`: `commitSha` is a full SHA. `checks` has the entries of `pr-status-read` with
+  `includeCheckIdentity`, without `required`, reruns collapsed the same way. More than 100 entries
+  (`checks-truncated`) and a commit without any reported check (`checks-not-reported`) are
+  unavailable.

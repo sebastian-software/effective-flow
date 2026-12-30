@@ -85,6 +85,9 @@ test('the allowlist step names the rule families, the rule count and no rule for
   );
   assert.ok(text.includes(`the ${RULE_ENTRIES.length} \`result.rules\``), 'preview count');
   assert.match(text, /one for the `config-resolve` helper's `resolve` operation/);
+  assert.match(text, /`candidate-validation`/);
+  for (const operation of ['base-required-checks-read', 'commit-checks-read'])
+    assert.ok(REMOTE_TRACKER_READ_OPERATIONS.includes(operation), `${operation} has a read rule`);
   assert.match(
     text,
     /one per read-only `remote-tracker\.mjs` operation: the forge reads, the pure local computations and `thread-ledger-lookup`/,

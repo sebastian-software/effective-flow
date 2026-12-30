@@ -276,15 +276,54 @@ export function buildGithubRequiredPolicyPlan(input, repository) {
   );
 }
 
-// Each request is bounded; two identical policy snapshots bracket the reported contexts.
-// Unknown actor exemptions are deliberately unsupported instead of guessing who will merge.
-export async function readGithubRequiredPolicy(input, repository, runner) {
+// Ends a bounded evidence read as `unavailable` with this reason instead of an operation error.
+function uncertain(reason) {
+  throw Object.assign(new Error(reason), { policyUnavailable: true });
+}
+
+// A malformed input stays an operation error; every other failure is only missing evidence.
+function unavailableReason(error, fallback) {
+  if (error?.code === 'INVALID_PAYLOAD') throw error;
+  return error?.policyUnavailable ? error.message : fallback;
+}
+
+function requiredContext(name, appId) {
+  if (
+    typeof name !== 'string' ||
+    !name ||
+    !(appId === null || (Number.isSafeInteger(appId) && appId > 0))
+  )
+    uncertain('policy-identity-unavailable');
+  return { name, appId };
+}
+
+// The contexts one `required_status_checks` branch rule names.
+function ruleContexts(rule) {
+  if (!Array.isArray(rule.parameters?.required_status_checks))
+    uncertain('policy-contexts-unreadable');
+  // GitHub omits the optional integration_id for a source-independent requirement.
+  return rule.parameters.required_status_checks.map((check) =>
+    requiredContext(check?.context, check?.integration_id ?? null),
+  );
+}
+
+// The contexts of a classic `required_status_checks` object, whose `checks` must cover `contexts`.
+function classicContexts(checks) {
+  if (!Array.isArray(checks?.checks) || !Array.isArray(checks.contexts))
+    uncertain('policy-contexts-unreadable');
+  const required = checks.checks.map((check) =>
+    requiredContext(check?.context, check?.app_id === -1 ? null : check?.app_id),
+  );
+  if (checks.contexts.some((name) => !required.some((check) => check.name === name)))
+    uncertain('policy-identity-unavailable');
+  return required;
+}
+
+// The bounded transport of the evidence reads below: one budget over all requests, one limit per
+// request, and `commands` as the evidence of what ran.
+function boundedEvidenceReader(repository, runner) {
   const commands = [];
   const deadline = performance.now() + REQUIRED_POLICY_BUDGET_MS;
-  const unavailable = (reason) => ({ result: { availability: 'unavailable', reason }, commands });
-  const uncertain = (reason) => {
-    throw Object.assign(new Error(reason), { policyUnavailable: true });
-  };
   const run = async (plan) => {
     const remaining = Math.floor(deadline - performance.now());
     if (remaining < 1) uncertain('policy-read-timeout');
@@ -322,36 +361,35 @@ export async function readGithubRequiredPolicy(input, repository, runner) {
     return { body, hasNext };
   };
   const prefix = `repos/${repository.owner}/${repository.repository}`;
-  const branch = encodeURIComponent(input.baseRef);
-  const context = (name, appId) => {
-    if (
-      typeof name !== 'string' ||
-      !name ||
-      !(appId === null || (Number.isSafeInteger(appId) && appId > 0))
-    )
-      uncertain('policy-identity-unavailable');
-    return { name, appId };
-  };
-  const snapshot = async () => {
+  // Every active rule of the branch, inherited ones included.
+  const branchRules = async (branch) => {
     const rules = [];
-    let complete = false;
     for (let page = 1; page <= 10; page++) {
       const { body: items, hasNext } = await rest(
         `${prefix}/rules/branches/${branch}?per_page=100&page=${page}`,
       );
       if (!Array.isArray(items) || items.length > 100) uncertain('policy-page-unreadable');
+      if (items.some((rule) => typeof rule?.type !== 'string')) uncertain('policy-page-unreadable');
       rules.push(...items);
-      if (items.length < 100 && !hasNext) {
-        complete = true;
-        break;
-      }
+      if (items.length < 100 && !hasNext) return rules;
     }
-    if (!complete) uncertain('policy-page-limit');
+    return uncertain('policy-page-limit');
+  };
+  return { commands, run, rest, prefix, branchRules };
+}
+
+// Each request is bounded; two identical policy snapshots bracket the reported contexts.
+// Unknown actor exemptions are deliberately unsupported instead of guessing who will merge.
+export async function readGithubRequiredPolicy(input, repository, runner) {
+  const { commands, run, rest, prefix, branchRules } = boundedEvidenceReader(repository, runner);
+  const unavailable = (reason) => ({ result: { availability: 'unavailable', reason }, commands });
+  const branch = encodeURIComponent(input.baseRef);
+  const snapshot = async () => {
+    const rules = await branchRules(branch);
     const required = [];
     const details = [];
     const ids = new Set();
     for (const rule of rules) {
-      if (typeof rule?.type !== 'string') uncertain('policy-page-unreadable');
       if (rule.type !== 'required_status_checks') continue;
       if (
         !Number.isSafeInteger(rule.ruleset_id) ||
@@ -374,12 +412,7 @@ export async function readGithubRequiredPolicy(input, repository, runner) {
           uncertain('policy-exemption-unavailable');
         details.push(detail);
       }
-      if (!Array.isArray(rule.parameters?.required_status_checks))
-        uncertain('policy-contexts-unreadable');
-      for (const check of rule.parameters.required_status_checks) {
-        // GitHub omits the optional integration_id for a source-independent requirement.
-        required.push(context(check?.context, check?.integration_id ?? null));
-      }
+      required.push(...ruleContexts(rule));
     }
     const { body: classic } = await rest(`${prefix}/branches/${branch}/protection`, true);
     const { body: branchData } = await rest(`${prefix}/branches/${branch}`);
@@ -387,15 +420,8 @@ export async function readGithubRequiredPolicy(input, repository, runner) {
     if (classic !== null) {
       if (branchData.protection?.enabled !== true) uncertain('classic-policy-conflict');
       if (classic.enforce_admins?.enabled !== true) uncertain('policy-exemption-unavailable');
-      const checks = classic.required_status_checks;
-      if (checks !== null) {
-        if (!Array.isArray(checks?.checks) || !Array.isArray(checks.contexts))
-          uncertain('policy-contexts-unreadable');
-        for (const check of checks.checks)
-          required.push(context(check.context, check.app_id === -1 ? null : check.app_id));
-        if (checks.contexts.some((name) => !checks.checks.some((check) => check.context === name)))
-          uncertain('policy-identity-unavailable');
-      }
+      if (classic.required_status_checks !== null)
+        required.push(...classicContexts(classic.required_status_checks));
     } else if (branchData.protection?.enabled !== false) uncertain('classic-absence-unproven');
     return { rules, details, classic, required };
   };
@@ -497,8 +523,129 @@ export async function readGithubRequiredPolicy(input, repository, runner) {
       commands,
     };
   } catch (error) {
-    if (error?.code === 'INVALID_PAYLOAD') throw error;
-    return unavailable(error?.policyUnavailable ? error.message : 'policy-read-failed');
+    return unavailable(unavailableReason(error, 'policy-read-failed'));
+  }
+}
+
+const CLASSIC_ENFORCEMENT_LEVELS = Object.freeze(['off', 'non_admins', 'everyone']);
+
+// The classic required contexts as the branch summary states them. The summary, unlike
+// `/protection`, is readable without admin rights, so no access failure can pass for absence.
+function summaryContexts(branch, baseRef, rules) {
+  if (branch?.name !== baseRef) uncertain('policy-branch-mismatch');
+  const enabled = branch.protection?.enabled;
+  if (typeof branch.protected !== 'boolean' || typeof enabled !== 'boolean')
+    uncertain('policy-branch-unreadable');
+  // A branch protected by neither source, or an enabled protection on an unprotected branch.
+  if (branch.protected ? !enabled && rules.length === 0 : enabled)
+    uncertain('classic-policy-conflict');
+  const checks = branch.protection.required_status_checks;
+  if (!enabled && (checks === undefined || checks === null)) return [];
+  if (!CLASSIC_ENFORCEMENT_LEVELS.includes(checks?.enforcement_level))
+    uncertain('policy-contexts-unreadable');
+  const required = classicContexts(checks);
+  if (required.length > 0 && (!enabled || checks.enforcement_level === 'off'))
+    uncertain('classic-policy-conflict');
+  return required;
+}
+
+// `base-required-checks-read`: the contexts a branch requires, from active rules and classic
+// protection. It proves only that a context is required, so it reads no bypass rights. A context
+// several sources require is one entry with its hardest binding: another app outranks an
+// unresolved one, that outranks GitHub Actions, and a source without a binding adds nothing.
+export async function readGithubBaseRequiredChecks(input, repository, runner) {
+  const { commands, rest, prefix, branchRules } = boundedEvidenceReader(repository, runner);
+  const { baseRef } = input;
+  try {
+    const branch = encodeURIComponent(baseRef);
+    const rules = await branchRules(branch);
+    const { body: summary } = await rest(`${prefix}/branches/${branch}`);
+    const required = [
+      ...rules.filter((rule) => rule.type === 'required_status_checks').flatMap(ruleContexts),
+      ...summaryContexts(summary, baseRef, rules),
+    ];
+    let actionsAppId = null;
+    if (required.some((check) => check.appId !== null)) {
+      try {
+        const { body: app } = await rest('apps/github-actions');
+        if (app?.slug === 'github-actions' && Number.isSafeInteger(app.id) && app.id > 0)
+          actionsAppId = app.id;
+      } catch (error) {
+        // The bindings stay `unresolved`; the required contexts themselves are proven.
+        unavailableReason(error);
+      }
+    }
+    const binding = (appId) => {
+      if (appId === null) return 'none';
+      if (actionsAppId === null) return 'unresolved';
+      return appId === actionsAppId ? 'github-actions' : 'other';
+    };
+    const strength = ['none', 'github-actions', 'unresolved', 'other'];
+    const bindings = new Map();
+    for (const { name, appId } of required) {
+      const app = binding(appId);
+      if (strength.indexOf(app) > strength.indexOf(bindings.get(name))) bindings.set(name, app);
+    }
+    return {
+      result: {
+        availability: 'available',
+        reason: null,
+        baseRef,
+        required: [...bindings].map(([context, app]) => ({ context, app })),
+      },
+      commands,
+    };
+  } catch (error) {
+    const reason = unavailableReason(error, 'policy-read-failed');
+    return { result: { availability: 'unavailable', reason, baseRef, required: null }, commands };
+  }
+}
+
+// The check selection of `PR_STATUS_IDENTITY_QUERY` for one commit, without `isRequired`, which
+// needs a pull request.
+const COMMIT_CHECKS_QUERY = `query($owner:String!,$repo:String!,$oid:GitObjectID!){repository(owner:$owner,name:$repo){object(oid:$oid){__typename ... on Commit{oid statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion detailsUrl databaseId startedAt completedAt checkSuite{databaseId app{slug} workflowRun{databaseId event file{path} workflow{databaseId}}}} ... on StatusContext{context state targetUrl createdAt}}}}}}}}`;
+
+// The raw check rollup of `commit-checks-read`: `{ nodes, commands }`, or `{ reason, commands }`
+// when it is not provably complete. No rollup at all is not an empty list.
+export async function readGithubCommitChecks(commitSha, repository, runner) {
+  const { commands, run } = boundedEvidenceReader(repository, runner);
+  try {
+    const response = await run(
+      mutationPlan(
+        'gh',
+        ['api', ...ghHostArgs(repository), 'graphql', '--input', '-'],
+        jsonStdin({
+          query: COMMIT_CHECKS_QUERY,
+          variables: { owner: repository.owner, repo: repository.repository, oid: commitSha },
+        }),
+      ),
+    );
+    if (response?.status !== 0) uncertain('checks-access-unavailable');
+    let raw;
+    try {
+      raw = JSON.parse(response.stdout);
+    } catch {
+      uncertain('checks-unreadable');
+    }
+    if (raw?.errors || !raw?.data?.repository) uncertain('checks-unreadable');
+    const commit = raw.data.repository.object;
+    if (commit === null) uncertain('commit-not-found');
+    if (commit?.__typename !== 'Commit' || commit.oid !== commitSha) uncertain('commit-mismatch');
+    if (commit.statusCheckRollup === null) uncertain('checks-not-reported');
+    const contexts = commit.statusCheckRollup?.contexts;
+    if (!Array.isArray(contexts?.nodes) || !Number.isSafeInteger(contexts.totalCount))
+      uncertain('checks-unreadable');
+    if (contexts.totalCount > contexts.nodes.length) uncertain('checks-truncated');
+    if (contexts.totalCount !== contexts.nodes.length) uncertain('checks-unreadable');
+    for (const node of contexts.nodes) {
+      const name = node?.__typename === 'StatusContext' ? node.context : node?.name;
+      if (!['CheckRun', 'StatusContext'].includes(node?.__typename) || !name)
+        uncertain('checks-unreadable');
+    }
+    return { nodes: contexts.nodes, commands };
+  } catch (error) {
+    const reason = unavailableReason(error, 'checks-read-failed');
+    return { reason: reason === 'policy-read-timeout' ? 'checks-read-timeout' : reason, commands };
   }
 }
 

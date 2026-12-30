@@ -30,8 +30,10 @@
 // `mergeGate.conflictValidation`, so a pull-request head cannot lower its own conflict validation
 // to `quick`; its `ceiling` is `quick` only for a valid `quick` the base confirms or hidden mode
 // holds. `review-fix-validation` applies the identical decision to the single row
-// `iterate.reviewFixValidation` for merge-gate-delegated review-fix rounds; both operations share
-// one implementation, and each guards only its own fixed key.
+// `iterate.reviewFixValidation` for merge-gate-delegated review-fix rounds, and
+// `candidate-validation` to the single row `validation.candidateMode` for the candidate of `build`,
+// `fix` and `refactor`; the operations share one implementation, and each guards only its own fixed
+// key.
 
 import { spawn } from 'node:child_process';
 import nodeFs from 'node:fs/promises';
@@ -43,6 +45,7 @@ export const CONFIG_RESOLVE_OPERATIONS = Object.freeze([
   'no-ci-policy',
   'conflict-validation',
   'review-fix-validation',
+  'candidate-validation',
 ]);
 
 export const CONFIG_RESOLVE_ERROR_CODES = Object.freeze([
@@ -1664,7 +1667,8 @@ const NO_CI_BASES_KEY = 'mergeGate.noCiPolicy.bases';
 const NO_CI_UNATTENDED_KEY = 'mergeGate.noCiPolicy.unattended';
 const CONFLICT_VALIDATION_KEY = 'mergeGate.conflictValidation';
 const REVIEW_FIX_VALIDATION_KEY = 'iterate.reviewFixValidation';
-// The values of both validation-mode keys; any other value is invalid and keeps the ceiling `full`.
+const CANDIDATE_VALIDATION_KEY = 'validation.candidateMode';
+// The values of every validation-mode key; any other value is invalid and keeps the ceiling `full`.
 const VALIDATION_MODE_VALUES = Object.freeze(['full', 'quick']);
 const ORIGIN_REMOTE_PREFIX = 'refs/remotes/origin/';
 const OBJECT_ID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
@@ -1681,8 +1685,9 @@ const lsTreeArgs = ['ls-tree', '-z', '--full-tree'];
 const REGULAR_FILE_MODES = Object.freeze(['100644', '100755']);
 const TREE_MODE = '040000';
 
-// `data.noCiPolicy.baseComparison`, `data.conflictValidation.baseComparison` and
-// `data.reviewFixValidation.baseComparison`: how the base-branch rows compare with the working rows.
+// `data.noCiPolicy.baseComparison`, `data.conflictValidation.baseComparison`,
+// `data.reviewFixValidation.baseComparison` and `data.candidateValidation.baseComparison`: how the
+// base-branch rows compare with the working rows.
 export const NO_CI_BASE_COMPARISONS = Object.freeze([
   'equal',
   'mismatch',
@@ -1716,8 +1721,10 @@ export const CONFLICT_VALIDATION_REASONS = Object.freeze([
   'confirmed',
 ]);
 
-// `data.reviewFixValidation.reason`: the same list, decided by the same shared implementation.
+// `data.reviewFixValidation.reason` and `data.candidateValidation.reason`: the same list, decided by
+// the same shared implementation.
 export const REVIEW_FIX_VALIDATION_REASONS = CONFLICT_VALIDATION_REASONS;
+export const CANDIDATE_VALIDATION_REASONS = CONFLICT_VALIDATION_REASONS;
 
 const COMPARISON_REASONS = Object.freeze({
   missing: 'base-blob-missing',
@@ -1750,6 +1757,7 @@ const GUARDED_ROWS = Object.freeze({
   'no-ci-policy': (key) => key.startsWith(NO_CI_POLICY_PREFIX),
   'conflict-validation': (key) => key === CONFLICT_VALIDATION_KEY,
   'review-fix-validation': (key) => key === REVIEW_FIX_VALIDATION_KEY,
+  'candidate-validation': (key) => key === CANDIDATE_VALIDATION_KEY,
 });
 
 // The comparable form of one guarded row set: one `[key, raw, decoded]` entry per row the guard
@@ -2130,12 +2138,16 @@ const VALIDATION_CEILINGS = Object.freeze({
     key: REVIEW_FIX_VALIDATION_KEY,
     field: 'reviewFixValidation',
   }),
+  'candidate-validation': Object.freeze({
+    key: CANDIDATE_VALIDATION_KEY,
+    field: 'candidateValidation',
+  }),
 });
 
 // Decides one validation-mode ceiling for one base branch; `operation` selects the fixed key and
 // its `GUARDED_ROWS` entry. `value` is the working row's value when it is `full` or `quick`, else
-// null with the key in `invalid`; the caller (merge-gate) still owns CI detection, workflow
-// integrity and the effective mode below this ceiling.
+// null with the key in `invalid`; the caller still owns CI detection, workflow integrity and the
+// effective mode below this ceiling.
 async function resolveValidationCeiling(operation, input, deps) {
   const { key, field } = VALIDATION_CEILINGS[operation];
   const validated = validateBaseRefInput(input);
@@ -2195,6 +2207,12 @@ export async function resolveReviewFixValidation(input, deps = {}) {
   return resolveValidationCeiling('review-fix-validation', input, deps);
 }
 
+// Decides the candidate-validation ceiling (`validation.candidateMode`) for one base branch, the
+// delivery base the calling `build`, `fix` or `refactor` run resolved.
+export async function resolveCandidateValidation(input, deps = {}) {
+  return resolveValidationCeiling('candidate-validation', input, deps);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Envelopes
 
@@ -2203,6 +2221,7 @@ const HANDLERS = Object.freeze({
   'no-ci-policy': resolveNoCiPolicy,
   'conflict-validation': resolveConflictValidation,
   'review-fix-validation': resolveReviewFixValidation,
+  'candidate-validation': resolveCandidateValidation,
 });
 
 export async function executeOperation(operation, input = {}, deps = {}) {

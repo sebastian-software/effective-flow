@@ -158,6 +158,13 @@ The blockers `plan-base-mismatch` and `plan-pull-request-base-mismatch` mean tha
 `plan-pull-request-delivered` the plan's pull request already delivers it: merge or close that pull
 request.
 
+With [`validation.candidateMode: quick`](configuration.md#candidate-validation-validationcandidatemode),
+an issue's `build`, `fix` or `refactor` run leaves the full test suite to the CI of the pull request
+that `apply` opens or updates. The summary names the mode per issue, its reason when it stayed
+`full`, and any suite and criteria left to pull request CI. If the push or the pull request fails,
+the report says that the suite has not run anywhere. Review findings that `apply` implements always
+validate `full`.
+
 Review re-entry is fail-closed: only a fresh explicit `admitted` record is implementable. A legacy
 open or Important finding is re-evaluated. Credible incomplete high risk is `uncertain` and blocks
 for evidence/containment; a sub-threshold finding is terminally `closed` with an idempotent receipt,
@@ -232,6 +239,12 @@ process termination) or a validator host-tool timeout (`host-timeout`) is report
 and starts no correction round; a pull-request lane continues with `limited` evidence and the PR's
 CI, every other lane reports the gap and stops.
 
+**Leaving the full suite to CI:** With
+[`validation.candidateMode: quick`](configuration.md#candidate-validation-validationcandidatemode),
+where all its conditions hold, `build` starts no local full suite at all: Phase 5 runs every other
+check and the affected tests, Phase 7 does not run a second full suite, and the change goes out as a
+pull request whose CI runs the suite. The report says so and never calls it passed.
+
 **Failure attribution:** A failing check is first compared with CI of the baseline commit: a passing
 covering job proves the failure new. If CI gives no proof, one narrow local run in a temporary
 `base-validation` worktree can prove it pre-existing; there is never a reflexive full base run.
@@ -278,7 +291,10 @@ corrections use targeted tests. Phase 4 verification is the scheduled full-suite
 second full-suite run is reserved for a missing verification result or changes to the
 project's CI, build, or test configuration that require broader coverage. An environment
 failure or timeout rules out a second run. A caller that requests `Validation: targeted`
-uses targeted checks throughout.
+uses targeted checks throughout. With
+[`validation.candidateMode: quick`](configuration.md#candidate-validation-validationcandidatemode),
+where all its conditions hold, Phase 4 runs every other check and the affected tests instead, and
+the full suite is left to the pull request's CI.
 
 **Fast field pilot:** `fix` takes part in the opt-in Quality/Fast pilot and follows the `build` pilot
 rules for its initial implementation packets. They are classified once phase 3 has prepared its
@@ -362,6 +378,17 @@ never as success. Every implementer handoff repeats the baseline evidence and th
 assignment. If the work turns out to need a behavior or public-contract change, a migration, a
 concurrency or unsafe-code change, or an open architecture decision, the run stops for replanning
 and offers to capture it as a future-work issue (or a new plan without an issue tracker).
+
+**Baseline from CI:** With
+[`validation.candidateMode: quick`](configuration.md#candidate-validation-validationcandidatemode),
+where all its conditions hold, `refactor` takes its test baseline from a passed CI run of the base
+commit, runs the other checks locally before and after, and afterwards only the affected tests. A
+failing test counts as a regression only after it passed on the unchanged baseline commit, run once
+in a separate worktree (a test that is new or changed there counts right away); if that run cannot
+tell, the workflow stops with a report. The summary then says that no regression was found in the
+affected tests and that the full suite is left to pull request CI. It does not confirm unchanged
+behavior without that limit. Without a passed CI run of the base commit, both baseline and
+post-validation run `full`.
 
 **Fast field pilot:** `refactor` follows the `build` pilot rules above, with these differences: it
 classifies its packets only after the baseline is complete, and a packet whose baseline has a
