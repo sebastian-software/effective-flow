@@ -60,6 +60,7 @@ import {
 import { forwardTermination, main } from '../src/scripts/plan-publication.mjs';
 import { inspectPlanPrMarker, redact } from '../src/scripts/remote-tracker-core.mjs';
 import { SKIP_UNLESS_READ_DENIED } from './support/permission-probe.mjs';
+import { passedPlanningCheck } from './support/planning-check-fixtures.mjs';
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CLI = fileURLToPath(new URL('../src/scripts/plan-publication.mjs', import.meta.url));
@@ -1313,8 +1314,10 @@ const KEYWORDS = [
 ];
 const REFERENCES = ['#12', 'owner/repo#12', 'https://github.com/owner/repo/issues/12'];
 
+// The proof of the planning check is seeded only below a test's own directory; an input for this
+// repository is refused before it is read.
 function publishInput(overrides = {}) {
-  return {
+  const input = {
     cwd: REPOSITORY_ROOT,
     runState: 'unattended',
     visibility: 'standard',
@@ -1326,12 +1329,27 @@ function publishInput(overrides = {}) {
     baseBranch: 'main',
     languageGit: 'en',
     languageForge: 'en',
+    runtimeRoot: REPOSITORY_ROOT,
+    passId: 'fixture-pass',
+    checkedBlobOid: 'a'.repeat(40),
+    formatted: true,
+    expectedBlobOid: 'a'.repeat(40),
     ...overrides,
   };
+  if (overrides.cwd === undefined || overrides.cwd === REPOSITORY_ROOT) return input;
+  return { ...input, ...passedPlanningCheck(input.cwd, input) };
 }
 
 function completeBranchInput(overrides = {}) {
-  const { planFile: _planFile, ...rest } = publishInput();
+  const {
+    planFile: _planFile,
+    runtimeRoot: _runtimeRoot,
+    passId: _passId,
+    checkedBlobOid: _checkedBlobOid,
+    formatted: _formatted,
+    expectedBlobOid: _expectedBlobOid,
+    ...rest
+  } = publishInput();
   return { ...rest, branch: 'effective-flow/plan/issue-12', ...overrides };
 }
 
@@ -1339,6 +1357,37 @@ const MUTATING = [
   ['publish', publishInput],
   ['complete-branch', completeBranchInput],
 ];
+
+// Invariant: the proof of the planning check is required by `publish` alone and is validated
+// without any call.
+test('publish: a missing or malformed planning check proof is refused with zero runner calls', async () => {
+  for (const overrides of [
+    { runtimeRoot: undefined },
+    { runtimeRoot: 'relative' },
+    { passId: undefined },
+    { passId: '../pass' },
+    { checkedBlobOid: undefined },
+    { checkedBlobOid: 'abc' },
+    { formatted: undefined },
+    { formatted: 'false' },
+    { expectedBlobOid: undefined },
+    { expectedBlobOid: undefined, formatted: false },
+  ]) {
+    const runner = recordingRunner();
+    const envelope = await executeOperation('publish', publishInput(overrides), {
+      apply: true,
+      runner,
+    });
+    assert.equal(envelope.error.code, 'INVALID_INPUT', JSON.stringify(overrides));
+    assert.equal(runner.calls.length, 0);
+  }
+  const envelope = await executeOperation(
+    'complete-branch',
+    completeBranchInput({ passId: 'fixture-pass' }),
+    { runner: recordingRunner() },
+  );
+  assert.deepEqual(envelope.error.details.keys, ['passId']);
+});
 
 for (const [operation, makeInput] of MUTATING) {
   test(`${operation}: schema, runState, visibility and hidden mode are refused with zero runner calls`, async () => {
@@ -1652,7 +1701,15 @@ function isGitWrite(call) {
 // AMBIGUOUS_HOST for any other host, which the core reports as UNSUPPORTED_PROVIDER before any Git
 // write or forge command, for both mutating operations. The gt login lookup is a local read.
 function providerRunner(cwd, url, { gh, gt } = {}) {
+  const gitDirectory = join(cwd, '.git');
+  mkdirSync(gitDirectory, { recursive: true });
   return recordingRunner(({ executable, args }) => {
+    if (executable === 'git' && args[0] === 'rev-parse' && args[1] === '--path-format=absolute') {
+      const answers = args
+        .slice(2)
+        .map((question) => (question === '--show-toplevel' ? cwd : gitDirectory));
+      return { status: 0, stdout: `${answers.join('\n')}\n`, stderr: '' };
+    }
     if (executable === 'git' && args[0] === 'rev-parse' && args[1] === '--show-toplevel') {
       return { status: 0, stdout: `${cwd}\n`, stderr: '' };
     }

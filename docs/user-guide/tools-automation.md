@@ -128,7 +128,9 @@ interrupted run, and stops on a dirty one, naming it.
 ### What it does
 
 1. **Plan.** For an issue, Issue Buddy plans it, runs the deep plan review and publishes a
-   plan-only draft pull request. Issue Buddy formats the plan with the project's installed
+   plan-only draft pull request. An exploitable weakness in existing code
+   [stops the planning](tools-understand.md#security-stop-for-an-issue) instead, and the run ends
+   without a pull request. Issue Buddy formats the plan with the project's installed
    formatter before it publishes, and publishes it as written when the project names no Markdown
    formatter. The run then notes "awaiting intent approval" on that pull request, with the dropped
    comment count and any unresolved base move, and ends as `plan-awaiting-approval`, naming
@@ -227,6 +229,9 @@ These cases produce **no** pull request:
 
 - a security finding on a public repository – nothing is pushed and no pull request is opened or
   updated; the report names the local review report and finding;
+- a [security stop while the issue was planned](tools-understand.md#security-stop-for-an-issue), on
+  every repository visibility, private included; the run names the local report and finding ID, or
+  the review directory with `R-0000000` when no report could be written;
 - an issue that already has an open pull request covering it (a bare mention does not count);
 - an issue another run is planning (`ISSUE_CLAIMED`, with the run that holds it), or a plan
   another run is implementing (`IMPLEMENTATION_CLAIMED`);
@@ -431,6 +436,9 @@ finding ID, whether the branch behind the draft already contains the affected co
 `unclear`), and any thread that may still be working. Read the report, decide what to do about the
 branch and the draft, and then start the same command again. Only your start continues the run; the
 package behind the finding runs again like a blocked one.
+
+Outside a concept run, Issue Buddy and `autopilot` on an issue stop
+[only the affected issue](tools-understand.md#security-stop-for-an-issue).
 
 ### Continuing a run
 

@@ -17,6 +17,7 @@
 - **Package dispatch**: The one-time permission with which the observer hands one stage of a work package to a thread. Avoid: delegation.
 - **Thread waiter**: The observer's time-limited background command that looks for the closed ledger of one launched thread. Avoid: wake, poller.
 - **Capacity hold**: The state of a concept-run thread that keeps its run open and tries again later because no test capacity was free. Avoid: blocker, retry, capacity pause.
+- **Security stop**: The end of unattended planning because of an externally exploitable weakness in existing code; it ends a whole concept run, or only the affected issue in Issue Buddy. Avoid: blocker, not-ready.
 
 ## Delivery terms
 

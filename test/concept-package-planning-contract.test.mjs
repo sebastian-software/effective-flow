@@ -11,13 +11,18 @@ import { test } from 'node:test';
 import { RUN_OUTCOMES, VISIBILITIES } from '../src/scripts/autopilot-core.mjs';
 import { OBSERVER_VERDICTS } from '../src/scripts/concept-run-approval-core.mjs';
 import { MAX_NOTES, MAX_NOTE_LENGTH } from '../src/scripts/concept-run-core.mjs';
+import { resolveEagerIncludes } from '../build-lib.mjs';
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
 const flat = (value) => value.replace(/\s+/g, ' ');
 const read = (path) => readFileSync(join(SRC, path), 'utf8');
 const THREAD = read('shared/autopilot-concept-package.md');
 const PACKAGE = read('shared/unattended-planning-package.md');
-const CHECK = read('shared/concept-plan-check.md');
+// The reviewer reads the check with its shared question included.
+const CHECK = resolveEagerIncludes(read('shared/concept-plan-check.md'), {
+  context: 'shared/concept-plan-check.md',
+  readFragment: (name) => read(`shared/${name}.md`),
+});
 const UNATTENDED = read('shared/unattended-planning.md');
 const AUTOPILOT = read('tools/autopilot.md');
 const PLAN = read('tools/plan.md');

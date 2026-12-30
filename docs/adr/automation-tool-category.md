@@ -81,7 +81,7 @@ the group is absent, no source may emit.
 - **Persistence.** The run ledger lives under
   `<RUNTIME_STATE_ROOT>/.effective-flow/autopilot/<run-id>/`. Autopilot alone writes it, through
   `autopilot.mjs` and the runtime-state guard. Unattended planning sub-runs may not write runtime
-  state. They write each applied decision into a marker-delimited "Decided by score" machine block
+  state, apart from the weakness-check record of an issue plan (Amendment 2026-12-30). They write each applied decision into a marker-delimited "Decided by score" machine block
   of their plan, and autopilot extracts and validates it.
 - **Pre-commit security classification.** Under scored mode, the implementing workflow classifies
   its residual review findings before its handback commit. A local-only finding stops the run
@@ -108,7 +108,8 @@ the group is absent, no source may emit.
   verified, the run records the unchanged draft. The only runs without a pull request are a
   security blocker on a public repository, an Issue Buddy stop or pass failure (including a base
   move with a stopping reason (a rewritten base, or a plan of the same issue in the range that is
-  there or may be), or a re-publish that stopped), a preflight failure, an appendix that its scan
+  there or may be), or a re-publish that stopped), a security stop while Issue Buddy planned the
+  issue (Amendment 2026-12-30), a preflight failure, an appendix that its scan
   blocks, which is never published, and a failed publication step (plan-only draft or `pr`). A
   delivery conflict with the base never adds to these end states; the delivery base step's own
   failures (a failed fetch, a helper `GIT_FAILED` or `INVARIANT_FAILED`, a failed `merge --abort`,
@@ -242,6 +243,18 @@ concept run only:
   run without an approved plan opens no pull request.
 
 The mechanics are in the lazy fragments `autopilot-concept-{run,integration,restart,end,security-stop}`.
+
+### Amendment 2026-12-30: security stop while planning an issue
+
+Unattended planning of a single issue, by Issue Buddy alone or started by `autopilot <issue>`, stops
+on the weakness that stops a concept run
+([plan-only unattended publication](plan-only-unattended-publication.md)). Unlike a concept run, only
+the affected issue ends. Issue Buddy records the `security` blocker in the adopted run's ledger as a
+report path and finding ID, and autopilot closes with `no-pull-request` and no appendix on every
+repository visibility, a private one included: nothing of the issue was published, so there is
+nothing to attach it to. Plans given to `autopilot` as a file or plan pull request are unchanged.
+The mechanics are in [`issue-weakness-check`](../../src/shared/issue-weakness-check.md) and
+[`issue-buddy-security-stop`](../../src/shared/issue-buddy-security-stop.md).
 
 ## Consequences
 
