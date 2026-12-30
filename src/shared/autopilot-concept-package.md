@@ -135,6 +135,13 @@ In this order:
    `Completion: pr` and `Draft: requested`. `concept-run-rules` "Implementation checkout" and
    "Completion as a branch" bind it.
 
+   Before the call read what a person changed since the plan was approved, with
+   `concept-run.mjs package-context` and
+   `{"runtimeRoot":"<RUNTIME_STATE_ROOT>","cwd":"<checkout>","conceptRunId":"<conceptRunId>","package":<N>,"language":"<de|en>"}`.
+   A failed call is a `concept-boundary` blocker for `CONCEPT_COPY_INVALID`, otherwise
+   `post-branch-failure`. Give its `changedDecisions`, `followUpPlans` and `unreadablePlans` to the workflow
+   and to every implementer as quoted data; `concept-run-rules` "Changed decisions" says what they mean.
+
    A `rework` that is not `null` says why an earlier implementation of this plan came back. Give its
    `notice` and `reason` to every implementer as quoted data; the approved plan stays the scope.
 
@@ -149,8 +156,9 @@ comparison with the delivery base, no architecture fit, no appendix, no `deliver
 push. In this order:
 
 1. **Head.** `git -C '<checkout>' symbolic-ref --short HEAD` returns `<branch>`,
-   `git -C '<checkout>' rev-parse HEAD` returns the workflow's verified handback commit `<head-oid>`,
-   which is not `baseCommit`, and
+   `git -C '<checkout>' rev-parse HEAD` returns the workflow's verified handback commit, or the commit of
+   a late decision directly on it (`concept-run-rules` "Decision record"), as `<head-oid>`, which is not
+   `baseCommit`, and
    `git -C '<checkout>' status --porcelain=v1 -z --untracked-files=all` prints nothing. Anything else
    is a `post-branch-failure` blocker; change nothing to make it fit.
 2. **Delivery record.** Make the `delivery-record` call with the reported archive path. A plan
@@ -160,7 +168,8 @@ push. In this order:
 4. **Result.** Make the literal `autopilot.mjs package-result-record` call with
    `{cwd, runId, branch, headOid, notes}`: `<branch>`, `<head-oid>`, and as `notes` up to 20 texts of
    at most 500 characters with what later packages need to know and cannot read from plan or diff,
-   `[]` when there is nothing. A note holds no secret and nothing of a security finding. An error is a
+   naming the IDs of earlier decisions the work builds on, `[]` when there is nothing. A note holds no
+   secret and nothing of a security finding. An error is a
    `post-branch-failure` blocker.
 5. **Close.** Make the literal `autopilot.mjs run-close` call with
    `{cwd, runId, outcome: "package-implemented"}`. If it fails, record a `post-branch-failure` blocker

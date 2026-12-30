@@ -50,7 +50,11 @@ tool's scope boundary admits exactly this state.
 
 The offer runs only in an interactive run of the top-level session: in `plan` Phase 7 and in the
 plan-file branch of `review <plan>`, after the final write, and there only for a settled plan: zero
-final `plan-lint` `openPoints` and no `Revision required` result. For a concept it runs in
+final `plan-lint` `openPoints` and no `Revision required` result. {{SKILL:iterate}} offers the
+follow-up plan of a changed decision the same way (`iterate-concept-decisions`); it has no plan pull
+request, so the lookup and step 5 are skipped, and `Not now` drops the plan. Once archived, that plan is
+approved again with `review <archived plan path>`, for example after a withdrawal: `review` skips the plan
+review, the lookup and step 5 stay skipped, no file is written, and `Not now` changes nothing. For a concept it runs in
 `concept` Phase 6 and in the concept branch of `review <concept>` ("Concept approval").
 `plan-review` and `concept-review` never offer it. A
 delegated or non-interactive run never asks, never writes a receipt and treats no answer as

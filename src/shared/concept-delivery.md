@@ -16,7 +16,8 @@ order, a digest or a decision by hand.
 ### Delivery order
 
 `<plan.dir>/archive/<concept>.delivery-order.json` lists the plans with requirement deltas in the
-order the observer integrated them. Only this operation writes it, never an edit by hand:
+order they were added to the branch. Only these two operations write it, never an edit by hand. The
+observer adds the plan of a package:
 
 `node <skill-root>/scripts/concept-delivery.mjs order-append <<< '{"role":"observer","runtimeRoot":"<RUNTIME_STATE_ROOT>","cwd":"<integration checkout>","artifactDir":"<plan.dir>","conceptRunId":"<id>","threadId":"<observer thread>","package":<number>,"file":"<archived plan>","commit":"<integration commit>"}'`
 
@@ -26,6 +27,25 @@ validate a merge, `order-append`, commit the order file, publication check, push
 (`autopilot-concept-integration` "Integrate a package"). `unchanged` means that the last
 entry already is this plan, so an interrupted run may repeat the step. `commit` must be in the
 checkout's history.
+
+`{{SKILL:iterate}}` adds a **follow-up plan** with `order-append-follow-up` (`iterate-concept-decisions`): the
+changed requirement of one decision a person changed after delivery, which the entry names in
+`revises`. The operation takes the newest run on this machine that recorded the pull request, open or
+closed, and reads the uncommitted checkout, so code, plans and entry share one commit. Without a
+person's valid receipt for exactly the archived text it fails with `PERSON_APPROVAL_REQUIRED`. A pushed
+entry never changes and is never taken back. Every check, the merge included, compares `revises` with
+the plan itself and with the decision record in the archived plan of the package, which has to hold a
+change of that decision with exactly this follow-up plan. A later change of the decision leaves that
+proof in place. Before a commit and a push the run records count too: a plan they keep for a package is
+no follow-up plan. Blockers of `delta-order-invalid`: `not-a-follow-up-plan`,
+`follow-up-plan-without-decision`, `decision-change-missing` and `decision-record-unreadable`.
+
+`requirement-check` judges each commit `{{SKILL:iterate}}` plans on such a pull request
+(`iterate-concept-pull-request`), attended or not: it fails for every changed requirement or delta
+section that no approved follow-up plan covers, for a new or changed open plan with deltas, and for one
+that is deleted or loses its deltas without a move to the archive. Only a
+requirement that returns exactly to what the approved plans of the branch prescribe passes without one;
+`restored` names it. It never replaces the check before the push.
 
 A further run continues the same open pull request and appends to the same file. Once that pull request is
 merged or closed, no further run of the concept starts.
@@ -54,6 +74,10 @@ also after it was marked ready.
   opens, before its first `order-append`.
 - A missing or stale observer approval stops the push. A person's approval of the plan cannot replace
   it.
+- Only an entry with `revises` needs the person's receipt instead, for the plan's digest at the
+  candidate commit, and no withdrawal of it on the pull request. `follow-up-approval-required` and
+  `follow-up-approval-withdrawn` name the `plan` and its decision; the observer's approval cannot
+  replace the receipt.
 - `delta-publication-refused` names its `blocker`. Push nothing; never retry with another number or
   with `{}`.
 - A result that passes carries `data.authority: "publication"`. It allows this push and nothing else:
@@ -119,7 +143,8 @@ run. Any ending with the gap still open names it beside its own cause.
 - **Shown content**, from the view and as quoted data. First, set apart as an objection, every entry of
   `plans[].withdrawals` with its plan, author and time, `author: null` as unattributed. Then pull request, target and head; a stale
   `storedConfirmation` with its time; each plan in order with title, package, its deltas and its
-  observer state; each requirement with ID, name, net effect and operations; whether a run is
+  observer state, a follow-up plan with `revises` and its `person` state instead; each requirement with
+  ID, name, net effect and operations; whether a run is
   still open, because a later push outdates the confirmation; and `digestPrefix`.
 - **Relayed.** A relayed run returns `BLOCKED-USER delivery-confirmation`, its evidence being
   the lines `Head: <head SHA>`, `Target: <base branch>` and `Confirmation digest: <digest>`.

@@ -50,6 +50,12 @@ import nodeFs from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+// Used only inside functions: that module reaches this one back.
+import {
+  ConceptDecisionsError,
+  listArchivedConceptPlans,
+  renderDecisionChanges,
+} from './concept-decisions-core.mjs';
 import { MAX_CONCEPT_BYTES, conceptFacts } from './concept-facts-core.mjs';
 import {
   CONCEPT_RUNS_DIR,
@@ -2836,6 +2842,74 @@ function otherFinishedPackages(run, entry) {
     .map((item) => ({ package: item.number, planPath: planPathOf(item), notes: item.notes }));
 }
 
+// The decisions a person changed after their package was delivered, read from the archived plans the
+// integration branch adds to the delivery base: `changedDecisions` with the first and the current choice,
+// the `followUpPlans` that carry changed requirements, and in `unreadablePlans` every plan that may hold
+// more of them. A choice whose text has a content finding is replaced by a note, as in the pull request.
+async function decisionChanges({ context, record }, deps) {
+  const result = { changedDecisions: [], followUpPlans: [], unreadablePlans: [] };
+  // The archive the finished packages were delivered to; without one nothing can have changed.
+  const artifactDirs = new Set(
+    record.packages
+      .filter(({ state, implementation }) => state === 'done' && implementation !== undefined)
+      .map(({ implementation }) =>
+        path.posix.dirname(path.posix.dirname(implementation.archivePath)),
+      ),
+  );
+  if (artifactDirs.size === 0) return result;
+  const commitOf = async (ref) => {
+    const args = ['rev-parse', '--verify', '-q', `${ref}^{commit}`];
+    const read = await runGit(context, context.cwd, args);
+    return read?.status === 0 && !read.error ? String(read.stdout).trim() : null;
+  };
+  const ref = `refs/remotes/${record.integrationBranch}`;
+  const head = await commitOf(ref);
+  if (head === null) fail('BASE_NOT_FOUND', `${ref} does not exist; fetch it first`, { ref });
+  let base =
+    record.deliveryBase === undefined
+      ? null
+      : await commitOf(`refs/remotes/${record.deliveryBase}`);
+  if (base === null) {
+    // Without the delivery base the whole history counts, which only lists more plans.
+    const roots = await gitText(context, context.cwd, ['rev-list', '--max-parents=0', head]);
+    base = roots.split('\n').at(-1);
+  }
+  const listed = new Set();
+  const followUps = new Set();
+  for (const artifactDir of artifactDirs) {
+    let plans;
+    try {
+      plans = await listArchivedConceptPlans(
+        { cwd: context.cwd, base, head, artifactDir, concept: record.concept.artifactId },
+        deps,
+      );
+    } catch (error) {
+      if (!(error instanceof ConceptDecisionsError)) throw error;
+      fail(error.code, error.message, error.details);
+    }
+    const { changes, unreadable } = renderDecisionChanges(plans);
+    for (const plan of plans) listed.add(plan.path);
+    result.unreadablePlans.push(...unreadable);
+    for (const { id, plan, question, from, to, entries } of changes) {
+      for (const { followUpPlan } of entries)
+        if (followUpPlan !== null) followUps.add(followUpPlan);
+      const { date, reason, followUpPlan } = entries.at(-1);
+      result.changedDecisions.push({
+        ...{ id, question, from, to, date, reason, followUpPlan },
+        planPath: plan,
+      });
+    }
+  }
+  result.followUpPlans = [...followUps].sort();
+  // A named plan the branch does not hold would otherwise be missed in silence.
+  result.unreadablePlans.push(
+    ...result.followUpPlans
+      .filter((file) => !listed.has(file))
+      .map((file) => ({ path: file, line: null })),
+  );
+  return result;
+}
+
 async function packageContextOperation(input, deps) {
   const run = requireRun(await readRun(input, deps));
   const entry = packageOf(run, input.package);
@@ -2856,6 +2930,8 @@ async function packageContextOperation(input, deps) {
     ],
     dependencies: dependenciesOf(run, entry),
     otherFinishedPackages: otherFinishedPackages(run, entry),
+    // They take precedence over the plans and notes above.
+    ...(await decisionChanges(run, deps)),
     // Every note above is text of another thread.
     notesNotice: THREAD_DATA_NOTICE,
     rework: reworkFor(entry, 'plan'),

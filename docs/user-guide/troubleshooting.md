@@ -573,6 +573,34 @@ every check passed. The refusal names the reason:
 - **The pull request was merged or closed.** The run ends there; further work needs a new concept or
   plan.
 - **A security stop.** See [Security stop](tools-automation.md#security-stop).
+- **A follow-up plan's approval is missing or withdrawn.** The message names the plan and the decision.
+  Approve exactly that plan again with `/effective-flow review <archived plan path>`, in an interactive
+  session on the machine of the run and in a checkout that holds the plan (see
+  [the steps](tools-automation.md#when-the-change-affects-a-requirement)), then start
+  the run again. Editing a comment on the pull request after your approval can also require this. If the
+  forge cannot say who withdrew or what they may do, the run reports that the forge could not be read.
+
+## `iterate` stops on the pull request of a concept run
+
+[`iterate`](tools-automation.md#changing-a-decision) checks every such pull request before it changes
+anything ([which ones](tools-automation.md#when-iterate-stops-on-such-a-pull-request)). A stop before the
+round changes nothing. The last three rows can also come up later, when files or local commits exist
+already.
+
+| Stop                                                            | Way out                                                                                                                                                                |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The pull request has requirement changes; no run record here    | Run `iterate` on the machine that ran the concept.                                                                                                                     |
+| The run's checkout holds the branch                             | Pause or end the run, then call `iterate` again. A run that is open but has no checkout on the branch is only reported.                                                |
+| The local branch has commits that `iterate` did not make        | Push them yourself or move them to another branch. A new start of the run can discard them.                                                                            |
+| Its own unpushed commits, and the branch is behind              | The branch diverged; settle it by hand. A branch that is only behind is updated as usual.                                                                              |
+| An earlier call still owns the worktree with its commits        | Say that the earlier call ended, or resume it. `iterate` asks only when you run it yourself.                                                                           |
+| Unpushed commits that can never be pushed                       | `iterate` asks whether to add a commit that takes the change back. A commit with blocked text has to stay.                                                             |
+| A follow-up plan's approval is missing or withdrawn             | Approve it again with `/effective-flow review <archived plan path>`; while it is unpushed, `iterate` can also take the change back.                                    |
+| A commit would change a requirement that no approved plan names | Nothing is committed, but the refused files stay changed in the checkout. Clean them up first; then call `iterate` with the decision ID so it writes a follow-up plan. |
+
+Unpushed commits of an earlier `iterate` call, for example after a refused push, are continued by the
+next call: it checks them again and pushes them. A call that `merge-gate` made with a restricted scope
+does not do this; call `iterate` yourself.
 
 ## DALO reports an ambiguous `effective-flow` slot
 

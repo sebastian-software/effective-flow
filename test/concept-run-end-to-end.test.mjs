@@ -4,15 +4,27 @@
 // `autopilot-concept-end` give it.
 
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
+import {
+  canonicalRecord,
+  parseSpec,
+  requirementHash,
+} from '../src/scripts/capability-specs-core.mjs';
+import { executeOperation as decisions } from '../src/scripts/concept-decisions-core.mjs';
+import { executeOperation as delivery } from '../src/scripts/concept-delivery-core.mjs';
 import { executeOperation as integration } from '../src/scripts/concept-integration-core.mjs';
+import { executeOperation as planApproval } from '../src/scripts/plan-approval-core.mjs';
 import { bodyHash, executeOperation as tracker } from '../src/scripts/remote-tracker-core.mjs';
-import { executeOperation as deltas } from '../src/scripts/requirement-deltas-core.mjs';
+import {
+  executeOperation as deltas,
+  precheckDeltas,
+} from '../src/scripts/requirement-deltas-core.mjs';
 import {
   BRANCH,
+  CONCEPT,
   CONCEPT_FILE,
   GIT_ENV,
   OBSERVER,
@@ -122,6 +134,49 @@ function simulatedForge(provider) {
   return { repository, pulls, calls, runner, call };
 }
 
+// The runner of a helper that reads the recorded pull request with its comments: `gh` answers from the
+// simulated forge, and `origin` shows the URL that the fixture redirects to its bare repository.
+function forgeRunner(world) {
+  const { runner } = world.deps();
+  const repository = { id: 1, full_name: 'example/project' };
+  const ok = (stdout) => ({ status: 0, stdout, stderr: '' });
+  const pull = (number) => {
+    const found = world.forge.pulls.find((item) => item.number === Number(number));
+    return {
+      ...{ number: found.number, title: found.title, body: found.body, draft: found.draft },
+      ...{ node_id: 'PR_7', state: 'open', merged: false, user: { login: 'alice', type: 'User' } },
+      head: { ref: found.head, sha: world.remoteHead(), repo: repository },
+      base: { ref: found.base, sha: world.git('rev-parse', DELIVERY_BASE), repo: repository },
+    };
+  };
+  return async (call) => {
+    const { executable, args } = call;
+    if (executable === 'git' && args.slice(-3).join(' ') === 'remote get-url origin') {
+      return ok('https://github.com/example/project.git\n');
+    }
+    if (executable !== 'gh') return runner(call);
+    if (args[0] === '--version') return ok('gh version 2.50.0 (2024-05-01)\n');
+    if (args[0] === 'auth' || args.includes('--help')) return ok('');
+    if (args.includes('graphql')) {
+      const { query } = JSON.parse(call.stdin);
+      const field = ['comments', 'reviews', 'commits'].find((name) =>
+        query.includes(`${name}(first:100`),
+      );
+      const nodes =
+        { comments: world.comments ?? [], commits: [{ commit: { oid: world.remoteHead() } }] }[
+          field
+        ] ?? [];
+      const page = { nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } };
+      return ok(JSON.stringify({ data: { repository: { pullRequest: { [field]: page } } } }));
+    }
+    const command = args.join(' ');
+    if (command.includes('/permission')) return ok(JSON.stringify({ permission: 'write' }));
+    if (args.at(-1) === 'user') return ok(JSON.stringify({ login: 'alice' }));
+    const body = JSON.stringify(pull(/\/pulls\/(\d+)(?:\s|$)/.exec(command)[1]));
+    return ok(args.includes('--include') ? `HTTP/2 200\r\n\r\n${body}` : body);
+  };
+}
+
 // ---- the observer -----------------------------------------------------------------------------
 
 async function runWorld(t, packages = PACKAGES) {
@@ -153,9 +208,10 @@ async function runWorld(t, packages = PACKAGES) {
   world.remotePaths = () =>
     git(world.bare, 'ls-tree', '-r', '--name-only', world.remoteHead()).split('\n');
   // Moves the delivery base without touching a file of the run.
-  world.moveBase = (file) => {
+  world.moveBase = (file, content = `${file}\n`) => {
     const directory = world.worktree('origin/main');
-    writeFileSync(join(directory, file), `${file}\n`);
+    mkdirSync(dirname(join(directory, file)), { recursive: true });
+    writeFileSync(join(directory, file), content);
     git(directory, 'add', '.');
     git(directory, 'commit', '-q', '-m', 'work of a person');
     git(directory, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
@@ -189,14 +245,14 @@ async function publicationCheck(world) {
       route: 'forge',
       publication: pullRequest === undefined ? {} : { pullRequest },
     },
-    { runner: world.deps().runner, env: GIT_ENV },
+    { runner: forgeRunner(world), env: GIT_ENV },
   );
   assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
   return envelope.data;
 }
 
 // One `integrate` action as single steps: a crash can happen after each of them.
-async function* integratePass(world, { package: number }) {
+async function* integratePass(world, { package: number, archivePath }) {
   await world.done('sync');
   yield 'sync';
   const integrated = await world.done('integrate', { package: number });
@@ -206,7 +262,25 @@ async function* integratePass(world, { package: number }) {
       await world.done('validation-record', { headOid: integrated.headOid });
       yield 'validation-record';
     }
+    const ordered = await delivery(
+      'order-append',
+      {
+        role: 'observer',
+        runtimeRoot: world.repo,
+        cwd: world.record().integration.checkout,
+        artifactDir: PLAN_DIR,
+        conceptRunId: world.conceptRunId,
+        threadId: OBSERVER,
+        package: number,
+        file: archivePath,
+        commit: integrated.headOid,
+      },
+      world.deps(),
+    );
+    if (ordered.ok) await world.done('commit-order', { artifactDir: PLAN_DIR });
+    else assert.equal(ordered.error.details.blocker, 'plan-without-deltas');
     const evidence = await publicationCheck(world);
+    world.lastCheck = evidence;
     yield 'merge-check';
     await world.done('push', { evidence });
     yield 'push';
@@ -273,23 +347,58 @@ async function finish(steps) {
   for await (const step of steps) assert.ok(step);
 }
 
-// The package threads and the observer's step for one action of `run-next`.
-async function perform(world, next, { blocked = [] } = {}) {
+const scoredDecision = (number) => ({
+  site: 'S-APP',
+  question: `Which store does package ${number} use?`,
+  options: ['SQLite', 'File'],
+  scores: [
+    { label: 'SQLite', score: 9, reason: 'It is in use.' },
+    { label: 'File', score: 3, reason: 'It is simple.' },
+  ],
+});
+
+// Applies the requirement deltas of an approved plan in the checkout that implements it.
+async function applyDeltas(world, cwd, file, approvalDigest) {
+  const applied = await world.ok(
+    deltas(
+      'apply',
+      { cwd, tool: 'build', artifactDir: PLAN_DIR, file, approvalDigest },
+      { runner: world.deps().runner, env: GIT_ENV },
+    ),
+  );
+  assert.equal(applied.status, 'applied');
+}
+
+// The package threads and the observer's step for one action of `run-next`. `changes` holds the
+// requirement deltas of a package plan.
+async function perform(world, next, { blocked = [], changes = {} } = {}) {
   const number = next.package;
   if (next.action === 'plan') {
     const extra = blocked.includes(number)
       ? ['## Requirement deltas', '', '### remove EXP-001', '', `Base: ${'0'.repeat(64)}`, '']
-      : [];
+      : (changes[number] ?? []);
     const thread = await world.planThread(number, { text: planText({ number, extra }) });
     await world.ok(world.collect(thread));
   } else if (next.action === 'approve' && blocked.includes(number)) {
     const reason = 'It contradicts a non-goal.';
     await world.ok(world.observe('package-reject', { package: number, reason }));
   } else if (next.action === 'approve') {
-    await world.ok(world.approvePlan(number));
+    const { viewDigest } = await world.ok(
+      world.approvePlan(number, undefined, undefined, { precheckDeltas }),
+    );
+    world.approved = { ...world.approved, [number]: viewDigest };
   } else if (next.action === 'implement') {
     const { commit } = await world.done('commit-plan', { package: number });
-    const thread = await world.implementThread(number, { baseCommit: commit });
+    const thread = await world.implementThread(number, {
+      baseCommit: commit,
+      decisions: [scoredDecision(number)],
+      ...(changes[number] === undefined
+        ? {}
+        : {
+            beforeArchive: ({ checkout, planPath }) =>
+              applyDeltas(world, checkout, planPath, world.approved[number]),
+          }),
+    });
     await world.ok(world.collect(thread));
   } else if (next.action === 'integrate') {
     await finish(integratePass(world, next));
@@ -387,6 +496,28 @@ test('a run delivers what it can into one draft, and a changed concept finishes 
     [],
     'neither code nor the plan with requirement changes of the blocked package',
   );
+  // Every decision of a delivered package is found by its ID on the pushed branch.
+  const find = (id) =>
+    world.ok(
+      decisions(
+        'find',
+        {
+          cwd: world.repo,
+          base: world.git('rev-parse', 'origin/main'),
+          head: world.remoteHead(),
+          artifactDir: PLAN_DIR,
+          id,
+        },
+        world.deps(),
+      ),
+    );
+  for (const number of [1, 2, 3]) {
+    const { result, plan, decision } = await find(`${number}-D1`);
+    assert.deepEqual([result, plan.path], ['found', archived(number)]);
+    assert.deepEqual(decision.current, { label: 'SQLite', score: 9, changed: false });
+    assert.deepEqual(decision.strongestAlternative, { label: 'File', score: 3 });
+  }
+  assert.equal((await find('4-D1')).result, 'not-delivered');
   // The moved base is merged once, at the end.
   const merges = (head) =>
     git(world.bare, 'log', '--merges', '--format=%P', head).split('\n').filter(Boolean);
@@ -400,6 +531,10 @@ test('a run delivers what it can into one draft, and a changed concept finishes 
   const [pull] = world.forge.pulls;
   assert.deepEqual([pull.head, pull.base, pull.draft], [NAME, 'main', true]);
   assert.match(pull.body, /Work package 5: skipped, because package 4 is blocked/);
+  // The report shows each decision under the ID, choice and score the archived plan records.
+  const shown = (number) =>
+    `**${number}-D1:** Which store does package ${number} use? → SQLite (9/10). Strongest alternative: File (3/10)`;
+  for (const number of [1, 2, 3]) assert.ok(pull.body.includes(shown(number)), pull.body);
   pull.body = `${pull.body}\nA note of a person.\n`;
   const published = world.remoteHead();
 
@@ -432,6 +567,275 @@ test('a run delivers what it can into one draft, and a changed concept finishes 
   assert.equal(world.forge.pulls.length, 1, 'the same pull request');
   assert.match(pull.body, /A note of a person\./);
   assert.match(pull.body, /Work package 5/);
+  // Packages of the earlier run keep their IDs in the report of the later one.
+  for (const number of [1, 2, 3, 4, 5]) assert.ok(pull.body.includes(shown(number)), pull.body);
+  assertOnlyAppended(world);
+});
+
+const requirementLines = (rule) => [
+  `## EXP-001: ${rule}`,
+  '',
+  `${rule}.`,
+  '',
+  '### Scenario: One export',
+  '',
+  '- WHEN an export is written',
+  '- THEN it follows this rule',
+];
+
+// Invariant: a decision changed by its ID adds commits to the same pull request, a later package gets it
+// as input, and a further run pushes beside the follow-up plan. Its withdrawal stops the push of that run
+// and leaves the package that was being integrated as it is.
+test('a person changes two decisions on the draft, and a further run continues beside them', async (t) => {
+  const world = await runWorld(t, { 1: [], 2: [], 3: [1] });
+  world.moveBase(
+    'docs/system/index.md',
+    '# Fixture\n\n## Glossary\n\n## Architecture\n\n## Decisions\n',
+  );
+  await startRun(world);
+  const firstRunId = world.conceptRunId;
+  await observe(world, { blocked: [3] });
+  assert.deepEqual(states(world), [
+    [1, 'done'],
+    [2, 'done'],
+    [3, 'blocked'],
+  ]);
+  const [pull] = world.forge.pulls;
+  const published = world.remoteHead();
+
+  // ---- `iterate` on a checkout of the pull request's branch
+  const cwd = world.worktree(published);
+  const runner = forgeRunner(world);
+  const write = (file, content) => {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true });
+    writeFileSync(join(cwd, file), content);
+  };
+  const deps = () => ({ ...world.deps(), runner, precheckDeltas });
+  const decide = (operation, input) => world.ok(decisions(operation, input, deps()));
+  const range = () => ({
+    cwd,
+    base: world.git('rev-parse', DELIVERY_BASE),
+    head: world.remoteHead(),
+    artifactDir: PLAN_DIR,
+  });
+  const own = {
+    runtimeRoot: world.repo,
+    cwd,
+    repository: 'github.com/example/project',
+    pullRequest: pull.number,
+    branch: NAME,
+  };
+  // Everything after the edits of one item: check, one recorded commit, push and the block in the body.
+  const publish = async () => {
+    git(cwd, 'add', '-A');
+    const prHead = world.remoteHead();
+    const { tree } = await decide('commit-intent', own);
+    const checked = await world.ok(
+      delivery(
+        'requirement-check',
+        { runtimeRoot: world.repo, cwd, artifactDir: PLAN_DIR, prHead, tree },
+        deps(),
+      ),
+    );
+    assert.equal(checked.passed, true, JSON.stringify(checked.failures));
+    git(cwd, 'commit', '-q', '-m', 'change a decision');
+    const localHead = git(cwd, 'rev-parse', 'HEAD');
+    const state = await decide('commits-check', { ...own, prHead, localHead });
+    assert.deepEqual([state.result, state.ahead], ['own', 1]);
+    const evidence = await world.ok(
+      deltas(
+        'merge-check',
+        {
+          ...{ cwd, runtimeRoot: world.repo, tool: 'iterate', mode: 'pr', artifactDir: PLAN_DIR },
+          ...{ base: world.git('rev-parse', DELIVERY_BASE), candidate: localHead, route: 'forge' },
+          publication: { pullRequest: pull.number },
+        },
+        { runner, env: GIT_ENV },
+      ),
+    );
+    assert.equal(evidence.passed, true, JSON.stringify(evidence.failures));
+    git(cwd, 'push', '-q', 'origin', `HEAD:refs/heads/${NAME}`);
+    const settled = await decide('commits-settle', { ...own, prHead: localHead, localHead });
+    assert.deepEqual([settled.removed, settled.kept], [1, 0]);
+    const { full, short } = await decide('changes-render', range());
+    const read = (await world.forge.call('pr-read', { number: pull.number })).body;
+    const { body } = await decide('changes-apply', { body: read, full, short });
+    await world.forge.call('pr-update-body', {
+      number: pull.number,
+      expectedBodyHash: bodyHash(read),
+      payload: { body },
+    });
+    return checked;
+  };
+
+  // An ordinary decision: code and record in one commit.
+  const ordinary = await decide('find', { ...range(), id: '2-D1' });
+  assert.equal(ordinary.result, 'found');
+  const change = {
+    cwd,
+    planPath: ordinary.plan.path,
+    id: '2-D1',
+    choice: 'File',
+    reason: 'Small.',
+  };
+  assert.equal((await decide('change', { ...change, check: true })).result, 'valid');
+  assert.equal(git(cwd, 'status', '--porcelain'), '', 'the check writes nothing');
+  write('package-2.txt', 'file store\n');
+  await decide('change', change);
+  assert.deepEqual((await publish()).changes, []);
+
+  // A decision that changes a requirement: the first delta of the pull request, approved by a person.
+  const affecting = await decide('find', { ...range(), id: '1-D1' });
+  const name = '2026-12-29-export-encoding.md';
+  const file = `${PLAN_DIR}/${name}`;
+  write(
+    file,
+    planText({
+      number: 1,
+      status: '**Plan status:** Not implemented\n**Source:** effective-flow iterate',
+      view: '**Intent:** Change decision 1-D1 from SQLite to File.',
+      extra: [
+        ...['## Requirement deltas', '', '### add EXP-001', ''],
+        ...['Capability: export', '', '```markdown', ...requirementLines('Exports are UTF-8')],
+        ...['```', ''],
+      ],
+    }),
+  );
+  const artifact = { cwd, kind: 'plan', artifactDir: PLAN_DIR, file };
+  const view = await world.ok(planApproval('view', artifact, deps()));
+  assert.equal(view.offer, 'ready', JSON.stringify(view));
+  const receipt = {
+    ...{ ...artifact, runtimeRoot: world.repo, runState: 'interactive', invocation: 'top-level' },
+    confirmedDigest: view.digest,
+  };
+  await world.ok(planApproval('receipt-write', receipt, deps()));
+  await applyDeltas(world, cwd, file, view.digest);
+  const archived = `${PLAN_DIR}/archive/${name}`;
+  renameSync(join(cwd, file), join(cwd, archived));
+  const text = readFileSync(join(cwd, archived), 'utf8');
+  write(archived, text.replace('Not implemented', 'Implemented'));
+  await decide('change', {
+    ...{ cwd, planPath: affecting.plan.path, id: '1-D1', choice: 'File', reason: 'Simpler.' },
+    followUpPlan: archived,
+  });
+  const { entry } = await world.ok(
+    delivery(
+      'order-append-follow-up',
+      {
+        ...{ runtimeRoot: world.repo, cwd, artifactDir: PLAN_DIR, pullRequest: pull.number },
+        ...{ file: archived, revises: '1-D1', decisionPlan: affecting.plan.path },
+      },
+      deps(),
+    ),
+  );
+  assert.deepEqual([entry.conceptRunId, entry.revises], [firstRunId, '1-D1']);
+  assert.deepEqual(
+    (await publish()).followUpPlans.map(({ revises }) => revises),
+    ['1-D1'],
+  );
+  for (const id of ['1-D1', '2-D1']) {
+    const { decision } = await decide('find', { ...range(), id });
+    assert.deepEqual([decision.current.label, decision.current.changed], ['File', true], id);
+    assert.ok(pull.body.includes(id));
+  }
+  const changed = world.remoteHead();
+
+  // ---- a further run on the same pull request
+  writeFileSync(
+    world.conceptPath,
+    readFileSync(world.conceptPath, 'utf8').replace('do 3.', 'do 3 within the goals.'),
+  );
+  await world.approveConcept();
+  const next = await world.ok(
+    world.runRoots('continue', {
+      ...world.startInput({ deliveryBase: DELIVERY_BASE }),
+      previousRunId: firstRunId,
+      pullRequestState: 'open',
+    }),
+  );
+  world.conceptRunId = next.conceptRunId;
+  await world.done('open');
+  await world.done('setup-record', { result: 'skipped' });
+  await world.done('commit-concept', { file: CONCEPT_FILE });
+  // Alone: the order holds the follow-up plan and no plan of a package.
+  await world.done('push', { evidence: await publicationCheck(world) });
+
+  let context;
+  let refused;
+  const spec = ['# Export', '', ...requirementLines('Exports are UTF-8')].join('\n');
+  const base = requirementHash(canonicalRecord(parseSpec(spec).requirements[0]));
+  await observe(world, {
+    changes: {
+      3: [
+        ...['## Requirement deltas', '', '### modify EXP-001', '', `Base: ${base}`, ''],
+        ...['```markdown', ...requirementLines('Exports are UTF-16'), '```', ''],
+      ],
+    },
+    before: async (action) => {
+      if (action.action === 'implement') {
+        context = await world.ok(world.run('package-context', { package: 3, language: 'en' }));
+      }
+      if (action.action !== 'integrate') return;
+      const { digest } = view;
+      const time = '2026-12-29T10:00:00Z';
+      world.comments = [
+        {
+          ...{ id: 'comment-1', databaseId: 1, body: `withdraw-intent ${digest}`, createdAt: time },
+          ...{ updatedAt: time, lastEditedAt: null, includesCreatedEdit: false },
+          author: { __typename: 'User', login: 'alice' },
+        },
+      ];
+      for await (const step of integratePass(world, action)) if (step === 'merge-check') break;
+      refused = world.lastCheck;
+      const pushed = await world.integrate('push', { evidence: refused });
+      assert.deepEqual(
+        [pushed.error?.code, pushed.error?.details.reason],
+        ['EVIDENCE_STALE', 'not-passed'],
+      );
+      await world.done('rollback');
+      assert.equal(world.package(3).state, 'implemented', 'the refusal is not counted against it');
+      world.comments = [];
+    },
+  });
+  assert.deepEqual(
+    refused.failures.map(({ code, blocker, plan }) => [code, blocker, plan]),
+    [['delta-publication-refused', 'follow-up-approval-withdrawn', archived]],
+  );
+  assert.deepEqual(
+    context.changedDecisions.map(({ id, from, to, followUpPlan }) => [id, from, to, followUpPlan]),
+    [
+      ['1-D1', 'SQLite', 'File', archived],
+      ['2-D1', 'SQLite', 'File', null],
+    ],
+  );
+  assert.deepEqual([context.followUpPlans, context.unreadablePlans], [[archived], []]);
+
+  // Beside each other: the order now holds the follow-up plan and the later package's plan.
+  const order = JSON.parse(
+    git(
+      world.bare,
+      'show',
+      `${world.remoteHead()}:${PLAN_DIR}/archive/${CONCEPT}.delivery-order.json`,
+    ),
+  );
+  assert.deepEqual(
+    order.entries.map(({ package: number, revises }) => [number, revises]),
+    [
+      [1, '1-D1'],
+      [3, undefined],
+    ],
+  );
+  assert.deepEqual(delivered(world), [1, 2, 3]);
+  git(world.bare, 'merge-base', '--is-ancestor', published, changed);
+  git(world.bare, 'merge-base', '--is-ancestor', changed, world.remoteHead());
+  assert.equal(world.forge.pulls.length, 1, 'the same pull request');
+  assert.match(pull.body, /effective-flow-concept-changes:begin/);
+  for (const id of ['1-D1', '2-D1']) {
+    assert.match(
+      pull.body,
+      new RegExp(`\\*\\*${id}:\\*\\*.* → File \\(3/10\\), changed by a person`),
+    );
+  }
   assertOnlyAppended(world);
 });
 

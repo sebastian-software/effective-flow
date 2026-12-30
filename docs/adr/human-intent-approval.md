@@ -140,6 +140,27 @@ bound also to the pull request, its target, the delivery order and each plan's v
   request and never a merge
   ([merge decision](merging-requirement-deltas-in-the-delivery-branch.md)).
 
+### Amendment 2026-12-30: a person approves a follow-up plan
+
+A person may change a decision of a delivered package that affects a recorded requirement. `iterate`
+then writes a short follow-up plan with the changed requirement.
+
+- **The person's receipt is the evidence.** The observer cannot approve after its run is closed, and
+  the change is not its work. The ordinary local receipt for the plan's digest is the only approval
+  that admits such a plan; the offer runs in an interactive top-level `iterate` on the machine of the
+  run, before any code is written. This extends the offer sites named above. Package plans still need
+  the observer approval, and neither record replaces the other.
+- **The delivery order only selects the rule.** Its entry names the changed decision in the optional
+  field `revises`. The field proves nothing.
+- **Withdrawals are read for a commit that is not pushed yet.** The publication check reads the
+  withdrawal comments of the recorded pull request itself and requires only that its head is contained
+  in the candidate. The read of the final confirmation requires an equal head, and `verify` refuses a
+  pull request without a plan marker, so neither fits. A withdrawal or an unreadable forge refuses the
+  push. This does not add a forge route for the approval itself: a follow-up plan has no plan pull
+  request.
+- **The final confirmation stays required.** At the merge it shows such a plan with the person's
+  approval and the decision ID, in place of a missing observer approval.
+
 ## Consequences
 
 - **Documented limit.** An agent that calls a forge CLI directly with the maintainer's credential

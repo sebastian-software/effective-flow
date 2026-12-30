@@ -99,6 +99,9 @@ Every failure carries its `repair`; print it with the code. `delta-base-stale` a
 
 `plan-approval view` runs `precheck` on a ready view of a plan with deltas, after the fetch.
 A failure blocks the offer with its code as `blocker` and the repair from `preOffer[]`; print both.
+`preOffer[].delivered` names in `revises` the decision of an archived follow-up plan that the fetched base
+branch already holds byte for byte with its order entry: only the comparison with the present specs is
+skipped. Say beside the view that the branch already contains this change.
 The interactive offer repeats `view` before recording approval. Its receipt and forge hint guard
 checks the final target pin without another delta precheck. Verification and publication perform
 no offer checks. When two plans have deltas for one ID, the second fails its precheck once the
@@ -306,7 +309,8 @@ supplied code, failures and repair, with both OIDs, and keep the committed branc
 is read-only. PR body status lines and evidence from earlier evaluations do not authorize a
 later action. Hidden mode uses "Hidden delivery" and does not call `merge-check`.
 
-Plans of a concept run may change one requirement together. The optional input `publication` and a
+Plans of a concept run may change one requirement together, and there a person's follow-up plan may
+change a delivered one again. The optional input `publication` and a
 result with `data.authority` belong only to a push of such plans, never to a merge boundary.
 `concept-delivery` holds the rules. They apply when a merge check or squash
 precheck returns `data.deliveryOrder` (also `null`), a plan approval with source

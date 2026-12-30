@@ -20,7 +20,7 @@ import {
 } from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 import {
@@ -29,8 +29,14 @@ import {
   requirementHash,
 } from '../src/scripts/capability-specs-core.mjs';
 import {
+  executeOperation as decisions,
+  renderDecisionRecord,
+} from '../src/scripts/concept-decisions-core.mjs';
+import {
   executeOperation as delivery,
   exitCodeFor,
+  parseOrder,
+  sameEntry,
 } from '../src/scripts/concept-delivery-core.mjs';
 import { main as cli } from '../src/scripts/concept-delivery.mjs';
 import { executeOperation as observer } from '../src/scripts/concept-run-approval-core.mjs';
@@ -39,10 +45,12 @@ import {
   executeOperation as approval,
   localApprovalRepositoryId,
 } from '../src/scripts/plan-approval-core.mjs';
+import { main as approvalCli } from '../src/scripts/plan-approval.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
 import {
   checkForgeSquashIntegration,
   executeOperation as deltas,
+  precheckDeltas,
 } from '../src/scripts/requirement-deltas-core.mjs';
 import {
   executeForgeSquash,
@@ -118,21 +126,32 @@ const rename = (lines, base) => [
   '',
 ];
 
-function planText(number, block) {
+const PACKAGE_PLAN = {
+  title: (number) => `Package ${number}`,
+  source: 'effective-flow autopilot',
+  intent: (number) => `Deliver package ${number}.`,
+};
+const FOLLOW_UP_PLAN = {
+  title: () => 'Follow-up',
+  source: 'effective-flow iterate',
+  intent: (number) => `Change decision ${number}-D1.`,
+};
+
+// `block` null leaves the requirement deltas out.
+function planText(number, block, { title, source, intent } = PACKAGE_PLAN) {
   return [
-    `# Package ${number}`,
+    `# ${title(number)}`,
     '',
     '**Plan status:** Not implemented',
+    `**Source:** ${source}`,
     `**Concept package:** ${CONCEPT}#${number}`,
     '**Base branch:** origin/integration',
     '',
     '## Approval view',
     '',
-    `**Intent:** Deliver package ${number}.`,
+    `**Intent:** ${intent(number)}`,
     '',
-    '## Requirement deltas',
-    '',
-    ...block,
+    ...(block === null ? [] : ['## Requirement deltas', '', ...block]),
     '## Requirement',
     '',
     'Ship it.',
@@ -147,6 +166,28 @@ function planText(number, block) {
     '',
   ].join('\n');
 }
+
+// The decision record every archived package plan carries, with the one decision `<number>-D1`.
+const decisionRecord = (number) => [
+  '## Build completion',
+  '',
+  ...renderDecisionRecord(
+    [
+      {
+        id: `${number}-D1`,
+        stage: 'planning',
+        question: 'Which encoding do exports use?',
+        choice: { label: 'Plain', score: 8 },
+        reason: 'It is the default.',
+        options: [{ label: 'Marked', score: 5 }],
+        needsUserDecision: null,
+      },
+    ],
+    'en',
+  ).lines,
+  '',
+];
+const archived = (text) => text.replace('Not implemented', 'Implemented');
 
 const answer = (body) => ({ status: 0, stdout: JSON.stringify(body), stderr: '' });
 
@@ -246,9 +287,7 @@ async function world(t, blocks = [add(), modify()], { origin = 'github' } = {}) 
     assert.equal(approved.ok, true, JSON.stringify(approved));
     return approved.data.viewDigest;
   };
-  f.integrate = async (number, block, conceptRunId = RUN_ID) => {
-    const file = `${PLAN_DIR}/2026-12-22-package-${number}.md`;
-    const digest = await f.approve(number, planText(number, block), conceptRunId);
+  f.apply = async (file, digest) => {
     const applied = await deltas(
       'apply',
       {
@@ -261,12 +300,147 @@ async function world(t, blocks = [add(), modify()], { origin = 'github' } = {}) 
       { runner: realRunner, env: GIT_ENV },
     );
     assert.equal(applied.data?.status, 'applied', JSON.stringify(applied));
+  };
+  // The steps of `iterate` for a changed decision with a requirement. `f.head` is the pushed head the
+  // delta starts from, and nothing here is committed or pushed. The one simulated fetch moves the
+  // remote-tracking branch to that head.
+  f.offer = async (block, { number = 1, name = '2026-12-23-follow-up.md' } = {}) => {
+    const file = `${PLAN_DIR}/${name}`;
+    const text = planText(number, block, FOLLOW_UP_PLAN);
+    write(file, text);
+    const runner = (call) => {
+      if (!call.args.includes('fetch')) return realRunner(call);
+      git('update-ref', 'refs/remotes/origin/integration', f.head);
+      return { status: 0, stdout: '', stderr: '' };
+    };
+    const input = { cwd: root, kind: 'plan', artifactDir: PLAN_DIR, file };
+    const { data } = await approval('view', input, { runner, precheckDeltas });
+    const receipt = (time = '2026-12-27T12:30:00.400Z', target = file) =>
+      approval(
+        'receipt-write',
+        {
+          ...input,
+          file: target,
+          runtimeRoot: root,
+          runState: 'interactive',
+          invocation: 'top-level',
+          confirmedDigest: data.digest,
+        },
+        { runner: realRunner, now: () => Date.parse(time) },
+      );
+    return { file, name, text, number, view: data, receipt };
+  };
+  // The offer of an archived plan as `review <plan>` runs it, through the command itself: the view with
+  // its checkpoint, then the receipt of a person. The pushed branch stands at `f.head`.
+  f.reoffer = async (file, time = '2026-12-27T14:00:00.000Z') => {
+    const runner = (call) => {
+      if (call.args.includes('fetch')) {
+        git('update-ref', 'refs/remotes/origin/integration', f.head);
+        return { status: 0, stdout: '', stderr: '' };
+      }
+      if (call.args.includes('ls-remote')) {
+        return { status: 0, stdout: `${f.head}\trefs/heads/integration\n`, stderr: '' };
+      }
+      return realRunner(call);
+    };
+    const run = (operation, extra) =>
+      approvalCli([operation], {
+        input: { cwd: root, kind: 'plan', artifactDir: PLAN_DIR, file, ...extra },
+        runner,
+        stdout: { write: () => {} },
+        stderr: { write: () => {} },
+        setExitCode: () => {},
+        deps: { now: () => Date.parse(time) },
+      });
+    const { data: view } = await run('view', { trackOffer: true });
+    if (view.offer !== 'ready') return { view, written: null };
+    const written = await run('receipt-write', {
+      runtimeRoot: root,
+      runState: 'interactive',
+      invocation: 'top-level',
+      confirmedDigest: view.digest,
+      offerCheckpoint: view.offerCheckpoint,
+    });
+    return { view, written };
+  };
+  f.archive = ({ file, name, text }) => {
+    write(`${PLAN_DIR}/archive/${name}`, archived(text));
+    rmSync(join(root, file), { force: true });
+    return `${PLAN_DIR}/archive/${name}`;
+  };
+  f.change = ({ name, number }) =>
+    decisions(
+      'change',
+      {
+        cwd: root,
+        planPath: `${PLAN_DIR}/archive/2026-12-22-package-${number}.md`,
+        id: `${number}-D1`,
+        choice: 'Marked',
+        reason: 'A consumer needs it.',
+        followUpPlan: `${PLAN_DIR}/archive/${name}`,
+      },
+      { runner: realRunner, now: () => NOW },
+    );
+  f.appendFollowUp = ({ name, number }, overrides = {}) =>
+    delivery(
+      'order-append-follow-up',
+      {
+        runtimeRoot: root,
+        cwd: root,
+        artifactDir: PLAN_DIR,
+        pullRequest: f.number,
+        file: `${PLAN_DIR}/archive/${name}`,
+        revises: `${number}-D1`,
+        decisionPlan: `${PLAN_DIR}/archive/2026-12-22-package-${number}.md`,
+        ...overrides,
+      },
+      { runner: realRunner },
+    );
+  // The whole change as one commit that is not pushed.
+  f.followUp = async (block, options) => {
+    const plan = await f.offer(block, options);
+    assert.equal(plan.view.offer, 'ready', JSON.stringify(plan.view));
+    assert.equal((await plan.receipt()).ok, true);
+    await f.apply(plan.file, plan.view.digest);
+    f.archive(plan);
+    assert.equal((await f.change(plan)).data?.result, 'written');
+    const appended = await f.appendFollowUp(plan);
+    assert.equal(appended.data?.status, 'appended', JSON.stringify(appended));
+    git('add', '-A');
+    const check = await f.check();
+    assert.equal(check.passed, true, JSON.stringify(check));
+    return {
+      ...plan,
+      digest: plan.view.digest,
+      entry: appended.data.entry,
+      check,
+      commit: commit('change a decision'),
+    };
+  };
+  // The check before a commit, on the staged tree against the pushed head.
+  f.check = async (overrides = {}) => {
+    const envelope = await delivery(
+      'requirement-check',
+      { runtimeRoot: root, cwd: root, artifactDir: PLAN_DIR, prHead: f.head, ...overrides },
+      { runner: realRunner },
+    );
+    assert.equal(envelope.ok, true, JSON.stringify(envelope));
+    return envelope.data;
+  };
+  f.publish = (candidate = git('rev-parse', 'HEAD')) =>
+    f.mergeCheck({ candidate, publication: { pullRequest: f.number } });
+  f.integrate = async (number, block, conceptRunId = RUN_ID) => {
+    const file = `${PLAN_DIR}/2026-12-22-package-${number}.md`;
+    const digest = await f.approve(number, planText(number, block), conceptRunId);
+    if (block !== null) await f.apply(file, digest);
     write(
       `${PLAN_DIR}/archive/2026-12-22-package-${number}.md`,
-      planText(number, block).replace('Not implemented', 'Implemented'),
+      `${archived(planText(number, block))}\n${decisionRecord(number).join('\n')}`,
     );
     rmSync(join(root, file));
     const integrated = commit(`integrate package ${number}`);
+    f.head = integrated;
+    if (block === null) return;
     const appended = await f.append(number, integrated, { conceptRunId });
     assert.equal(appended.data?.status, 'appended', JSON.stringify(appended));
     f.head = commit(`order package ${number}`);
@@ -323,6 +497,7 @@ async function world(t, blocks = [add(), modify()], { origin = 'github' } = {}) 
       const field = ['comments', 'reviews', 'commits'].find((name) =>
         query.includes(`${name}(first:100`),
       );
+      if (f.unreadable) return { status: 1, stdout: '', stderr: 'HTTP 502: Bad Gateway' };
       const nodes =
         field === 'commits'
           ? [{ commit: { oid: f.head } }]
@@ -374,8 +549,34 @@ async function world(t, blocks = [add(), modify()], { origin = 'github' } = {}) 
     if (call.args[1] === 'version') {
       return { ...answer({ version: '28.1.0' }), stderr: 'HTTP/2.0 200 OK\n\n' };
     }
-    assert.match(call.args.join(' '), new RegExp(`/pulls/${f.number}(?:\\s|$)`));
-    return { ...answer({ ...pull(), id: 7 }), stderr: 'HTTP/2.0 200 OK\n\n' };
+    const page = (body) => ({ ...answer(body), stderr: 'HTTP/2.0 200 OK\n\n' });
+    const command = call.args.join(' ');
+    if (/(?:^|[\s/])user(?:\s|$)/.test(command)) {
+      return f.viewerUnreadable
+        ? { status: 1, stdout: '', stderr: 'HTTP/2.0 502 Bad Gateway\n\n' }
+        : page({ login: 'alice' });
+    }
+    if (command.includes('/permission')) return page({ permission: f.permission });
+    if (command.includes(`/issues/${f.number}/comments`)) {
+      if (f.unreadable) return { status: 1, stdout: '', stderr: 'HTTP/2.0 502 Bad Gateway\n\n' };
+      return page(
+        /page=1(?:&|\s|$)/.test(command)
+          ? f.comments.map(({ databaseId, body, createdAt, lastEditedAt, author }) => ({
+              id: databaseId,
+              body,
+              created_at: createdAt,
+              updated_at: lastEditedAt ?? createdAt,
+              user: { login: author.login },
+            }))
+          : [],
+      );
+    }
+    if (command.includes(`/pulls/${f.number}/reviews`)) return page([]);
+    if (command.includes(`/pulls/${f.number}/commits`)) {
+      return page(/page=1(?:&|\s|$)/.test(command) ? [{ sha: f.head }] : []);
+    }
+    assert.match(command, new RegExp(`/pulls/${f.number}(?:\\s|$)`));
+    return page({ ...pull(), id: 7 });
   };
   f.runner = async (call) => {
     if (call.executable === 'gh') return github(call);
@@ -1432,4 +1633,1066 @@ test('a changed retirement of a requirement no plan touches is rejected', async 
     [['delta-retirement-change', 'EXP-001']],
     spec,
   );
+});
+
+// ---------------------------------------------------------------------------------------------
+// Follow-up plans: the changed requirement of one decision a person changed after delivery.
+
+const THIRD = requirement('EXP-001', 'Exports are UTF-16');
+const RECEIPTS = ['.effective-flow', 'plan-approvals'];
+const FOLLOW_UP = '2026-12-23-follow-up.md';
+const FOLLOW_UP_PATH = `${PLAN_DIR}/archive/${FOLLOW_UP}`;
+const packagePath = (number) => `${PLAN_DIR}/archive/2026-12-22-package-${number}.md`;
+// A world whose run recorded the pull request, as after its first push.
+async function deliveredWorld(t, blocks, options) {
+  const f = await world(t, blocks, options);
+  f.openRun({ pullRequest: NUMBER });
+  return f;
+}
+const blockers = (result) => result.failures.map(({ code, blocker }) => [code, blocker]);
+
+test('an order file with and without `revises` parses, and the field belongs to the comparison', () => {
+  const entry = { conceptRunId: RUN_ID, package: 1, plan: '2026-12-22-package-1.md' };
+  const parse = (value) =>
+    parseOrder(
+      JSON.stringify({ schemaVersion: 1, concept: CONCEPT, entries: [{ ...entry, ...value }] }),
+      ORDER_FILE,
+    );
+  assert.deepEqual(parse({}), [entry]);
+  assert.deepEqual(parse({ revises: '1-D2' }), [{ ...entry, revises: '1-D2' }]);
+  for (const revises of ['2-D1', '1-D0', '1-d1', '01-D1', ' 1-D1', '', null, 1, ['1-D1']]) {
+    assert.equal(parse({ revises }), null, JSON.stringify(revises));
+  }
+  assert.equal(parse({ revises: '1-D1', extra: 1 }), null);
+  assert.equal(sameEntry(entry, { ...entry }), true);
+  assert.equal(sameEntry(entry, { ...entry, revises: '1-D1' }), false);
+  assert.equal(sameEntry({ ...entry, revises: '1-D2' }, { ...entry, revises: '1-D1' }), false);
+});
+
+test('order-append-follow-up adds one entry, repeats its last step and keeps the older entries', async (t) => {
+  const f = await deliveredWorld(t);
+  const before = readFileSync(join(f.root, ORDER_FILE), 'utf8');
+  const { entries } = f.order();
+  const plan = await f.followUp(modify(THIRD, hashOf(CHANGED)));
+  assert.deepEqual(f.order().entries, [
+    ...entries,
+    { conceptRunId: RUN_ID, package: 1, plan: FOLLOW_UP, revises: '1-D1' },
+  ]);
+  const after = readFileSync(join(f.root, ORDER_FILE), 'utf8');
+  const kept = before.slice(0, before.lastIndexOf('}\n  ]'));
+  assert.ok(after.startsWith(kept), 'the entries without the field stay byte-identical');
+  assert.equal((await f.appendFollowUp(plan)).data?.status, 'unchanged');
+  assert.equal(readFileSync(join(f.root, ORDER_FILE), 'utf8'), after);
+});
+
+test('order-append-follow-up takes the newest run of the pull request, open or closed', async (t) => {
+  const f = await deliveredWorld(t);
+  const plan = await f.offer(modify(THIRD, hashOf(CHANGED)));
+  await plan.receipt();
+  f.archive(plan);
+  assert.equal((await f.change(plan)).data?.result, 'written');
+  assert.equal((await f.appendFollowUp(plan, { pullRequest: 77 })).error?.code, 'RUN_NOT_FOUND');
+  // A newer run of another pull request does not count; one that cannot be read may be the right one.
+  f.openRun({ pullRequest: 20 }, 'cr-20261230T100000Z-00000001');
+  const damaged = 'cr-20261231T100000Z-00000002';
+  mkdirSync(f.runDir(damaged));
+  writeFileSync(join(f.runDir(damaged), 'run.json'), '{');
+  const refused = await f.appendFollowUp(plan);
+  assert.equal(refused.error?.code, 'RUN_RECORD_INVALID', JSON.stringify(refused));
+  assert.equal(refused.error.details.conceptRunId, damaged);
+  rmSync(f.runDir(damaged), { recursive: true });
+
+  f.openRun({ pullRequest: NUMBER, status: 'closed' }, NEXT_RUN_ID);
+  const appended = await f.appendFollowUp(plan);
+  assert.equal(appended.data?.entry.conceptRunId, NEXT_RUN_ID, JSON.stringify(appended));
+});
+
+test('order-append-follow-up refuses what no person approved and what is no follow-up plan', async (t) => {
+  const f = await deliveredWorld(t);
+  const order = readFileSync(join(f.root, ORDER_FILE), 'utf8');
+  const plan = await f.offer(modify(THIRD, hashOf(CHANGED)));
+  const archivedFile = f.archive(plan);
+  const errorOf = async (overrides) => {
+    const { error } = await f.appendFollowUp(plan, overrides);
+    assert.equal(readFileSync(join(f.root, ORDER_FILE), 'utf8'), order, 'nothing is written');
+    return [error?.code, error?.details?.blocker];
+  };
+  assert.deepEqual(await errorOf(), ['PLAN_NOT_ELIGIBLE', 'decision-change-missing']);
+  assert.equal((await f.change(plan)).data?.result, 'written');
+  assert.deepEqual(await errorOf(), ['PERSON_APPROVAL_REQUIRED', 'receipt-required']);
+  await plan.receipt(undefined, archivedFile);
+  const archivedText = readFileSync(join(f.root, archivedFile), 'utf8');
+  f.write(archivedFile, archivedText.replace('Change decision 1-D1.', 'Change much more.'));
+  assert.deepEqual(await errorOf(), ['PERSON_APPROVAL_REQUIRED', 'receipt-stale']);
+
+  const eligible = async (text, blocker) => {
+    f.write(archivedFile, text);
+    assert.deepEqual(await errorOf(), ['PLAN_NOT_ELIGIBLE', blocker]);
+  };
+  const source = '**Source:** effective-flow iterate';
+  await eligible(archivedText.replace(`${CONCEPT}#1`, `${CONCEPT}#2`), 'concept-package-mismatch');
+  await eligible(
+    archivedText.replace(CONCEPT, '2026-12-20-other-concept'),
+    'concept-package-mismatch',
+  );
+  await eligible(
+    archivedText.replace(source, '**Source:** effective-flow autopilot'),
+    'not-a-follow-up-plan',
+  );
+  await eligible(archivedText.replace(source, `${source}\n${source}`), 'not-a-follow-up-plan');
+  await eligible(`${archivedText}\n${decisionRecord(1).join('\n')}`, 'not-a-follow-up-plan');
+  await eligible(archived(planText(1, null, FOLLOW_UP_PLAN)), 'plan-without-deltas');
+  f.write(archivedFile, archivedText);
+
+  assert.deepEqual(await errorOf({ revises: '1-D9' }), ['PLAN_NOT_ELIGIBLE', 'unknown-decision']);
+  assert.deepEqual(await errorOf({ revises: '2-D1' }), [
+    'PLAN_NOT_ELIGIBLE',
+    'concept-package-mismatch',
+  ]);
+  assert.deepEqual(await errorOf({ decisionPlan: packagePath(2) }), [
+    'PLAN_NOT_ELIGIBLE',
+    'concept-package-mismatch',
+  ]);
+  assert.deepEqual(await errorOf({ decisionPlan: archivedFile }), [
+    'PLAN_NOT_ELIGIBLE',
+    'decision-record-absent',
+  ]);
+  assert.deepEqual(await errorOf({ file: packagePath(1) }), [
+    'PLAN_NOT_ELIGIBLE',
+    'not-a-follow-up-plan',
+  ]);
+  for (const overrides of [
+    { revises: '1-D' },
+    { pullRequest: 0 },
+    { file: `${PLAN_DIR}/${FOLLOW_UP}` },
+    { file: `${PLAN_DIR}/archive/../${FOLLOW_UP}` },
+  ]) {
+    assert.equal((await errorOf(overrides))[0], 'INVALID_INPUT', JSON.stringify(overrides));
+  }
+  // The refusals above did not come from a broken fixture.
+  assert.equal((await f.appendFollowUp(plan)).data?.status, 'appended');
+});
+
+// The delta starts from the requirement as the branch holds it, and the plan's precheck, the apply, the
+// check before the commit and the publication take it unchanged.
+for (const [name, blocks, block, effect] of [
+  ['modify', [add()], modify(), 'added'],
+  ['remove', [add()], remove(), 'retired'],
+  ['rename', [add()], rename(requirement('EXP-001', 'Text exports'), hashOf(ADDED)), 'added'],
+  ['the first delta of the pull request', [null], add(), 'added'],
+  [
+    'a requirement a later package changed',
+    [add(), modify()],
+    modify(THIRD, hashOf(CHANGED)),
+    'added',
+  ],
+]) {
+  test(`a follow-up plan starts from the requirement of the branch: ${name}`, async (t) => {
+    const f = await deliveredWorld(t, blocks);
+    const plan = await f.followUp(block);
+    assert.deepEqual(plan.check.followUpPlans, [
+      { file: FOLLOW_UP_PATH, revises: '1-D1', digest: plan.digest },
+    ]);
+    assert.deepEqual(
+      plan.check.changes.map(({ id }) => id),
+      ['EXP-001'],
+    );
+    const pushed = await f.publish();
+    assert.equal(pushed.passed, true, JSON.stringify(pushed.failures));
+    const { approval: evidence } = pushed.plans.find(({ file }) => file === FOLLOW_UP_PATH);
+    assert.deepEqual(evidence, {
+      approved: true,
+      approver: 'person',
+      revises: '1-D1',
+      conceptRunId: RUN_ID,
+      package: 1,
+      pullRequest: NUMBER,
+    });
+    assert.equal(pushed.deliveryOrder.requirements[0].effect, effect);
+    assert.equal(pushed.deliveryOrder.plans.at(-1).revises, '1-D1');
+    assert.equal('revises' in pushed.deliveryOrder.plans[0], blocks[0] === null);
+  });
+}
+
+test('a delta that starts from an older requirement than the branch holds is refused before approval', async (t) => {
+  const f = await deliveredWorld(t);
+  const plan = await f.offer(modify(THIRD, hashOf(ADDED)));
+  assert.notEqual(plan.view.offer, 'ready', JSON.stringify(plan.view));
+});
+
+for (const origin of ['github', 'gitea']) {
+  test(`the evidence of a follow-up plan decides its publication (${origin})`, async (t) => {
+    const f = await deliveredWorld(t, undefined, { origin });
+    const plan = await f.followUp(modify(THIRD, hashOf(CHANGED)));
+    // The change is not pushed: the pull request still has the head from before.
+    assert.notEqual(f.head, plan.commit);
+    const passes = async () => {
+      const result = await f.publish(plan.commit);
+      assert.equal(result.passed, true, JSON.stringify(result.failures));
+    };
+    const refuses = async (blocker, detail) => {
+      const result = await f.publish(plan.commit);
+      assert.equal(result.passed, false);
+      assert.deepEqual(
+        result.failures.map((entry) => [entry.code, entry.blocker, entry.detail]),
+        [['delta-publication-refused', blocker, detail]],
+      );
+      const [failed] = result.failures;
+      assert.deepEqual([failed.plan, failed.revises], [FOLLOW_UP_PATH, '1-D1']);
+      assert.ok(failed.repair);
+      const kept = result.plans.filter(({ approval: found }) => found?.approver === 'observer');
+      assert.equal(kept.length, 2, 'the packages keep their approval');
+    };
+    await passes();
+
+    // Withdrawals: of this digest, not older than the receipt, by an author the rules trust.
+    f.comments = [withdrawal(plan.digest)];
+    await refuses('follow-up-approval-withdrawn', 'approval-withdrawn');
+    f.comments = [withdrawal(plan.digest, 'alice', '2026-12-27T12:30:00.000Z')];
+    await refuses('follow-up-approval-withdrawn', 'approval-withdrawn');
+    f.comments = [withdrawal(plan.digest, 'alice', '2026-12-27T12:29:59.000Z')];
+    await passes();
+    f.comments = [withdrawal('0'.repeat(64))];
+    await passes();
+    f.permission = 'read';
+    f.comments = [withdrawal(plan.digest, 'mallory')];
+    await passes();
+    f.permission = 'write';
+
+    // An edit after the receipt may have removed a withdrawal.
+    const edited = { lastEditedAt: '2026-12-27T13:30:00.000Z', includesCreatedEdit: true };
+    f.comments = [{ ...withdrawal(plan.digest), body: 'Fine.', ...edited }];
+    await refuses('follow-up-approval-required', 'approval-withdrawal-unverifiable');
+
+    // An approval after the objection counts again.
+    f.comments = [withdrawal(plan.digest)];
+    assert.equal((await plan.receipt('2026-12-27T14:00:00.000Z', FOLLOW_UP_PATH)).ok, true);
+    await passes();
+    f.comments = [];
+
+    f.unreadable = true;
+    const unreadable = await f.publish(plan.commit);
+    assert.deepEqual(blockers(unreadable), [['delta-publication-refused', 'forge-read-failed']]);
+    f.unreadable = false;
+
+    // Without any receipt, also not by an observer approval of the same package.
+    const receipts = join(f.root, ...RECEIPTS);
+    renameSync(receipts, `${receipts}-elsewhere`);
+    await refuses('follow-up-approval-required', 'receipt-required');
+    f.unreadable = true;
+    await refuses('follow-up-approval-required', 'receipt-required');
+    f.unreadable = false;
+    renameSync(`${receipts}-elsewhere`, receipts);
+    await passes();
+
+    // Gitea counts only the runner's own login, so it has to be known.
+    if (origin === 'gitea') {
+      const later = '2026-12-27T15:00:00.000Z';
+      const changed = { ...edited, lastEditedAt: later };
+      f.comments = [{ ...withdrawal(plan.digest, 'bob', later), body: 'Fine.', ...changed }];
+      await passes();
+      f.comments = [withdrawal(plan.digest, 'alice', later)];
+      f.viewerUnreadable = true;
+      const unknown = await f.publish(plan.commit);
+      assert.deepEqual(blockers(unknown), [['delta-publication-refused', 'forge-read-failed']]);
+      f.viewerUnreadable = false;
+      f.comments = [];
+    }
+
+    // The receipt covers one version of the plan: a later edit of it needs a new one.
+    const text = readFileSync(join(f.root, FOLLOW_UP_PATH), 'utf8');
+    f.write(FOLLOW_UP_PATH, text.replace('Change decision 1-D1.', 'Change much more.'));
+    const amended = await f.publish(f.commit('amend the approved plan'));
+    assert.deepEqual(
+      amended.failures.map(({ blocker, detail }) => [blocker, detail]),
+      [['follow-up-approval-required', 'receipt-stale']],
+    );
+    f.git('reset', '-q', '--hard', plan.commit);
+
+    // A missing observer approval of a package stays a failure of that package.
+    rmSync(join(f.runDir(), 'approvals', '2.json'));
+    const unapproved = await f.publish(plan.commit);
+    assert.deepEqual(blockers(unapproved), [
+      ['delta-approval-mismatch', 'observer-approval-absent'],
+    ]);
+  });
+
+  test(`a person's receipt replaces no observer approval of a package plan (${origin})`, async (t) => {
+    const f = await deliveredWorld(t, undefined, { origin });
+    const { digest } = (
+      await approval(
+        'view',
+        { cwd: f.root, kind: 'plan', artifactDir: PLAN_DIR, file: packagePath(2) },
+        { runner: realRunner },
+      )
+    ).data;
+    const written = await approval(
+      'receipt-write',
+      {
+        cwd: f.root,
+        runtimeRoot: f.root,
+        kind: 'plan',
+        artifactDir: PLAN_DIR,
+        file: packagePath(2),
+        runState: 'interactive',
+        invocation: 'top-level',
+        confirmedDigest: digest,
+      },
+      { runner: realRunner, now: () => NOW },
+    );
+    assert.equal(written.ok, true, JSON.stringify(written));
+    rmSync(join(f.runDir(), 'approvals', '2.json'));
+    assert.deepEqual(blockers(await f.publish()), [
+      ['delta-approval-mismatch', 'observer-approval-absent'],
+    ]);
+  });
+}
+
+test('a follow-up plan is not published without its pull request or beside a changed pushed entry', async (t) => {
+  const f = await deliveredWorld(t);
+  const plan = await f.followUp(modify(THIRD, hashOf(CHANGED)));
+  const unnamed = () => f.mergeCheck({ candidate: plan.commit, publication: {} });
+  assert.equal((await unnamed()).failures[0].blocker, 'pull-request-recorded');
+  f.openRun();
+  assert.deepEqual(blockers(await unnamed()), [
+    ['delta-publication-refused', 'pull-request-not-recorded'],
+  ]);
+  f.openRun({ pullRequest: NUMBER });
+
+  // The entry is pushed now. Its field, its place and its presence are settled.
+  f.head = plan.commit;
+  assert.equal((await f.publish()).passed, true);
+  const order = f.order();
+  const [first, second, third] = order.entries;
+  const { revises, ...bare } = third;
+  const candidate = (entries) => {
+    f.write(ORDER_FILE, `${JSON.stringify({ ...order, entries }, null, 2)}\n`);
+    return f.commit('edit the order');
+  };
+  assert.equal(revises, '1-D1');
+  f.openRun({ pullRequest: NUMBER }, NEXT_RUN_ID);
+  for (const [blocker, entries] of [
+    ['follow-up-plan-without-decision', [first, second, bare]],
+    ['decision-change-missing', [first, second, { ...third, revises: '1-D2' }]],
+    ['pushed-entry-changed', [first, second, { ...third, conceptRunId: NEXT_RUN_ID }]],
+    ['not-a-follow-up-plan', [{ ...first, revises: '1-D1' }, second, third]],
+  ]) {
+    const result = await f.publish(candidate(entries));
+    assert.equal(result.passed, false);
+    assert.deepEqual(blockers(result), [['delta-order-invalid', blocker]], JSON.stringify(entries));
+  }
+  assert.equal((await f.publish(candidate([first, second, third]))).passed, true);
+});
+
+for (const origin of ['github', 'gitea']) {
+  test(`a later run publishes its package only beside an approved follow-up plan (${origin})`, async (t) => {
+    const f = await deliveredWorld(t, [add()], { origin });
+    const plan = await f.followUp(modify());
+    f.head = plan.commit;
+    f.openRun({ pullRequest: NUMBER, status: 'closed' });
+    f.openRun({ pullRequest: NUMBER }, NEXT_RUN_ID);
+    const pushed = f.head;
+    await f.integrate(2, modify(THIRD, hashOf(CHANGED)), NEXT_RUN_ID);
+    const candidate = f.head;
+    f.head = pushed;
+    const result = await f.publish(candidate);
+    assert.equal(result.passed, true, JSON.stringify(result.failures));
+    assert.deepEqual(
+      result.deliveryOrder.plans.map(({ package: number, revises }) => [number, revises]),
+      [
+        [1, undefined],
+        [1, '1-D1'],
+        [2, undefined],
+      ],
+    );
+    assert.deepEqual(result.plans.map(({ approval: found }) => found.approver).sort(), [
+      'observer',
+      'observer',
+      'person',
+    ]);
+    f.comments = [withdrawal(plan.digest)];
+    const withdrawn = await f.publish(candidate);
+    assert.deepEqual(blockers(withdrawn), [
+      ['delta-publication-refused', 'follow-up-approval-withdrawn'],
+    ]);
+    assert.equal(withdrawn.failures[0].plan, FOLLOW_UP_PATH, 'the refusal names the older plan');
+    f.comments = [];
+
+    f.head = candidate;
+    // The final confirmation has no verified merge route on Gitea.
+    if (origin === 'gitea') {
+      assert.equal((await f.view()).data.reason, 'no-verified-merge-route');
+      return;
+    }
+    const view = await f.confirmed();
+    assert.deepEqual(
+      view.plans.map(({ observer: seen, person }) => [seen?.state, person?.state]),
+      [
+        ['approved', undefined],
+        [undefined, 'approved'],
+        ['approved', undefined],
+      ],
+    );
+    assert.equal((await f.precheck()).status, 'qualified');
+  });
+}
+
+test('a later run publishes beside only follow-up plans', async (t) => {
+  const f = await deliveredWorld(t, [null], { origin: 'gitea' });
+  f.head = (await f.followUp(add())).commit;
+  assert.deepEqual(
+    f.order().entries.map(({ revises }) => revises),
+    ['1-D1'],
+  );
+  f.openRun({ pullRequest: NUMBER, status: 'closed' });
+  f.openRun({ pullRequest: NUMBER }, NEXT_RUN_ID);
+  await f.integrate(2, null, NEXT_RUN_ID);
+  const result = await f.publish();
+  assert.equal(result.passed, true, JSON.stringify(result.failures));
+});
+
+test('the final confirmation names a follow-up plan as approved by a person and stays required', async (t) => {
+  const f = await deliveredWorld(t);
+  const plan = await f.followUp(modify(THIRD, hashOf(CHANGED)));
+  f.head = plan.commit;
+  assert.deepEqual(codes(await f.precheck()), ['delivery-confirmation-missing']);
+  const shown = async () => (await f.view()).data;
+  const view = await shown();
+  assert.equal(view.offer, 'ready', JSON.stringify(view));
+  const last = view.plans.at(-1);
+  assert.deepEqual(
+    [last.package, last.revises, last.person],
+    [1, '1-D1', { state: 'approved', time: '2026-12-27T12:30:00.400Z' }],
+  );
+  assert.equal('observer' in last, false);
+  assert.ok(view.plans.slice(0, 2).every(({ person, observer: seen }) => !person && seen));
+
+  f.comments = [withdrawal(plan.digest)];
+  assert.deepEqual((await shown()).plans.at(-1).person, {
+    state: 'absent',
+    blocker: 'approval-withdrawn',
+  });
+  f.comments = [];
+  const approvals = join(f.root, ...RECEIPTS);
+  renameSync(approvals, `${approvals}-elsewhere`);
+  assert.equal((await shown()).plans.at(-1).person.blocker, 'receipt-required');
+  renameSync(`${approvals}-elsewhere`, approvals);
+
+  await f.confirmed();
+  assert.equal((await f.precheck()).status, 'qualified');
+  const merged = await f.squash('forge-squash-merge', {
+    artifactDir: PLAN_DIR,
+    expectedHead: f.head,
+    expectedTarget: 'main',
+    mergeSubject: SUBJECT,
+  });
+  assert.equal(merged.status, 'acknowledged', JSON.stringify(merged));
+  assert.equal((await f.squash('forge-squash-verify')).status, 'verified');
+});
+
+// Invariant: an approval that no longer counts can always be given again. The pushed entry stays, so
+// without that no later push of the pull request would ever pass.
+for (const origin of ['github', 'gitea']) {
+  for (const [name, blocks, block, later] of [
+    ['modify', [add()], modify()],
+    ['remove', [add()], remove()],
+    ['rename', [add()], rename(requirement('EXP-001', 'Text exports'), hashOf(ADDED))],
+    ['add', [null], add()],
+    ['a later package changed it', [add()], modify(), modify(THIRD, hashOf(CHANGED))],
+  ]) {
+    test(`a pushed follow-up plan is approved again after a withdrawal: ${name} (${origin})`, async (t) => {
+      const f = await deliveredWorld(t, blocks, { origin });
+      const plan = await f.followUp(block);
+      f.head = plan.commit;
+      if (later !== undefined) await f.integrate(2, later);
+      f.comments = [withdrawal(plan.digest)];
+      assert.deepEqual(blockers(await f.publish()), [
+        ['delta-publication-refused', 'follow-up-approval-withdrawn'],
+      ]);
+      const { view, written } = await f.reoffer(FOLLOW_UP_PATH);
+      assert.equal(view.offer, 'ready', JSON.stringify(view));
+      assert.deepEqual([view.digest, view.offerCheckpoint.targetOid], [plan.digest, f.head]);
+      assert.deepEqual(view.preOffer[0].delivered, { revises: '1-D1' });
+      assert.equal(written.ok, true, JSON.stringify(written));
+      const pushed = await f.publish();
+      assert.equal(pushed.passed, true, JSON.stringify(pushed.failures));
+      assert.equal(f.git('status', '--porcelain'), '', 'the archived plan keeps its bytes');
+
+      // The next objection counts again.
+      f.comments = [withdrawal(plan.digest, 'alice', '2026-12-27T15:00:00.000Z')];
+      assert.equal((await f.publish()).passed, false);
+    });
+  }
+
+  test(`an unpushed follow-up plan is approved again (${origin})`, async (t) => {
+    const f = await deliveredWorld(t, undefined, { origin });
+    const plan = await f.followUp(modify(THIRD, hashOf(CHANGED)));
+    f.comments = [withdrawal(plan.digest)];
+    assert.equal((await f.publish()).passed, false);
+    const { view, written } = await f.reoffer(FOLLOW_UP_PATH);
+    assert.equal(view.offer, 'ready', JSON.stringify(view));
+    assert.equal('delivered' in view.preOffer[0], false, 'the pushed branch does not hold it yet');
+    assert.equal(written.ok, true, JSON.stringify(written));
+    assert.equal((await f.publish()).passed, true);
+  });
+}
+
+test('an approval after an edited comment counts again', async (t) => {
+  const f = await deliveredWorld(t, [add()]);
+  const plan = await f.followUp(modify());
+  f.head = plan.commit;
+  const edited = { lastEditedAt: '2026-12-27T13:30:00.000Z', includesCreatedEdit: true };
+  f.comments = [{ ...withdrawal(plan.digest), body: 'Fine.', ...edited }];
+  assert.equal((await f.publish()).failures[0].blocker, 'follow-up-approval-required');
+  assert.equal((await f.reoffer(FOLLOW_UP_PATH)).written?.ok, true);
+  assert.equal((await f.publish()).passed, true);
+});
+
+// Invariant: only the pushed follow-up plan itself skips the comparison with the present requirements.
+test('no other plan is offered against a branch that already holds its change', async (t) => {
+  const f = await deliveredWorld(t, [add()]);
+  const plan = await f.followUp(modify());
+  f.head = plan.commit;
+  const blocked = async (file) => {
+    const { view, written } = await f.reoffer(file);
+    assert.deepEqual([view.offer, written], ['blocked', null], JSON.stringify(view));
+    assert.ok(['delta-base-stale', 'delta-id-used'].includes(view.blocker), view.blocker);
+  };
+  await blocked(packagePath(1));
+  const text = readFileSync(join(f.root, FOLLOW_UP_PATH), 'utf8');
+  const other = `${PLAN_DIR}/archive/2026-12-24-other.md`;
+  f.write(other, text);
+  await blocked(other);
+  rmSync(join(f.root, other));
+  const open = `${PLAN_DIR}/${FOLLOW_UP}`;
+  f.write(open, text);
+  await blocked(open);
+  rmSync(join(f.root, open));
+  f.write(FOLLOW_UP_PATH, `${text}\nOne more line.\n`);
+  await blocked(FOLLOW_UP_PATH);
+
+  // What the pushed branch itself holds decides: another source, no entry, an entry of a package plan.
+  const push = async (planText, entries) => {
+    f.write(FOLLOW_UP_PATH, planText);
+    f.write(ORDER_FILE, `${JSON.stringify({ ...order, entries }, null, 2)}\n`);
+    f.head = f.commit('push');
+  };
+  const order = f.order();
+  const [first, { revises, ...bare }] = order.entries;
+  await push(text.replace('effective-flow iterate', 'effective-flow autopilot'), order.entries);
+  await blocked(FOLLOW_UP_PATH);
+  await push(text, [first]);
+  await blocked(FOLLOW_UP_PATH);
+  await push(text, [first, bare]);
+  await blocked(FOLLOW_UP_PATH);
+  await push(text, [first, { ...bare, package: 2, revises: '2-D1' }]);
+  await blocked(FOLLOW_UP_PATH);
+  await push(text, [first, { ...bare, revises }]);
+  assert.equal((await f.reoffer(FOLLOW_UP_PATH)).view.offer, 'ready');
+});
+
+// `requirement-check` before a commit on the pull request.
+
+test('the requirement check accepts an ordinary change and one of a decision record', async (t) => {
+  const f = await deliveredWorld(t);
+  f.write('src/export.txt', 'better\n');
+  const file = packagePath(1);
+  f.write(file, readFileSync(join(f.root, file), 'utf8').replace('the default', 'a default'));
+  f.git('add', '-A');
+  const refs = f.git('for-each-ref');
+  const check = await f.check();
+  assert.equal(check.passed, true, JSON.stringify(check));
+  assert.deepEqual([check.changes, check.followUpPlans], [[], []]);
+  assert.equal(check.tree, f.git('write-tree'));
+  assert.equal((await f.check({ mode: 'local' })).passed, true);
+  assert.equal(f.git('for-each-ref'), refs);
+  assert.equal(f.git('rev-parse', 'HEAD'), f.head);
+});
+
+test('the requirement check refuses every uncovered change of a requirement or of deltas', async (t) => {
+  const f = await deliveredWorld(t);
+  const refused = async (code, change) => {
+    change();
+    f.git('add', '-A');
+    const check = await f.check();
+    assert.equal(check.passed, false, code);
+    assert.equal(check.code, code, JSON.stringify(check.failures));
+    f.git('reset', '-q', '--hard', f.head);
+  };
+  const edit = (file, change) => f.write(file, change(readFileSync(join(f.root, file), 'utf8')));
+  await refused('delta-uncovered-change', () =>
+    edit(SPEC, (text) => text.replace('- THEN it follows', '- THEN it still follows')),
+  );
+  await refused('delta-uncovered-change', () =>
+    edit(SPEC, (text) => `${text}\n${requirement('EXP-007', 'Smuggled').join('\n')}\n`),
+  );
+  await refused('delta-uncovered-change', () =>
+    edit(packagePath(2), (text) => text.replace('- THEN it follows', '- THEN it still follows')),
+  );
+  await refused('delta-plan-deleted', () => rmSync(join(f.root, packagePath(2))));
+  await refused('delta-section-dropped', () =>
+    edit(packagePath(2), (text) => text.replace('## Requirement deltas', '## Old notes')),
+  );
+  await refused('delta-uncovered-change', () =>
+    f.write(FOLLOW_UP_PATH, archived(planText(1, modify(THIRD, hashOf(CHANGED)), FOLLOW_UP_PLAN))),
+  );
+});
+
+test('the requirement check needs the person and exactly the approved requirements', async (t) => {
+  const f = await deliveredWorld(t);
+  const plan = await f.followUp(modify(THIRD, hashOf(CHANGED)));
+  const tree = f.git('rev-parse', `${plan.commit}^{tree}`);
+  assert.equal((await f.check({ tree })).passed, true, 'a given tree');
+
+  const approvals = join(f.root, ...RECEIPTS);
+  renameSync(approvals, `${approvals}-elsewhere`);
+  const unapproved = await f.check();
+  assert.deepEqual(blockers(unapproved), [
+    ['delta-approval-mismatch', 'follow-up-approval-required'],
+  ]);
+  renameSync(`${approvals}-elsewhere`, approvals);
+
+  // An entry without the field would ask for another approval than the plan needs.
+  const order = f.order();
+  const { revises, ...bare } = order.entries.at(-1);
+  assert.equal(revises, '1-D1');
+  const entries = [...order.entries.slice(0, -1), bare];
+  f.write(ORDER_FILE, `${JSON.stringify({ ...order, entries }, null, 2)}\n`);
+  f.git('add', '-A');
+  assert.deepEqual(blockers(await f.check()), [
+    ['delta-order-invalid', 'follow-up-plan-without-decision'],
+  ]);
+  f.git('reset', '-q', '--hard', plan.commit);
+
+  const spec = readFileSync(join(f.root, SPEC), 'utf8');
+  f.write(SPEC, `${spec}\n${requirement('EXP-008', 'More').join('\n')}\n`);
+  f.git('add', '-A');
+  assert.equal((await f.check()).code, 'delta-uncovered-change');
+});
+
+test('the requirement check accepts a complete take-back only while the entry is not pushed', async (t) => {
+  const f = await deliveredWorld(t);
+  const plan = await f.followUp(modify(THIRD, hashOf(CHANGED)));
+  const pushed = f.head;
+  const restore = (...files) => {
+    f.git('reset', '-q', '--hard', plan.commit);
+    f.git('rm', '-q', '--cached', FOLLOW_UP_PATH);
+    f.git('checkout', '-q', pushed, '--', ...files);
+  };
+  restore(ORDER_FILE, SPEC);
+  assert.equal((await f.check()).passed, true);
+  // The decision record may keep both changes.
+  assert.match(f.git('show', `:${packagePath(1)}`), /Marked/);
+  const takeBack = f.git('write-tree');
+
+  restore(ORDER_FILE);
+  assert.equal((await f.check()).passed, false, 'the requirement is still changed');
+  restore(SPEC);
+  assert.equal((await f.check()).passed, false, 'the entry is still there');
+  f.git('reset', '-q', '--hard', plan.commit);
+  f.git('checkout', '-q', pushed, '--', ORDER_FILE, SPEC);
+  assert.equal((await f.check()).code, 'delta-uncovered-change', 'the plan is still there');
+
+  f.head = plan.commit;
+  const late = await f.check({ tree: takeBack });
+  assert.equal(late.passed, false, 'a pushed change needs a further follow-up plan');
+});
+
+// Invariant: `revises` never swaps the approval a plan needs. The plan itself has to confirm the field.
+for (const origin of ['github', 'gitea']) {
+  test(`an entry whose decision contradicts its plan fails for push, commit and merge (${origin})`, async (t) => {
+    const f = await deliveredWorld(t, undefined, { origin });
+    const pushed = f.head;
+    const all = async (expected) => {
+      const { head } = f;
+      const merge = codes(await f.mergeCheck());
+      const view = (await f.view()).data;
+      if (origin === 'github') {
+        const squash = await f.precheck();
+        assert.deepEqual(blockers(squash), [expected], JSON.stringify(squash));
+        assert.deepEqual([view.offer, view.reason], ['blocked', expected[0]]);
+      }
+      f.head = pushed;
+      const published = await f.publish(head);
+      f.git('read-tree', head);
+      const checked = await f.check();
+      f.head = head;
+      for (const result of [published, checked]) {
+        assert.equal(result.passed, false);
+        assert.deepEqual(blockers(result), [expected], JSON.stringify(result.failures));
+        assert.ok(result.failures[0].plan && result.failures[0].repair);
+      }
+      assert.ok(merge.includes(expected[0]), JSON.stringify(merge));
+      return published.failures[0];
+    };
+    // The plan of a package with a person's receipt instead of the observer's approval.
+    await f.integrate(3, modify(THIRD, hashOf(CHANGED)));
+    const { view, written } = await f.reoffer(packagePath(3));
+    assert.equal(written, null, 'no offer reaches a delivered package plan');
+    const receipt = await approval(
+      'receipt-write',
+      {
+        cwd: f.root,
+        runtimeRoot: f.root,
+        kind: 'plan',
+        artifactDir: PLAN_DIR,
+        file: packagePath(3),
+        runState: 'interactive',
+        invocation: 'top-level',
+        confirmedDigest: view.digest,
+      },
+      { runner: realRunner, now: () => NOW },
+    );
+    assert.equal(receipt.ok, true, JSON.stringify(receipt));
+    rmSync(join(f.runDir(), 'approvals', '3.json'));
+    const order = f.order();
+    order.entries.at(-1).revises = '3-D1';
+    f.writeOrder(order);
+    const failed = await all(['delta-order-invalid', 'not-a-follow-up-plan']);
+    assert.deepEqual([failed.plan, failed.revises], [packagePath(3), '3-D1']);
+
+    // A follow-up plan whose entry hides that a person has to approve it.
+    f.git('reset', '-q', '--hard', pushed);
+    f.head = pushed;
+    const plan = await f.followUp(modify(THIRD, hashOf(CHANGED)));
+    f.head = plan.commit;
+    const hidden = f.order();
+    delete hidden.entries.at(-1).revises;
+    f.writeOrder(hidden);
+    await all(['delta-order-invalid', 'follow-up-plan-without-decision']);
+
+    // A plan a person approved as the plan of its package, made to look like a follow-up plan afterwards.
+    // Its Source and its record are outside the approved digest.
+    f.git('reset', '-q', '--hard', pushed);
+    f.head = pushed;
+    await f.integrate(3, modify(THIRD, hashOf(CHANGED)));
+    const approved = readFileSync(join(f.root, packagePath(3)), 'utf8');
+    f.write(
+      packagePath(3),
+      approved
+        .replace('effective-flow autopilot', 'effective-flow iterate')
+        .replace(decisionRecord(3).join('\n'), ''),
+    );
+    const forged = f.order();
+    forged.entries.at(-1).revises = '3-D1';
+    f.writeOrder(forged);
+    const unrecorded = await all(['delta-order-invalid', 'decision-change-missing']);
+    assert.deepEqual([unrecorded.plan, unrecorded.revises], [packagePath(3), '3-D1']);
+
+    // Even with an invented record of the change, the run knows the plan as the plan of a package.
+    const invented = `${PLAN_DIR}/archive/2026-12-24-invented.md`;
+    f.write(invented, `${archived(planText(3, null))}\n${decisionRecord(3).join('\n')}`);
+    const change = await decisions(
+      'change',
+      {
+        cwd: f.root,
+        planPath: invented,
+        id: '3-D1',
+        choice: 'Marked',
+        reason: 'A consumer needs it.',
+        followUpPlan: packagePath(3),
+      },
+      { runner: realRunner, now: () => NOW },
+    );
+    assert.equal(change.data?.result, 'written', JSON.stringify(change));
+    const candidate = f.commit('invent a change');
+    f.head = pushed;
+    for (const field of [
+      { plan: { path: `${PLAN_DIR}/${basename(packagePath(3))}` } },
+      { implementation: { archivePath: packagePath(3) } },
+    ]) {
+      f.openRun({ pullRequest: NUMBER, packages: [{ number: 3, ...field }] });
+      for (const result of [await f.publish(candidate), await f.check()]) {
+        assert.deepEqual(blockers(result), [['delta-order-invalid', 'not-a-follow-up-plan']]);
+        assert.deepEqual(
+          [result.failures[0].plan, result.failures[0].revises],
+          [packagePath(3), '3-D1'],
+        );
+      }
+    }
+  });
+}
+
+// Invariant: the entry of a follow-up plan needs the recorded change of its decision, and nothing that
+// happens to the decision later takes that proof away.
+test('the recorded change of a decision confirms its follow-up plan', async (t) => {
+  const f = await deliveredWorld(t);
+  const plan = await f.followUp(modify(THIRD, hashOf(CHANGED)));
+  const file = packagePath(1);
+  const judge = async () => {
+    f.git('add', '-A');
+    return [await f.check(), await f.publish(f.commit('edit the record'))];
+  };
+  const record = readFileSync(join(f.root, file), 'utf8');
+  const again = await decisions(
+    'change',
+    { cwd: f.root, planPath: file, id: '1-D1', choice: 'Plain', reason: 'Back again.' },
+    { runner: realRunner, now: () => NOW },
+  );
+  assert.equal(again.data?.result, 'written', JSON.stringify(again));
+  for (const result of await judge()) assert.equal(result.passed, true, JSON.stringify(result));
+
+  const refused = async (text, blocker) => {
+    assert.notEqual(text, record);
+    f.write(file, text);
+    for (const result of await judge()) {
+      // A damaged header also fails the entry of the package itself, at the push.
+      const failed = result.failures.find(({ revises }) => revises === '1-D1');
+      assert.deepEqual([failed?.blocker, failed?.plan], [blocker, FOLLOW_UP_PATH]);
+      assert.ok(failed.repair.includes(file), failed.repair);
+    }
+    f.git('reset', '-q', '--hard', plan.commit);
+  };
+  await refused(record.replaceAll(FOLLOW_UP, '2026-12-24-other.md'), 'decision-change-missing');
+  await refused(record.replace(/^.*1-D1.*$/m, '### 1-D1'), 'decision-record-unreadable');
+  await refused(record.replace(`${CONCEPT}#1`, 'nonsense'), 'decision-record-unreadable');
+  rmSync(join(f.root, file));
+  f.write(`${PLAN_DIR}/archive/2026-12-24-plain.md`, archived(planText(1, null)));
+  f.git('add', '-A');
+  const removed = await f.check();
+  assert.equal(removed.passed, false, 'the plan with the record is gone');
+
+  // The run record is part of the proof before a commit.
+  f.git('reset', '-q', '--hard', plan.commit);
+  assert.equal((await f.check()).passed, true);
+  rmSync(join(f.runDir(), 'run.json'));
+  assert.deepEqual(blockers(await f.check()), [
+    ['delta-approval-mismatch', 'concept-run-unproven'],
+  ]);
+});
+
+test('the requirement check refuses a new or changed open plan with deltas, not an unchanged one', async (t) => {
+  const f = await deliveredWorld(t);
+  const open = `${PLAN_DIR}/2026-12-29-open.md`;
+  const text = planText(4, modify(THIRD, hashOf(CHANGED)));
+  const staged = async () => {
+    f.git('add', '-A');
+    return f.check();
+  };
+  f.write(open, text);
+  const added = await staged();
+  assert.deepEqual(codes(added), ['delta-plan-unarchived']);
+  assert.equal(added.failures[0].path, open);
+  f.head = f.commit('push the open plan');
+  f.write('README.md', 'ordinary\n');
+  assert.equal((await staged()).passed, true, 'the pushed plan is unchanged');
+  f.write(open, text.replace('Deliver package 4.', 'Deliver it.'));
+  assert.equal((await staged()).passed, true, 'its deltas are unchanged');
+  f.write(open, text.replace('- THEN it follows', '- THEN it still follows'));
+  assert.deepEqual(codes(await staged()), ['delta-plan-unarchived']);
+  f.write(open, text);
+  f.write(`${PLAN_DIR}/2026-12-29-plain.md`, planText(5, null));
+  assert.equal((await staged()).passed, true, 'a plan without deltas');
+
+  // It may not vanish or lose its deltas either, as the push says of a plan the merge target holds.
+  f.git('reset', '-q', '--hard', f.head);
+  f.git('switch', '-q', 'main');
+  f.write(open, text);
+  f.tip = f.commit('the open plan at the merge target');
+  f.git('switch', '-q', 'integration');
+  f.git('merge', '-q', '--no-edit', 'main');
+  f.head = f.git('rev-parse', 'HEAD');
+  const both = async (code) => {
+    const checked = await staged();
+    assert.deepEqual(codes(checked), [code]);
+    assert.equal(checked.failures[0].path, open);
+    assert.ok(codes(await f.publish(f.commit('lose the deltas'))).includes(code));
+    f.git('reset', '-q', '--hard', f.head);
+  };
+  rmSync(join(f.root, open));
+  await both('delta-plan-deleted');
+  f.write(open, text.replace('## Requirement deltas', '## Old notes'));
+  await both('delta-section-dropped');
+  rmSync(join(f.root, open));
+  f.write(`${PLAN_DIR}/archive/2026-12-29-open.md`, archived(planText(4, null)));
+  await both('delta-section-dropped');
+});
+
+test('the requirement check lets a pushed open follow-up plan move to the archive', async (t) => {
+  const f = await deliveredWorld(t);
+  const plan = await f.offer(modify(THIRD, hashOf(CHANGED)));
+  await plan.receipt();
+  f.head = f.commit('push the open plan');
+  await f.apply(plan.file, plan.view.digest);
+  f.archive(plan);
+  await f.change(plan);
+  assert.equal((await f.appendFollowUp(plan)).data?.status, 'appended');
+  f.git('add', '-A');
+  const check = await f.check();
+  assert.equal(check.passed, true, JSON.stringify(check.failures));
+  const pushed = await f.publish(f.commit('change a decision'));
+  assert.equal(pushed.passed, true, JSON.stringify(pushed.failures));
+});
+
+test('the requirement check sees open plans in the repository root', async (t) => {
+  const f = await deliveredWorld(t);
+  const staged = () => {
+    f.git('add', '-A');
+    return f.check({ artifactDir: '.' });
+  };
+  assert.equal((await staged()).passed, true);
+  const text = planText(4, modify(THIRD, hashOf(CHANGED)));
+  f.write('2026-12-29-open.md', text);
+  const added = await staged();
+  assert.deepEqual(codes(added), ['delta-plan-unarchived']);
+  assert.equal(added.failures[0].path, '2026-12-29-open.md');
+  f.head = f.commit('push the open plan');
+  rmSync(join(f.root, '2026-12-29-open.md'));
+  assert.deepEqual(codes(await staged()), ['delta-plan-deleted']);
+});
+
+test('the requirement check accepts a repair after the delivery base was merged into the branch', async (t) => {
+  const f = await deliveredWorld(t, [add()]);
+  f.openRun({ pullRequest: NUMBER, deliveryBase: 'origin/main' });
+  f.head = (await f.followUp(modify())).commit;
+  const approved = readFileSync(join(f.root, SPEC), 'utf8');
+  f.git('switch', '-q', 'main');
+  f.write('src/other.txt', 'delivered elsewhere\n');
+  f.write(
+    'docs/system/specs/other.md',
+    `# Other\n\n${requirement('OTH-001', 'Others').join('\n')}\n`,
+  );
+  f.tip = f.commit('deliver something else');
+  f.git('update-ref', 'refs/remotes/origin/main', f.tip);
+  f.git('switch', '-q', 'integration');
+  f.write(SPEC, approved.replace('- THEN it follows', '- THEN it may follow'));
+  f.commit('edit the spec by hand');
+  f.git('merge', '-q', '--no-edit', 'main');
+  f.head = f.git('rev-parse', 'HEAD');
+  assert.equal((await f.publish()).passed, false);
+  f.write(SPEC, approved);
+  f.git('add', '-A');
+  const repaired = await f.check();
+  assert.equal(repaired.passed, true, JSON.stringify(repaired.failures));
+  assert.deepEqual(repaired.restored, ['EXP-001']);
+
+  // The base's own requirement is no plan's, so a change of it stays refused.
+  const other = 'docs/system/specs/other.md';
+  f.write(other, readFileSync(join(f.root, other), 'utf8').replace('- THEN it', '- THEN maybe it'));
+  f.git('add', '-A');
+  const refused = await f.check();
+  assert.deepEqual([refused.passed, refused.restored], [false, ['EXP-001']]);
+  f.git('checkout', '-q', 'HEAD', '--', other);
+  assert.equal((await f.publish(f.commit('repair the spec'))).passed, true);
+});
+
+// Invariant: the only change of a requirement without a new plan is the return to what the approved
+// plans of the branch prescribe.
+test('the requirement check accepts the exact repair of a spec that left its approved plans', async (t) => {
+  const f = await deliveredWorld(t, [add()]);
+  f.openRun({ pullRequest: NUMBER, deliveryBase: 'origin/main' });
+  f.git('update-ref', 'refs/remotes/origin/main', f.base);
+  f.head = (await f.followUp(modify())).commit;
+  const approved = readFileSync(join(f.root, SPEC), 'utf8');
+  const drift = approved.replace('- THEN it follows', '- THEN it may follow');
+  assert.notEqual(drift, approved);
+  f.write(SPEC, `${drift}\n${requirement('EXP-009', 'Smuggled').join('\n')}\n`);
+  f.head = f.commit('edit the spec by hand');
+  assert.equal((await f.publish()).passed, false);
+  const staged = async (spec) => {
+    f.write(SPEC, spec);
+    f.git('add', '-A');
+    return f.check();
+  };
+  const smuggled = `\n${requirement('EXP-009', 'Smuggled').join('\n')}\n`;
+  const repaired = await staged(`${approved}${smuggled}`);
+  assert.equal(repaired.passed, true, JSON.stringify(repaired.failures));
+  assert.deepEqual(repaired.restored, ['EXP-001']);
+
+  // Any other text, a requirement no plan names and a state between two plans stay refused.
+  const older = approved.replaceAll(' without a byte order mark', '');
+  for (const spec of [
+    `${approved.replace('- THEN it follows', '- THEN it will follow')}${smuggled}`,
+    `${older}${smuggled}`,
+    approved,
+  ]) {
+    const refused = await staged(spec);
+    assert.equal(refused.passed, false, spec);
+    assert.ok(codes(refused).every((code) => code === 'delta-uncovered-change'));
+    assert.match(refused.repair, /`effective-flow iterate` with the decision ID/);
+    assert.match(refused.repair, /commit and push that repair yourself/);
+  }
+
+  // Without the approvals, the delivery base or the run record nothing is proven.
+  const unproven = async () => {
+    const result = await staged(`${approved}${smuggled}`);
+    assert.deepEqual([result.passed, result.restored], [false, []]);
+  };
+  const away = async (path) => {
+    renameSync(path, `${path}-elsewhere`);
+    await unproven();
+    renameSync(`${path}-elsewhere`, path);
+  };
+  await away(join(f.root, ...RECEIPTS));
+  await away(join(f.runDir(), 'approvals', '1.json'));
+  await away(join(f.runDir(), 'run.json'));
+  f.git('update-ref', '-d', 'refs/remotes/origin/main');
+  await unproven();
+  f.git('update-ref', 'refs/remotes/origin/main', f.base);
+  f.openRun({ pullRequest: NUMBER });
+  await unproven();
+  f.openRun({ pullRequest: NUMBER, deliveryBase: 'origin/main' });
+  assert.equal((await staged(`${approved}${smuggled}`)).passed, true);
+
+  // The whole repair passes the push too.
+  f.write(SPEC, approved);
+  assert.equal((await f.publish(f.commit('repair the spec'))).passed, true);
+});
+
+test('the confirmation view and the push judge a withdrawal in the second of the receipt alike', async (t) => {
+  const f = await deliveredWorld(t);
+  const plan = await f.followUp(modify(THIRD, hashOf(CHANGED)));
+  f.head = plan.commit;
+  f.comments = [withdrawal(plan.digest, 'alice', '2026-12-27T12:30:00.000Z')];
+  assert.equal((await f.publish()).failures[0].blocker, 'follow-up-approval-withdrawn');
+  assert.deepEqual((await f.view()).data.plans.at(-1).person, {
+    state: 'absent',
+    blocker: 'approval-withdrawn',
+  });
+});
+
+test('the requirement check refuses an unknown head and an unresolved index', async (t) => {
+  const f = await deliveredWorld(t);
+  const check = (overrides) =>
+    delivery(
+      'requirement-check',
+      { runtimeRoot: f.root, cwd: f.root, artifactDir: PLAN_DIR, prHead: f.head, ...overrides },
+      { runner: realRunner },
+    );
+  assert.equal((await check({ prHead: 'f'.repeat(40) })).error?.code, 'COMMIT_NOT_FOUND');
+  assert.equal((await check({ tree: 'f'.repeat(40) })).error?.code, 'TREE_UNREADABLE');
+  assert.equal((await check({ prHead: 'main' })).error?.code, 'INVALID_INPUT');
+  f.write('conflict.txt', 'ours\n');
+  f.commit('ours');
+  f.git('switch', '-q', '-c', 'theirs', f.head);
+  f.write('conflict.txt', 'theirs\n');
+  f.commit('theirs');
+  spawnSync('git', ['-C', f.root, 'merge', '-q', 'integration'], { env: GIT_ENV });
+  assert.equal((await check()).error?.code, 'TREE_UNREADABLE');
+});
+
+test('a follow-up change interrupted after any step is refused until it is whole, then completed', async (t) => {
+  const f = await deliveredWorld(t);
+  const staged = async () => {
+    f.git('add', '-A');
+    return (await f.check()).passed;
+  };
+  const plan = await f.offer(modify(THIRD, hashOf(CHANGED)));
+  assert.equal(await staged(), false, 'the open plan is not committed');
+  await plan.receipt();
+  await f.apply(plan.file, plan.view.digest);
+  assert.equal(await staged(), false, 'applied without an entry');
+  f.archive(plan);
+  assert.equal(await staged(), false, 'archived without an entry');
+  assert.equal((await f.change(plan)).data?.result, 'written');
+  assert.equal(await staged(), false, 'the changed decision covers nothing');
+  assert.equal((await f.appendFollowUp(plan)).data?.status, 'appended');
+  assert.equal(await staged(), true);
+  assert.equal((await f.appendFollowUp(plan)).data?.status, 'unchanged');
+  const candidate = f.commit('change a decision');
+  assert.equal(await staged(), true, 'committed and not pushed');
+  assert.equal((await f.publish(candidate)).passed, true);
+  f.head = candidate;
+  assert.equal(await staged(), true, 'pushed');
+  assert.equal((await f.publish()).passed, true);
 });

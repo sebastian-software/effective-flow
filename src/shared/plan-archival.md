@@ -12,7 +12,9 @@ and `{{SKILL:refactor}}` are the workflows that keep a plan file, and each names
 own deferred-include fence, with a load trigger covering both the handback delivery point and
 in-place execution. `{{SKILL:apply-issues}}` names it as well: it implements published plans through
 those workflows with a caller-owned commit, so it archives the plan before that commit, in the shape
-in-place with delivery. `{{SKILL:iterate}}`, `{{SKILL:maintain}}` and `{{SKILL:merge-gate}}` keep no plan
+in-place with delivery. `{{SKILL:iterate}}` names it for the follow-up plan of a changed decision, in
+the shape in-place without delivery; there a stop also stops the item's commit
+(`iterate-concept-decisions`). `{{SKILL:maintain}}` and `{{SKILL:merge-gate}}` keep no plan
 file and carry no pointer. The reason is reachability, not rendering: a pointer placed inside
 "Handback and completion action" would sit in the region that in-place execution without delivery is
 told to skip, and that is the one mode which archives unconditionally today.

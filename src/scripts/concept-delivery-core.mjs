@@ -10,11 +10,20 @@
 //   valid order with its new entries.
 // - `combineDeliveryOrder`: folds the new plans over the target and compares the candidate.
 // - `publicationEvidence`: whether the candidate may be pushed to the run's pull request. Only here
-//   do observer approvals count.
+//   do observer approvals and the receipts of follow-up plans count.
 // - `finalConfirmation`: the stored confirmation of a person against one exact pull request state.
+//
+// A follow-up plan carries the changed requirement of one decision a person changed after its package was
+// delivered. Its entry names that decision in `revises`. The field only selects the rule: such a plan
+// needs a person's receipt, every other one the observer's approval, and neither replaces the other.
 //
 // Operations (one JSON object in, one `{ ok, operation, data | error }` envelope out):
 // - `order-append` (writes the checkout): adds an integrated plan to the concept's order file.
+// - `order-append-follow-up` (writes the checkout): adds an archived, not yet committed follow-up plan
+//   with the decision it changes. The run is the newest one here that recorded the pull request, open
+//   or closed.
+// - `requirement-check` (reads only; it may leave an unreferenced Git object): whether the planned commit
+//   changes a requirement, or the deltas of a plan, that no approved follow-up plan covers.
 // - `confirmation-view` (reads only): what a person confirms, and whether it may be offered. Beside
 //   the digest it names each plan's `withdrawals`, their own `withdrawalsDigest` and the state of an
 //   earlier record.
@@ -26,31 +35,48 @@ import nodeFs from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import path from 'node:path';
 import { canonicalJson } from './canonical-json-core.mjs';
-import { requirementHash } from './capability-specs-core.mjs';
+import { canonicalCapabilitySpecs, requirementHash } from './capability-specs-core.mjs';
+// Used only inside functions: that module reaches others that are still loading here.
+import { DECISION_ID, parseDecisionRecord } from './concept-decisions-core.mjs';
 import {
   CONCEPT_RUN_ID,
   ConceptRunApprovalError,
   executeOperation as observerOperation,
   readConceptRun,
+  readConceptRuns,
 } from './concept-run-approval-core.mjs';
 import { isSafeBaseRef } from './config-resolve-core.mjs';
 import {
   PlanApprovalError,
+  approvalViewFromText,
   digestPrefix,
   gitContext,
   normativePayloadFromText,
+  readArtifact,
   readArtifactAtCommit,
   readGuardedState,
+  readPersonReceipt,
+  readPlanWithdrawals,
+  receiptRevokedBy,
   repositoryIdentity,
 } from './plan-approval-core.mjs';
-import { conceptNameValid, readConceptPackageHeader } from './plan-lint-core.mjs';
+import {
+  MAX_PLAN_BYTES,
+  PLAN_CONTRACT_MAPPING,
+  conceptNameValid,
+  inventoryLines,
+  planSectionsByMeaning,
+  readConceptPackageHeader,
+} from './plan-lint-core.mjs';
 import { originalObjectRunner } from './pr-delivery-git-core.mjs';
 import { executeOperation as trackerOperation } from './remote-tracker-core.mjs';
 import {
   DELTA_DATA_PREAMBLE,
+  DELTA_SECTION_MEANING,
   deltaPreconditions,
   deltaSummary,
   failure,
+  specIndex,
 } from './requirement-deltas-parse-core.mjs';
 import { isObject, readBoundedFile, sameFileRead } from './runtime-file-primitives.mjs';
 import {
@@ -59,10 +85,12 @@ import {
   atomicWrite,
   ensureGuardedDirectory,
 } from './runtime-state-guard.mjs';
-import { readCommitText } from './system-state-core.mjs';
+import { commitReader, makeContext, readCommitText } from './system-state-core.mjs';
 
 export const CONCEPT_DELIVERY_OPERATIONS = Object.freeze([
   'order-append',
+  'order-append-follow-up',
+  'requirement-check',
   'confirmation-view',
   'confirmation-write',
 ]);
@@ -70,6 +98,17 @@ export const ORDER_FILE_SUFFIX = '.delivery-order.json';
 export const ORDER_SCHEMA_VERSION = 1;
 export const CONFIRMATION_SCHEMA_VERSION = 1;
 export const CONFIRMATION_SERIALIZATION_VERSION = 'delivery-confirmation/v1';
+// The `Source` line that marks a follow-up plan, whatever its language.
+export const FOLLOW_UP_SOURCE = 'effective-flow iterate';
+// Publication blockers of a follow-up plan. They say nothing about a package integrated beside it.
+export const FOLLOW_UP_WITHDRAWN = 'follow-up-approval-withdrawn';
+export const FOLLOW_UP_UNAPPROVED = 'follow-up-approval-required';
+export const FOLLOW_UP_REPAIRS = Object.freeze({
+  [FOLLOW_UP_WITHDRAWN]:
+    'settle the objection, then approve the archived follow-up plan again with `effective-flow review <archived plan path>` in a checkout that holds it, in an interactive session on the machine of the run; while it is not pushed, `effective-flow iterate` can take its change back instead',
+  [FOLLOW_UP_UNAPPROVED]:
+    'approve exactly this archived follow-up plan with `effective-flow review <archived plan path>` in a checkout that holds it, in an interactive session on the machine of the run',
+});
 
 const ARCHIVE_DIR = 'archive';
 const CONFIRMATIONS_DIR = 'confirmations';
@@ -137,7 +176,8 @@ export function orderFilesOf(entries, directory) {
 }
 
 // The entries of one order file text, or null when it is not exactly the contract: closed keys, the
-// concept its name states, at least one entry, and every plan once.
+// concept its name states, at least one entry, and every plan once. `revises` is the only optional key:
+// the decision a follow-up plan changes, one of the entry's own package.
 export function parseOrder(text, file) {
   let order;
   try {
@@ -155,7 +195,9 @@ export function parseOrder(text, file) {
     order.entries.length === 0 ||
     !order.entries.every(
       (entry) =>
-        hasExactKeys(entry, ENTRY_KEYS) &&
+        (hasExactKeys(entry, ENTRY_KEYS) ||
+          (hasExactKeys(entry, [...ENTRY_KEYS, 'revises']) &&
+            packageOfDecision(entry.revises) === entry.package)) &&
         typeof entry.conceptRunId === 'string' &&
         CONCEPT_RUN_ID.test(entry.conceptRunId) &&
         Number.isSafeInteger(entry.package) &&
@@ -170,7 +212,121 @@ export function parseOrder(text, file) {
   return order.entries;
 }
 
-export const sameEntry = (left, right) => ENTRY_KEYS.every((key) => left[key] === right[key]);
+// The package a decision ID names, or null for any other value.
+function packageOfDecision(id) {
+  const match = typeof id === 'string' ? DECISION_ID.exec(id) : null;
+  return match === null ? null : Number(match[1]);
+}
+
+const NOT_A_FOLLOW_UP = Object.freeze({
+  blocker: 'not-a-follow-up-plan',
+  repair:
+    'take back the edit of the delivery order file and of the plan; only `order-append-follow-up` writes `revises`, for a plan that `effective-flow iterate` wrote',
+});
+
+// Why an entry and the text of its plan contradict each other, or null: `revises` belongs to a follow-up
+// plan and to no other one. The field selects which approval counts, so the plan itself has to confirm it.
+function revisesProblem(entry, text) {
+  if (entry.revises === undefined) {
+    return planSources(text).includes(FOLLOW_UP_SOURCE)
+      ? {
+          subject: 'the entry of a follow-up plan names no decision',
+          blocker: 'follow-up-plan-without-decision',
+          repair:
+            'restore the entry as `order-append-follow-up` wrote it, with the decision in `revises`; a plan of a package never has the Source `effective-flow iterate`',
+        }
+      : null;
+  }
+  return isFollowUpPlan(text)
+    ? null
+    : {
+        subject: 'an entry with a changed decision names no follow-up plan',
+        ...NOT_A_FOLLOW_UP,
+        revises: entry.revises,
+      };
+}
+
+const DECISION_CHANGE_MISSING = 'decision-change-missing';
+
+// Whether a decision record holds the change of `entry.revises` that names the entry's own plan. Later
+// changes are added below it, so the entry stays true after them.
+const recordsChange = ({ decisions }, { revises, plan }) =>
+  decisions.some(
+    ({ id, changes }) =>
+      id === revises && changes.some(({ followUpPlan }) => followUpPlan === plan),
+  );
+
+// Returns `(entry) => problem | null`: whether the decision an entry names really was changed with the
+// entry's plan. The record lies in the archived plan of the package, which such a change always alters, so
+// only plans that differ from the target are read. This binds the entry to a second file of the same
+// commit and needs no run record, so every caller of the order can ask it, the merge included.
+function decisionChanges(target, candidate, archive, concept) {
+  let read;
+  const load = async () => {
+    const [old, next] = [await plansOf(target, archive), await plansOf(candidate, archive)];
+    const plans = [];
+    for (const [name, { oid, kind }] of next ?? []) {
+      const was = old?.get(name);
+      if (was?.oid === oid && was.kind === kind) continue;
+      const file = path.posix.join(archive, name);
+      const { status, text } = await readCommitText(candidate, file, MAX_PLAN_BYTES);
+      if (status !== 'ok') {
+        plans.push({ file, number: null, record: { state: 'unreadable' } });
+        continue;
+      }
+      const { conceptPackage, error } = readConceptPackageHeader(text);
+      const record = parseDecisionRecord(text);
+      if (record.state === 'absent') continue;
+      if (error !== null) plans.push({ file, number: null, record: { state: 'unreadable' } });
+      else if (conceptPackage?.concept === concept) {
+        plans.push({ file, number: conceptPackage.number, record });
+      }
+    }
+    return plans;
+  };
+  return async (entry) => {
+    read ??= await load();
+    const own = read.filter(({ number }) => number === entry.package);
+    const broken =
+      own.find(({ record }) => record.state !== 'ok') ??
+      (own.length === 0 ? read.find(({ number }) => number === null) : undefined);
+    if (broken !== undefined) {
+      const { line } = broken.record;
+      return {
+        subject: 'the decision record of the changed decision cannot be read',
+        blocker: 'decision-record-unreadable',
+        revises: entry.revises,
+        repair: `repair the decision record in ${broken.file}${Number.isInteger(line) ? `, line ${line}` : ''}: it has to show the change of ${entry.revises} with this follow-up plan`,
+      };
+    }
+    return own.length === 1 && recordsChange(own[0].record, entry)
+      ? null
+      : {
+          subject: 'no recorded change of the decision names this follow-up plan',
+          blocker: DECISION_CHANGE_MISSING,
+          revises: entry.revises,
+          repair: `restore the change of ${entry.revises} with this follow-up plan in the decision record of ${own.length === 1 ? own[0].file : `the one archived plan of package ${entry.package}`}, as \`effective-flow iterate\` wrote it`,
+        };
+  };
+}
+
+// The Markdown files directly in a plan directory of a commit by name, or null when it is no directory.
+async function plansOf(reader, directory) {
+  // The root of a commit is the empty path, also for a plan directory `.`.
+  const entry = await reader.entry(directory === '.' ? '' : directory);
+  if (entry === null) return new Map();
+  if (entry.kind !== 'tree') return null;
+  return new Map(
+    (await reader.children(entry.oid))
+      .filter(({ name }) => name.endsWith('.md'))
+      .map((item) => [item.name, item]),
+  );
+}
+
+// `revises` counts too: it decides which approval the plan needs.
+export const sameEntry = (left, right) =>
+  [...ENTRY_KEYS, 'revises'].every((key) => left[key] === right[key]);
+const revisesOf = ({ revises }) => (revises === undefined ? {} : { revises });
 
 function titleOf(text) {
   const heading = text.split('\n').find((line) => /^# +\S/.test(line));
@@ -232,6 +388,7 @@ export async function readDeliveryOrder({ target, candidate, files, plans, conte
   ];
   if (failures.length > 0) return { order: null, failures };
   const ordered = [];
+  const changeProblem = decisionChanges(target, candidate, path.posix.dirname(file), concept);
   for (const [index, entry] of added.entries()) {
     const plan = known.get(planFile(entry));
     const { text, deltas } = contents.get(plan.file);
@@ -244,6 +401,18 @@ export async function readDeliveryOrder({ target, candidate, files, plans, conte
       failures.push({
         ...failure('delta-order-invalid', null, `Concept package header differs: ${plan.file}`),
         path: plan.file,
+      });
+    }
+    const problem =
+      revisesProblem(entry, text) ??
+      (entry.revises === undefined ? null : await changeProblem(entry));
+    if (problem !== null) {
+      const { subject, ...named } = problem;
+      failures.push({
+        ...failure('delta-order-invalid', null, `${subject}: ${plan.file}`),
+        path: plan.file,
+        plan: plan.file,
+        ...named,
       });
     }
     ordered.push({
@@ -320,6 +489,7 @@ export function combineDeliveryOrder(order, { target, candidate, specDir }) {
       file: entry.file,
       package: entry.package,
       conceptRunId: entry.conceptRunId,
+      ...revisesOf(entry),
       title: entry.title,
       digest: entry.digest,
       deltas: entry.deltas.map(deltaSummary),
@@ -454,18 +624,68 @@ function observerApproval(input, order, entry, commit, deps) {
   );
 }
 
+// The names of the plans that the run records of this machine keep for the packages of a concept. Their
+// plans were approved as package plans, and no edit of a plan, its record or the order file changes that.
+function packagePlanNames(runs, concept) {
+  return new Set(
+    runs
+      .filter(({ record }) => record?.concept?.artifactId === concept)
+      .flatMap(({ record }) => (Array.isArray(record.packages) ? record.packages : []))
+      .flatMap((entry) => [entry?.plan?.path, entry?.implementation?.archivePath])
+      .filter((file) => typeof file === 'string')
+      .map((file) => path.posix.basename(file)),
+  );
+}
+
+// The failures of entries that call the plan of a package a follow-up plan, or whose run cannot tell.
+async function packagePlanFailures({ cwd, runtimeRoot }, order, deps) {
+  const claimed = order.entries.filter(({ revises }) => revises !== undefined);
+  if (claimed.length === 0) return [];
+  const runs = await readConceptRuns({ cwd, runtimeRoot }, deps);
+  const known = new Set(
+    runs.filter(({ blocker }) => blocker === null).map(({ conceptRunId }) => conceptRunId),
+  );
+  const unproven = claimed.find(({ conceptRunId }) => !known.has(conceptRunId));
+  if (unproven !== undefined) {
+    return [
+      {
+        ...failure('delta-approval-mismatch', null, unproven.file),
+        path: unproven.file,
+        plan: unproven.file,
+        revises: unproven.revises,
+        blocker: 'concept-run-unproven',
+        repair: `restore the record of the concept run ${unproven.conceptRunId}, or work on the machine that holds it`,
+      },
+    ];
+  }
+  const names = packagePlanNames(runs, order.concept);
+  return claimed
+    .filter(({ plan }) => names.has(plan))
+    .map((entry) => ({
+      ...failure(
+        'delta-order-invalid',
+        null,
+        `the run records it as a package plan: ${entry.file}`,
+      ),
+      path: entry.file,
+      plan: entry.file,
+      ...NOT_A_FOLLOW_UP,
+      revises: entry.revises,
+    }));
+}
+
 // ---------------------------------------------------------------------------------------------
 // Publication evidence
 
-// Why the candidate may not be pushed to the stated pull request, or null. The pull request is read
-// here, with the provider-neutral read of GitHub and Gitea: open, of this repository, on the checked
-// target tip, with its current head inside the candidate.
-async function pullRequestBlocker(input, number, { runner, resolveRemoteUrl }) {
+// Whether the candidate may be pushed to the stated pull request: `{ blocker }`, or `{ blocker: null,
+// remote, identity, head }`. The pull request is read here, with the provider-neutral read of GitHub and
+// Gitea: open, of this repository, on the checked target tip, with its current head inside the candidate.
+async function readPushTarget(input, number, { runner, resolveRemoteUrl }) {
   let remote;
   try {
     remote = await resolveRemoteUrl();
   } catch {
-    return 'forge-read-failed';
+    return { blocker: 'forge-read-failed' };
   }
   let identity;
   try {
@@ -474,14 +694,14 @@ async function pullRequestBlocker(input, number, { runner, resolveRemoteUrl }) {
       remoteUrl: remote,
     });
   } catch {
-    return 'pull-request-identity-unproven';
+    return { blocker: 'pull-request-identity-unproven' };
   }
   const reply = await trackerOperation(
     'pr-read',
     { cwd: input.cwd, number, remote, deliveryIdentity: true },
     { runner },
   );
-  if (reply?.ok !== true) return 'forge-read-failed';
+  if (reply?.ok !== true) return { blocker: 'forge-read-failed' };
   const pr = reply.data.result;
   const head = pr?.deliveryIdentity?.headSha;
   if (
@@ -493,9 +713,11 @@ async function pullRequestBlocker(input, number, { runner, resolveRemoteUrl }) {
     typeof head !== 'string' ||
     !COMMIT.test(head)
   ) {
-    return 'pull-request-identity-unproven';
+    return { blocker: 'pull-request-identity-unproven' };
   }
-  if (pr.state !== 'open' || pr.deliveryIdentity.merged === true) return 'pull-request-not-open';
+  if (pr.state !== 'open' || pr.deliveryIdentity.merged === true) {
+    return { blocker: 'pull-request-not-open' };
+  }
   const git = (args) =>
     originalObjectRunner(runner)({
       executable: 'git',
@@ -505,37 +727,162 @@ async function pullRequestBlocker(input, number, { runner, resolveRemoteUrl }) {
     });
   const ref = `refs/heads/${pr.base}`;
   const listed = await git(['ls-remote', '--exit-code', '--refs', remote, ref]);
-  if (listed?.status !== 0 || listed.error) return 'target-unreadable';
-  if (String(listed.stdout).trim() !== `${input.base}\t${ref}`) return 'target-moved';
+  if (listed?.status !== 0 || listed.error) return { blocker: 'target-unreadable' };
+  if (String(listed.stdout).trim() !== `${input.base}\t${ref}`) return { blocker: 'target-moved' };
   // A head whose object is missing is not contained either: the candidate's history is complete.
   const contained = await git(['merge-base', '--is-ancestor', head, input.candidate]);
-  return contained?.status === 0 && !contained.error ? null : 'pull-request-head-not-contained';
+  return contained?.status === 0 && !contained.error
+    ? { blocker: null, remote, identity, head }
+    : { blocker: 'pull-request-head-not-contained' };
+}
+
+// The failure of a pushed entry the candidate changes, or null. An entry of a follow-up plan stays as it
+// was pushed, and no pushed entry gains, loses or changes its `revises`: that would swap the approval its
+// plan needs. The target alone cannot show this, because it lacks the entries of an open pull request.
+async function pushedEntryFailure(input, order, head, { runner }) {
+  const reader = (commit) =>
+    commitReader(makeContext({ runner, strictCommitReads: true }), input.cwd, commit);
+  const changed = (subject) => ({
+    ...failure('delta-order-invalid', null, subject),
+    path: order.file,
+    blocker: 'pushed-entry-changed',
+  });
+  const pushed = await readCommitText(reader(head), order.file, MAX_ORDER_BYTES);
+  if (pushed.status === 'absent') return null;
+  const now = await readCommitText(reader(input.candidate), order.file, MAX_ORDER_BYTES);
+  const before = pushed.status === 'ok' ? parseOrder(pushed.text, order.file) : null;
+  const after = now.status === 'ok' ? (parseOrder(now.text, order.file) ?? []) : [];
+  if (before === null) {
+    // What a damaged file said about follow-up plans is unknown; without one there is nothing to keep.
+    return after.some(({ revises }) => revises !== undefined) ||
+      pushed.status !== 'ok' ||
+      pushed.text.includes('"revises"')
+      ? changed('the pushed delivery order file cannot be read')
+      : null;
+  }
+  const wrong = before.find((entry) => {
+    const next = after.find(({ plan }) => plan === entry.plan);
+    return next === undefined
+      ? entry.revises !== undefined
+      : entry.revises !== next.revises || (entry.revises !== undefined && !sameEntry(entry, next));
+  });
+  return wrong === undefined ? null : changed(`a pushed entry changed: ${wrong.plan}`);
+}
+
+// Judges the follow-up plans of the order by the person's receipt for their exact view at the candidate
+// and by the withdrawals on the recorded pull request, which are read once and only when a receipt is
+// valid. `target` is what `readPushTarget` proved. Marks each approved plan and returns the failures, each
+// naming its `plan` and `revises`. A withdrawn or missing approval has its own blocker, so a later run
+// never counts it against the package it integrates.
+async function followUpFailures(input, order, { plans, runs, target }, deps) {
+  const failures = [];
+  const { remote: remoteUrl, identity } = target;
+  let read;
+  for (const entry of order.entries.filter(({ revises }) => revises !== undefined)) {
+    const plan = plans.find(({ file }) => file === entry.file);
+    const refuse = (blocker, detail) =>
+      failures.push({
+        ...failure('delta-publication-refused', null, entry.file),
+        ids: plan.ids,
+        plan: entry.file,
+        revises: entry.revises,
+        blocker,
+        detail,
+        ...(FOLLOW_UP_REPAIRS[blocker] === undefined ? {} : { repair: FOLLOW_UP_REPAIRS[blocker] }),
+      });
+    const { record } = runs.find(({ conceptRunId }) => conceptRunId === entry.conceptRunId);
+    if (record.pullRequest === undefined) {
+      refuse('pull-request-not-recorded', 'follow-up-run');
+      continue;
+    }
+    if (record.forgeRepository !== undefined && record.forgeRepository !== identity) {
+      refuse('pull-request-identity-unproven', 'other-repository');
+      continue;
+    }
+    const receipt = await readPersonReceipt(
+      {
+        cwd: input.cwd,
+        runtimeRoot: input.runtimeRoot ?? input.cwd,
+        artifactDir: path.posix.dirname(path.posix.dirname(order.file)),
+        file: entry.file,
+        commit: input.candidate,
+      },
+      { digest: plan.digest, remoteUrl },
+      { runner: deps.runner },
+    );
+    if (receipt.state !== 'approved') {
+      refuse(FOLLOW_UP_UNAPPROVED, receipt.blocker);
+      continue;
+    }
+    read ??= await readPlanWithdrawals(
+      {
+        cwd: input.cwd,
+        pullRequest: record.pullRequest,
+        repository: identity,
+        remoteUrl,
+      },
+      { runner: deps.runner },
+    );
+    if (read.blocker !== null) {
+      refuse(read.blocker, read.detail);
+      continue;
+    }
+    const revoked = read.revocation(receipt);
+    if (revoked === 'withdrawn') refuse(FOLLOW_UP_WITHDRAWN, 'approval-withdrawn');
+    else if (revoked === 'forge-read-failed') refuse(revoked, 'withdrawal-author-unknown');
+    else if (revoked !== null) refuse(FOLLOW_UP_UNAPPROVED, revoked);
+    else {
+      plan.approval = {
+        approved: true,
+        approver: 'person',
+        revises: entry.revises,
+        conceptRunId: entry.conceptRunId,
+        package: entry.package,
+        pullRequest: record.pullRequest,
+      };
+    }
+  }
+  return failures;
 }
 
 // Whether the candidate may be pushed to the run's pull request (`input.publication`): the run
-// records decide which pull request that is, and every plan needs its observer approval. Returns the
-// failures and marks each approved plan. This evidence never permits a merge.
+// records decide which pull request that is, every package plan needs its observer approval and every
+// follow-up plan the person's. Returns the failures, those of follow-up plans first, and marks each
+// approved plan. This evidence never permits a merge.
 export async function publicationEvidence(input, order, plans, deps) {
   const refuse = (blocker) => [
     { ...failure('delta-publication-refused', null, order.file), blocker },
   ];
   const runs = await orderRuns(input, order, deps);
   if (!runsProven(runs)) return refuse('concept-run-unproven');
+  const claimed = await packagePlanFailures(
+    { cwd: input.cwd, runtimeRoot: input.runtimeRoot ?? input.cwd },
+    order,
+    deps,
+  );
+  if (claimed.length > 0) return claimed;
   const number = input.publication.pullRequest;
   const recorded = runs.map(({ record }) => record.pullRequest);
+  const failures = [];
   if (number === undefined) {
     if (recorded.some((value) => value !== undefined)) return refuse('pull-request-recorded');
+    // A follow-up plan changes a delivered package, so its pull request exists.
+    if (order.entries.some(({ revises }) => revises !== undefined)) {
+      return refuse('pull-request-not-recorded');
+    }
     if (runs.at(-1).record.status !== 'open') return refuse('run-not-open');
   } else {
     if (recorded.at(-1) === undefined) return refuse('pull-request-not-recorded');
     if (recorded.some((value) => value !== undefined && value !== number)) {
       return refuse('pull-request-mismatch');
     }
-    const blocker = await pullRequestBlocker(input, number, deps);
-    if (blocker !== null) return refuse(blocker);
+    const target = await readPushTarget(input, number, deps);
+    if (target.blocker !== null) return refuse(target.blocker);
+    const changed = await pushedEntryFailure(input, order, target.head, deps);
+    if (changed !== null) return [changed];
+    failures.push(...(await followUpFailures(input, order, { plans, runs, target }, deps)));
   }
-  const failures = [];
-  for (const entry of order.entries) {
+  for (const entry of order.entries.filter(({ revises }) => revises === undefined)) {
     const plan = plans.find(({ file }) => file === entry.file);
     const reply = await observerApproval(input, order, entry, input.candidate, {
       runner: deps.runner,
@@ -679,6 +1026,22 @@ const SCHEMAS = Object.freeze({
     ],
     optional: [],
   },
+  'order-append-follow-up': {
+    required: [
+      'runtimeRoot',
+      'cwd',
+      'artifactDir',
+      'pullRequest',
+      'file',
+      'revises',
+      'decisionPlan',
+    ],
+    optional: [],
+  },
+  'requirement-check': {
+    required: ['runtimeRoot', 'cwd', 'artifactDir', 'prHead'],
+    optional: ['tree', 'mode'],
+  },
   'confirmation-view': { required: VIEW_KEYS, optional: ['mode'] },
   'confirmation-write': {
     required: [...VIEW_KEYS, 'runState', 'invocation', 'confirmedDigest', 'confirmedWithdrawals'],
@@ -712,22 +1075,43 @@ function requireInput(operation, input) {
   ) {
     invalid('artifactDir', 'must be a canonical repository-relative directory');
   }
+  const requireArchived = (field) => {
+    const file = input[field];
+    const archive = path.posix.join(directory, ARCHIVE_DIR);
+    if (
+      typeof file !== 'string' ||
+      path.posix.dirname(file) !== archive ||
+      !PLAN_NAME.test(path.posix.basename(file)) ||
+      file !== path.posix.join(archive, path.posix.basename(file))
+    ) {
+      invalid(field, 'must be an archived plan directly in the plan archive');
+    }
+  };
+  const requireOid = (field) => {
+    if (typeof input[field] !== 'string' || !COMMIT.test(input[field])) {
+      invalid(field, 'must be a full lower-case object ID');
+    }
+  };
   if (operation === 'order-append') {
     if (typeof input.threadId !== 'string' || input.threadId.trim() === '') {
       invalid('threadId', 'must be a thread ID');
     }
-    if (typeof input.commit !== 'string' || !COMMIT.test(input.commit)) {
-      invalid('commit', 'must be a full lower-case object ID');
+    requireOid('commit');
+    requireArchived('file');
+    return;
+  }
+  if (operation === 'order-append-follow-up') {
+    if (!positive(input.pullRequest)) invalid('pullRequest', 'must be a pull request number');
+    if (packageOfDecision(input.revises) === null) {
+      invalid('revises', 'must be a decision ID such as 3-D5');
     }
-    const archive = path.posix.join(directory, ARCHIVE_DIR);
-    if (
-      typeof input.file !== 'string' ||
-      path.posix.dirname(input.file) !== archive ||
-      !PLAN_NAME.test(path.posix.basename(input.file)) ||
-      input.file !== path.posix.join(archive, path.posix.basename(input.file))
-    ) {
-      invalid('file', 'must be an archived plan directly in the plan archive');
-    }
+    requireArchived('file');
+    requireArchived('decisionPlan');
+    return;
+  }
+  if (operation === 'requirement-check') {
+    requireOid('prHead');
+    if (input.tree !== undefined) requireOid('tree');
     return;
   }
   if (!positive(input.number)) invalid('number', 'must be a pull request number');
@@ -871,7 +1255,21 @@ async function orderAppendOperation(input, deps) {
 
   const root = await checkoutRoot(input.cwd, deps);
   await assertCommitInCheckout(root, input.commit, deps);
-  const file = orderFilePath(input.artifactDir, concept);
+  return appendEntry(
+    root,
+    { artifactDir: input.artifactDir, concept },
+    {
+      conceptRunId: input.conceptRunId,
+      package: input.package,
+      plan: path.posix.basename(input.file),
+    },
+    deps,
+  );
+}
+
+// Adds one entry at the end of the concept's order file in the checkout `root`.
+async function appendEntry(root, { artifactDir, concept }, entry, deps) {
+  const file = orderFilePath(artifactDir, concept);
   const target = path.join(root, ...file.split('/'));
   await assertDirectoryChain(root, path.dirname(target));
   const read = await readBoundedFile(deps.fsPromises, target, MAX_ORDER_BYTES);
@@ -890,11 +1288,6 @@ async function orderAppendOperation(input, deps) {
     if (current === null) fail('ORDER_FILE_INVALID', 'the delivery order file is malformed');
     entries = current;
   }
-  const entry = {
-    conceptRunId: input.conceptRunId,
-    package: input.package,
-    plan: path.posix.basename(input.file),
-  };
   const result = (status, list, content) => ({
     status,
     concept,
@@ -924,6 +1317,527 @@ async function orderAppendOperation(input, deps) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// `order-append-follow-up`
+
+const SOURCE_LABELS = PLAN_CONTRACT_MAPPING.filter(({ meaning }) => meaning === 'Source').flatMap(
+  ({ de, en }) => [...de, ...en],
+);
+
+function planSources(text) {
+  const lines = inventoryLines(text).filter(({ inFence }) => !inFence);
+  return lines.flatMap(({ text: line }) =>
+    SOURCE_LABELS.filter((label) => line.startsWith(`${label} `)).map((label) =>
+      line.slice(label.length).trim(),
+    ),
+  );
+}
+
+// Whether a plan says that `iterate` wrote it for a changed decision. Such a plan holds no scored
+// decisions of its own, so a decision record marks the plan of a package.
+function isFollowUpPlan(text) {
+  const sources = planSources(text);
+  return (
+    sources.length === 1 &&
+    sources[0] === FOLLOW_UP_SOURCE &&
+    parseDecisionRecord(text).state === 'absent'
+  );
+}
+
+// The decision a follow-up plan changes when the commit `oid`, the fetched tip of the plan's base branch,
+// already delivers exactly this file: `{ revises }`, else null. It holds the same bytes in the archive,
+// they are a follow-up plan, and the order file of its concept there names it with `revises` for its own
+// package. All proof comes from that commit, so nothing in a checkout can claim it.
+export async function deliveredFollowUp({ cwd, artifactDir, file, bytesHash, oid }, { runner }) {
+  if (path.posix.dirname(file) !== path.posix.join(artifactDir, ARCHIVE_DIR)) return null;
+  const context = makeContext({ runner: originalObjectRunner(runner), strictCommitReads: true });
+  try {
+    const reader = commitReader(context, cwd, oid);
+    const plan = await readCommitText(reader, file, MAX_PLAN_BYTES);
+    if (plan.status !== 'ok') return null;
+    // The strict decoding drops a byte order mark; such a plan does not match and stays refused.
+    if (createHash('sha256').update(plan.text).digest('hex') !== bytesHash) return null;
+    const { conceptPackage, error } = readConceptPackageHeader(plan.text);
+    if (error !== null || conceptPackage === null || !isFollowUpPlan(plan.text)) return null;
+    const orderFile = orderFilePath(artifactDir, conceptPackage.concept);
+    const order = await readCommitText(reader, orderFile, MAX_ORDER_BYTES);
+    if (order.status !== 'ok') return null;
+    const entry = (parseOrder(order.text, orderFile) ?? []).find(
+      ({ plan: name }) => name === path.posix.basename(file),
+    );
+    return entry?.revises !== undefined && entry.package === conceptPackage.number
+      ? { revises: entry.revises }
+      : null;
+  } catch {
+    // An unreadable commit proves nothing, and the refusal of the comparison stands.
+    return null;
+  }
+}
+
+// The newest run on this machine that recorded the pull request, open or closed, and all runs. A
+// newer record that cannot be read may be the right one, so it refuses.
+async function runOfPullRequest(input, deps) {
+  const runs = await readConceptRuns(input, deps);
+  const run = runs.findLast(({ record }) => record?.pullRequest === input.pullRequest);
+  const damaged = runs
+    .slice(run === undefined ? 0 : runs.indexOf(run) + 1)
+    .find(({ blocker }) => blocker === 'run-record-invalid');
+  if (damaged !== undefined) {
+    fail('RUN_RECORD_INVALID', 'a newer concept run record cannot be read', {
+      conceptRunId: damaged.conceptRunId,
+    });
+  }
+  if (run === undefined) {
+    fail('RUN_NOT_FOUND', 'no concept run on this machine recorded the pull request', {
+      pullRequest: input.pullRequest,
+    });
+  }
+  return { run, runs };
+}
+
+// The plan is not committed yet, so everything is read from the checkout: one commit then holds the
+// code, the specs, the archived plan, the changed decision and this entry.
+async function orderAppendFollowUpOperation(input, deps) {
+  requireInput('order-append-follow-up', input);
+  const root = await checkoutRoot(input.cwd, deps);
+  const number = packageOfDecision(input.revises);
+  const { run, runs } = await runOfPullRequest(input, deps);
+  const concept = run.record.concept.artifactId;
+  const refuse = (blocker, plan) =>
+    fail('PLAN_NOT_ELIGIBLE', 'the plan does not belong into the delivery order', {
+      blocker,
+      plan,
+    });
+  const read = (file) =>
+    readArtifact({ cwd: root, artifactDir: input.artifactDir, file }, deps.fs).text;
+  const ownPackage = (text) => {
+    const { conceptPackage, error } = readConceptPackageHeader(text);
+    return (
+      error === null && conceptPackage?.concept === concept && conceptPackage.number === number
+    );
+  };
+
+  const text = read(input.file);
+  if (!ownPackage(text)) refuse('concept-package-mismatch', input.file);
+  const planName = path.posix.basename(input.file);
+  if (packagePlanNames(runs, concept).has(planName) || !isFollowUpPlan(text))
+    refuse('not-a-follow-up-plan', input.file);
+  const { deltas, failures } = normativePayloadFromText(text);
+  if (deltas === null) refuse('plan-without-deltas', input.file);
+  if (failures.length > 0) refuse('requirement-deltas-invalid', input.file);
+
+  const decided = read(input.decisionPlan);
+  if (!ownPackage(decided)) refuse('concept-package-mismatch', input.decisionPlan);
+  const record = parseDecisionRecord(decided);
+  if (record.state !== 'ok') refuse(`decision-record-${record.state}`, input.decisionPlan);
+  if (!record.decisions.some(({ id }) => id === input.revises)) {
+    refuse('unknown-decision', input.decisionPlan);
+  }
+  if (!recordsChange(record, { revises: input.revises, plan: planName })) {
+    refuse(DECISION_CHANGE_MISSING, input.decisionPlan);
+  }
+
+  const receipt = await readPersonReceipt(
+    {
+      cwd: root,
+      runtimeRoot: input.runtimeRoot,
+      artifactDir: input.artifactDir,
+      file: input.file,
+    },
+    {},
+    { runner: deps.runner, fs: deps.fs, fsPromises: deps.fsPromises },
+  );
+  if (receipt.state !== 'approved') {
+    fail('PERSON_APPROVAL_REQUIRED', 'a person has not approved exactly this archived plan', {
+      state: receipt.state,
+      blocker: receipt.blocker,
+    });
+  }
+  const { forgeRepository } = run.record;
+  if (forgeRepository !== undefined && forgeRepository !== receipt.repository) {
+    fail('RUN_RECORD_INVALID', 'the concept run belongs to another forge repository', {
+      blocker: 'repository-mismatch',
+    });
+  }
+  const entry = {
+    conceptRunId: run.conceptRunId,
+    package: number,
+    plan: planName,
+    revises: input.revises,
+  };
+  return appendEntry(root, { artifactDir: input.artifactDir, concept }, entry, deps);
+}
+
+// ---------------------------------------------------------------------------------------------
+// `requirement-check`
+
+// The planned commit as an unreferenced commit object, because specs and plans are read at commits: its
+// tree is the given one or the index, its parent the pull request's head. Fixed names and dates make a
+// repeated check reuse the object.
+async function plannedCommit(root, { prHead, tree }, deps) {
+  const context = gitContext(deps.runner);
+  const git = async (args, env = {}) => {
+    const result = await deps.runner({
+      executable: 'git',
+      args: ['-C', root, ...args],
+      cwd: root,
+      env: { ...context.env, ...env },
+      timeoutMs: GIT_TIMEOUT_MS,
+    });
+    const stdout = String(result?.stdout ?? '').trim();
+    return result?.status === 0 && !result.error && COMMIT.test(stdout) ? stdout : null;
+  };
+  const resolve = (name) => git(['rev-parse', '--verify', '-q', '--end-of-options', name]);
+  if ((await resolve(`${prHead}^{commit}`)) !== prHead) {
+    fail('COMMIT_NOT_FOUND', 'the head of the pull request is not here; fetch it first', {
+      field: 'prHead',
+    });
+  }
+  const planned = tree === undefined ? await git(['write-tree']) : await resolve(`${tree}^{tree}`);
+  if (planned === null || (tree !== undefined && planned !== tree)) {
+    fail('TREE_UNREADABLE', 'the planned tree cannot be read; resolve and stage every change', {
+      field: tree === undefined ? 'index' : 'tree',
+    });
+  }
+  const identity = { NAME: 'Effective Flow', EMAIL: 'effective-flow@localhost', DATE: '@0 +0000' };
+  const commit = await git(
+    ['commit-tree', planned, '-p', prHead, '-m', 'requirement check'],
+    Object.fromEntries(
+      ['AUTHOR', 'COMMITTER'].flatMap((role) =>
+        Object.entries(identity).map(([key, value]) => [`GIT_${role}_${key}`, value]),
+      ),
+    ),
+  );
+  if (commit === null) fail('TREE_UNREADABLE', 'the planned commit cannot be prepared');
+  return { commit, tree: planned };
+}
+
+// The archived plans whose requirement deltas differ between two commits: `{ plans, contents, failures }`
+// in the form `readDeliveryOrder` takes. A plan that changed elsewhere only, such as in its decision
+// record, is not among them. A changed plan that cannot be read, a deleted one and a dropped section fail,
+// and so does a new or changed delta section of a plan beside the archive, which no push would accept, and
+// the loss of one that did not move to the archive.
+async function changedDeltaPlans(before, after, archive) {
+  const active = path.posix.dirname(archive);
+  const versions = [await plansOf(before, archive), await plansOf(after, archive)];
+  const open = [await plansOf(before, active), await plansOf(after, active)];
+  if ([...versions, ...open].includes(null)) {
+    return { failures: [{ ...failure('delta-target-unreadable', null, archive), path: archive }] };
+  }
+  const [old, next] = versions;
+  const sectionOf = async (reader, file, entry) => {
+    if (entry === undefined) return { key: null };
+    const read = await readCommitText(reader, file, MAX_PLAN_BYTES);
+    if (read.status !== 'ok') return { unreadable: read.status };
+    const { payload, deltas, failures } = normativePayloadFromText(read.text);
+    if (deltas === null) return { key: null };
+    // A section that does not parse counts as written.
+    const raw = planSectionsByMeaning(read.text, DELTA_SECTION_MEANING).map(({ body }) => body);
+    return { key: canonicalJson(payload ?? raw), text: read.text, deltas, failures };
+  };
+  const plans = [];
+  const contents = new Map();
+  const failures = [];
+  for (const name of [...new Set([...old.keys(), ...next.keys()])].sort()) {
+    const [was, now] = versions.map((entries) => entries.get(name));
+    if (was?.oid === now?.oid && was?.kind === now?.kind) continue;
+    const file = path.posix.join(archive, name);
+    const add = (code) => failures.push({ ...failure(code, null, file), path: file });
+    const from = await sectionOf(before, file, was);
+    const to = await sectionOf(after, file, now);
+    if (from.unreadable ?? to.unreadable) add('delta-target-unreadable');
+    else if (from.key === to.key) continue;
+    else if (now === undefined) add('delta-plan-deleted');
+    else if (to.key === null) add('delta-section-dropped');
+    else if (to.failures.length > 0) {
+      failures.push(...to.failures.map((entry) => ({ ...entry, path: file })));
+    } else {
+      const { digest } = approvalViewFromText(to.text, { kind: 'plan' });
+      plans.push({ file, digest });
+      contents.set(file, { text: to.text, deltas: to.deltas });
+    }
+  }
+  for (const name of [...new Set([...open[0].keys(), ...open[1].keys()])].sort()) {
+    const [was, now] = open.map((entries) => entries.get(name));
+    if (was?.oid === now?.oid && was?.kind === now?.kind) continue;
+    const file = path.posix.join(active, name);
+    const add = (code, fields) =>
+      failures.push({ ...failure(code, null, file), path: file, ...fields });
+    const from = await sectionOf(before, file, was);
+    const to = await sectionOf(after, file, now);
+    const moved = await sectionOf(after, path.posix.join(archive, name), next.get(name));
+    if (from.unreadable ?? to.unreadable ?? moved.unreadable) add('delta-target-unreadable');
+    else if (to.key !== null && to.key !== from.key) {
+      add('delta-plan-unarchived', {
+        repair:
+          'leave the open plan out of this commit; its archived version belongs into one commit with its order entry and its change',
+      });
+    } else if (from.key !== null && to.key === null && moved.key === null) {
+      const gone = now === undefined && !next.has(name);
+      add(gone ? 'delta-plan-deleted' : 'delta-section-dropped', {
+        repair:
+          'leave the open plan and its Requirement deltas section as the pushed branch holds it',
+      });
+    }
+  }
+  return { plans, contents, failures };
+}
+
+// The spec set of one commit as the fold compares it, or the reason it cannot be judged.
+async function specsAt(input, root, oid, deps) {
+  // `iterate` resolves its configuration with a mode; this check belongs to its pull request runs.
+  const { mode = 'pr' } = input;
+  let data;
+  try {
+    data = await canonicalCapabilitySpecs(
+      { cwd: root, tool: 'iterate', mode, oid },
+      { runner: originalObjectRunner(deps.runner), strictCommitReads: true },
+    );
+  } catch (error) {
+    return { reason: error?.code ?? 'specs-unreadable' };
+  }
+  if (data.status !== 'ok') return { reason: data.reason ?? data.status };
+  if (data.visibility === 'hidden') return { reason: 'hidden-mode' };
+  const unread =
+    data.commit !== oid ||
+    data.files.some(({ status }) => ['unsafe-path', 'unreadable'].includes(status)) ||
+    data.diagnostics.some(
+      ({ code, unread: count }) =>
+        ['spec-unsafe-path', 'spec-unreadable'].includes(code) || (count ?? 0) > 0,
+    );
+  return unread
+    ? { reason: 'specs-incomplete' }
+    : { reason: null, index: specIndex(data), specDir: data.specDir.path };
+}
+
+// The IDs whose planned state is exactly what the approved plans of this pull request prescribe, although
+// the pushed branch holds another one: the repair of a spec that somebody edited after its plan was applied.
+// The proof is the fold of the merge check, from the point where the branch left the run's delivery base
+// to the planned commit, over every plan since then, each with its valid approval: the observer's for a
+// package, the person's for a follow-up plan. An ID counts only when such a plan touches it and the
+// planned state equals the fold. Without the run record, its delivery base here or one of the approvals
+// nothing is proven.
+async function restoredRequirements(input, root, { commit, after, archive, candidate }, deps) {
+  const none = new Set();
+  const git = async (args) => {
+    const result = await originalObjectRunner(deps.runner)({
+      executable: 'git',
+      cwd: root,
+      args: ['-C', root, ...args],
+      timeoutMs: GIT_TIMEOUT_MS,
+    });
+    const stdout = String(result?.stdout ?? '').trim();
+    return result?.status === 0 && !result.error && COMMIT.test(stdout) ? stdout : null;
+  };
+  // Any order file of the planned commit names its runs; a pull request has exactly one that changed.
+  const context = makeContext({
+    runner: originalObjectRunner(deps.runner),
+    strictCommitReads: true,
+  });
+  const entry = await after.entry(archive);
+  const names = entry?.kind === 'tree' ? await after.children(entry.oid) : [];
+  for (const { name } of names.filter((item) => item.name.endsWith(ORDER_FILE_SUFFIX))) {
+    const file = path.posix.join(archive, name);
+    const listed = await readCommitText(after, file, MAX_ORDER_BYTES);
+    const last = (listed.status === 'ok' ? parseOrder(listed.text, file) : null)?.at(-1);
+    if (last === undefined) continue;
+    const [run] = await orderRuns(
+      { cwd: root, runtimeRoot: input.runtimeRoot },
+      { concept: path.posix.basename(name, ORDER_FILE_SUFFIX), entries: [last] },
+      deps,
+    );
+    const deliveryBase = run.blocker === null ? run.record.deliveryBase : undefined;
+    if (typeof deliveryBase !== 'string' || !isSafeBaseRef(deliveryBase)) continue;
+    const base = await git(['merge-base', '--all', `refs/remotes/${deliveryBase}`, input.prHead]);
+    if (base === null) continue;
+    const before = commitReader(context, root, base);
+    const files = await changedOrderFiles(before, after, archive);
+    if (files.length !== 1 || files[0] !== file) continue;
+    const { plans, contents, failures } = await changedDeltaPlans(before, after, archive);
+    const specs = await specsAt(input, root, base, deps);
+    if (failures.length > 0 || specs.reason !== null) continue;
+    const { order } = await readDeliveryOrder({
+      target: before,
+      candidate: after,
+      files,
+      plans,
+      contents,
+    });
+    if (order === null || !(await everyPlanApproved(input, root, order, commit, deps))) continue;
+    const fold = combineDeliveryOrder(order, {
+      target: specs.index,
+      candidate,
+      specDir: specs.specDir,
+    });
+    const failed = new Set(fold.failures.map(({ id }) => id));
+    return new Set(
+      fold.deliveryOrder.requirements.map(({ id }) => id).filter((id) => !failed.has(id)),
+    );
+  }
+  return none;
+}
+
+async function everyPlanApproved(input, root, order, commit, deps) {
+  const checkout = { cwd: root, runtimeRoot: input.runtimeRoot };
+  if (!runsProven(await orderRuns(checkout, order, deps))) return false;
+  if ((await packagePlanFailures(checkout, order, deps)).length > 0) return false;
+  for (const entry of order.entries) {
+    if (entry.revises !== undefined) {
+      const receipt = await followUpReceipt(input, root, entry, commit, deps);
+      if (receipt.state !== 'approved') return false;
+      continue;
+    }
+    const reply = await observerApproval(checkout, order, entry, commit, deps);
+    if (!reply.ok || reply.data.state !== 'approved' || reply.data.digest !== entry.digest) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function followUpReceipt(input, root, entry, commit, deps) {
+  const { runtimeRoot, artifactDir } = input;
+  return readPersonReceipt(
+    { cwd: root, runtimeRoot, artifactDir, file: entry.file, commit },
+    { digest: entry.digest },
+    { runner: deps.runner, fs: deps.fs, fsPromises: deps.fsPromises },
+  );
+}
+
+const UNCOVERED = ['delta-uncovered-change', 'delta-retirement-change'];
+const UNCOVERED_REPAIR =
+  'leave the recorded requirement as the pushed branch holds it. To change it, run `effective-flow iterate` with the decision ID on the machine of the concept run. To repair a spec that differs from its approved plan, restore exactly the text of that plan; this check can confirm it only with the run record, the delivery base and the approvals on this machine, so elsewhere commit and push that repair yourself. For a requirement no decision covers, write a plan of its own after this pull request is merged';
+
+// What the planned commit adds to the pushed state of the pull request:
+// - Requirements, the deltas of archived plans and the delivery order are as pushed: it passes. That holds
+//   for an ordinary change, for a changed decision record, and for a commit that takes a follow-up change
+//   back completely, because the pushed state never held any of it.
+// - Otherwise the order file must add an entry for every plan whose deltas changed, each with `revises`
+//   and a person's receipt for its exact view, and those deltas applied to the pushed requirements must
+//   give exactly the planned ones. Local commits that are not pushed yet are part of the comparison.
+// - A requirement no new plan touches may also return to exactly what the approved plans of the branch
+//   prescribe (`restoredRequirements`), which `restored` names.
+// - An entry that was pushed cannot be taken back: the order then no longer starts with the pushed one.
+// Withdrawals are read at the push, which this check does not replace.
+async function requirementCheckOperation(input, deps) {
+  requireInput('requirement-check', input);
+  const root = await checkoutRoot(input.cwd, deps);
+  const { commit, tree } = await plannedCommit(root, input, deps);
+  const context = makeContext({
+    runner: originalObjectRunner(deps.runner),
+    strictCommitReads: true,
+  });
+  const before = commitReader(context, root, input.prHead);
+  const after = commitReader(context, root, commit);
+  const archive = path.posix.join(input.artifactDir, ARCHIVE_DIR);
+  const result = (failures, { changes = [], followUpPlans = [], restored = [] } = {}) => ({
+    preamble: [...DELTA_DATA_PREAMBLE],
+    passed: failures.length === 0,
+    prHead: input.prHead,
+    tree,
+    changes,
+    followUpPlans,
+    restored,
+    failures,
+    ...(failures.length === 0 ? {} : { code: failures[0].code, repair: failures[0].repair }),
+  });
+  const states = [];
+  for (const [name, oid] of [
+    ['pushed', input.prHead],
+    ['planned', commit],
+  ]) {
+    const state = await specsAt(input, root, oid, deps);
+    if (state.reason !== null) {
+      return result([failure('delta-target-unreadable', null, `${name}: ${state.reason}`)]);
+    }
+    states.push(state);
+  }
+  const [{ index: target, specDir }, { index: candidate }] = states;
+  const changed = await changedDeltaPlans(before, after, archive);
+  if (changed.failures.length > 0) return result(changed.failures);
+
+  // The result of a fold from the pushed state, less the requirements that are proven to be restored.
+  const judged = async (others, fold, followUpPlans) => {
+    const uncovered = fold.failures.filter(({ code }) => UNCOVERED.includes(code));
+    const proven =
+      uncovered.length > 0 && others.length === 0
+        ? await restoredRequirements(input, root, { commit, after, archive, candidate }, deps)
+        : new Set();
+    const restored = [...new Set(uncovered.map(({ id }) => id))].filter((id) => proven.has(id));
+    const failures = [...others, ...fold.failures]
+      .filter(({ code, id }) => !(UNCOVERED.includes(code) && restored.includes(id)))
+      .map((entry) =>
+        UNCOVERED.includes(entry.code) ? { ...entry, repair: UNCOVERED_REPAIR } : entry,
+      );
+    return result(failures, { changes: fold.changes, followUpPlans, restored });
+  };
+
+  const files = await changedOrderFiles(before, after, archive);
+  if (files.length === 0) {
+    const fold = compareFold(target, target, candidate, new Map());
+    const uncovered = changed.plans.map(({ file }) => ({
+      ...failure('delta-uncovered-change', null, `requirement deltas without an entry: ${file}`),
+      path: file,
+    }));
+    return judged(uncovered, fold, []);
+  }
+  const { order, failures } = await readDeliveryOrder({
+    target: before,
+    candidate: after,
+    files,
+    plans: changed.plans,
+    contents: changed.contents,
+  });
+  if (order === null) return result(failures);
+  const checkout = { cwd: root, runtimeRoot: input.runtimeRoot };
+  const claimed = await packagePlanFailures(checkout, order, deps);
+  if (claimed.length > 0) return result(claimed);
+  const followUpPlans = [];
+  for (const entry of order.entries) {
+    const refuse = (blocker, fields) =>
+      failures.push({
+        ...failure('delta-approval-mismatch', null, entry.file),
+        path: entry.file,
+        blocker,
+        ...fields,
+      });
+    if (entry.revises === undefined) {
+      refuse('not-a-follow-up-plan', {
+        repair: 'leave the plan of a package to the concept run; only the observer adds it',
+      });
+      continue;
+    }
+    const receipt = await followUpReceipt(input, root, entry, commit, deps);
+    if (receipt.state !== 'approved') {
+      refuse(FOLLOW_UP_UNAPPROVED, {
+        detail: receipt.blocker,
+        repair: FOLLOW_UP_REPAIRS[FOLLOW_UP_UNAPPROVED],
+      });
+    } else followUpPlans.push({ file: entry.file, revises: entry.revises, digest: entry.digest });
+  }
+  const fold = combineDeliveryOrder(order, { target, candidate, specDir });
+  return judged(failures, fold, followUpPlans);
+}
+
+// The order files that differ between two commits.
+async function changedOrderFiles(before, after, archive) {
+  const listing = async (reader) => {
+    const entry = await reader.entry(archive);
+    const children = entry?.kind === 'tree' ? await reader.children(entry.oid) : [];
+    return new Map(
+      children
+        .filter(({ name }) => name.endsWith(ORDER_FILE_SUFFIX))
+        .map(({ name, kind, oid }) => [name, `${kind}:${oid}`]),
+    );
+  };
+  const old = await listing(before);
+  const next = await listing(after);
+  return [...new Set([...old.keys(), ...next.keys()])]
+    .filter((name) => old.get(name) !== next.get(name))
+    .map((name) => path.posix.join(archive, name))
+    .sort();
+}
+
+// ---------------------------------------------------------------------------------------------
 // `confirmation-view` and `confirmation-write`
 
 // The digest over the withdrawals a view shows, per plan and independent of the order the forge lists
@@ -934,6 +1848,27 @@ function shownWithdrawalsDigest(plans) {
     withdrawals: withdrawals.map((entry) => canonicalJson(entry)).sort(),
   }));
   return sha256(canonicalJson(shown));
+}
+
+// The person's approval of a follow-up plan as the view shows it in place of an observer approval:
+// `{ state, time }`, or `{ state, blocker }`. It decides nothing: the confirmation is still required.
+async function personApproval(input, entry, withdrawals, deps) {
+  const receipt = await readPersonReceipt(
+    {
+      cwd: input.cwd,
+      runtimeRoot: input.runtimeRoot,
+      artifactDir: input.artifactDir,
+      file: entry.file,
+      commit: input.expectedHead,
+    },
+    { digest: entry.digest },
+    { runner: deps.runner, fs: deps.fs, fsPromises: deps.fsPromises },
+  );
+  const { state, blocker, time } = receipt;
+  if (state !== 'approved') return { state, blocker };
+  return receiptRevokedBy(withdrawals, time)
+    ? { state: 'absent', blocker: 'approval-withdrawn' }
+    : { state, time };
 }
 
 // The view and, when it may be offered, the content and run a write needs.
@@ -992,11 +1927,20 @@ async function buildConfirmation(input, deps) {
   }
   const plans = [];
   for (const entry of order.entries) {
+    // Information beside the digest: who objected to exactly this plan, whenever that was.
+    const { withdrawals } = check.plans.find(({ file }) => file === entry.file);
+    if (entry.revises !== undefined) {
+      plans.push({
+        ...entry,
+        withdrawals,
+        person: await personApproval(input, entry, withdrawals, deps),
+      });
+      continue;
+    }
     const reply = await observerApproval(input, order, entry, input.expectedHead, deps);
     plans.push({
       ...entry,
-      // Information beside the digest: who objected to exactly this plan, whenever that was.
-      withdrawals: check.plans.find(({ file }) => file === entry.file).withdrawals,
+      withdrawals,
       observer: reply.ok
         ? {
             state: reply.data.state,
@@ -1091,6 +2035,8 @@ async function confirmationWriteOperation(input, deps) {
 
 const HANDLERS = Object.freeze({
   'order-append': orderAppendOperation,
+  'order-append-follow-up': orderAppendFollowUpOperation,
+  'requirement-check': requirementCheckOperation,
   'confirmation-view': confirmationViewOperation,
   'confirmation-write': confirmationWriteOperation,
 });

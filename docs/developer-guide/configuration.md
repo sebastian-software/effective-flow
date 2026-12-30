@@ -26,6 +26,9 @@ runtime state such as `memory.json`, `cache.json`, `review/`, `.worktrees/`, `wo
 `runs/<RUN_ID>/diff-baseline/` (a run's [diff baseline](architecture.md#diff-baseline)),
 `runs/<runId>/iterate-scope.json` (the scope a scoped `iterate` run binds in Phase 0 and releases
 in Phase 6),
+`concept-run-commits/` (the commits `iterate` made on a concept pull request and has not pushed,
+[concept run record](../adr/concept-run-record.md)),
+`concept-run-items/` (the files helpers wrote for an unfinished item of such a round),
 `merge-gate/` (the gate's delegation messages, plus `iterate`'s hidden-mode
 `merge-gate/thread-ledger.json`), `model-tiering-pilot/` (local pilot generations and their
 evidence), `pilot-observation-handles/` (the pilot helper's capability files for merge-gate

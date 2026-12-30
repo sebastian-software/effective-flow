@@ -103,7 +103,10 @@
 //   the observer's `package-collect` and `thread-wait` read of it.
 // - Implementation thread of a concept run: `package-result-record` stores branch, verified head and
 //   knowledge notes after the pre-delivery gate, and `package-implemented` closes the run without a
-//   push. `settlePackageLedger` is the observer's one write to a package ledger: it closes the open
+//   push. The result is DECISIONS_NOT_RECORDED unless the archived plan at that head records exactly
+//   the ledger's decisions with an ID (`concept-decisions-core.mjs`). For that record a decision of a
+//   concept run keeps `options`, every scored option with its score, and always its strongest
+//   alternative; the ledger of any other run has neither. `settlePackageLedger` is the observer's one write to a package ledger: it closes the open
 //   ledger of a thread that provably ended as `package-lost` and releases its implementation claim.
 // - `wait-record`: what a thread of a concept run waits for and until when, in the ledger field `wait`
 //   `{kind, since, until}`, which `none` and `run-close` remove. `heldSince` is the start of the run's
@@ -144,6 +147,12 @@ import {
   observerApprovalLine,
   planBlocker,
 } from './concept-run-approval-core.mjs';
+// `concept-decisions-core.mjs` imports this module back; both use the other only inside functions.
+import {
+  BOOKKEEPING_SITES,
+  decisionRecordMismatch,
+  planTextOf,
+} from './concept-decisions-core.mjs';
 import {
   ConceptRunError,
   DISPATCH_ID,
@@ -645,7 +654,9 @@ function requireBudget(value) {
 // alternatives, tieResolved, budgetRemaining }`, `{ outcome: 'tie', tied, budgetRemaining }` when a
 // re-score is owed, or `{ outcome: 'blocker', blocker, budgetRemaining }`. A malformed score set is
 // an error (INVALID_SCORE, ESCAPE_SCORED, DUPLICATE_RESCORE), which the procedure retries once.
-export function classifyDecision(input, budgetRemaining) {
+// `keepOptions`, for a concept run, adds `options` (`{ label, score, rescore? }`, the winner first, then
+// the strongest alternatives) and keeps the strongest alternative of a clear decision.
+export function classifyDecision(input, budgetRemaining, { keepOptions = false } = {}) {
   const decision = normalizeDecision(input, 'decision');
   requireBudget(budgetRemaining);
   if (budgetRemaining === 0) return blocker('decision-cap', 0);
@@ -711,8 +722,18 @@ export function classifyDecision(input, budgetRemaining) {
   const classification =
     !tieResolved && (lead === null || lead >= SILENT_MIN_LEAD) ? 'silent' : 'documented';
   const marked = decision.needsUserDecision !== undefined;
-  // A marked decision keeps its strongest alternative even when its lead was clear.
-  const silentAlternatives = marked ? first.slice(1, 2).map((entry) => ({ ...entry })) : [];
+  // A marked decision, and every one of a concept run, keeps its strongest alternative even when its
+  // lead was clear.
+  const silentAlternatives =
+    marked || keepOptions ? first.slice(1, 2).map((entry) => ({ ...entry })) : [];
+  const rescored = new Map((rescores ?? []).map(({ label, score }) => [label, score]));
+  const options = [winner, ...first.filter(({ label }) => label !== winner.label)]
+    .map(({ label, score }) => ({
+      label,
+      score,
+      ...(rescored.has(label) ? { rescore: rescored.get(label) } : {}),
+    }))
+    .sort((left, right) => right.score - left.score || (right.rescore ?? 0) - (left.rescore ?? 0));
   return {
     outcome: 'decided',
     classification,
@@ -720,6 +741,7 @@ export function classifyDecision(input, budgetRemaining) {
     lead: tieResolved ? 0 : lead,
     winner,
     alternatives: classification === 'silent' ? silentAlternatives : alternatives,
+    ...(keepOptions ? { options } : {}),
     ...(marked ? { needsUserDecision: decision.needsUserDecision } : {}),
     budgetRemaining: budgetRemaining - 1,
   };
@@ -786,8 +808,9 @@ function outsideFences(lines) {
 // `absent`; anything else that is not exactly one well-formed block inside the assumptions
 // section, holding one JSON array of valid decision records, is MACHINE_BLOCK_INVALID. A fence
 // left open at the end of the text that hides marker-shaped lines is MACHINE_BLOCK_INVALID too,
-// so an unterminated fence cannot swallow the block and turn it into `absent`.
-export function extractDecisions(planText) {
+// so an unterminated fence cannot swallow the block and turn it into `absent`. `keepOptions` is that of
+// `classifyDecision`.
+export function extractDecisions(planText, { keepOptions = false } = {}) {
   const lines = planText.replace(/\r\n/g, '\n').split('\n');
   const { prose, openAtEnd } = outsideFences(lines);
   const begins = [];
@@ -843,7 +866,9 @@ export function extractDecisions(planText) {
   }
   const records = parsed.map((entry, index) => {
     try {
-      const { budgetRemaining: _unused, ...result } = classifyDecision(entry, DECISION_CAP);
+      const { budgetRemaining: _unused, ...result } = classifyDecision(entry, DECISION_CAP, {
+        keepOptions,
+      });
       if (result.outcome === 'tie') {
         fail('TIE_UNRESOLVED', `record ${index} ties and carries no tie re-scores`);
       }
@@ -1573,7 +1598,9 @@ async function decisionRecordOperation(input, deps) {
   if (CONCEPT_RUN_SITES.includes(record.site) && ledger.conceptRun === undefined) {
     fail('INVALID_STATE', `${record.site} is decided only in a concept run`);
   }
-  const result = classifyDecision(record, ledger.budget - usedBudget(ledger));
+  const result = classifyDecision(record, ledger.budget - usedBudget(ledger), {
+    keepOptions: ledger.conceptRun !== undefined,
+  });
   if (result.outcome === 'tie') {
     fail('TIE_UNRESOLVED', 'the record ties and carries no tie re-scores', { tied: result.tied });
   }
@@ -1592,11 +1619,14 @@ async function decisionRecordOperation(input, deps) {
     tieResolved: result.tieResolved,
     winner: result.winner,
     alternatives: result.alternatives,
+    ...(result.options === undefined ? {} : { options: result.options }),
     ...(result.needsUserDecision === undefined
       ? {}
       : { needsUserDecision: result.needsUserDecision }),
     recordedAt: timestamp(deps),
   });
+  // The recorded result proved a plan without this decision.
+  if (!BOOKKEEPING_SITES.includes(record.site)) delete ledger.packageResult;
   withdrawAppendix(ledger);
   await writeLedger(ctx, ledger);
   return { recorded: true, ...result };
@@ -2529,8 +2559,39 @@ function packageResultValid(result) {
   );
 }
 
+// The archived plan at `headOid` is the lasting record of the run's decisions, so a result is refused
+// until it holds exactly those with an ID.
+async function requireRecordedDecisions(ctx, ledger, headOid) {
+  const { archivePath } = ledger.delivery;
+  let planText = null;
+  try {
+    const entry = await treeEntry(ctx, ctx.cwd, headOid, archivePath);
+    if (entry?.type === 'blob' && ['100644', '100755'].includes(entry.mode)) {
+      const size = await readGit(ctx, ctx.cwd, ['cat-file', '-s', entry.oid]);
+      if (Number(size.stdout.toString('utf8').trim()) <= MAX_PLAN_BYTES) {
+        const { stdout } = await readGit(ctx, ctx.cwd, ['cat-file', 'blob', entry.oid]);
+        planText = planTextOf(stdout);
+      }
+    }
+  } catch (error) {
+    if (error instanceof GitReadFailure) fail('GIT_FAILED', error.message);
+    throw error;
+  }
+  const mismatch = decisionRecordMismatch(planText, ledger.decisions, {
+    package: ledger.conceptRun.package,
+  });
+  if (mismatch !== null) {
+    fail(
+      'DECISIONS_NOT_RECORDED',
+      'the archived plan does not record exactly the scored decisions of this run',
+      { archivePath, ...mismatch },
+    );
+  }
+}
+
 // What the implementation thread of a concept run finished: its branch, the head the pre-delivery gate
-// verified and its knowledge notes. The plan must be archived by then. A repeated call replaces it.
+// verified and its knowledge notes. The plan must be archived by then and record the run's decisions. A
+// repeated call replaces it, and a later decision with an ID removes it.
 async function packageResultRecordOperation(input, deps) {
   closed(input, ['cwd', 'runId', 'branch', 'headOid', 'notes'], [], 'input');
   requireRunId(input.runId);
@@ -2559,6 +2620,7 @@ async function packageResultRecordOperation(input, deps) {
       headOid,
     });
   }
+  await requireRecordedDecisions(ctx, ledger, headOid);
   ledger.packageResult = { branch, headOid, notes, recordedAt: timestamp(deps) };
   await writeLedger(ctx, ledger);
   return { recorded: true, branch, headOid, notes: notes.length };
@@ -2584,7 +2646,8 @@ function packageBlocker(ledger) {
 // `state` `missing`, `invalid`, `open` or `closed`, the run and dispatch it names, its outcome, the
 // recorded plan with its checkout, the recorded result, the decisions that are not local-only, one
 // blocker, the wait fields and, whatever the state of a readable ledger, `securityStop` with the
-// local-only reference. Absent values are `null`. Notes and decisions are data of another thread.
+// local-only reference. `sourcePlanPath` is the plan an implementation run started from. Absent values
+// are `null`. Notes and decisions are data of another thread.
 export async function readPackageLedger({ cwd, runId }, deps) {
   const ctx = await rootContext({ cwd }, deps);
   let ledger;
@@ -2622,6 +2685,7 @@ export async function readPackageLedger({ cwd, runId }, deps) {
         }
       : null,
     result: packageResultValid(ledger.packageResult) ? { branch, headOid, notes } : null,
+    sourcePlanPath: ledger.source?.planPath ?? null,
     decisions: ledger.decisions.filter((entry) => !entry.localOnly),
     blocker: packageBlocker(ledger),
     securityStop,

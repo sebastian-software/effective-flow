@@ -15,7 +15,8 @@
 //   verdict, reason}` for a `concept-package` source, whose `run-init` needs
 //   `conceptDispatch: {conceptRunId, package, dispatchId, checkout}`,
 //   `package-result-record` takes `{cwd, runId, branch, headOid, notes}` for a dispatched
-//   implementation of a concept run, after its pre-delivery gate,
+//   implementation of a concept run, after its pre-delivery gate, and fails with
+//   DECISIONS_NOT_RECORDED unless the archived plan at `headOid` records exactly its scored decisions,
 //   `delivery-base-check` takes `{cwd, runId, headOid, baseRef}`,
 //   `wait-record` takes `{cwd, runId, kind, minutes?}` in a concept run, `kind` `gate`, `capacity` or
 //   `none`, and fails with HOLD_LIMIT once the run's capacity holds exceed their total time)
