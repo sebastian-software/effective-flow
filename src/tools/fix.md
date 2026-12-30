@@ -479,7 +479,8 @@ that ends the run, a missing outcome, or an exhausted correction loop.
 2. If this fix resolved a finding from an existing review-report file in `.effective-flow/review/`:
    - add a short implementation note as the last entry directly in the affected finding
    - begin the note with `✅` and name at least the date and workflow
-3. With delivery or worktree execution active, first build the verification record per
+3. In a concept run first write the decision record (`concept-run-rules` "Decision record").
+   With delivery or worktree execution active, build the verification record per
    `verification-evidence` from the last Phase 4 `reviewTree`. Map a full-suite result as executed
    only on its verified tree. On a later tree, report the earlier full run and targeted coverage
    separately, with the full suite on that later tree recorded as not run. Delete the wisdom file

@@ -21,6 +21,10 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
 import {
+  executeOperation as decisions,
+  renderDecisionRecord,
+} from '../src/scripts/concept-decisions-core.mjs';
+import {
   executeOperation as conceptRunApproval,
   readConceptRun,
 } from '../src/scripts/concept-run-approval-core.mjs';
@@ -1913,6 +1917,98 @@ test('a finished implementation is collected with its branch, head, plan and not
   assert.deepEqual(context.dependencies, [
     { package: 1, direct: true, planPath: archivePath, notes: ['Cache in core.'] },
   ]);
+});
+
+test('package-context names the decisions a person changed, their follow-up plans and unreadable plans', async (t) => {
+  const world = await openedWorld(t);
+  await world.plannedPackage(1);
+  const { thread } = await collectImplementation(world);
+  const context = async () => {
+    const data = await world.ok(world.run('package-context', { package: 2, language: 'en' }));
+    return [data.changedDecisions, data.followUpPlans, data.unreadablePlans];
+  };
+  assert.deepEqual(await context(), [[], [], []], 'nothing is integrated yet');
+  await integrate(world, thread);
+  assert.deepEqual(await context(), [[], [], []]);
+
+  const directory = world.worktree(world.integration());
+  const push = () => {
+    git(directory, 'add', '.');
+    git(directory, 'commit', '-q', '-m', 'change');
+    world.git('update-ref', `refs/remotes/${BRANCH}`, git(directory, 'rev-parse', 'HEAD'));
+  };
+  const planFile = join(directory, thread.archivePath);
+  const decision = (id) => ({
+    id,
+    stage: 'planning',
+    question: `Which encoding for ${id}?`,
+    choice: { label: 'Plain', score: 8 },
+    reason: 'It is the default.',
+    options: [{ label: 'Marked', score: 5 }],
+    needsUserDecision: null,
+  });
+  const { lines } = renderDecisionRecord([decision('1-D1'), decision('1-D2')], 'en');
+  // The fixture recorded that no decision was made; this record takes its place.
+  const [head] = readFileSync(planFile, 'utf8').split('## Build completion');
+  writeFileSync(planFile, `${head}## Build completion\n\n${lines.join('\n')}\n`);
+  const change = (id, followUpPlan) =>
+    world.ok(
+      decisions(
+        'change',
+        {
+          cwd: directory,
+          planPath: thread.archivePath,
+          id,
+          choice: 'Marked',
+          reason: 'A consumer needs it.',
+          ...(followUpPlan === undefined ? {} : { followUpPlan }),
+        },
+        world.deps(),
+      ),
+    );
+  const followUpPlan = `${PLAN_DIR}/archive/2026-12-23-follow-up.md`;
+  writeFileSync(
+    join(directory, followUpPlan),
+    `# Follow-up\n\n**Plan status:** Implemented\n**Concept package:** ${CONCEPT}#1\n`,
+  );
+  await change('1-D1', followUpPlan);
+  await change('1-D2');
+  push();
+  const changed = (id, plan) => ({
+    id,
+    question: `Which encoding for ${id}?`,
+    from: 'Plain',
+    to: 'Marked',
+    date: '2026-12-28',
+    reason: 'A consumer needs it.',
+    followUpPlan: plan,
+    planPath: thread.archivePath,
+  });
+  const expected = [changed('1-D1', followUpPlan), changed('1-D2', null)];
+  const before = world.snapshot();
+  assert.deepEqual(await context(), [expected, [followUpPlan], []]);
+  assert.deepEqual(world.snapshot(), before, 'the context only reads');
+
+  // A plan that cannot be read may hold more changes, and a named follow-up plan may be missing.
+  const damaged = `${PLAN_DIR}/archive/2026-12-24-damaged.md`;
+  writeFileSync(
+    join(directory, damaged),
+    readFileSync(planFile, 'utf8').replace('- **Stage:** Planning', 'Nonsense'),
+  );
+  rmSync(join(directory, followUpPlan));
+  push();
+  const [decided, followUps, unreadable] = await context();
+  assert.deepEqual(decided, expected);
+  assert.deepEqual(followUps, [followUpPlan]);
+  assert.deepEqual(
+    unreadable.map(({ path }) => path),
+    [damaged, followUpPlan],
+  );
+  assert.ok(unreadable[0].line > 0);
+
+  world.git('update-ref', '-d', `refs/remotes/${BRANCH}`);
+  const missing = await world.run('package-context', { package: 2, language: 'en' });
+  assert.equal(missing.error?.code, 'BASE_NOT_FOUND', JSON.stringify(missing));
 });
 
 test('a finished implementation that git contradicts blocks its package', async (t) => {

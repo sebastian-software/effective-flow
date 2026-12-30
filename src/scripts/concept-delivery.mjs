@@ -4,6 +4,12 @@
 //   node concept-delivery.mjs order-append        (stdin: { role, runtimeRoot, cwd, artifactDir,
 //                                                           conceptRunId, threadId, package, file,
 //                                                           commit })
+//   node concept-delivery.mjs order-append-follow-up
+//                                                 (stdin: { runtimeRoot, cwd, artifactDir,
+//                                                           pullRequest, file, revises,
+//                                                           decisionPlan })
+//   node concept-delivery.mjs requirement-check   (stdin: { runtimeRoot, cwd, artifactDir, prHead,
+//                                                           tree?, mode? })
 //   node concept-delivery.mjs confirmation-view   (stdin: { cwd, runtimeRoot, artifactDir, number,
 //                                                           expectedHead, expectedTarget, mode? })
 //   node concept-delivery.mjs confirmation-write  (stdin: the view's input plus { runState,
@@ -14,11 +20,22 @@
 // `role` is `observer`, with `NOT_OBSERVER` (exit 3) unless `threadId` is the run's recorded observer,
 // with `COMMIT_NOT_IN_CHECKOUT` unless `commit` is HEAD of `cwd` or an ancestor
 // of it, and returns `unchanged` when the plan already is the last entry.
+// `order-append-follow-up` adds the archived, uncommitted follow-up plan `file` with the decision
+// `revises` it changes, which the archived plan `decisionPlan` records. It takes the newest run that
+// recorded `pullRequest`, open or closed, and fails with `PERSON_APPROVAL_REQUIRED` unless a person's
+// receipt names exactly this plan, and with `PLAN_NOT_ELIGIBLE` and a `blocker` for the plan of a package
+// or when the decision records no change with this plan.
+// `requirement-check` compares the staged tree of `cwd`, or `tree`, with the pull request's head
+// `prHead`. `passed: false` names in `failures` each changed requirement and each changed delta section
+// that no approved follow-up plan of the delivery order covers, and each order entry whose decision or run
+// record does not confirm it: do not commit. `restored` names each
+// requirement the commit only brings back to what the branch's approved plans prescribe.
 // `confirmation-view` returns all plans of the pull request's delivery order, their combined
 // requirement changes and `offer: ready` with the digest to confirm, or `offer: blocked` with a
-// `reason`. As information it adds each plan's `withdrawals` (`author`, null for a deleted account,
-// and `time`), `withdrawalsDigest` over them, and `storedConfirmation`, what an earlier record is
-// worth now. `confirmation-write` records a person's confirmation of that digest. It fails with
+// `reason`. A plan has its `observer` state or, with `revises`, its `person` state. As information it
+// adds each plan's `withdrawals` (`author`, null for a deleted account, and `time`),
+// `withdrawalsDigest` over them, and `storedConfirmation`, what an earlier record is worth now.
+// `confirmation-write` records a person's confirmation of that digest. It fails with
 // `CONFIRMATION_WRITE_FORBIDDEN` (exit 3) unless `runState` is `interactive` and `invocation` is
 // `top-level`, and with `WITHDRAWALS_CHANGED` unless `confirmedWithdrawals` is the current
 // `withdrawalsDigest`.

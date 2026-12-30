@@ -9,6 +9,10 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 import { CONCEPT_RUN_SITES } from '../src/scripts/autopilot-core.mjs';
+import {
+  BOOKKEEPING_SITES,
+  CONCEPT_DECISIONS_OPERATIONS,
+} from '../src/scripts/concept-decisions-core.mjs';
 import { REUSE_REASONS } from '../src/scripts/worktree-reuse-facts-core.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -139,7 +143,8 @@ test('rule: a material change is never scored past', () => {
 test('rule: starting a concept run is the consent to threads and publication', () => {
   states(
     'Consent by starting',
-    "the user's consent to the run's threads, to the observer's pushes of the integration branch and to the publication of its concept, plans and report",
+    "the user's explicit request to launch the run's T3 Code threads, one for each package and stage",
+    "the user's consent to the observer's pushes of the integration branch and to the publication of its concept, plans and report",
     'it never pushes itself',
     'Each text still passes the existing content check',
   );
@@ -405,7 +410,7 @@ test('person-only consumers cannot read an observer approval', () => {
 });
 
 // Invariant: besides its own pair, only the autopilot helper, the delivery of a concept run and the
-// two helpers of its record and branch import the observer approval, so a new consumer has to be judged here.
+// helpers of its record, branch and decisions import the observer approval, so a new consumer has to be judged here.
 test('only the autopilot helper and the concept run helpers import the observer approval', () => {
   const scripts = join(SRC, 'scripts');
   const importers = readdirSync(scripts)
@@ -418,11 +423,17 @@ test('only the autopilot helper and the concept run helpers import the observer 
     .sort();
   assert.deepEqual(importers, [
     'autopilot-core.mjs',
+    'concept-decisions-core.mjs',
     'concept-delivery-core.mjs',
     'concept-integration-core.mjs',
     'concept-run-approval.mjs',
     'concept-run-core.mjs',
   ]);
+  // The decision helper only reads which run recorded a pull request, never an approval.
+  assert.match(
+    readFileSync(join(scripts, 'concept-decisions-core.mjs'), 'utf8'),
+    /import \{ ConceptRunApprovalError, readConceptRuns \} from '\.\/concept-run-approval-core\.mjs'/,
+  );
 });
 
 // Invariant: the rules for long checks bind the four implementing workflows and the delivery-base
@@ -465,6 +476,19 @@ test('rule: the capacity hold needs a concept run and allows one attempt after e
     '`fix` and `docs` return `ABORT: waiting for capacity`',
     'offer no automatic re-entry',
     'closes with `no-pull-request` and `waitingFor: "capacity"`',
+  );
+});
+
+// Invariant: a shortage that already refuses a preparing step takes the same visible hold as one that
+// refuses the gate, so a thread never waits without a wait record the observer can read.
+test('rule: a step refused before the gate counts as a refusal of the gate', () => {
+  states(
+    'Long checks',
+    'A preparing step the gate needs',
+    "counts as the gate's own refusal",
+    'the same `Capacity wait:` window covers the step, and once it is spent the hold above follows at once',
+    'After a hold the one attempt starts with the refused step and goes on to the gate',
+    'Neither further retries nor a longer queue of the runner replaces the hold',
   );
 });
 
@@ -522,4 +546,67 @@ test('rule: only the hold and its wait record bind the delivery-base attempt', (
     body,
     /(that|the delivery-base) attempt,? only the (capacity )?hold and (its )?wait record (apply|bind)/i,
   );
+});
+
+// Invariant: every scored decision with an ID reaches the archived plan before the package is reported,
+// and the rule has one source.
+test('rule: the decision record is written before the plan is formatted, checked and archived', () => {
+  states(
+    'Decision record',
+    'after the last scored decision with an ID and before the formatter, the digest checks and the archive move',
+    'concept-decisions.mjs record',
+    'goes into the same section, never into a second one',
+    "The decisions of the plan's machine block come first in the ledger",
+    '`PLAN_DECISIONS_MISSING` says that some are not there yet',
+    'with the archived plan as `planPath` once it moved',
+    'as one more commit, which then is the verified head',
+    'After the pre-delivery gate no decision with an ID is scored any more',
+    '`DECISIONS_NOT_RECORDED` of `package-result-record`',
+    `${BOOKKEEPING_SITES.join(' and ')} decide about the run's own records and get none either`,
+  );
+  assert.ok(CONCEPT_DECISIONS_OPERATIONS.includes('record'));
+  const [, json] = /concept-decisions\.mjs record <<< '([^']+)'/.exec(RULES);
+  assert.deepEqual(Object.keys(JSON.parse(json)), ['runtimeRoot', 'cwd', 'runId', 'planPath']);
+});
+
+test('each of the four workflows calls the record once, before its handback', () => {
+  const pointer = 'write the decision record (`concept-run-rules` "Decision record")';
+  for (const path of [
+    'shared/build-delegated-run.md',
+    'tools/fix.md',
+    'tools/refactor.md',
+    'tools/docs.md',
+  ]) {
+    const text = flat(read(path));
+    assert.equal(text.split(pointer).length, 2, `${path} has one call point`);
+    const at = text.indexOf(pointer);
+    assert.match(text.slice(at - 60, at), /[Ii]n a concept run,? (?:first |then )?$/, path);
+    assert.ok(at < text.indexOf('perform the handback per "Delivery and worktree integration"'));
+    assert.doesNotMatch(text, /concept-decisions\.mjs/, `${path} keeps no copy of the call`);
+  }
+  const build = flat(read('shared/build-delegated-run.md'));
+  const at = build.indexOf(pointer);
+  assert.ok(build.indexOf('appending `## Build completion`') < at);
+  assert.ok(at < build.indexOf('if a formatter is configured, hand the path list to it'));
+});
+
+// Invariant: what a person changed is never undone by a later package, planned or already approved.
+test('rule: a changed decision precedes older plans and notes', () => {
+  states(
+    'Changed decisions',
+    'take precedence over notes, older approval views and the plans of finished packages',
+    'never undo the change: that is a material change',
+    'names the ID of each earlier decision it builds on',
+    "A recorded requirement changes only as the deltas of the package's own approved plan say",
+  );
+  for (const path of ['autopilot-concept-package', 'unattended-planning-package']) {
+    const text = flat(read(`shared/${path}.md`));
+    for (const part of [
+      '`changedDecisions`, `followUpPlans` and `unreadablePlans`',
+      '`concept-run-rules` "Changed decisions"',
+      'concept-run.mjs package-context',
+    ]) {
+      assert.ok(text.includes(part), `${path}: ${part}`);
+    }
+  }
 });

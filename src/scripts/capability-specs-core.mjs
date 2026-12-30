@@ -310,7 +310,7 @@ export function normalizeInline(lines) {
   return normalizeEmphasis(collapseWhitespace(text));
 }
 
-function collapseWhitespace(text) {
+export function collapseWhitespace(text) {
   let result = '';
   let index = 0;
   while (index < text.length) {

@@ -9,7 +9,7 @@ clarity gate, the decision cap, a local-only security finding), a plan that did 
 loaded instruction forbids (`worktree-location-conflict`, `worktree-conflict-stop`), and the gate
 stops below. In a concept run, a blocking open point of the plan or a planning `ABORT` that names
 `concept-boundary` is recorded as that kind instead of `plan-not-approved`. Record each one with `blocker-record` as `scored-decisions` "Records" defines, unless
-the helper already recorded it.
+the helper or Issue Buddy already recorded it.
 
 ```lazy-include
 pr-automation-lines
@@ -65,6 +65,14 @@ the computed path and the forbidding instruction appear only there. Close with
 `outcome: "no-pull-request"`, or, on an issue source with a plan pull request or a plan
 pull-request source, with `plan-pull-request-unchanged` and that pull request's number;
 `run-close` refuses any other outcome.
+
+### Security stop while planning the issue
+
+Issue Buddy recorded the `security` blocker itself before it published anything, so no plan pull request of
+this run exists. On every repository visibility, a private one included, make no appendix, no plan-only
+draft and no other forge write, and close with `outcome: "no-pull-request"`. Report the path and finding
+ID from the ledger only, never finding text; `R-0000000` means that no report could be written, and the
+path is then the review directory. Name the way on as `issue-buddy-security-stop` "Chat" does.
 
 ### Security blocker on a public repository
 

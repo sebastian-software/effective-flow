@@ -128,7 +128,9 @@ interrupted run, and stops on a dirty one, naming it.
 ### What it does
 
 1. **Plan.** For an issue, Issue Buddy plans it, runs the deep plan review and publishes a
-   plan-only draft pull request. Issue Buddy formats the plan with the project's installed
+   plan-only draft pull request. An exploitable weakness in existing code
+   [stops the planning](tools-understand.md#security-stop-for-an-issue) instead, and the run ends
+   without a pull request. Issue Buddy formats the plan with the project's installed
    formatter before it publishes, and publishes it as written when the project names no Markdown
    formatter. The run then notes "awaiting intent approval" on that pull request, with the dropped
    comment count and any unresolved base move, and ends as `plan-awaiting-approval`, naming
@@ -227,6 +229,9 @@ These cases produce **no** pull request:
 
 - a security finding on a public repository – nothing is pushed and no pull request is opened or
   updated; the report names the local review report and finding;
+- a [security stop while the issue was planned](tools-understand.md#security-stop-for-an-issue), on
+  every repository visibility, private included; the run names the local report and finding ID, or
+  the review directory with `R-0000000` when no report could be written;
 - an issue that already has an open pull request covering it (a bare mention does not count);
 - an issue another run is planning (`ISSUE_CLAIMED`, with the run that holds it), or a plan
   another run is implementing (`IMPLEMENTATION_CLAIMED`);
@@ -381,7 +386,7 @@ The run takes the packages in dependency order, lowest number first, never two a
 4. **Report.** The draft pull request opens after the first finished package and is updated after
    each further one. Its description holds a report with the points marked **Needs your decision**,
    one section per package, the packages that did not run and the final check. If someone edits that
-   report, the run leaves it alone. A report that would be too long says which details it left out.
+   report, the run leaves it alone. [Reading the report](#reading-the-report) says what it shows.
 
 At the end, the observer merges the base branch into the integration branch once, if that is
 possible without conflict or one automatic resolution attempt succeeds, and checks every "Done when"
@@ -432,6 +437,9 @@ finding ID, whether the branch behind the draft already contains the affected co
 branch and the draft, and then start the same command again. Only your start continues the run; the
 package behind the finding runs again like a blocked one.
 
+Outside a concept run, Issue Buddy and `autopilot` on an issue stop
+[only the affected issue](tools-understand.md#security-stop-for-an-issue).
+
 ### Continuing a run
 
 The same command continues a run. The run's record, not the conversation, decides the next step, so
@@ -454,6 +462,93 @@ finished packages and commits you added stay.
   rewritten or deleted remote branch stops the run; it overwrites nothing and repeats no package.
 - **Merged or closed pull request:** the run is not continued. Further work needs a new concept or
   plan.
+
+A later package of the run gets the decisions you changed (see below) and follows them, even where an
+older plan or note says otherwise. Finished packages are not repeated.
+
+### Reading the report
+
+Read the points marked **Needs your decision** first. They stand at the top, each with the question,
+the chosen option and its score, the strongest alternative and why it is marked for you.
+
+Below, each package lists its state and its other decisions with choice, score and strongest
+alternative, followed by extensions, deviations, notes and any blocker. Every decision has an ID such
+as `3-D5`: package 3, decision 5. The same ID stands in the package's archived plan, which holds the
+full question, reason and options. Decisions about the run's own bookkeeping are only counted and have
+no ID.
+
+**Used by** names the later packages whose plan or notes mention the ID. It is not complete: a package
+can build on a decision without saying so.
+
+A report that would not fit in the pull request is shortened in this order, and says what was left out:
+clear decisions down to ID, choice and score; plan summaries; commit lists; notes and deviations; close
+decisions down to ID, choice and score. Marked points, blockers and extensions stay complete while
+anything else can still be shortened. If that is not enough, or the content check blocks the report,
+only each package's state and the IDs remain, marked ones named as such, with the plan that holds the
+text. No ID is ever left out. A text the content check rejects is replaced by a note.
+
+The report keeps 4,000 characters free for the list of changed decisions. When the other text of the
+pull request description is very long (about 60,000 characters or more), there is no room for the
+report. The description then stays as it is and the final message says so.
+
+### Changing a decision
+
+To change one decision of a finished package, name its ID:
+
+```text
+/effective-flow iterate <PR> "3-D5: use <option>"
+```
+
+Name one of the recorded options or describe your own. Without a choice, `iterate` shows the recorded
+options with their scores and asks which one you want. It then shows what the change affects (files,
+requirements, later packages that mention the ID, and non-goals of the concept) and asks for your
+approval. Without your approval nothing changes. A review comment alone never changes a decision, and
+neither does a run without you, such as a `merge-gate` round or another tool's delegation; it reports
+the change as waiting for you. Later packages are changed only when you ask for it.
+
+The change is a new commit on the same pull request. It updates the code and adds the change under the
+decision in the archived plan. A block above the report lists the changed decisions. It shrinks when
+the description is nearly full; if even the short form does not fit, the summary comment lists the
+changes. Any final confirmation you gave before no longer counts.
+
+You can only change decisions of **finished** packages. For a package that is not finished, change the
+concept and start the run again. A package delivered before decisions were recorded this way has no
+record, so its decisions cannot be changed by ID. If the record in a plan was edited by hand and can no
+longer be read, `iterate` names the plan and the line and changes nothing there.
+
+#### When the change affects a requirement
+
+`iterate` first writes a short **follow-up plan** with the new requirement text, and you approve it
+yourself, in an interactive session on the machine of the run, before any code is written. Each call
+handles one such change; `iterate` names the others for the next call. The follow-up plan joins the
+pull request's list of requirement changes, and your approval is what allows it to be pushed. The final
+confirmation at the merge is still needed and shows your approval with the decision ID.
+
+If you withdraw the approval (`withdraw-intent <digest>` on the pull request), nothing is pushed with
+it. While the commit is not pushed yet, `iterate` offers a further commit that takes the change back,
+including the follow-up plan. History is never rewritten. A follow-up plan that is already pushed cannot
+be taken back: later pushes of the pull request stop, and a run that continues it stops too, until you
+approve exactly that plan again. No package is blocked by this.
+
+To approve it again, run `/effective-flow review <archived plan path>` on the machine of the run, in a
+checkout that holds the plan, for example after `git fetch origin` and
+`git switch --detach origin/<branch of the pull request>`. For a commit that is not pushed yet, use the
+worktree that `iterate` names. It shows the approval view and asks; it does not review or change the plan.
+"Not now" leaves everything as it is. An approval given after the withdrawal counts. Then call `iterate`
+or start the run again.
+
+An older installed version of Effective Flow cannot read the new entry in the list of requirement
+changes. It refuses the file and does not push; update it first.
+
+#### When `iterate` stops on such a pull request
+
+`iterate` treats a pull request as one of a concept run when its branch changes a list of requirement
+changes, when a run on this machine recorded it, or when it adds or changes an archived plan with
+recorded decisions. A plan you implemented yourself does not count, even if it belongs to a concept
+package. On another machine than that of the run, a pull request without recorded decisions and without
+that list, for example one delivered by an older version, is treated as an ordinary one. Every call on
+the pull request of a concept run can stop before it changes anything; see
+[Troubleshooting](troubleshooting.md#iterate-stops-on-the-pull-request-of-a-concept-run).
 
 ### Reviewing and merging the result
 

@@ -11,6 +11,8 @@
 // autopilot run id (`autopilotRunId`) whose claim the pass adopts exclusively and without recovery
 // authority (`CLAIM_ADOPTION_REFUSED` when it cannot); `pass-report` emits those fields only when
 // the caller opts into `reportVersion: 2`. No output ever carries a claim token.
+// `planning-check-record`, `planning-check-read` and `planning-check-discard` keep the check for a
+// weakness in existing code per issue of an open pass; none returns finding, issue or plan text.
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createProcessRunner, terminateActiveProcessGroups } from './process-runner.mjs';

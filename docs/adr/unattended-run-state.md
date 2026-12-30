@@ -32,7 +32,9 @@ contracts, site mapping and completion result. Planning validates its control en
 issue routing. File review receives the exact generated artifact and its verified context through
 a distinct entry contract, rather than parsing a planning envelope again.
 
-The planning child may write one new plan. Missing decisions remain visible as blocking open
+The planning child may write one new plan; planning of an issue may also cause the runtime writes
+that record its weakness check
+([plan-only unattended publication](plan-only-unattended-publication.md)). Missing decisions remain visible as blocking open
 points and force `Revision required`; the review records “Decide later” with options and a
 recommendation. Invalid input, unsafe state and unreachable interactive branches abort with an
 explicit reason. Publication stays behind the existing non-interactive gate and belongs to the

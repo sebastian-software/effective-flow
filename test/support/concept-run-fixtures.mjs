@@ -25,6 +25,7 @@ import {
   readPackageLedger,
   settlePackageLedger,
 } from '../../src/scripts/autopilot-core.mjs';
+import { executeOperation as conceptDecisions } from '../../src/scripts/concept-decisions-core.mjs';
 import { executeOperation as conceptRunApproval } from '../../src/scripts/concept-run-approval-core.mjs';
 import { executeOperation as conceptRun } from '../../src/scripts/concept-run-core.mjs';
 import { executeOperation as planApproval } from '../../src/scripts/plan-approval-core.mjs';
@@ -345,6 +346,7 @@ export async function createWorld(
     runId: thread.runId,
     checkout: thread.checkout,
     ...plan,
+    existingWeakness: 'none',
     verdict: 'within-concept',
     reason: 'The plan stays inside the package.',
     ...overrides,
@@ -366,7 +368,7 @@ export async function createWorld(
       ...overrides,
     });
 
-  world.approvePlan = (number, plan = world.package(number).plan, extra = {}) =>
+  world.approvePlan = (number, plan = world.package(number).plan, extra = {}, deps = {}) =>
     conceptRunApproval(
       'approve',
       {
@@ -381,7 +383,7 @@ export async function createWorld(
         reason: 'The plan stays inside the package.',
         ...extra,
       },
-      world.deps(),
+      world.deps(deps),
     );
   // A package with its collected and approved plan.
   world.plannedPackage = async (number = 1, options = {}) => {
@@ -405,11 +407,21 @@ export async function createWorld(
     );
     return { number, checkout, runId, dispatchId, baseCommit, branch, planPath, planSha256 };
   };
-  // Commits the change with the archived plan and passes both gates; returns the verified head.
-  world.deliverImplementation = async (thread, edit) => {
+  // The record of the thread's scored decisions in its plan, by default the open one.
+  world.recordDecisions = ({ checkout, runId, planPath }, file = planPath) =>
+    conceptDecisions(
+      'record',
+      { runtimeRoot: repo, cwd: checkout, runId, planPath: file },
+      world.deps(),
+    );
+  // Commits the change with the archived plan and passes both gates; returns the verified head. The
+  // plan gets its decision record unless `record` is false. `beforeArchive` works on the open plan.
+  world.deliverImplementation = async (thread, edit, { record = true, beforeArchive } = {}) => {
     const { checkout, runId, planPath, number } = thread;
     const run = { cwd: repo, runId };
     await world.ok(world.autopilot('intent-gate', { ...run, gate: 'entry', checkout }));
+    if (record) await world.ok(world.recordDecisions(thread));
+    await beforeArchive?.(thread);
     const archivePath = `${PLAN_DIR}/archive/${planPath.split('/').at(-1)}`;
     mkdirSync(join(checkout, PLAN_DIR, 'archive'), { recursive: true });
     git(checkout, 'mv', planPath, archivePath);
@@ -432,12 +444,17 @@ export async function createWorld(
       notes: [],
       ...overrides,
     });
-  // Implements a planned package up to its closed ledger.
-  world.implementThread = async (number = 1, { notes = [], edit, ...overrides } = {}) => {
-    const thread = await world.deliverImplementation(
-      await world.startImplementation(number, overrides),
-      edit,
-    );
+  // Implements a planned package up to its closed ledger; `decisions` are scored on the way.
+  world.implementThread = async (
+    number = 1,
+    { notes = [], decisions = [], edit, beforeArchive, ...overrides } = {},
+  ) => {
+    const started = await world.startImplementation(number, overrides);
+    const { runId } = started;
+    for (const record of decisions) {
+      await world.ok(world.autopilot('decision-record', { cwd: repo, runId, record }));
+    }
+    const thread = await world.deliverImplementation(started, edit, { beforeArchive });
     await world.ok(world.recordResult(thread, { notes }));
     await world.ok(world.close(thread.runId, 'package-implemented'));
     return thread;

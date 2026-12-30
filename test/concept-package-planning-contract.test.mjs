@@ -11,13 +11,18 @@ import { test } from 'node:test';
 import { RUN_OUTCOMES, VISIBILITIES } from '../src/scripts/autopilot-core.mjs';
 import { OBSERVER_VERDICTS } from '../src/scripts/concept-run-approval-core.mjs';
 import { MAX_NOTES, MAX_NOTE_LENGTH } from '../src/scripts/concept-run-core.mjs';
+import { resolveEagerIncludes } from '../build-lib.mjs';
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
 const flat = (value) => value.replace(/\s+/g, ' ');
 const read = (path) => readFileSync(join(SRC, path), 'utf8');
 const THREAD = read('shared/autopilot-concept-package.md');
 const PACKAGE = read('shared/unattended-planning-package.md');
-const CHECK = read('shared/concept-plan-check.md');
+// The reviewer reads the check with its shared question included.
+const CHECK = resolveEagerIncludes(read('shared/concept-plan-check.md'), {
+  context: 'shared/concept-plan-check.md',
+  readFragment: (name) => read(`shared/${name}.md`),
+});
 const UNATTENDED = read('shared/unattended-planning.md');
 const AUTOPILOT = read('tools/autopilot.md');
 const PLAN = read('tools/plan.md');
@@ -100,8 +105,9 @@ test('the thread checks its dispatch before it creates a ledger', () => {
     '`HIDDEN_MODE` stops',
     'concept-run.mjs dispatch-check',
     'Make the `run-init` call',
-    '`plan`: `source: {kind: "concept-package", repository: <repository>}`',
-    '`implement`: `source: {kind: "plan", planPath, planSha256, repository}`',
+    'autopilot.mjs run-init <<<',
+    '`plan`: `{"kind":"concept-package","repository":"<repository>"}`',
+    '`implement`: `{"kind":"plan","planPath":"<planPath>","planSha256":"<planSha256>","repository":"<repository>"}`',
   );
   states(
     entry,
@@ -109,7 +115,10 @@ test('the thread checks its dispatch before it creates a ledger', () => {
     '"cwd":"<SOURCE_ROOT>"',
     'Retain `stage`, `checkout`, `baseCommit` and `repository`, and for the stage `implement` also `planPath`, `planSha256` and `rework`',
     'every value from step 2, never a hash taken here',
-    'conceptDispatch: {conceptRunId, package, dispatchId, checkout}',
+    // The helper refuses the thread's own worktree, and the check before it does take that one.
+    'run-init <<< \'{"cwd":"<RUNTIME_STATE_ROOT>",',
+    "Its `cwd` is the main checkout and never this thread's own, as in every `autopilot.mjs` call of this thread",
+    '"conceptDispatch":{"conceptRunId":"<conceptRunId>","package":<N>,"dispatchId":"<dispatchId>","checkout":"<checkout>"}',
     'there is no second attempt with the same line',
   );
   assert.doesNotMatch(entry, /`implement` stops|no route for implementing/);
@@ -369,7 +378,7 @@ test('the finished plan is hashed before its check and recorded before the close
   );
   states(
     finished,
-    '{cwd, runId, checkout, planPath, planSha256, verdict, reason}',
+    '{cwd, runId, checkout, planPath, planSha256, existingWeakness, verdict, reason}',
     '`PLAN_CHANGED` and `PLAN_REFUSED` are `plan-not-approved` blockers',
     'Never take a new hash or edit the plan to pass',
   );
@@ -392,6 +401,62 @@ test('a blocked package thread always closes its ledger with no-pull-request', (
     flat(read('shared/cleanup-autopilot-ledgers.md')),
     'while that concept run is open or its record is unreadable (`concept-run-open`)',
     '`package-planned` counts like `no-pull-request`',
+  );
+});
+
+// Invariant: a reviewer is asked for a weakness in the existing code whatever the plan says, because a
+// rule that waits for a report stays silent when nobody looks; `found` precedes every verdict.
+test('the check asks for a weakness in the existing code and stops on it', () => {
+  const brief = section(CHECK, 'Brief');
+  ordered(brief, 'Its first task, whatever the plan says', 'Its second task: compare the plan');
+  states(
+    brief,
+    'follow every value an outsider can choose',
+    'or one whose origin is unclear',
+    'without a check that holds in the code itself',
+    'A documented precondition, a duty of the caller, a non-goal and an existing test settle nothing',
+    '{"existingWeakness":"<none|found>","finding":',
+  );
+  states(
+    section(CHECK, 'Consequences'),
+    '`existingWeakness: "found"` precedes every verdict',
+    '`ABORT: security-finding` of `unattended-planning`',
+    'the `security` blocker of `autopilot-concept-package` "Plan"',
+  );
+  states(section(THREAD, 'Plan'), '`existingWeakness: "found"` of the final check');
+});
+
+// Invariant: an input error of `run-init` used nothing up, so it must not cost the dispatch.
+test('the entry names the language value and corrects an input error once', () => {
+  states(
+    section(THREAD, 'Entry'),
+    '`language` the one value of `language.forge`, never the object',
+    'On `INVALID_INPUT`, or `UNSAFE_TARGET` for a `cwd` that is not the main checkout, nothing is used up: correct that field and call once more',
+    'Any other or a second error stops',
+  );
+});
+
+// Invariant: a weakness of existing code found while planning ends the whole run; no plan text, score
+// or open point resolves it, and it reaches no plan.
+test('a security weakness of existing code found while planning stops the run', () => {
+  const rule = section(UNATTENDED, 'Weakness in existing code');
+  states(
+    rule,
+    'this rule precedes every row above, also in the delegated deep review',
+    'code that already exists and that the package calls, extends or stands beside',
+    'or its reach is unclear',
+    '`ABORT: security-finding`',
+    'Never incorporate, score, defer or assume such a finding away.',
+    'A documented precondition, a duty of the caller, a non-goal that protects the code and a narrower plan do not resolve it.',
+    'Write nothing of it into the plan',
+  );
+  const plan = section(THREAD, 'Plan');
+  ordered(plan, 'is a `security` blocker', 'Any other `ABORT`');
+  states(
+    plan,
+    'read before every other result',
+    '`localOnly: {reportPath, findingId}`',
+    'the run must stop either way',
   );
 });
 

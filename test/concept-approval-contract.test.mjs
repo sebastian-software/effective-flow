@@ -43,7 +43,7 @@ const planBranch = section(
 test('the concept offer runs only in an interactive top-level run of concept and review <concept>', () => {
   assert.match(
     conceptApproval,
-    /\*\*Offer sites:\*\* `concept` Phase 6 and the concept branch of `review <concept>` after `concept-review` returns, its abort option included, each only in an interactive run of the top-level session\./,
+    /\*\*Offer sites:\*\* `concept` Phase 6 and the concept branch of `review <concept>` after `concept-review` returns, a skipped review included, each only in an interactive run of the top-level session\./,
   );
   assert.match(
     conceptApproval,
@@ -90,6 +90,17 @@ test('concept-review never offers approval and never calls the approval helper',
   );
   assert.doesNotMatch(conceptReview, /```(?:lazy-)?include\nplan-approval\n/);
   assert.doesNotMatch(conceptReview, /plan-approvals\//, 'concept-review admits no receipt');
+  // Skipping the review must not end the calling workflow, which owes the offer. The option itself
+  // says so, because an agent that reads only the answer stops at a word like "abort".
+  assert.match(
+    body,
+    /`Skip the review` ends only this internal review, never the calling workflow/,
+  );
+  assert.match(
+    body,
+    /label: Skip the review description: Leave the concept unchanged and go on to the approval offer/,
+  );
+  assert.doesNotMatch(body, /review aborted/);
   assert.match(body, /Change only the one referenced concept file\./);
   assert.match(
     conceptApproval,

@@ -641,7 +641,7 @@ plan-review receiver/root marker before adding optional progress context; otherw
 legacy controls only. Returning reviews use their own upstream context; same-session reviews
 integrate directly without a fabricated recipient.
 
-In an unattended run always delegate the exact generated file to `{{SKILL:plan-review}}` with `Run state: non-interactive`, `Next steps: suppressed`, the concrete six-key `Language context:` and verified roots per `unattended-planning`; do not send the planning envelope.
+In an unattended run always delegate the exact generated file to `{{SKILL:plan-review}}` with `Run state: non-interactive`, `Next steps: suppressed`, the concrete six-key `Language context:`, for an issue plan its `Issue text:` line, and verified roots per `unattended-planning`; do not send the planning envelope.
 
 If the internal plan review from Phase 6 no longer contains any critical findings,
 ask the user whether the deep interactive plan review should be started now.

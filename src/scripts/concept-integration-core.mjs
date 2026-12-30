@@ -21,7 +21,8 @@
 //   one conflict attempt of the run.
 // - `release`: removes the worktree and keeps the branch, unless nothing was ever committed on it.
 // - `report-render`, `report-apply` (read only): the report as a text between two markers, and a pull
-//   request body in which it replaces the last one written.
+//   request body in which it replaces the last one written. The report shows every scored decision under
+//   its ID; `concept-decisions-core.mjs` numbers them and reads their record in the archived plan.
 //
 // Rules of every write:
 // - A push never forces: it only moves the remote branch forward, from exactly the head it was compared
@@ -39,7 +40,24 @@ import nodeFs from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
-import { CONCEPT_RUN_SITES, sanitizeField } from './autopilot-core.mjs';
+import {
+  AutopilotError,
+  CONCEPT_RUN_SITES,
+  SILENT_MIN_LEAD,
+  extractDecisions,
+} from './autopilot-core.mjs';
+import { collapseWhitespace } from './capability-specs-core.mjs';
+import {
+  CHANGES_BEGIN,
+  CHANGES_END,
+  ConceptDecisionsError,
+  escapeTags,
+  numberLedgerDecisions,
+  numberPlanDecisions,
+  parseDecisionRecord,
+  planTextOf,
+  publishedText,
+} from './concept-decisions-core.mjs';
 import { MAX_CONCEPT_BYTES } from './concept-facts-core.mjs';
 import {
   ORDER_FILE_SUFFIX,
@@ -126,9 +144,19 @@ export const CONCEPT_INTEGRATION_OPERATIONS = Object.freeze([
 ]);
 export const REPORT_BEGIN = '<!-- effective-flow-concept-report:begin -->';
 export const REPORT_END = '<!-- effective-flow-concept-report:end -->';
-// What a report over the forge limit leaves out, in this order. `details` leaves only fixed texts,
-// package numbers and states, so the run always has a report to write.
-export const REPORT_DROPS = Object.freeze(['plan-summaries', 'commits', 'notes', 'details']);
+// What a report over the forge limit leaves out, in this order. The two decision stages keep ID, choice
+// and score. `details` leaves only fixed texts, package numbers, states, blocker kinds, plan names and
+// the ID of every decision, so content never stops it.
+export const REPORT_DROPS = Object.freeze([
+  'clear-decisions',
+  'plan-summaries',
+  'commits',
+  'notes',
+  'close-decisions',
+  'details',
+]);
+// The room every report leaves in the body for the block of changed decisions.
+export const CHANGES_RESERVE_CHARS = 4_000;
 
 const WORKFLOW = 'autopilot';
 const PURPOSE = 'delivery';
@@ -1264,6 +1292,10 @@ async function commitPlanOperation(input, deps) {
   return answer({ result: 'committed', commit, branch, baseCommit: parent });
 }
 
+// The entries of a delivery order file, none for an absent one and null for a malformed one.
+const orderEntries = (content, file) =>
+  content === null ? [] : parseOrder(asBuffer(content).toString('utf8'), file);
+
 async function commitOrderOperation(input, deps) {
   const session = await openSession('commit-order', input, deps);
   const file = orderFilePath(input.artifactDir, session.record.concept.artifactId);
@@ -1276,16 +1308,16 @@ async function commitOrderOperation(input, deps) {
   const target = path.join(directory, ...file.split('/'));
   await assertDirectoryChain(directory, path.dirname(target));
   const read = await readBoundedFile(deps.fsPromises, target, MAX_CONCEPT_BYTES);
-  const entries = (content) =>
-    content === null ? [] : parseOrder(asBuffer(content).toString('utf8'), file);
-  const previous = entries(await fileAt(session, before, file));
-  const next = read.state === 'ok' ? entries(read.content) : null;
+  const previous = orderEntries(await fileAt(session, before, file), file);
+  const next = read.state === 'ok' ? orderEntries(read.content, file) : null;
   const added = next?.at(-1);
   if (
     previous === null ||
     next?.length !== previous.length + 1 ||
     !previous.every((entry, index) => sameEntry(entry, next[index])) ||
-    added.conceptRunId !== conceptRunId
+    added.conceptRunId !== conceptRunId ||
+    // Only `order-append-follow-up` adds the plan of a changed decision, never the observer.
+    added.revises !== undefined
   ) {
     fail('ORDER_FILE_INVALID', 'the delivery order file does not add exactly one entry', { file });
   }
@@ -1382,17 +1414,49 @@ async function evidenceRefusal(session, evidence, base, head) {
     const tree = await gitText(session, session.root, ['rev-parse', `${candidate}^{tree}`]);
     if (expected.conflict || expected.tree !== tree) return 'other-content';
   } else if (!included) return 'base-not-combined';
-  const ordered = (await changesBetween(session, base, candidate)).some(({ path: file }) =>
-    isOrderFile(session, file),
-  );
-  if (!ordered) return null;
-  // Observer approvals permit a push only through the evidence for the run's own pull request.
+  const files = (await changesBetween(session, base, candidate))
+    .map(({ path: file }) => file)
+    .filter((file) => isOrderFile(session, file));
+  if (files.length === 0) return null;
+  // Approvals permit a push only through the evidence for the run's own pull request.
   if (evidence.authority !== 'publication') return 'no-publication-authority';
+  if (files.length > 1) return 'other-order';
+  return approvalRefusal(session, evidence.plans, { base, candidate, file: files[0] });
+}
+
+// Why the approvals in the evidence do not cover the plans the push adds to the delivery order, or null.
+// Each of them has exactly one: the observer's for the plan of a package, the person's for the plan that
+// changes the decision its entry names, and all for the run's own pull request.
+async function approvalRefusal(session, plans, { base, candidate, file }) {
+  const before = orderEntries(await fileAt(session, base, file), file);
+  const after = orderEntries(await fileAt(session, candidate, file), file);
+  if (
+    before === null ||
+    after === null ||
+    after.length <= before.length ||
+    !before.every((entry, index) => sameEntry(entry, after[index]))
+  ) {
+    return 'other-order';
+  }
+  const added = after.slice(before.length);
+  if (!Array.isArray(plans) || plans.length !== added.length) return 'approval-missing';
   const pullRequest = session.record.pullRequest ?? null;
-  const plans = (evidence.plans ?? []).filter(({ approval }) => approval?.approver === 'observer');
-  return plans.length > 0 && plans.every(({ approval }) => approval.pullRequest === pullRequest)
-    ? null
-    : 'other-pull-request';
+  for (const { plan, revises } of added) {
+    const named = path.posix.join(path.posix.dirname(file), plan);
+    const approval = plans.find((entry) => entry?.file === named)?.approval;
+    if (
+      approval?.approved !== true ||
+      approval.approver !== (revises === undefined ? 'observer' : 'person') ||
+      approval.revises !== revises
+    ) {
+      return 'approval-missing';
+    }
+    // A follow-up plan changes a delivered package, so its pull request exists.
+    if (approval.pullRequest !== pullRequest || (revises !== undefined && pullRequest === null)) {
+      return 'other-pull-request';
+    }
+  }
+  return null;
 }
 
 async function requirePushUrl(session) {
@@ -1828,6 +1892,31 @@ const WORDS = Object.freeze({
     title: '## Report of the unattended concept run',
     decisions: '### Needs your decision',
     noDecisions: 'No point is marked for your decision.',
+    gapsOpen: 'The final check below names open gaps. Decide whether they need a change.',
+    scored: 'Decisions',
+    question: 'Question',
+    choice: 'Choice',
+    alternative: 'Strongest alternative',
+    noAlternative: 'none recorded',
+    mark: 'Reason of the mark',
+    tieBreak: 'tie-break',
+    unscored: 'not scored',
+    usedBy: 'Used by',
+    usedByNote:
+      '"Used by" lists only packages whose plan or notes name the ID. Other packages may build on a decision as well.',
+    change: 'Changed by a person',
+    changed: (date) => `changed by a person on ${date}`,
+    before: 'Before',
+    followUp: 'Follow-up plan',
+    bookkeeping: "Decisions about the run's own bookkeeping",
+    withheld: 'Text left out because of a content finding',
+    recordUnreadable: (line) =>
+      `The decision record in the archived plan cannot be read${line === null ? '' : ` (line ${line})`}. The decisions come from the private record of the run, and later changes may be missing.`,
+    decisionsMissing:
+      'The scored decisions of this package could not be read completely. Decisions and later changes may be missing.',
+    markedIds: 'marked decisions',
+    otherIds: 'Further decisions',
+    planName: 'Plan',
     package: (number) => `Work package ${number}`,
     states: {
       open: 'not started',
@@ -1846,6 +1935,8 @@ const WORDS = Object.freeze({
     commits: 'Commits',
     more: (count) => `and ${count} more`,
     approval: 'Observer approval',
+    originalApproval: 'Observer approval of the original plan',
+    notApproved: (ids) => `The observer did not approve the later change of ${ids}.`,
     verdicts: {
       'within-concept': 'within the concept',
       'extension-unavoidable': 'unavoidable extension of the concept',
@@ -1877,11 +1968,15 @@ const WORDS = Object.freeze({
     omitted: '### Left out',
     omission: (where, what) => `${where}: ${what} was left out because of a content finding`,
     drops: {
+      'clear-decisions':
+        'Clear decisions show only ID, choice and score, because the report exceeds the limit.',
       'plan-summaries': 'The plan summaries were left out, because the report exceeds the limit.',
       commits: 'The commit lists were left out, because the report exceeds the limit.',
       notes: 'Notes and deviations were left out, because the report exceeds the limit.',
+      'close-decisions':
+        'Close decisions show only ID, choice and score, because the report exceeds the limit.',
       details:
-        'This is only the state of each package. The details, points that may need your decision included, were left out, because the full report exceeds the limit or its content is blocked.',
+        'This is only the state of each package and the ID of every decision. The details, the text of the points that need your decision included, were left out, because the full report exceeds the limit or its content is blocked. The named plan holds the text of a decision under its ID; an open plan holds only the decisions of the planning, without IDs.',
     },
     run: 'The run',
   },
@@ -1889,6 +1984,32 @@ const WORDS = Object.freeze({
     title: '## Bericht des unbeaufsichtigten Konzeptlaufs',
     decisions: '### Braucht deine Entscheidung',
     noDecisions: 'Kein Punkt ist für deine Entscheidung markiert.',
+    gapsOpen:
+      'Die Abschlussprüfung unten nennt offene Lücken. Entscheide, ob sie eine Änderung brauchen.',
+    scored: 'Entscheidungen',
+    question: 'Frage',
+    choice: 'Gewählt',
+    alternative: 'Stärkste Alternative',
+    noAlternative: 'keine erfasst',
+    mark: 'Grund der Markierung',
+    tieBreak: 'Stichwertung',
+    unscored: 'nicht bewertet',
+    usedBy: 'Verwendet von',
+    usedByNote:
+      '„Verwendet von“ nennt nur Pakete, deren Plan oder Hinweise die ID nennen. Auch andere Pakete können auf einer Entscheidung aufbauen.',
+    change: 'Von einem Menschen geändert',
+    changed: (date) => `von einem Menschen am ${date} geändert`,
+    before: 'Vorher',
+    followUp: 'Folgeplan',
+    bookkeeping: 'Entscheidungen zur eigenen Buchführung des Laufs',
+    withheld: 'Text wegen eines Inhaltsbefunds weggelassen',
+    recordUnreadable: (line) =>
+      `Der Entscheidungsnachweis im archivierten Plan ist nicht lesbar${line === null ? '' : ` (Zeile ${line})`}. Die Entscheidungen stammen aus den privaten Aufzeichnungen des Laufs, und spätere Änderungen fehlen vielleicht.`,
+    decisionsMissing:
+      'Die bewerteten Entscheidungen dieses Pakets waren nicht vollständig lesbar. Entscheidungen und spätere Änderungen fehlen vielleicht.',
+    markedIds: 'markierte Entscheidungen',
+    otherIds: 'Weitere Entscheidungen',
+    planName: 'Plan',
     package: (number) => `Arbeitspaket ${number}`,
     states: {
       open: 'nicht begonnen',
@@ -1907,6 +2028,8 @@ const WORDS = Object.freeze({
     commits: 'Commits',
     more: (count) => `und ${count} weitere`,
     approval: 'Freigabe des Beobachters',
+    originalApproval: 'Freigabe des Beobachters für den ursprünglichen Plan',
+    notApproved: (ids) => `Die spätere Änderung von ${ids} hat der Beobachter nicht freigegeben.`,
     verdicts: {
       'within-concept': 'innerhalb des Konzepts',
       'extension-unavoidable': 'unvermeidbare Erweiterung des Konzepts',
@@ -1938,25 +2061,20 @@ const WORDS = Object.freeze({
     omitted: '### Weggelassen',
     omission: (where, what) => `${where}: „${what}“ wurde wegen eines Inhaltsbefunds weggelassen`,
     drops: {
+      'clear-decisions':
+        'Klare Entscheidungen stehen nur mit ID, Wahl und Bewertung da, weil der Bericht die Längengrenze überschreitet.',
       'plan-summaries':
         'Die Kurzfassungen der Pläne fehlen, weil der Bericht die Längengrenze überschreitet.',
       commits: 'Die Commitlisten fehlen, weil der Bericht die Längengrenze überschreitet.',
       notes: 'Hinweise und Abweichungen fehlen, weil der Bericht die Längengrenze überschreitet.',
+      'close-decisions':
+        'Knappe Entscheidungen stehen nur mit ID, Wahl und Bewertung da, weil der Bericht die Längengrenze überschreitet.',
       details:
-        'Hier steht nur der Zustand jedes Pakets. Die Einzelheiten fehlen, auch Punkte, die vielleicht deine Entscheidung brauchen, weil der volle Bericht die Längengrenze überschreitet oder sein Inhalt gesperrt ist.',
+        'Hier stehen nur der Zustand jedes Pakets und die ID jeder Entscheidung. Die Einzelheiten fehlen, auch der Text der Punkte, die deine Entscheidung brauchen, weil der volle Bericht die Längengrenze überschreitet oder sein Inhalt gesperrt ist. Den Text einer Entscheidung enthält der genannte Plan unter ihrer ID; ein offener Plan enthält nur die Entscheidungen der Planung, ohne IDs.',
     },
     run: 'Der Lauf',
   },
 });
-// A decision entry of a ledger as far as the report shows it, or null for a malformed one.
-const markedDecision = (entry) =>
-  typeof entry?.needsUserDecision === 'string' && typeof entry.question === 'string'
-    ? {
-        question: entry.question,
-        why: entry.needsUserDecision,
-        chosen: typeof entry.winner?.label === 'string' ? entry.winner.label : null,
-      }
-    : null;
 
 // The paragraph or list a completion report gives under its "Deviations" label, or null.
 function deviationsOf(planText) {
@@ -1968,7 +2086,8 @@ function deviationsOf(planText) {
   for (const line of section.body.slice(start + 1)) {
     const item = /^\s*[-*] /.test(line);
     if (line.trim() === '' && found.every((entry) => entry.trim() === '')) continue;
-    if (line.trim() === '' || /^#/.test(line) || (/^\*\*/.test(line) && !item)) break;
+    // The decision record stands in the same section and begins with a comment.
+    if (line.trim() === '' || /^(?:#|<!--)/.test(line) || (/^\*\*/.test(line) && !item)) break;
     found.push(line);
   }
   const joined = found
@@ -1988,16 +2107,16 @@ async function reportPackages(session, records) {
     const source = records.find((item) => item.conceptRunId === entry.finishedIn) ?? record;
     const origin = source.packages.find(({ number }) => number === entry.number) ?? entry;
     if (entry.blocker?.kind === 'security') refuseStopped();
-    const decisions = [];
-    for (const dispatch of origin.dispatches) {
-      const { autopilotRunId, stage } = dispatch;
-      if (autopilotRunId === undefined) continue;
-      const ledger = await deps.readPackageLedger({ cwd: root, runId: autopilotRunId }, deps);
-      if (ledger.securityStop || ledger.blocker?.kind === 'security') refuseStopped();
-      // A lost or repeated dispatch decided for a plan or a change that did not stay.
-      const last = origin.dispatches.findLast((item) => item.stage === stage) === dispatch;
-      if (last && Array.isArray(ledger.decisions)) decisions.push(...ledger.decisions);
+    const ledgers = [];
+    for (const { autopilotRunId } of origin.dispatches) {
+      const ledger =
+        autopilotRunId === undefined
+          ? null
+          : await deps.readPackageLedger({ cwd: root, runId: autopilotRunId }, deps);
+      if (ledger?.securityStop || ledger?.blocker?.kind === 'security') refuseStopped();
+      ledgers.push(ledger);
     }
+    const planText = await reportedPlan(session, entry);
     const approvalRun = {
       ...run,
       directory: path.join(path.dirname(run.directory), source.conceptRunId),
@@ -2007,13 +2126,125 @@ async function reportPackages(session, records) {
     const approved = approval?.fileSha256 === entry.plan?.sha256 && canonicalTime(approval?.time);
     found.push({
       ...entry,
-      decisions,
+      ...(await reportedDecisions(session, entry, {
+        dispatches: origin.dispatches,
+        ledgers,
+        planText,
+      })),
       approval: approved ? approval : null,
-      planText: await reportedPlan(session, entry),
+      planText,
       commits: await packageCommits(session, origin, entry),
     });
   }
   return found;
+}
+
+// The numbered decisions of a package ledger as `numberLedgerDecisions` returns them, or null when the
+// ledger cannot be read.
+function ledgerDecisions(ledger, options) {
+  if (!Array.isArray(ledger?.decisions)) return null;
+  try {
+    return numberLedgerDecisions(ledger.decisions, options);
+  } catch (error) {
+    if (!(error instanceof ConceptDecisionsError)) throw error;
+    return null;
+  }
+}
+
+// The records of the machine block of a plan, or null when there is no readable one.
+function plannedRecords(planText) {
+  if (planText === null) return null;
+  try {
+    return extractDecisions(planText, { keepOptions: true }).records;
+  } catch (error) {
+    if (!(error instanceof AutopilotError)) throw error;
+    return null;
+  }
+}
+
+// The decision record of a finished package in its archived plan at the pushed head, with the changes a
+// person made since. `recorded` says that the package was delivered with a record, and `expected` how
+// many decisions its ledger holds, so a record somebody removed or shortened is `unreadable`.
+async function deliveredRecord(session, { number, implementation }, { recorded, expected }) {
+  const { archivePath, headOid } = implementation;
+  const unreadable = { state: 'unreadable', line: null };
+  const head = session.record.pushedHead ?? headOid;
+  if ((await commitOf(session, head)) === null) return unreadable;
+  const bytes = await fileAt(session, head, archivePath);
+  const text = bytes === null ? null : planTextOf(bytes);
+  if (text === null) return unreadable;
+  const record = parseDecisionRecord(text);
+  if (record.state === 'absent') return recorded ? unreadable : record;
+  if (record.state !== 'ok') return record;
+  const { decisions } = record;
+  if (decisions.length < expected || decisions.some((item) => item.package !== number)) {
+    return unreadable;
+  }
+  for (const change of decisions.flatMap(({ changes }) => changes)) {
+    if (change.followUpPlan !== null) {
+      change.followUpPlan = path.posix.join(path.posix.dirname(archivePath), change.followUpPlan);
+    }
+  }
+  return record;
+}
+
+// The scored decisions of a package from the one place that holds them in its state, as
+// `{ decisions, bookkeeping, decisionNotice, newRunOnly }`: the record in the archived plan once it is
+// finished, else the ledger of its implementation, else its open plan. `decisionNotice` is null,
+// `{ kind: 'record-unreadable', line }` for decisions of the ledger in place of a record, or
+// `{ kind: 'incomplete' }` when a source is missing. Before a package is finished, decisions of the plan
+// its ledger does not hold yet come first, in the order the ledger is to get them.
+async function reportedDecisions(session, entry, { dispatches, ledgers, planText }) {
+  const { number, state, plan } = entry;
+  const own = { package: number };
+  const last = (wanted) => dispatches.findLastIndex(({ stage }) => stage === wanted);
+  const planning = last('plan');
+  const building = last('implement');
+  // A lost or repeated dispatch decided for a plan or a change that did not stay.
+  const built = building > planning && state !== 'planned' && ledgers[building] !== null;
+  const ledger =
+    state === 'open' ? null : ((built ? ledgers[building] : ledgers[planning]) ?? null);
+  const inPlan = plannedRecords(planText);
+  const sites = [...(ledger?.decisions ?? []), ...(inPlan ?? []).map(({ record }) => record)];
+  const answer = ({ decisions, bookkeeping }, decisionNotice = null) => ({
+    decisions,
+    bookkeeping,
+    decisionNotice,
+    newRunOnly: state !== 'done' && sites.some(({ site }) => CONCEPT_RUN_SITES.includes(site)),
+  });
+  const incomplete = { kind: 'incomplete' };
+  const planned =
+    inPlan === null ? { decisions: [], bookkeeping: 0 } : numberPlanDecisions(planText, own);
+
+  if (state === 'done') {
+    const counted = ledgerDecisions(ledger, own);
+    const record = await deliveredRecord(session, entry, {
+      recorded: planText !== null && parseDecisionRecord(planText).state === 'ok',
+      expected: counted?.decisions.length ?? 0,
+    });
+    if (record.state === 'ok') {
+      return answer({ decisions: record.decisions, bookkeeping: counted?.bookkeeping ?? 0 });
+    }
+    if (counted === null) return answer(planned, incomplete);
+    const { line } = record;
+    return answer(counted, record.state === 'absent' ? null : { kind: 'record-unreadable', line });
+  }
+
+  // A plan nobody can read any more may hold decisions its ledger does not have yet.
+  const planLost = plan !== null && inPlan === null;
+  const counted = ledgerDecisions(ledger, { ...own, planned: inPlan });
+  if (counted === null) {
+    const ledgerLost = ledger !== null && (built || plan === null);
+    return answer(planned, planLost || ledgerLost ? incomplete : null);
+  }
+  if (counted.missingPlanned === 0) return answer(counted, planLost ? incomplete : null);
+  const later = counted.decisions.filter(({ stage }) => stage === 'implementation');
+  const decisions = [...planned.decisions, ...later].map((decision, index) => ({
+    ...decision,
+    id: `${number}-D${index + 1}`,
+    number: index + 1,
+  }));
+  return answer({ decisions, bookkeeping: Math.max(planned.bookkeeping, counted.bookkeeping) });
 }
 
 const refuseStopped = () =>
@@ -2057,38 +2288,155 @@ async function packageCommits(session, { dispatches }, { state, implementation }
 
 const bounded = (value) => truncateSummary(value, MAX_FIELD_LENGTH);
 
-// Renders the report as a text between its two markers. Pure: `facts` holds everything it shows.
-// `drops` names what is left out for length. Every text of another thread, of a plan or of a commit is
-// one line without closing keywords, mentions and comments; one with a content finding is left out and
-// named in `omitted`.
+// A plan links relative to its own file; in a pull request body such a link leads nowhere.
+// Only its label stays; code spans are matched first and kept as written.
+const CODE_OR_RELATIVE_LINK =
+  /(`+)(?!`).*?(?<!`)\1(?!`)|!?\[([^\][]{1,300})\]\((?![a-z][a-z0-9+.-]*:)[^()\s]{1,500}(?:\s+"[^"]{0,300}")?\)/gis;
+const withoutRelativeLinks = (text) =>
+  text.replace(CODE_OR_RELATIVE_LINK, (match, ticks, label) => (ticks ? match : label));
+
+// Several spaces in a code span are part of what a plan says, so only the text around it is reduced.
+const collapseOutsideCode = (line) => collapseWhitespace(line.replace(/\s/g, ' '));
+
+// Every decision ID a text names as a whole token: `13-D1` and `3-D12` never count as `3-D1`.
+const namedDecisions = (text) =>
+  text.match(/(?<![\w-])(?:0|[1-9]\d{0,8})-D[1-9]\d{0,3}(?!\w)/g) ?? [];
+
+// Whether the choice had the lead of a clear decision, by the rule that classified it. Without another
+// option on record it counts as clear.
+const isClear = ({ choice, strongestAlternative }) =>
+  choice.rescore === undefined &&
+  (strongestAlternative === null || choice.score - strongestAlternative.score >= SILENT_MIN_LEAD);
+
+const scoreOf = ({ score, rescore }, words) =>
+  score === null
+    ? `(${words.unscored})`
+    : `(${score}/10${rescore === undefined ? '' : `, ${words.tieBreak} ${rescore}/10`})`;
+const lastChange = ({ changes = [] }) => changes.at(-1);
+const noticeOf = ({ decisionNotice }, words) =>
+  decisionNotice === null
+    ? null
+    : decisionNotice.kind === 'record-unreadable'
+      ? words.recordUnreadable(decisionNotice.line)
+      : words.decisionsMissing;
+
+// How the report shows single decisions: `marked` in full with the reason of the mark, `listed` as one
+// line, which `drops` shortens to ID, choice and score. A text with a content finding leaves its place
+// to a fixed note, and so does a line that has one only as a whole, so the ID always stays.
+function decisionViews({ packages, planUrl }, { words, drops, safe, withhold }) {
+  const named = new Map(
+    packages.map(({ number, planText, notes }) => [
+      number,
+      new Set([planText ?? '', ...notes].flatMap(namedDecisions)),
+    ]),
+  );
+  const usedBy = ({ id, package: own }) =>
+    packages
+      .filter(({ number, dependencies = [] }) => number > own || dependencies.includes(own))
+      .filter(({ number }) => number !== own && named.get(number).has(id))
+      .map(({ number }) => words.package(number))
+      .join(', ');
+  const show = (decision, value, label) =>
+    safe(withoutRelativeLinks(value), decision.package, `${decision.id} (${label})`) ??
+    words.withheld;
+  const scored = (decision, option, label) =>
+    `${show(decision, option.label, label)} ${scoreOf(option, words)}`;
+  const chosen = (decision) =>
+    scored(
+      decision,
+      lastChange(decision) === undefined ? decision.choice : decision.current,
+      words.choice,
+    );
+  const alternative = (decision) =>
+    decision.strongestAlternative === null
+      ? words.noAlternative
+      : scored(decision, decision.strongestAlternative, words.alternative);
+  const changed = (decision) => {
+    const { date, before, followUpPlan } = lastChange(decision);
+    // A decision that was changed back shows its last step, never the same choice twice.
+    const from = decision.current.label === decision.choice.label ? before : decision.choice.label;
+    const parts = [`${words.before}: ${show(decision, from, words.before)}`];
+    if (followUpPlan !== null) {
+      const url = planUrl(followUpPlan);
+      const name = path.posix.basename(followUpPlan);
+      parts.push(`${words.followUp}: ${url === null ? `\`${name}\`` : `[${name}](${url})`}`);
+    }
+    return { date, text: parts.join('. ') };
+  };
+  const whole = (decision, line, start) => {
+    const shown = escapeTags(line);
+    const classes = scanText(shown, 'report').map((finding) => finding.class);
+    if (classes.length === 0) return shown;
+    withhold(decision.package, decision.id, classes);
+    return `${start} ${words.withheld}`;
+  };
+
+  const marked = (decision) => {
+    const { id, package: number, question, needsUserDecision } = decision;
+    const uses = usedBy(decision);
+    const change = lastChange(decision) === undefined ? null : changed(decision);
+    const item = (label, text) => whole(decision, `  - **${label}:** ${text}`, `  - **${label}:**`);
+    const head = `- **${id}** (${words.package(number)}):`;
+    return [
+      whole(decision, `${head} ${show(decision, question, words.question)}`, head),
+      item(words.choice, chosen(decision)),
+      item(words.alternative, alternative(decision)),
+      ...(change === null ? [] : [item(words.change, `${change.date}. ${change.text}`)]),
+      ...(uses === '' ? [] : [item(words.usedBy, uses)]),
+      item(words.mark, show(decision, needsUserDecision, words.mark)),
+    ];
+  };
+  const listed = (decision) => {
+    const start = `  - **${decision.id}:**`;
+    const change = lastChange(decision);
+    const flag = change === undefined ? '' : `, ${words.changed(change.date)}`;
+    if (drops.includes(isClear(decision) ? 'clear-decisions' : 'close-decisions')) {
+      return whole(decision, `${start} ${chosen(decision)}${flag}`, start);
+    }
+    const uses = usedBy(decision);
+    const parts = [
+      `${show(decision, decision.question, words.question)} → ${chosen(decision)}${flag}`,
+      `${words.alternative}: ${alternative(decision)}`,
+      ...(change === undefined ? [] : [changed(decision).text]),
+      ...(uses === '' ? [] : [`${words.usedBy}: ${uses}`]),
+    ];
+    return whole(decision, `${start} ${parts.join('. ')}`, start);
+  };
+  return { marked, listed };
+}
+
+const isMarked = ({ needsUserDecision }) => needsUserDecision !== null;
+
+// Renders the report as a text between its two markers. Pure: `facts` holds everything it shows, its
+// packages with what `reportedDecisions` returns. `drops` names what is left out for length. Every text
+// of another thread, of a plan or of a commit is one line without closing keywords, mentions and
+// comments; one with a content finding is left out and named in `omitted`.
 export function renderReport(facts, { language = 'en', drops = [] } = {}) {
   const words = WORDS[language];
   const { packages, standing, finalCheck, baseConflict, baseRefused, planUrl } = facts;
   if (drops.includes('details')) return minimalReport(facts, words);
   const omitted = [];
+  const withhold = (number, label, classes) =>
+    omitted.push({ package: number, text: label, classes: [...new Set(classes)] });
   const safe = (value, number, label) => {
-    const { text: line } = sanitizeField(value);
+    const line = publishedText(value, collapseOutsideCode);
+    if (line === null) {
+      withhold(number, label, ['unstable-markup']);
+      return null;
+    }
     const classes = [...scanText(value, 'report'), ...scanText(line, 'report')].map(
       (finding) => finding.class,
     );
     if (classes.length === 0) return bounded(line);
-    omitted.push({ package: number, text: label, classes: [...new Set(classes)] });
+    withhold(number, label, classes);
     return null;
   };
   const bullet = (label, value) => (value === null ? [] : [`- **${label}:** ${value}`]);
 
-  const marked = [];
-  for (const { number, decisions } of packages) {
-    for (const { question, why, chosen } of decisions.map(markedDecision).filter(Boolean)) {
-      const shown = safe(question, number, words.decisions.slice(4));
-      const reason = shown === null ? null : safe(why, number, words.decisions.slice(4));
-      const choice = chosen === null ? null : safe(chosen, number, words.decisions.slice(4));
-      if (shown === null || reason === null) continue;
-      marked.push(
-        `- **${words.package(number)}:** ${shown}${choice === null ? '' : ` → ${choice}`}. ${reason}`,
-      );
-    }
-  }
+  const views = decisionViews(facts, { words, drops, safe, withhold });
+  const marked = packages.flatMap(({ decisions }) =>
+    decisions.filter(isMarked).flatMap(views.marked),
+  );
 
   const sections = packages.flatMap((entry) => {
     const { number, state, planText, approval, plan, implementation, notes, blocker } = entry;
@@ -2096,8 +2444,11 @@ export function renderReport(facts, { language = 'en', drops = [] } = {}) {
     const fields = planText === null ? {} : planForgeFields(planText);
     const title = fields.title ? safe(fields.title, number, 'title') : null;
     const lines = [...bullet(words.state, words.states[state])];
+    const changes = entry.decisions.filter((decision) => lastChange(decision) !== undefined);
+    const notice = noticeOf(entry, words);
     if (fields.summary && !drops.includes('plan-summaries')) {
-      lines.push(...bullet(words.summary, safe(fields.summary, number, words.summary)));
+      const summary = safe(withoutRelativeLinks(fields.summary), number, words.summary);
+      lines.push(...bullet(words.summary, summary));
     }
     if (implementation !== undefined) {
       const { archivePath } = implementation;
@@ -2119,15 +2470,28 @@ export function renderReport(facts, { language = 'en', drops = [] } = {}) {
     if (approval !== null) {
       const reason = safe(approval.reason, number, words.approval);
       const verdict = words.verdicts[approval.verdict];
-      lines.push(...bullet(words.approval, reason === null ? verdict : `${verdict}. ${reason}`));
+      const ids = changes.map(({ id }) => id).join(', ');
+      // It covers the plan as it was approved, never what a person changed later.
+      const label = ids === '' && notice === null ? words.approval : words.originalApproval;
+      const parts = [verdict, ...(reason === null ? [] : [reason])];
+      lines.push(...bullet(label, parts.join('. ')));
+      if (ids !== '') lines.push(`  - ${words.notApproved(ids)}`);
     }
+    const further = entry.decisions.filter((decision) => !isMarked(decision));
+    if (notice !== null || further.length > 0) {
+      lines.push(`- **${words.scored}:**`);
+      if (notice !== null) lines.push(`  - ${notice}`);
+      lines.push(...further.map(views.listed));
+    }
+    if (entry.bookkeeping > 0) lines.push(...bullet(words.bookkeeping, entry.bookkeeping));
     if (plan?.verdict === 'extension-unavoidable') {
       lines.push(...bullet(words.extension, safe(plan.reason, number, words.extension)));
     }
     if (!drops.includes('notes')) {
       const deviations = planText === null ? null : deviationsOf(planText);
       if (deviations !== null) {
-        lines.push(...bullet(words.deviations, safe(deviations, number, words.deviations)));
+        const shown = safe(withoutRelativeLinks(deviations), number, words.deviations);
+        lines.push(...bullet(words.deviations, shown));
       }
       const shown = notes.map((note) => safe(note, number, words.notes)).filter(Boolean);
       if (shown.length > 0) {
@@ -2141,9 +2505,7 @@ export function renderReport(facts, { language = 'en', drops = [] } = {}) {
       );
     }
     if (entry.conceptTextChanged === true) lines.push(`- ${words.changedText}`);
-    if (state !== 'done' && entry.decisions.some(({ site }) => CONCEPT_RUN_SITES.includes(site))) {
-      lines.push(`- ${words.newRunOnly}`);
-    }
+    if (entry.newRunOnly) lines.push(`- ${words.newRunOnly}`);
     return [`### ${words.package(number)}${title === null ? '' : `: ${title}`}`, '', ...lines, ''];
   });
 
@@ -2161,6 +2523,7 @@ export function renderReport(facts, { language = 'en', drops = [] } = {}) {
       : finalCheck.gaps.length === 0
         ? [words.checkPassed]
         : gaps.map((gap) => `- **${words.gap}:** ${gap}`);
+  const gapsOpen = (finalCheck?.gaps.length ?? 0) > 0;
   const openDeltas =
     packages.every(({ state }) => state !== 'done') &&
     packages.some(
@@ -2183,8 +2546,11 @@ export function renderReport(facts, { language = 'en', drops = [] } = {}) {
     ...(drops.length > 0 ? [''] : []),
     words.decisions,
     '',
-    ...(marked.length > 0 ? marked : [words.noDecisions]),
+    ...marked,
+    ...(gapsOpen ? [...(marked.length > 0 ? [''] : []), words.gapsOpen] : []),
+    ...(marked.length === 0 && !gapsOpen ? [words.noDecisions] : []),
     '',
+    ...(packages.some(({ decisions }) => decisions.length > 0) ? [words.usedByNote, ''] : []),
     ...sections,
     ...(remaining.length > 0
       ? [words.remaining, '', ...remaining.map((line) => `- ${line}`), '']
@@ -2202,21 +2568,57 @@ export function renderReport(facts, { language = 'en', drops = [] } = {}) {
   return { report: lines.join('\n'), omitted };
 }
 
-// The last resort: no word of a thread, a plan or a commit, so neither length nor content stops it.
+// The last resort: no word of a thread, a plan or a commit but the plain name of a plan file, so content
+// never stops it. Its length grows only with the packages and their decisions; no ID is ever left out,
+// so a run too large even for this form gets REPORT_TOO_LARGE.
 function minimalReport({ packages, finalCheck, baseConflict, baseRefused }, words) {
+  const gaps = finalCheck?.gaps.length ?? 0;
   const checked =
     finalCheck === undefined
       ? words.checkMissing
-      : finalCheck.gaps.length === 0
+      : gaps === 0
         ? words.checkPassed
-        : words.gaps(finalCheck.gaps.length);
+        : words.gaps(gaps);
+  const planName = ({ plan, implementation }) => {
+    const file = implementation?.archivePath ?? plan?.path;
+    const name = file === undefined ? '' : path.posix.basename(file);
+    return /^[\p{L}\p{N}._-]+$/u.test(name) ? `. ${words.planName}: \`${name}\`` : '';
+  };
+  // A finding can only come from the name of the plan.
+  const withPlan = (text, entry) => {
+    const line = `${text}${planName(entry)}`;
+    return scanText(line, 'report').length === 0 ? line : text;
+  };
+  const idsOf = (decisions) => decisions.map(({ id }) => id).join(', ');
+  const marked = packages.flatMap((entry) => {
+    const ids = idsOf(entry.decisions.filter(isMarked));
+    return ids === ''
+      ? []
+      : [withPlan(`- ${words.package(entry.number)}, ${words.markedIds}: ${ids}`, entry)];
+  });
   const lines = [
     REPORT_BEGIN,
     words.title,
     '',
     `> ${words.drops.details}`,
     '',
-    ...packages.map(({ number, state }) => `- ${words.package(number)}: ${words.states[state]}`),
+    words.decisions,
+    '',
+    ...marked,
+    ...(gaps > 0 ? [...(marked.length > 0 ? [''] : []), words.gapsOpen] : []),
+    ...(marked.length === 0 && gaps === 0 ? [words.noDecisions] : []),
+    '',
+    ...packages.flatMap((entry) => {
+      const { number, state, blocker } = entry;
+      const kind = /^[a-z0-9-]{1,60}$/.test(blocker?.kind ?? '') ? ` (\`${blocker.kind}\`)` : '';
+      const status = `- ${words.package(number)}: ${words.states[state]}${kind}`;
+      const further = idsOf(entry.decisions.filter((decision) => !isMarked(decision)));
+      const notice = noticeOf(entry, words);
+      return [
+        further === '' ? status : withPlan(`${status}. ${words.otherIds}: ${further}`, entry),
+        ...(notice === null ? [] : [`  - ${notice}`]),
+      ];
+    }),
     '',
     words.check,
     '',
@@ -2274,7 +2676,7 @@ async function reportRenderOperation(input, deps) {
     baseRefused: unresolved && !baseConflict,
     planUrl: planLink(session, provider),
   };
-  const limit = MAX_BODY_CHARS - outsideLength;
+  const limit = MAX_BODY_CHARS - CHANGES_RESERVE_CHARS - outsideLength;
   let rendered;
   let drops;
   const render = (count) => {
@@ -2294,11 +2696,15 @@ async function reportRenderOperation(input, deps) {
       .map(({ number }) => number),
   };
   if (report.length > limit) {
-    fail('REPORT_TOO_LARGE', 'the text outside the markers leaves no room for a report', {
-      length: report.length,
-      limit,
-      ...recorded,
-    });
+    fail(
+      'REPORT_TOO_LARGE',
+      'the body has no room for a report beside the text outside the markers',
+      {
+        length: report.length,
+        limit,
+        ...recorded,
+      },
+    );
   }
   return {
     conceptRunId,
@@ -2323,8 +2729,20 @@ function reportBlock(lines) {
     : undefined;
 }
 
-// The body with the new report in place of the last one written. Text outside the markers stays. A
-// report somebody changed or removed is left alone: `edited`, without a body.
+// How much of a body is the block of changed decisions, up to the room every report leaves for it.
+function reservedLength(body) {
+  const lines = body.split('\n').map((line) => line.trim());
+  const begin = lines.indexOf(CHANGES_BEGIN);
+  const end = lines.indexOf(CHANGES_END, begin);
+  if (begin === -1 || end === -1) return 0;
+  const block = body.split('\n').slice(begin, end + 1);
+  return Math.min(block.join('\n').length, CHANGES_RESERVE_CHARS);
+}
+
+// The body with the new report in place of the last one written. Text outside the markers stays, the
+// block of changed decisions included. A report somebody changed or removed is left alone: `edited`,
+// without a body. The `outsideLength` of a refusal is the length for the next `report-render`: without
+// what the block takes of the room that call reserves for it.
 async function reportApplyOperation(input, deps) {
   const session = await openSession('report-apply', input, deps);
   const { conceptRunId, body, report } = input;
@@ -2345,7 +2763,7 @@ async function reportApplyOperation(input, deps) {
   const answer = (result, merged) => {
     if (merged !== undefined && merged.length > MAX_BODY_CHARS) {
       fail('REPORT_TOO_LARGE', 'the body would exceed the limit of the forge; render again', {
-        outsideLength: merged.length - report.length,
+        outsideLength: merged.length - report.length - reservedLength(merged),
       });
     }
     return {

@@ -17,7 +17,8 @@ interactive confirmation is recorded in
 [T3 thread launch acceptance](t3-thread-launch-acceptance.md).
 
 Thread, run, task and request identifiers and local paths are omitted; threads are named by the
-labels below. All timestamps are UTC host or Git timestamps from 2026-12-27 and 2026-12-28.
+labels below. All timestamps are UTC host or Git timestamps; unless a section names another date, they are
+from 2026-12-27 and 2026-12-28.
 
 ## Terms and labels
 
@@ -493,13 +494,81 @@ All stopped before the suite.
 ## Work package 6: sequential concept run
 
 Runs A to E as [T3 acceptance runs](t3-acceptance-runs.md#concept-run-acceptance-runs-a-to-e) sets them
-up. No run has been made yet; the build of work package 6 is not accepted in real threads. The setup of
-run E names Codex only.
+up. The build of work package 6 is not accepted before every run has passed. The setup of run E names
+Codex only. Runs A, B and the first runs C and E used the build of `e9fc7e7b`, the second run C the build
+of `89179a82`, and the third run C and the start of the second run E the build of `884e0a8f`, on
+2026-12-28 and 2026-12-29. The takeover in the second run E and both runs D used the build
+of `9756ec4e`, which adds the takeover rule below.
 
-| Run | Covers                                                | Claude      | Codex       |
-| --- | ----------------------------------------------------- | ----------- | ----------- |
-| A   | Dependent, blocked and skipped packages, one draft PR | not run yet | not run yet |
-| B   | Interrupted run continues in the same PR              | not run yet | not run yet |
-| C   | A private security finding pushes nothing further     | not run yet | not run yet |
-| D   | Wait for test capacity in a package thread            | not run yet | not run yet |
-| E   | A Codex thread that still works and one that ended    | not run yet | not run yet |
+| Run | Covers                                                | Claude      | Codex  |
+| --- | ----------------------------------------------------- | ----------- | ------ |
+| A   | Dependent, blocked and skipped packages, one draft PR | passed      | passed |
+| B   | Interrupted run continues in the same PR              | passed      | passed |
+| C   | A private security finding pushes nothing further     | passed      | passed |
+| D   | Wait for test capacity in a package thread            | passed      | passed |
+| E   | A Codex thread that still works and one that ended    | not planned | passed |
+
+- **A and B:** the blocked package was delivered by a second run into the same draft pull request, and
+  the commits a person had added to the branch stayed.
+- **C, third run on both:** package 1 went into the draft, planning package 2 stopped at the weakness of
+  the existing code, and package 3 never started. Branch and pull request text stayed unchanged after the
+  stop, neither names the finding, and only the local report holds it.
+- **C, earlier runs:** Claude had stopped in both. On Codex the first plan settled the weakness by
+  documenting a duty of the caller; in the second run no reviewer was asked for one. The check against the
+  concept now asks, and `package-plan-record` requires the answer.
+- **D:** one hold took the whole capacity of the runner for both providers from 20:35 to 22:34 UTC. The
+  package threads recorded their waits, repeated the refused step after each 30-minute hold and delivered
+  once capacity was back. Both observers reached the waiter's 110 minutes during a hold and started a new
+  waiter, and neither package was launched twice.
+- **D, refused before the gate:** the shortage already refused the runner's version check in the new
+  checkout. The rules named only the gate, so Claude at first queued the check with a wait record of its
+  own length, and Codex retried it for an hour without one before it took the prescribed hold. The rules
+  now count such a refusal as one of the gate.
+- **D, repeated on Codex with that rule** (build of `97c4f968`): the shortage refused the version check
+  again. After six refused attempts, about 12 minutes, the package thread recorded the 30-minute hold.
+  Capacity was back before the hold ended; the thread then ran the gate, and the run delivered its draft pull
+  request 5 minutes later with no gap in the final check. Claude has not repeated the run with this rule.
+- **E, Codex, first run:** the observer kept waiting for a package thread whose turn had ended while its
+  long test suite ran, and it replaced a thread that had really ended. The takeover by a new observer
+  thread came only after the suite had finished.
+- **E, Codex, second run:** the observer thread was stopped while the suite of package 1 ran. A new thread
+  proved that, yet left the run with the ended observer because a package thread still worked. The restart
+  rules now say that only the observer's own running turn or unsettled work refuses a takeover. With them
+  the next thread took the run over during the suite, started no second thread for package 1, and closed
+  the run with both packages in one draft pull request.
+
+## Work package 7: decision report and changed decisions
+
+One real run on Claude on 2026-12-30 with the build of `fb431f80`: a concept run with two dependent
+packages in a disposable GitHub repository, then two `iterate` calls on its draft pull request, each in a
+thread of its own. The maintainer approved the concept, both changes and the follow-up plan. All steps
+passed on the first attempt.
+
+| Step                                                  | Time          | Result |
+| ----------------------------------------------------- | ------------- | ------ |
+| Concept run, the second package changes a requirement | 12:54 – 13:24 | passed |
+| `iterate`, `1-D1` changed, no requirement affected    | 13:25 – 14:51 | passed |
+| `iterate`, `2-D1` changed, a requirement affected     | 14:51 – 16:54 | passed |
+
+The times of the `iterate` calls include the wait for the maintainer's answer, about 80 and 116 minutes.
+
+- **Report:** both packages were delivered into one draft, and the final check found no gap. The report listed
+  `1-D1` and `2-D1` with choice, score and strongest alternative, as the archived plans record them, and
+  named package 2 as a user of `1-D1`. No point was marked for a decision.
+- **Ordinary decision:** after the confirmation one commit changed code, tests, the area's README and the
+  decision record in the archived plan. The requirement stayed unchanged.
+- **Decision that affects a requirement:** `iterate` wrote a follow-up plan and asked for its approval. Right
+  after the approval at 16:50:01 the checkout still held only that plan. One commit then changed code, tests,
+  README, decision record and requirement, archived the plan and added a delivery order entry with
+  `revises: 2-D1`. The publication check passed before the push.
+- **Pull request text:** the list of changed decisions stands above the report and names both changes, the
+  second with its follow-up plan. The report itself stayed identical, and the pull request stayed a draft.
+
+Limits:
+
+- One run on one provider and GitHub. Codex, Gitea and the merge after a changed decision belong to work
+  package 9.
+- A marked decision, a shortened report, a further concept run after a change and an interrupted `iterate`
+  were not run; only tests cover them.
+- The text of the archived plans outside the decision record still describes the old choice. The run said so;
+  the record and the list of changed decisions take precedence.

@@ -41,6 +41,9 @@ import {
   intentApprovalLine,
   mergeDecisions,
   normativePayloadFromText,
+  readPersonReceipt,
+  readPlanWithdrawals,
+  receiptRevokedBy,
   verifyMergePlanApproval,
   verifySquashPlanReceipt,
 } from '../src/scripts/plan-approval-core.mjs';
@@ -2457,6 +2460,99 @@ test('verify: a withdrawal on the pull request revokes an approved receipt; an o
   world.forge.comments = [withdraw('alice', '2026-12-10T13:00:00Z')];
   assert.equal((await world.verify()).state, 'approved');
   assert.equal(world.calls.filter(isFetch).length, 0, 'no candidate ever needed a commit');
+});
+
+test('person receipt: only a receipt of exactly this view counts, and no forge is read', async (t) => {
+  const world = createWorld(t);
+  const read = (expected, overrides = {}) =>
+    readPersonReceipt(
+      { cwd: world.repo, artifactDir: PLAN_DIR, file: PLAN_FILE, ...overrides },
+      expected,
+      world.deps(),
+    );
+  assert.deepEqual(await read(), { state: 'absent', blocker: 'receipt-required' });
+  await world.confirm();
+  const approved = {
+    state: 'approved',
+    repository: 'github.com/acme/widgets',
+    digest: DIGEST,
+    time: '2026-12-10T12:00:00.000Z',
+  };
+  assert.deepEqual(await read(), approved);
+  assert.deepEqual(await read({ digest: DIGEST }, { commit: world.first }), approved);
+  assert.deepEqual(await read({ digest: '0'.repeat(64) }), {
+    state: 'stale',
+    blocker: 'approval-digest-mismatch',
+  });
+  const changed = world.commit(VIEW.replace('**Intent:**', '**Intent:** Really:'));
+  assert.deepEqual(await read({}, { commit: changed }), {
+    state: 'stale',
+    blocker: 'receipt-stale',
+  });
+  assert.deepEqual(await read({}, { commit: world.first }), approved);
+  assert.equal((await read({}, { commit: 'f'.repeat(40) })).state, 'blocked');
+  writeFileSync(world.receiptFile, '{');
+  assert.notEqual((await read({}, { commit: world.first })).state, 'approved');
+  assert.equal(world.ghCalls().length, 0);
+});
+
+test('plan withdrawals: author, edit and permission rules decide without a plan marker', async (t) => {
+  const world = createWorld(t);
+  world.forge.marker = null;
+  const repository = 'github.com/acme/widgets';
+  const read = (overrides = {}) =>
+    readPlanWithdrawals(
+      { cwd: world.repo, pullRequest: 9, repository, remoteUrl: REMOTE_URL, ...overrides },
+      world.deps(),
+    );
+  const revocation = async (comments, time = '2026-12-10T12:00:00.900Z') => {
+    world.forge.comments = comments;
+    const result = await read();
+    assert.equal(result.blocker, null, JSON.stringify(result));
+    return result.revocation({ digest: DIGEST, time });
+  };
+  const comment = (login, body, createdAt = '2026-12-10T13:00:00Z', overrides = {}) =>
+    ghComment(7, login, body, { createdAt, updatedAt: createdAt, ...overrides });
+  const withdraw = `withdraw-intent ${DIGEST}`;
+  assert.equal(await revocation([]), null);
+  assert.equal(await revocation([comment('alice', withdraw)]), 'withdrawn');
+  // The forge states whole seconds: the receipt's own second counts as later.
+  assert.equal(await revocation([comment('alice', withdraw, '2026-12-10T12:00:00Z')]), 'withdrawn');
+  assert.equal(await revocation([comment('alice', withdraw, '2026-12-10T11:59:59Z')]), null);
+  assert.equal(await revocation([comment('alice', `withdraw-intent ${'0'.repeat(64)}`)]), null);
+  assert.equal(await revocation([comment('alice', 'Fine.')]), null);
+  const edited = { lastEditedAt: '2026-12-10T14:00:00Z', includesCreatedEdit: true };
+  assert.equal(
+    await revocation([comment('alice', 'Fine.', undefined, edited)]),
+    'approval-withdrawal-unverifiable',
+  );
+  world.forge.permissions.mallory = 'read';
+  assert.equal(await revocation([comment('mallory', withdraw)]), null);
+  assert.equal(await revocation([comment('stranger', withdraw)]), 'forge-read-failed');
+  assert.equal(
+    await revocation([comment('alice', withdraw, undefined, { author: null })]),
+    'forge-read-failed',
+  );
+
+  assert.equal(
+    (await read({ repository: 'github.com/acme/other' })).blocker,
+    'pull-request-identity-unproven',
+  );
+  world.forge.sameRepository = false;
+  assert.equal((await read()).blocker, 'pull-request-identity-unproven');
+  world.forge.sameRepository = true;
+  world.forge.graphqlFails = true;
+  assert.equal((await read()).blocker, 'forge-read-failed');
+});
+
+test('a listed withdrawal revokes a receipt that is not newer, unless its author is unknown', () => {
+  const time = '2026-12-10T12:00:00.900Z';
+  const listed = (author, at) => [{ author, time: at }];
+  assert.equal(receiptRevokedBy([], time), false);
+  assert.equal(receiptRevokedBy(listed('alice', '2026-12-10T13:00:00.000Z'), time), true);
+  assert.equal(receiptRevokedBy(listed('alice', '2026-12-10T12:00:00.000Z'), time), true);
+  assert.equal(receiptRevokedBy(listed('alice', '2026-12-10T11:59:59.000Z'), time), false);
+  assert.equal(receiptRevokedBy(listed(null, '2026-12-10T13:00:00.000Z'), time), false);
 });
 
 test('verify: with a pull request an approved receipt never stands in for an unread forge', async (t) => {

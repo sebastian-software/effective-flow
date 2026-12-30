@@ -1622,3 +1622,17 @@ test('the check against the concept is one deep site that never moves down', () 
     /start one new read-only sub-agent[\s\S]{0,700}<!-- spawn-site:concept-plan-check\/review -->/,
   );
 });
+
+// Invariant: the weakness check of an issue plan is as deep on the flat route as on the native one,
+// and neither site moves down.
+test('both sites of the weakness check of an issue plan are deep and never move down', () => {
+  for (const id of ['issue-weakness-check/review', 'issue-buddy-flat-planning/weakness-check']) {
+    const site = spawnSites().find((entry) => entry.id === id);
+    assert.ok(site, `missing spawn site ${id}`);
+    assert.deepEqual(
+      site.clauses.map(({ tier }) => tier),
+      ['deep'],
+    );
+    assert.equal(site.downAllowed, false);
+  }
+});

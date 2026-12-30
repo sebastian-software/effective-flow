@@ -711,13 +711,13 @@ const flatRecovery = recovery.replace(/\s+/g, ' ');
 // selected by its explicit discriminator: the adoption (`plan-pr-continuation` or
 // `partial-diff-resume`) and the partial-diff release to `cleanup-ready`. The only other exit, the
 // claim of a stopped `merge-gate` record, has its own row, only inside `cleanup apply`.
-test('the state machine names the resume adoption and the partial-diff release', () => {
+test('the state machine names every adoption and the partial-diff release', () => {
   const rows = lifecycle.split('\n').filter((line) => line.startsWith('| `aborted` or `failed`'));
   assert.equal(rows.length, 2, 'aborted or failed has exactly the adoption and the release row');
   assert.match(
     rows[0],
-    /`active` \(adoption\)[^\n]*`adoption` `plan-pr-continuation` or `partial-diff-resume`/,
-    'the adoption row names both adoption modes',
+    /`active` \(adoption\)[^\n]*`adoption` `plan-pr-continuation`, `partial-diff-resume` or `iterate-continuation`, the last also from `active` with `ownerEnded: true`, the person's word, and that owner's `expectedSessionId`/,
+    'the adoption row names every adoption mode and the one that also takes an active record',
   );
   assert.match(
     rows[1],

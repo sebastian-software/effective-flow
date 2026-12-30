@@ -2,11 +2,32 @@
 // next reserves one assignment; bind records its task; accept consumes exactly that wake.
 // The parent sees only project(). Findings, classifier results and lineage stay in this file
 // and guarded runtime artifacts. No result or error copies worker text to the parent.
+//
+// A weakness in existing code that a leaf reports ends the planning of the issue. `write-findings`
+// records it through `planning-check-record` before anything of the result is stored, and the
+// findings file then holds only the fixed payload `stopped`. The pass record is the one source of
+// that stop: `accept` and `next` read it before every check of the leaf, its return or its files.
+// The phase `weakness-check` asks for such a weakness once more on the finished plan; only its
+// recorded result leads to `complete`.
+//
+// Lock order: `write-findings` holds the checkpoint lock while `planning-check-record` takes the
+// Issue Buddy mutex. No holder of that mutex ever takes a checkpoint lock.
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { classifyDecision, DECISION_CAP } from './autopilot-core.mjs';
+import { executeOperation as issueBuddy } from './issue-buddy-core.mjs';
+import {
+  issueQuoteValid,
+  PlanningCheckError,
+  planningChecksValid,
+  planningCheckState,
+  planningStopOf,
+  quoteTextValid,
+  validateFinding,
+} from './planning-check-core.mjs';
+import { INVOCATION_PREFIXES, REPORT_LANGUAGES } from './review-report-render.mjs';
 import {
   assertDirectoryChain,
   atomicWrite,
@@ -63,6 +84,7 @@ export const FLAT_PHASES = Object.freeze([
   'deep',
   'deep-queue',
   'finish',
+  'weakness-check',
   'complete',
   'stopped',
 ]);
@@ -86,6 +108,7 @@ const ROLES = Object.freeze({
   deep: 'flat-deep-review',
   'deep-queue': 'flat-seal-queue',
   finish: 'flat-integrate',
+  'weakness-check': 'flat-weakness-check',
 });
 const SPECIALISTS = Object.freeze(['effective-product', 'effective-web', 'effective-engineering']);
 const SPECIALIST_SITES = Object.freeze({
@@ -103,9 +126,17 @@ export const FLAT_SITES = Object.freeze([
   'dispatch-uncertain',
   'complete',
   'pass-stop',
+  'security-stop',
 ]);
 const JUDGMENTS = ['continuation', 'gap', 'internal', 'ladder-first', 'ladder-second', 'deep'];
 const WRITERS = ['flat-draft', 'flat-integrate'];
+const SCORERS = ['flat-score', 'flat-tie-rescore'];
+const WEAKNESS_CHECK = 'flat-weakness-check';
+const SECURITY_STOP = 'SECURITY_STOP';
+// The fixed payloads the helper stores in place of what a leaf reported on a weakness.
+const STOPPED = 'stopped';
+const QUOTE_REFUSED = 'quote-refused';
+const CHECKED = 'checked';
 const PASS_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const ISSUE_FINGERPRINT = /^ibfp1:sha256:[a-f0-9]{64}$/;
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -119,7 +150,15 @@ const T3_MCP_TASK_ID =
 const TERMINAL = /^ABORT: [A-Z][A-Z0-9_]{0,63}$/;
 const BASE_KEYS = ['runtimeRoot', 'passId', 'issue'];
 const INPUT_KEYS = Object.freeze({
-  open: ['executionRoot', 'planningRoot', 'scored', 'budget', 'continuationAuthority'],
+  open: [
+    'executionRoot',
+    'planningRoot',
+    'scored',
+    'budget',
+    'continuationAuthority',
+    'language',
+    'invocationPrefix',
+  ],
   next: [],
   bind: ['taskId'],
   accept: ['taskId', 'transport', 'terminal'],
@@ -143,7 +182,7 @@ const AFTER = Object.freeze({
   residual: 'deep-normalize',
   'deep-normalize': 'deep',
   deep: 'deep-queue',
-  finish: 'complete',
+  finish: 'weakness-check',
 });
 
 export class FlatPlanningError extends Error {
@@ -241,7 +280,9 @@ function project(s, action) {
     site:
       action?.site ??
       (s.phase === 'stopped'
-        ? 'pass-stop'
+        ? s.stopCode === SECURITY_STOP
+          ? 'security-stop'
+          : 'pass-stop'
         : s.phase === 'complete'
           ? 'complete'
           : s.pending
@@ -338,10 +379,28 @@ async function contextFor(input, options) {
   c.lock = path.join(c.directory, 'checkpoint.lock');
   return c;
 }
+function trustedPathOf(runtimeRoot, issue) {
+  return path.join(runtimeRoot, '.effective-flow', 'issue-buddy', 'trusted', `issue-${issue}.json`);
+}
+// Whether the pass record holds a security stop of the issue. An unreadable record proves none;
+// the identity check of the operation then refuses it.
+async function securityStopped(c, input) {
+  try {
+    const { value: p } = await readJson(c, c.passPath);
+    return (
+      p.passId === input.passId &&
+      planningChecksValid(p.planningChecks) &&
+      planningStopOf(p, input.issue) !== null
+    );
+  } catch {
+    return false;
+  }
+}
 async function verifiedPass(c, input) {
   const { value: p, ref } = await readJson(c, c.passPath);
   if (
     p.passId !== input.passId ||
+    !planningChecksValid(p.planningChecks) ||
     p.delegationRoute !== 't3-delegate' ||
     !Number.isFinite(Date.parse(p.acquiredAt)) ||
     p.collection?.status !== 'collected'
@@ -351,13 +410,7 @@ async function verifiedPass(c, input) {
   if (selected?.length !== 1 || !p.claims?.some((e) => e.issue === input.issue))
     fail('PASS_IDENTITY');
   const candidate = selected[0];
-  const trustedPath = path.join(
-    c.cwd,
-    '.effective-flow',
-    'issue-buddy',
-    'trusted',
-    `issue-${input.issue}.json`,
-  );
+  const trustedPath = trustedPathOf(c.cwd, input.issue);
   if (candidate.trustedTextPath !== trustedPath) fail('PASS_IDENTITY');
   match(candidate.fingerprint, ISSUE_FINGERPRINT);
   match(p.collection.result.baseOid, OID);
@@ -481,7 +534,10 @@ function validateAssignment(a) {
   if (a.itemIndex !== null) integer(a.itemIndex);
   integer(a.attempt, 1);
 }
-function validateState(s, input) {
+// `cleanup` also accepts the state of a build without the weakness check, which close and prune
+// remove; its three fields are absent together.
+function validateState(s, input, { cleanup = false } = {}) {
+  const earlier = cleanup && object(s) && !Object.hasOwn(s, 'weaknessAttempt');
   closed(s, [
     'schemaVersion',
     'binding',
@@ -507,6 +563,7 @@ function validateState(s, input) {
     'artifacts',
     'dispatches',
     'specialistDispatches',
+    ...(earlier ? [] : ['weaknessAttempt']),
     'stopCode',
     'taskIds',
   ]);
@@ -528,11 +585,17 @@ function validateState(s, input) {
     'delegationRoute',
     'baseOid',
     'issueFingerprint',
+    ...(earlier ? [] : ['language', 'invocationPrefix']),
   ]);
   for (const k of ['runtimeRoot', 'executionRoot', 'planningRoot', 'commonDirectory'])
     absolute(s.binding[k]);
   match(s.binding.baseOid, OID);
   match(s.binding.issueFingerprint, ISSUE_FINGERPRINT);
+  if (!earlier) {
+    choice(s.binding.language, REPORT_LANGUAGES);
+    choice(s.binding.invocationPrefix, INVOCATION_PREFIXES);
+    integer(s.weaknessAttempt, 1, 2);
+  }
   choice(s.phase, FLAT_PHASES);
   integer(s.budget, 0, DECISION_CAP);
   bool(s.scored);
@@ -587,14 +650,27 @@ function validateState(s, input) {
   integer(s.queueItems);
   integer(s.specialistDispatches, 0, 18);
   integer(s.dispatches);
-  if (remaining(s) < 0 || s.dispatches > 19 + s.budget + s.specialistDispatches + 4 * s.queueItems)
+  if (remaining(s) < 0 || s.dispatches > 21 + s.budget + s.specialistDispatches + 4 * s.queueItems)
     fail('CHECKPOINT_INVALID');
   if (s.pending) {
-    closed(s.pending, ['assignment', 'taskId', 'input', 'artifact']);
+    closed(s.pending, [
+      'assignment',
+      'taskId',
+      'input',
+      'artifact',
+      ...(earlier ? [] : ['unrecordedWeakness']),
+    ]);
+    if (!earlier) bool(s.pending.unrecordedWeakness);
     validateAssignment(s.pending.assignment);
-    if (s.pending.assignment.phase !== s.phase && s.phase !== 'stopped') fail('CHECKPOINT_INVALID');
     const a = s.pending.assignment;
-    if (s.phase !== 'stopped' && ['flat-score', 'flat-tie-rescore'].includes(a.site)) {
+    if (a.phase !== s.phase && s.phase !== 'stopped') fail('CHECKPOINT_INVALID');
+    const expectedAttempt =
+      a.site === 'flat-clarify'
+        ? s.clarificationRound + 1
+        : a.site === WEAKNESS_CHECK
+          ? s.weaknessAttempt
+          : 1;
+    if (s.phase !== 'stopped' && SCORERS.includes(a.site)) {
       if (
         !s.queue ||
         s.queue.indices[s.queue.cursor] !== a.itemIndex ||
@@ -603,11 +679,7 @@ function validateState(s, input) {
           s.entries[a.itemIndex][a.site === 'flat-score' ? 'scoreAttempts' : 'tieAttempts']
       )
         fail('CHECKPOINT_INVALID');
-    } else if (
-      s.phase !== 'stopped' &&
-      (a.itemIndex !== null ||
-        a.attempt !== (a.site === 'flat-clarify' ? s.clarificationRound + 1 : 1))
-    )
+    } else if (s.phase !== 'stopped' && (a.itemIndex !== null || a.attempt !== expectedAttempt))
       fail('CHECKPOINT_INVALID');
     if (s.pending.taskId !== null && !s.taskIds.includes(s.pending.taskId))
       fail('CHECKPOINT_INVALID');
@@ -627,9 +699,9 @@ function validateState(s, input) {
     if (!JUDGMENTS.includes(s.phase)) fail('CHECKPOINT_INVALID');
   }
 }
-async function load(c, input, { verifyArtifacts = true } = {}) {
+async function load(c, input, { verifyArtifacts = true, cleanup = false } = {}) {
   const read = await readJson(c, c.checkpoint);
-  validateState(read.value, input);
+  validateState(read.value, input, { cleanup });
   const s = read.value;
   if (s.binding.commonDirectory !== c.common) fail('CHECKPOINT_INVALID');
   if (verifyArtifacts) {
@@ -670,7 +742,65 @@ async function save(c, s, previous) {
   if (!result.written) fail('CHECKPOINT_CHANGED');
 }
 
+// The finding of a weakness in existing code, or null when `value` is none that can be recorded.
+function weaknessFinding(value) {
+  try {
+    return validateFinding(value);
+  } catch (error) {
+    if (error instanceof PlanningCheckError) return null;
+    throw error;
+  }
+}
+// Whether `payload` is a complete outcome of the weakness check, as `planning-check-record` takes it.
+function weaknessOutcomeValid(p) {
+  if (!object(p)) return false;
+  const keys = {
+    none: ['outcome'],
+    named: ['outcome', 'issueQuote', 'planQuote', 'finding'],
+    found: ['outcome', 'finding'],
+  };
+  if (typeof p.outcome !== 'string' || !Object.hasOwn(keys, p.outcome)) return false;
+  const expected = keys[p.outcome];
+  return (
+    Object.keys(p).length === expected.length &&
+    expected.every((key) => Object.hasOwn(p, key)) &&
+    (p.outcome === 'none' || weaknessFinding(p.finding) !== null) &&
+    (p.outcome !== 'named' || (issueQuoteValid(p.issueQuote) && quoteTextValid(p.planQuote)))
+  );
+}
+// The finding that ends planning at once, or null. It counts whatever else the payload holds, so a
+// malformed result never loses it. In the check's last attempt an exception that cannot be
+// recorded is one too.
+function stoppingFinding(a, p) {
+  if (!object(a) || !object(p) || WRITERS.includes(a.site) || SCORERS.includes(a.site)) return null;
+  if (a.site !== WEAKNESS_CHECK) return weaknessFinding(p.existingWeakness);
+  const stops =
+    p.outcome === 'found' || (p.outcome === 'named' && a.attempt === 2 && !weaknessOutcomeValid(p));
+  return stops ? weaknessFinding(p.finding) : null;
+}
+// Whether an `existingWeakness` carries no finding: null, or a plain mistake for it.
+function carriesNoFinding(value) {
+  if (typeof value === 'string') return ['', 'none', 'null'].includes(value.trim().toLowerCase());
+  return (
+    value === null ||
+    value === false ||
+    (typeof value === 'object' && Object.keys(value).length === 0)
+  );
+}
+// Whether `payload` reports a weakness whose finding cannot be recorded.
+function invalidFinding(a, p) {
+  if (!object(p) || SCORERS.includes(a.site)) return false;
+  if (a.site === WEAKNESS_CHECK)
+    return ['named', 'found'].includes(p.outcome) && weaknessFinding(p.finding) === null;
+  return (
+    Object.hasOwn(p, 'existingWeakness') &&
+    !carriesNoFinding(p.existingWeakness) &&
+    weaknessFinding(p.existingWeakness) === null
+  );
+}
+
 // Version 1 payload schemas. Every object is closed. A writer has NO payload or output file.
+// Every payload besides scores has `existingWeakness`, which is null in every stored one.
 // Findings: {id,area,severity,location,evidence,problem,adjustment,decisionNeeded}.
 function findings(value) {
   const ids = [];
@@ -767,21 +897,23 @@ function queueSchema(v) {
 }
 function payloadSchema(a, p) {
   if (WRITERS.includes(a.site)) fail('WRITER_OUTPUT_FORBIDDEN');
-  if (['flat-score', 'flat-tie-rescore'].includes(a.site)) {
+  if (SCORERS.includes(a.site)) {
     closed(p, ['scores']);
     // Semantic score validation belongs to the existing classifier on accept. Bad payloads
     // must reach its bounded retry rather than become an integrity/transport failure.
     array(p.scores);
     return;
   }
+  // A reported weakness never gets here: `write-findings` stores the stop instead.
+  if (!object(p) || p.existingWeakness !== null) fail('SCHEMA_INVALID');
   if (a.site === 'flat-context') {
-    closed(p, ['context', 'unresolved']);
+    closed(p, ['context', 'unresolved', 'existingWeakness']);
     strings(p.context);
     strings(p.unresolved);
     return;
   }
   if (a.site === 'flat-clarify') {
-    closed(p, ['findings', 'queue', 'continuation', 'outcome']);
+    closed(p, ['findings', 'queue', 'continuation', 'outcome', 'existingWeakness']);
     findings(p.findings);
     queueSchema(p.queue);
     closed(p.continuation, ['applies', 'draftable', 'triggerInputs']);
@@ -811,7 +943,7 @@ function payloadSchema(a, p) {
     return;
   }
   if (a.site === 'flat-seal-queue') {
-    closed(p, ['findings', 'queue', 'ladder']);
+    closed(p, ['findings', 'queue', 'ladder', 'existingWeakness']);
     findings(p.findings);
     queueSchema(p.queue);
     choice(p.ladder, ['none', 'scoped', 'full']);
@@ -824,6 +956,7 @@ function payloadSchema(a, p) {
     [
       'findings',
       'outcome',
+      'existingWeakness',
       ...(specialist ? [] : ['specialists']),
       ...(a.phase === 'continuation' && !specialist ? ['recommendation'] : []),
     ],
@@ -853,7 +986,12 @@ function verifyEnvelope(s, a, e) {
     !equal(e.input, s.pending.input)
   )
     fail('ARTIFACT_IDENTITY');
-  if (!['flat-score', 'flat-tie-rescore'].includes(a.site)) payloadSchema(a, e.payload);
+  if (SCORERS.includes(a.site)) return;
+  // `stopped` without the stop in the pass record is no result.
+  if (e.payload === STOPPED) fail('ARTIFACT_IDENTITY');
+  if (a.site === WEAKNESS_CHECK) {
+    if (![CHECKED, QUOTE_REFUSED].includes(e.payload)) fail('ARTIFACT_IDENTITY');
+  } else payloadSchema(a, e.payload);
 }
 
 const FAMILIES = {
@@ -1013,11 +1151,12 @@ function nextAction(s) {
       if (s.clarificationRound >= s.budget + 1) fail('SCHEDULE_BOUND');
       return assignment(s, ROLES[s.phase], null, s.clarificationRound + 1);
     }
+    if (s.phase === 'weakness-check') return assignment(s, WEAKNESS_CHECK, null, s.weaknessAttempt);
     return assignment(s);
   }
 }
 function advance(s, a, payload, aborted) {
-  if (['flat-score', 'flat-tie-rescore'].includes(a.site)) {
+  if (SCORERS.includes(a.site)) {
     const e = s.entries[a.itemIndex];
     const tie = a.site === 'flat-tie-rescore';
     if (aborted) {
@@ -1056,6 +1195,12 @@ function advance(s, a, payload, aborted) {
           tie && error.code === 'DUPLICATE_RESCORE' ? 'duplicate-rescore' : 'scoring-failure',
       });
     }
+    return;
+  }
+  if (a.site === WEAKNESS_CHECK) {
+    if (!aborted && payload === CHECKED) s.phase = 'complete';
+    else if (s.weaknessAttempt === 1) s.weaknessAttempt = 2;
+    else stop(s, 'WEAKNESS_CHECK_UNAVAILABLE');
     return;
   }
   if (aborted) {
@@ -1137,6 +1282,8 @@ async function openCheckpoint(c, input) {
   integer(input.budget, 0, DECISION_CAP);
   if (!input.scored && input.budget !== 0) fail('INVALID_INPUT');
   choice(input.continuationAuthority, ['continue', 'record-blocker', 'stop']);
+  choice(input.language, REPORT_LANGUAGES);
+  choice(input.invocationPrefix, INVOCATION_PREFIXES);
   const s = {
     schemaVersion: 1,
     binding: {
@@ -1149,6 +1296,8 @@ async function openCheckpoint(c, input) {
       delegationRoute: 't3-delegate',
       baseOid: p.collection.result.baseOid,
       issueFingerprint: candidate.fingerprint,
+      language: input.language,
+      invocationPrefix: input.invocationPrefix,
     },
     acquiredAt: p.acquiredAt,
     owner: { pid: p.pid, pidStartTime: p.pidStartTime, hostname: p.hostname },
@@ -1172,6 +1321,7 @@ async function openCheckpoint(c, input) {
     artifacts: [],
     dispatches: 0,
     specialistDispatches: 0,
+    weaknessAttempt: 1,
     stopCode: null,
     taskIds: [],
   };
@@ -1191,7 +1341,13 @@ async function reserve(c, s) {
   if (Object.values(SPECIALIST_SITES).includes(a.site)) s.specialistDispatches += 1;
   if (a.site === 'flat-score') s.entries[a.itemIndex].scoreAttempts += 1;
   if (a.site === 'flat-tie-rescore') s.entries[a.itemIndex].tieAttempts += 1;
-  s.pending = { assignment: a, taskId: null, input: inputIdentity(s), artifact: null };
+  s.pending = {
+    assignment: a,
+    taskId: null,
+    input: inputIdentity(s),
+    artifact: null,
+    unrecordedWeakness: false,
+  };
   if (a.site === 'flat-tie-rescore') {
     const entry = s.entries[a.itemIndex];
     const name = assignmentName(a).replace('.json', '-input.json');
@@ -1204,19 +1360,82 @@ async function reserve(c, s) {
   }
   return project(s, a);
 }
-async function writeFindings(c, s, input) {
-  if (s.phase === 'stopped') fail('PASS_STOPPED');
+// Records one outcome of the planning check and returns the fixed payload that stands for it.
+async function recordCheck(c, s, check) {
+  const { runtimeRoot, passId, issue, language, invocationPrefix } = s.binding;
+  const record = () =>
+    issueBuddy(
+      'planning-check-record',
+      { cwd: runtimeRoot, passId, issue, language, invocationPrefix, ...check },
+      c.options,
+    );
+  const recorded = await record();
+  // The stop stands without its report; one repeated call may complete it.
+  if (check.outcome === 'found' && recorded.ok && recorded.data.reportPath === null) await record();
+  if (recorded.ok) return recorded.data.state === 'stopped' ? STOPPED : CHECKED;
+  // A stop that is not stored must not let the schedule go on; a check result may be written again.
+  if (check.outcome === 'found') fail('SECURITY_STOP_NOT_STORED');
+  if (recorded.error.code !== 'PLANNING_QUOTE_REFUSED') fail('CHECK_NOT_RECORDED');
+  return QUOTE_REFUSED;
+}
+async function recordWeaknessOutcome(c, s, a, outcome) {
+  const { executionRoot } = s.binding;
+  const result = await recordCheck(c, s, {
+    ...outcome,
+    executionRoot,
+    planFile: relativeToRoot(executionRoot, s.plan.path),
+    blobOid: s.plan.blobOid,
+  });
+  return result === QUOTE_REFUSED && a.attempt === 2
+    ? recordCheck(c, s, { outcome: 'found', finding: outcome.finding })
+    : result;
+}
+// Whether the pass record holds the passed check of exactly the bound plan.
+async function checkPassed(c, s) {
+  const { p } = await verifiedPass(c, s.binding);
+  const { state } = planningCheckState(p, s.binding.issue, {
+    planFile: relativeToRoot(s.binding.executionRoot, s.plan.path),
+    blobOid: s.plan.blobOid,
+  });
+  return state === 'clear';
+}
+async function writeFindings(c, s, input, read) {
+  const finding = stoppingFinding(input.assignment, input.payload);
+  if (s.phase === 'stopped' && !finding) fail('PASS_STOPPED');
   const p = s.pending;
   validateAssignment(input.assignment);
   if (!p || !equal(input.assignment, p.assignment)) fail('ASSIGNMENT_IDENTITY');
   if (WRITERS.includes(p.assignment.site)) fail('WRITER_OUTPUT_FORBIDDEN');
+  if (finding) {
+    // The stop comes before every check of the leaf's environment and also from a late leaf.
+    const payload = await recordCheck(c, s, { outcome: 'found', finding });
+    return p.artifact ? project(s) : storeResult(c, s, payload);
+  }
+  const check = p.assignment.site === WEAKNESS_CHECK;
+  // A reported weakness without a valid finding is marked, never dropped, also after a stored
+  // result: only a valid finding resolves the mark, and `accept` ends the pass on one that is left.
+  const resolves = check && input.payload?.outcome === 'named';
+  if (invalidFinding(p.assignment, input.payload) || (p.unrecordedWeakness && !resolves)) {
+    p.unrecordedWeakness = true;
+    await save(c, s, read);
+    fail('INVALID_FINDING');
+  }
   if (p.artifact) fail('ARTIFACT_EXISTS');
   await verifyIdentity(c, s);
-  if (!['flat-score', 'flat-tie-rescore'].includes(p.assignment.site))
-    payloadSchema(p.assignment, input.payload);
+  if (check) {
+    if (!weaknessOutcomeValid(input.payload)) fail('SCHEMA_INVALID');
+    const result = await recordWeaknessOutcome(c, s, p.assignment, input.payload);
+    p.unrecordedWeakness = false;
+    return storeResult(c, s, result);
+  }
+  if (!SCORERS.includes(p.assignment.site)) payloadSchema(p.assignment, input.payload);
+  return storeResult(c, s, input.payload);
+}
+async function storeResult(c, s, payload) {
+  const p = s.pending;
   const name = assignmentName(p.assignment),
     target = path.join(c.directory, name);
-  const bytes = json(envelope(s, p.assignment, input.payload));
+  const bytes = json(envelope(s, p.assignment, payload));
   if (Buffer.byteLength(bytes) > MAX_INPUT_BYTES) fail('SCHEMA_INVALID');
   await create(c, target, bytes);
   const ref = (await file(target, c.cwd, c)).ref;
@@ -1262,6 +1481,15 @@ async function readAssignment(c, s, input) {
   return {
     plan: s.plan,
     artifacts,
+    // A leaf that can report a weakness judges against the issue text whether it is described.
+    ...(writer
+      ? {}
+      : {
+          trustedText: {
+            path: trustedPathOf(s.binding.runtimeRoot, s.binding.issue),
+            ...s.trustedRef,
+          },
+        }),
     ...(integrates
       ? {
           decisions: s.entries.map(({ origin, fingerprint, item, result }) => ({
@@ -1281,17 +1509,44 @@ async function readAssignment(c, s, input) {
     ...(a.phase.startsWith('ladder-') ? { ladder: s.ladder } : {}),
   };
 }
+// The last line of a leaf that saw a weakness and could not record it.
+const WEAKNESS_NOT_RECORDED = 'ABORT: WEAKNESS_NOT_RECORDED';
+function terminalLine(value) {
+  return value === 'DONE' || (typeof value === 'string' && TERMINAL.test(value));
+}
+// Ends the schedule for a security stop in the pass record. Only the proven end of the bound task
+// releases the pending dispatch; `close` needs the join of every other one.
+function endForSecurityStop(s, { taskId, transport, terminal }) {
+  const joined =
+    taskId !== undefined &&
+    s.pending?.taskId === taskId &&
+    transport === 'completed' &&
+    terminalLine(terminal);
+  stop(s, SECURITY_STOP, { retainPending: !joined });
+  return project(s);
+}
+async function storedPayload(c, s) {
+  const { assignment: a, artifact: bound } = s.pending;
+  const artifact = await readJson(c, path.join(c.directory, bound.name));
+  if (!equal(artifact.ref, bound.ref)) fail('ARTIFACT_CHANGED');
+  verifyEnvelope(s, a, artifact.value);
+  return artifact.value.payload;
+}
 async function accept(c, s, input) {
   const p = s.pending;
   if (!p || p.taskId === null || p.taskId !== input.taskId) fail('WAKE_IDENTITY');
   choice(input.transport, ['completed', 'declined', 'unavailable', 'ambiguous']);
+  const joined = input.transport === 'completed' && terminalLine(input.terminal);
+  // A weakness that its leaf could not record outranks every result, a passed check included.
+  const unrecorded =
+    p.unrecordedWeakness ||
+    (input.transport === 'completed' && input.terminal === WEAKNESS_NOT_RECORDED);
+  if (unrecorded && s.phase !== 'stopped') {
+    stop(s, 'SECURITY_STOP_NOT_STORED', { retainPending: !joined });
+    return project(s);
+  }
   if (s.phase === 'stopped') {
-    if (
-      input.transport === 'completed' &&
-      (input.terminal === 'DONE' ||
-        (typeof input.terminal === 'string' && TERMINAL.test(input.terminal)))
-    )
-      s.pending = null;
+    if (joined) s.pending = null;
     return project(s);
   }
   if (input.transport !== 'completed') {
@@ -1300,16 +1555,27 @@ async function accept(c, s, input) {
     });
     return project(s);
   }
-  if (
-    input.terminal !== 'DONE' &&
-    !(typeof input.terminal === 'string' && TERMINAL.test(input.terminal))
-  ) {
+  if (!terminalLine(input.terminal)) {
     stop(s, 'AMBIGUOUS_COMPLETION', { retainPending: true });
+    return project(s);
+  }
+  // A passed check in the pass record counts also when its joined leaf returns `ABORT`. Without a
+  // proven end the leaf could still report a weakness, so the stops above come first.
+  if (
+    p.assignment.site === WEAKNESS_CHECK &&
+    p.artifact &&
+    (await storedPayload(c, s)) === CHECKED
+  ) {
+    await verifyIdentity(c, s);
+    if (!(await checkPassed(c, s))) fail('PASS_IDENTITY');
+    advance(s, p.assignment, CHECKED, false);
+    s.pending = null;
     return project(s);
   }
   const a = p.assignment,
     writer = WRITERS.includes(a.site),
-    aborted = input.terminal !== 'DONE';
+    // A check without a stored outcome is a failed attempt, whatever its last line says.
+    aborted = input.terminal !== 'DONE' || (a.site === WEAKNESS_CHECK && !p.artifact);
   if (writer && aborted) {
     stop(s, 'WRITER_ABORT');
     return project(s);
@@ -1327,10 +1593,7 @@ async function accept(c, s, input) {
   if (writer && p.artifact) fail('WRITER_OUTPUT_FORBIDDEN');
   if (!writer && !aborted) {
     if (!p.artifact) fail('ARTIFACT_MISSING');
-    const artifact = await readJson(c, path.join(c.directory, p.artifact.name));
-    if (!equal(artifact.ref, p.artifact.ref)) fail('ARTIFACT_CHANGED');
-    verifyEnvelope(s, a, artifact.value);
-    payload = artifact.value.payload;
+    payload = await storedPayload(c, s);
   }
   // Consumption, classifier result, queue cursor and derived budget share this one checkpoint CAS.
   advance(s, a, payload, aborted);
@@ -1368,7 +1631,7 @@ async function cleanup(c, s) {
   return survivors.length > 16 ? [c.directory] : survivors;
 }
 async function closeCheckpoint(c, input, pruning) {
-  const { s, read } = await load(c, input, { verifyArtifacts: false });
+  const { s, read } = await load(c, input, { verifyArtifacts: false, cleanup: true });
   if (pruning) {
     if (input.acquiredAt !== s.acquiredAt) fail('CHECKPOINT_CHANGED');
     if (input.confirmStale === true) {
@@ -1392,17 +1655,23 @@ async function closeCheckpoint(c, input, pruning) {
       return { closed: false, survivors: [c.directory] };
     }
     if (input.join.transport === 'completed') {
-      if (
-        s.pending.taskId === null ||
-        (input.join.terminal !== 'DONE' &&
-          !(typeof input.join.terminal === 'string' && TERMINAL.test(input.join.terminal)))
-      )
-        fail('WAKE_IDENTITY');
+      if (s.pending.taskId === null || !terminalLine(input.join.terminal)) fail('WAKE_IDENTITY');
     } else if (
       input.join.terminal !== null ||
       (input.join.transport === 'declined') !== (s.pending.taskId === null)
     )
       fail('WAKE_IDENTITY');
+    // An unrecorded weakness that no `accept` has seen stops the schedule instead of closing it
+    // cleanly; the stopped one can be closed. `prune` cleans up after a session that is over.
+    if (
+      !pruning &&
+      s.phase !== 'stopped' &&
+      (s.pending.unrecordedWeakness || input.join.terminal === WEAKNESS_NOT_RECORDED)
+    ) {
+      stop(s, 'SECURITY_STOP_NOT_STORED', { retainPending: true });
+      await save(c, s, read);
+      fail('SECURITY_STOP_NOT_STORED');
+    }
   }
   const survivors = await cleanup(c, s);
   if (survivors.length) return { closed: false, survivors };
@@ -1454,7 +1723,7 @@ export async function executeOperation(operation, input, options = {}) {
     // No stale-lock replay. A crash between reservation and binding remains uncertain.
     // Prune alone may remove that lock after re-proving the owning session dead/stale.
     if (operation === 'prune') {
-      const { s } = await load(c, input, { verifyArtifacts: false });
+      const { s } = await load(c, input, { verifyArtifacts: false, cleanup: true });
       if (input.acquiredAt !== s.acquiredAt) fail('PRUNE_PROOF_REFUSED');
       const stale =
         input.confirmStale === true &&
@@ -1496,12 +1765,17 @@ export async function executeOperation(operation, input, options = {}) {
       if (result.closed) await guardedRmdir(c, c.directory);
       return { ok: true, operation, result };
     }
-    loaded = await load(c, input);
+    // A recorded stop, and a finding that is about to become one, precede the check of the artifacts.
+    const stopped = ['accept', 'next'].includes(operation) && (await securityStopped(c, input));
+    const reported =
+      operation === 'write-findings' && stoppingFinding(input.assignment, input.payload) !== null;
+    loaded = await load(c, input, { verifyArtifacts: !stopped && !reported });
     const { s, read } = loaded;
     if (operation === 'read-assignment')
       return { ok: true, operation, result: await readAssignment(c, s, input) };
     let result;
-    if (operation === 'next') result = await reserve(c, s);
+    if (stopped) result = endForSecurityStop(s, input);
+    else if (operation === 'next') result = await reserve(c, s);
     else if (operation === 'bind') {
       match(input.taskId, TASK_ID);
       if (!s.pending || s.pending.taskId !== null) fail('DISPATCH_ALREADY_BOUND');
@@ -1510,7 +1784,7 @@ export async function executeOperation(operation, input, options = {}) {
       s.pending.taskId = input.taskId;
       s.taskIds.push(input.taskId);
       result = project(s);
-    } else if (operation === 'write-findings') result = await writeFindings(c, s, input);
+    } else if (operation === 'write-findings') result = await writeFindings(c, s, input, read);
     else result = await accept(c, s, input);
     await save(c, s, read);
     return { ok: true, operation, result };
@@ -1525,6 +1799,8 @@ export async function executeOperation(operation, input, options = {}) {
         'ARTIFACT_EXISTS',
         'WRITER_OUTPUT_FORBIDDEN',
         'SCHEMA_INVALID',
+        'INVALID_FINDING',
+        'CHECK_NOT_RECORDED',
       ].includes(error.code)
     ) {
       stop(loaded.s, 'INTEGRITY_FAILURE', { retainPending: true });

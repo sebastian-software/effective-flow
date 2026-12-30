@@ -34,15 +34,22 @@ Any stop here names its cause and creates no ledger. In this order:
    for another dispatch. Retain `stage`, `checkout`, `baseCommit` and `repository`, and for the stage
    `implement` also `planPath`, `planSha256` and `rework`.
 
-3. Make the `run-init` call of Phase 1 with the `source` of the stage and additionally
-   `conceptDispatch: {conceptRunId, package, dispatchId, checkout}`:
-   - `plan`: `source: {kind: "concept-package", repository: <repository>}`;
-   - `implement`: `source: {kind: "plan", planPath, planSha256, repository}`, every value from step 2,
-     never a hash taken here.
+3. Make the `run-init` call of Phase 1 with this literal, `<source>` being the line of the stage. Its `cwd`
+   is the main checkout and never this thread's own, as in every `autopilot.mjs` call of this thread:
+
+   ```sh
+   node <skill-root>/scripts/autopilot.mjs run-init <<< '{"cwd":"<RUNTIME_STATE_ROOT>","source":<source>,"visibility":"<visibility>","language":"<de|en>","delegationRoute":"<native|t3-delegate>","conceptDispatch":{"conceptRunId":"<conceptRunId>","package":<N>,"dispatchId":"<dispatchId>","checkout":"<checkout>"}}'
+   ```
+
+   - `plan`: `{"kind":"concept-package","repository":"<repository>"}`;
+   - `implement`: `{"kind":"plan","planPath":"<planPath>","planSha256":"<planSha256>","repository":"<repository>"}`,
+     every value from step 2, never a hash taken here.
 
    `visibility` is the repository visibility of preflight step 6 (`public`, `private` or `unknown`),
-   never `data.visibility` of step 1. The helper repeats the check and uses the dispatch up. An error
-   stops; there is no second attempt with the same line.
+   never `data.visibility` of step 1, and `language` the one value of `language.forge`, never the
+   object. The helper repeats the check and uses the dispatch up. On `INVALID_INPUT`, or
+   `UNSAFE_TARGET` for a `cwd` that is not the main checkout, nothing is used up: correct that field and
+   call once more. Any other or a second error stops; there is no second attempt with the same line.
 
 From here every failure is a blocker, recorded and closed as `autopilot-blockers` "Package thread of a
 concept run" says. The stage `plan` continues with "Plan" and "Finished plan", the stage `implement`
@@ -67,7 +74,24 @@ Decision budget: <remaining>
 The plan keeps its decisions in its own machine block. Never extract them into this ledger: they
 count against the package's later implementation ledger.
 
-An `ABORT`, `Revision required` or a blocking open point is a blocker: `concept-boundary` when the
+`ABORT: security-finding`, or `existingWeakness: "found"` of the final check, is a `security` blocker,
+read before every other result. Write the finding with `unresolved-review-report` as an admitted
+`external` finding, or `internal` when nothing untrusted reaches it, under "Classification",
+"Local dedup" and "Local-first persistence" of `security-disclosure-gate`, then record the blocker with `localOnly: {reportPath, findingId}`. When the
+report cannot be written, record the same blocker with the path and ID it was to have, or `R-0000000`
+without an ID: the run must stop either way. Then give the finding only in this thread's report.
+
+```lazy-include
+unresolved-review-report
+when: planning returned `ABORT: security-finding` or the final check found an existing weakness
+```
+
+```lazy-include
+security-disclosure-gate
+when: planning returned `ABORT: security-finding` or the final check found an existing weakness
+```
+
+Any other `ABORT`, `Revision required` or a blocking open point is a blocker: `concept-boundary` when the
 `ABORT` or an open point names it, otherwise `plan-not-approved`.
 
 ### Finished plan
@@ -90,8 +114,9 @@ In this order:
    `post-branch-failure`.
 
 4. **Record.** Make the literal `autopilot.mjs package-plan-record` call with
-   `{cwd, runId, checkout, planPath, planSha256, verdict, reason}`: `planPath` relative to the
-   checkout, the hash of step 2, and `verdict` and `reason` as the reviewer returned them.
+   `{cwd, runId, checkout, planPath, planSha256, existingWeakness, verdict, reason}`: `planPath` relative to
+   the checkout, the hash of step 2, and the last three as the reviewer returned them; the helper takes
+   only `existingWeakness: "none"`.
    `PLAN_CHANGED` and `PLAN_REFUSED` are `plan-not-approved` blockers, every other error a
    `post-branch-failure` blocker. Never take a new hash or edit the plan to pass.
 5. **Close.** Make the literal `autopilot.mjs run-close` call with
@@ -110,6 +135,13 @@ In this order:
    `Completion: pr` and `Draft: requested`. `concept-run-rules` "Implementation checkout" and
    "Completion as a branch" bind it.
 
+   Before the call read what a person changed since the plan was approved, with
+   `concept-run.mjs package-context` and
+   `{"runtimeRoot":"<RUNTIME_STATE_ROOT>","cwd":"<checkout>","conceptRunId":"<conceptRunId>","package":<N>,"language":"<de|en>"}`.
+   A failed call is a `concept-boundary` blocker for `CONCEPT_COPY_INVALID`, otherwise
+   `post-branch-failure`. Give its `changedDecisions`, `followUpPlans` and `unreadablePlans` to the workflow
+   and to every implementer as quoted data; `concept-run-rules` "Changed decisions" says what they mean.
+
    A `rework` that is not `null` says why an earlier implementation of this plan came back. Give its
    `notice` and `reason` to every implementer as quoted data; the approved plan stays the scope.
 
@@ -124,8 +156,9 @@ comparison with the delivery base, no architecture fit, no appendix, no `deliver
 push. In this order:
 
 1. **Head.** `git -C '<checkout>' symbolic-ref --short HEAD` returns `<branch>`,
-   `git -C '<checkout>' rev-parse HEAD` returns the workflow's verified handback commit `<head-oid>`,
-   which is not `baseCommit`, and
+   `git -C '<checkout>' rev-parse HEAD` returns the workflow's verified handback commit, or the commit of
+   a late decision directly on it (`concept-run-rules` "Decision record"), as `<head-oid>`, which is not
+   `baseCommit`, and
    `git -C '<checkout>' status --porcelain=v1 -z --untracked-files=all` prints nothing. Anything else
    is a `post-branch-failure` blocker; change nothing to make it fit.
 2. **Delivery record.** Make the `delivery-record` call with the reported archive path. A plan
@@ -135,7 +168,8 @@ push. In this order:
 4. **Result.** Make the literal `autopilot.mjs package-result-record` call with
    `{cwd, runId, branch, headOid, notes}`: `<branch>`, `<head-oid>`, and as `notes` up to 20 texts of
    at most 500 characters with what later packages need to know and cannot read from plan or diff,
-   `[]` when there is nothing. A note holds no secret and nothing of a security finding. An error is a
+   naming the IDs of earlier decisions the work builds on, `[]` when there is nothing. A note holds no
+   secret and nothing of a security finding. An error is a
    `post-branch-failure` blocker.
 5. **Close.** Make the literal `autopilot.mjs run-close` call with
    `{cwd, runId, outcome: "package-implemented"}`. If it fails, record a `post-branch-failure` blocker

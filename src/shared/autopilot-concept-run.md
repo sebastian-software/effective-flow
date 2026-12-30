@@ -8,7 +8,8 @@ and 3 to 6 of `{{SKILL:autopilot}}`; no `run-init` and no ledger of its own.
 The observer reads no diff, writes no product code and never answers a question of a package thread.
 Integration checks and conflict resolution go to workers, and its own writes are only those named here. The
 user gave the authority for its launches and pushes by starting this command (`concept-run-rules` "Consent by
-starting"). Never ask, never force push, never mark the pull request ready and never merge.
+starting"): it is the explicit request for new top-level threads that T3 Code requires, so never wait for a
+second one. Never ask, never force push, never mark the pull request ready and never merge.
 
 **Calls.** `concept-run.mjs` (**run**) and `concept-integration.mjs` (**integration**) take
 `{"runtimeRoot":"<RUNTIME_STATE_ROOT>","cwd":"<RUNTIME_STATE_ROOT>","conceptRunId":"<id>"}` plus the fields
@@ -200,12 +201,18 @@ needs integration `commit-plans` and "Push". Its `result: "none"` leaves no plan
 and call `run-next`, which goes on to the end. `reason: "no-plan"` needs neither; it brings the report of an
 existing pull request up to date.
 
+The body holds two blocks that never depend on each other: the report between its markers, which only the
+observer writes, and above it the block of changed decisions, which only `{{SKILL:iterate}}` writes. `report-apply`
+keeps that block and every other text outside the report, and the report leaves room for it.
+
 1. **Find.** The recorded number, else `remote-tracker.mjs pr-list` with `{cwd, state: "open", head: "<branch>"}`
    and an exact match of head, base and `sameRepository`. Read its body with `pr-read`. A failed lookup is
    "Stop the pass", never a reason to create one. A recorded pull request that is no longer open takes the
    exit of `pull-request-not-open` in `autopilot-concept-integration`.
 2. **Render.** integration `report-render` with `{provider, language}`. Then `report-apply` with the body read (`""`
    for a new one) and `report`.
+   - `dropped` names what was shortened for length, in this order: `clear-decisions`, `plan-summaries`,
+     `commits`, `notes`, `close-decisions`, `details`. The ID of every decision always stays.
    - `report-apply` answers `REPORT_TOO_LARGE`: render again with its `details.outsideLength`.
      `report-render` answers it: the text outside the markers leaves no room. Leave the body alone, go to step
      5 with `reportEdited: true` and name it in the final message.

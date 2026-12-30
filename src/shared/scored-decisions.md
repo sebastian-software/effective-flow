@@ -103,8 +103,8 @@ The `fixed` rows answer questions that weigh no alternatives under the autopilot
 Call `node <skill-root>/scripts/autopilot.mjs <operation> <<< '<json>'` with `<skill-root>` and
 every value spelled out literally.
 
-- **Planning sub-run** (`plan`, `plan-review`, whose write boundary forbids runtime writes): call
-  only `decision-classify` with
+- **Planning sub-run** (`plan`, `plan-review`, whose write boundary forbids runtime writes except the
+  planner's own `planning-check-record` calls per `unattended-planning`, never a child's): call only `decision-classify` with
   `{"decision":{"site","question","options","escape","stop","scores","tieScores"},"budgetRemaining"}`.
   Write every applied decision's `decision` object into the plan's machine block. The parent
   extracts the block with `decision-extract` (`{"planPath":"<absolute>"}`) and persists every
@@ -112,7 +112,9 @@ every value spelled out literally.
 - **Same-session step** of an implementing workflow or `pr`: the Automation caller calls
   `decision-record` with `{"cwd":"<RUNTIME_STATE_ROOT>","runId","record":<decision>}`. A
   decision about a local-only finding is recorded as `{"site","localOnly":{"reportPath",
-"findingId"},"classification"}` and never carries its question, options or reasons.
+"findingId"},"classification"}` and never carries its question, options or reasons. In a concept run
+  the ledger also keeps every scored option, and `concept-run-rules` "Decision record" gives the
+  decision its ID and its place in the plan.
 - **Mark:** a decision may carry `needsUserDecision`, one sentence that says why the user must
   decide. `decision-classify`, `decision-extract` and `decision-record` accept it in every run; it
   adds visibility and permits nothing. S-CRD and S-CRC require it, a `localOnly` record refuses it.
@@ -120,8 +122,8 @@ every value spelled out literally.
   the question-site id the blocker arose at: pass it for every blocker that comes from a site row;
   only a blocker without a site (`plan-not-approved`, `appendix-scan`, `post-branch-failure`,
   `unknown-question`, `worktree-location-conflict`, `concept-boundary`, which only a concept run
-  records (`concept-run-rules`), and a `scoring-failure` from a malformed
-  `decision-extract` block) omits it. A `security` blocker carries `localOnly` instead of
+  records (`concept-run-rules`), a `scoring-failure` from a malformed `decision-extract` block, and the
+  `security` blocker of `issue-buddy-autopilot`) omits it. A `security` blocker carries `localOnly` instead of
   `summary`; a `worktree-location-conflict` blocker (`worktree-conflict-stop`) carries neither. Its kinds are the
   `BLOCKER_KINDS` of `autopilot-core.mjs`. A `blocker` row records `site-blocker`, which requires
   `site`, except S-GATE (`clarity-gate`) and the red-validation rows S-GFIX, S-GRFC, S-GDOC and

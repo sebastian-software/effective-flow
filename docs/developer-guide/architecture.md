@@ -880,8 +880,8 @@ closed and blocks cleanup.
 The state machine is explicit: creation starts at `active`; durably securing the intended changes
 on the branch or completing component integration moves to `cleanup-ready`; controlled stops and
 errors move to `aborted` or `failed`.
-The one way back is adoption, `aborted` or `failed` → `active`, which only
-[`src/shared/plan-pr-continuation.md`](../../src/shared/plan-pr-continuation.md) performs to resume
+The way back is adoption, `aborted` or `failed` → `active`.
+[`src/shared/plan-pr-continuation.md`](../../src/shared/plan-pr-continuation.md) performs it to resume
 an interrupted run on a published plan's pull request. Under the record lock it freshly proves an
 Effective Flow-created `delivery` record with no foreign lock or claim, the same repository,
 runtime-state root, branch, and workflow, exactly one matching Git registration that is neither
@@ -889,6 +889,15 @@ locked nor prunable, a `creationOid` equal to the freshly fetched remote head an
 the local tip, and a clean worktree. It then rewrites only `status`, `reason`, `updatedAt`, and
 `sessionId`; `creationOid`, the branch, and the receipt snapshot never change. A harness-managed,
 user-managed, or recordless worktree is never adopted.
+
+`iterate` takes up its own `delivery` worktree on a concept pull request with
+`adoption: "iterate-continuation"`, so that a call that could not push keeps its commits. It accepts an
+`aborted` or `failed` record of `iterate`, and also an `active` one when the caller passes
+`ownerEnded: true`, which states that the person said the earlier call ended, and its session as
+`expectedSessionId`. The helper compares that ID under the record lock, so one answer never lets two
+calls take the worktree one after the other. Here the fetched head
+need only be an ancestor of the tip, so the branch may hold unpushed commits
+([`iterate-concept-pull-request`](../../src/shared/iterate-concept-pull-request.md), "Own worktree").
 
 `deliver`'s local completion path (`src/shared/deliver-local-merge.md`, lazy from step 1.1) merges
 the verified commits into a local base branch without a forge. Two operations of the

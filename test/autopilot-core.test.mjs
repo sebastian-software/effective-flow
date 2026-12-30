@@ -1527,6 +1527,35 @@ test('a security blocker on a public or unknown repository withholds the appendi
   }
 });
 
+// Invariant: the stop of an issue plan reaches the adopted run's ledger as Issue Buddy passes it,
+// with the absolute report path, or the review directory and `R-0000000` when no report could be
+// written, and the run closes without a pull request on every visibility.
+test('a security stop of an issue plan closes the run with no-pull-request', async (t) => {
+  for (const visibility of ['public', 'private', 'unknown']) {
+    const root = repository(t);
+    const review = join(root, '.effective-flow', 'review');
+    for (const localOnly of [
+      {
+        reportPath: join(review, 'review-report-2026-10-29-security.md'),
+        findingId: 'R-0000001',
+      },
+      { reportPath: `${review}/`, findingId: 'R-0000000' },
+    ]) {
+      const runId = await init(root, { visibility });
+      const blocked = await op('blocker-record', {
+        cwd: root,
+        runId,
+        kind: 'security',
+        localOnly,
+      });
+      assert.equal(blocked.ok, true, JSON.stringify(blocked));
+      const closed = await op('run-close', { cwd: root, runId, outcome: 'no-pull-request' });
+      assert.equal(closed.ok, true, JSON.stringify(closed));
+      assert.deepEqual(ledger(root, runId).blockers[0].localOnly, localOnly, visibility);
+    }
+  }
+});
+
 // Invariant: `pr`'s `Appendix:` input replaces an existing appendix block in place and never
 // stacks a second one; without a block it appends one after the prose, leaving the prose intact.
 test('appendix-merge appends once and replaces an existing block instead of stacking', () => {
@@ -6915,6 +6944,22 @@ test('run-init refuses a caller conceptRun and a malformed conceptDispatch', asy
   assert.equal(world.receipt(dispatchId), null);
 });
 
+test('run-init with a wrong cwd or language leaves the dispatch for a corrected call', async (t) => {
+  const world = await openPackageRun(t);
+  const { dispatchId } = await world.ok(world.dispatch(1));
+  const checkout = world.worktree();
+  const good = world.initInput({ checkout, dispatchId });
+  for (const [change, code] of [
+    [{ cwd: checkout }, 'UNSAFE_TARGET'],
+    [{ language: { forge: 'en' } }, 'INVALID_INPUT'],
+  ]) {
+    const refused = await world.autopilot('run-init', { ...good, ...change });
+    assert.equal(refused.error?.code, code, JSON.stringify(refused));
+    assert.equal(world.receipt(dispatchId), null);
+  }
+  await world.ok(world.autopilot('run-init', good));
+});
+
 test('run-check is RUN_NOT_OPEN once the concept run no longer accepts the ledger', async (t) => {
   for (const [label, end] of [
     ['closed run', (world) => world.ok(world.observe('close'))],
@@ -6982,6 +7027,11 @@ test('package-plan-record refuses an unfit plan, verdict, checkout or changed fi
   const plan = world.writePlan(thread);
   for (const verdict of ['beyond-concept', 'contradicts-non-goal', 'approved']) {
     await refuse(verdict, plan, { verdict });
+  }
+  // A planning run cannot end without the reviewer's answer, nor past a found weakness.
+  for (const existingWeakness of [undefined, 'found', 'unclear', null]) {
+    const label = `existingWeakness ${existingWeakness}`;
+    assert.equal(await refuse(label, plan, { existingWeakness }), 'INVALID_INPUT', label);
   }
   const other = world.worktree();
   mkdirSync(join(other, packageRun.PLAN_DIR), { recursive: true });
@@ -7067,6 +7117,7 @@ test('package-planned is refused with a blocker and for every other source', asy
       checkout: root,
       planPath: 'docs/plan/x.md',
       planSha256: SHA,
+      existingWeakness: 'none',
       verdict: 'within-concept',
       reason: 'x',
     });
@@ -7230,6 +7281,13 @@ test('ledger-prune keeps a package ledger until run-prune removed its concept ru
 // ---------------------------------------------------------------------------------------------
 // The result of a concept run's implementation, and the end of a dead thread
 
+const clearDecision = () =>
+  decision([
+    ['A', 9],
+    ['B', 4],
+    ['C', 3],
+  ]);
+
 async function implementing(t) {
   const world = await openPackageRun(t);
   await world.plannedPackage(1);
@@ -7265,6 +7323,99 @@ test('package-result-record needs the gate, the archived plan and the verified h
   assert.deepEqual(read.result, { branch: thread.branch, headOid: delivered.headOid, notes });
   assert.deepEqual(read.decisions, []);
   assert.equal(read.securityStop, null);
+});
+
+const recordDecision = (world, runId, record) =>
+  world.ok(world.autopilot('decision-record', { cwd: world.repo, runId, record }));
+
+// Invariant: a package is finished only with every decision that has an ID in its archived plan.
+test('package-result-record refuses an archived plan without exactly the decisions of the ledger', async (t) => {
+  const { world, thread } = await implementing(t);
+  await recordDecision(world, thread.runId, clearDecision());
+  const bare = await world.deliverImplementation(thread, undefined, { record: false });
+  const refused = await world.recordResult(bare);
+  assert.equal(refused.error?.code, 'DECISIONS_NOT_RECORDED', JSON.stringify(refused));
+  assert.deepEqual(refused.error.details, {
+    archivePath: bare.archivePath,
+    reason: 'record-missing',
+  });
+  assert.equal(world.ledger(thread.runId).packageResult, undefined);
+});
+
+// Invariant: a finished package never misses a later decision: it takes the result back, and only
+// bookkeeping, which has no ID, leaves it.
+test('a later decision with an ID removes the recorded package result', async (t) => {
+  const { world, thread } = await implementing(t);
+  await recordDecision(world, thread.runId, clearDecision());
+  const done = await world.deliverImplementation(thread);
+  await world.ok(world.recordResult(done));
+  await recordDecision(world, thread.runId, { ...clearDecision(), site: 'S-INC' });
+  assert.equal(world.ledger(thread.runId).packageResult.headOid, done.headOid);
+  await world.ok(world.recordResult(done));
+
+  await recordDecision(world, thread.runId, clearDecision());
+  assert.equal(world.ledger(thread.runId).packageResult, undefined);
+  const late = await world.recordResult(done);
+  assert.equal(late.error?.code, 'DECISIONS_NOT_RECORDED', JSON.stringify(late));
+  assert.equal(late.error.details.reason, 'different');
+  assert.deepEqual(late.error.details.missing, ['1-D2']);
+});
+
+// Invariant: only a concept run keeps more of a clear decision, so ledger and appendix of every other
+// run stay as they were.
+test('a concept run keeps all options and the strongest alternative of a clear decision', async (t) => {
+  const { world, thread } = await implementing(t);
+  await recordDecision(world, thread.runId, clearDecision());
+  const [kept] = world.ledger(thread.runId).decisions;
+  assert.equal(kept.classification, 'silent');
+  assert.deepEqual(kept.options, [
+    { label: 'A', score: 9 },
+    { label: 'B', score: 4 },
+    { label: 'C', score: 3 },
+  ]);
+  assert.deepEqual(kept.alternatives, [{ label: 'B', score: 4, reason: 'B reason' }]);
+
+  const root = repository(t);
+  const runId = await init(root);
+  const answer = await op('decision-record', { cwd: root, runId, record: clearDecision() });
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  assert.equal(Object.hasOwn(answer.data, 'options'), false);
+  const ledger = JSON.parse(readFileSync(join(root, AUTOPILOT_DIR, runId, 'run.json'), 'utf8'));
+  const { recordedAt: _recordedAt, ...ordinary } = ledger.decisions[0];
+  assert.equal(
+    JSON.stringify(ordinary),
+    JSON.stringify({
+      site: 'S-CLR',
+      question: 'Which storage layout should the cache use?',
+      classification: 'silent',
+      tieResolved: false,
+      winner: { label: 'A', score: 9, reason: 'A reason' },
+      alternatives: [],
+    }),
+  );
+});
+
+test('kept options put the winner of a tie first and show its second round', () => {
+  const { options } = classifyDecision(
+    {
+      ...decision([
+        ['A', 7],
+        ['B', 7],
+        ['C', 2],
+      ]),
+      tieScores: [
+        { label: 'A', score: 5, reason: 'x' },
+        { label: 'B', score: 6, reason: 'y' },
+      ],
+    },
+    DECISION_CAP,
+    { keepOptions: true },
+  );
+  assert.deepEqual(options, [
+    { label: 'B', score: 7, rescore: 6 },
+    { label: 'A', score: 7, rescore: 5 },
+    { label: 'C', score: 2 },
+  ]);
 });
 
 test('package-result-record belongs to the implementation of a concept run only', async (t) => {

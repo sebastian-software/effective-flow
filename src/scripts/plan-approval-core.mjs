@@ -119,7 +119,19 @@ export const DIGEST_PREFIX_LENGTH = 12;
 // The requirement-delta precheck of the approval offer: the plan's deltas against the spec set at
 // the fetched tip of its `**Base branch:**` (the resolved layout decides hidden mode). Null for a
 // plan without deltas; a missing injected precheck fails closed as an unreadable target.
-async function requirementDeltaCheck({ kind, payload, text, cwd, runner, precheck }) {
+// A follow-up plan that this tip already delivers differs from its requirements by its own change, and a
+// person may have to approve it again. `deliveredFollowUp`, injected by `plan-approval.mjs` only, proves
+// that; then the check passes with `delivered` and skips nothing but this comparison.
+async function requirementDeltaCheck({
+  kind,
+  payload,
+  text,
+  cwd,
+  runner,
+  precheck,
+  artifact,
+  deliveredFollowUp,
+}) {
   const deltas = kind === 'plan' ? deltasFromPayload(payload) : [];
   if (deltas.length === 0) return null;
   const result =
@@ -139,6 +151,22 @@ async function requirementDeltaCheck({ kind, payload, text, cwd, runner, prechec
             inherited: [],
           };
         })();
+  // Without a pinned tip, or with unreadable requirements, nothing was compared.
+  const compared =
+    result.oid !== null && !result.failures.some(({ code }) => code === 'delta-target-unreadable');
+  if (!result.passed && compared && typeof deliveredFollowUp === 'function') {
+    const delivered = await deliveredFollowUp({ ...artifact, cwd, oid: result.oid }, { runner });
+    if (delivered !== null) {
+      return {
+        check: 'requirement-deltas',
+        passed: true,
+        delivered,
+        oid: result.oid,
+        failures: [],
+        inherited: result.inherited,
+      };
+    }
+  }
   return {
     check: 'requirement-deltas',
     passed: result.passed,
@@ -1001,10 +1029,11 @@ function sameLogin(left, right) {
 }
 
 // Whether `createdAt` is not older than `since`. Unusable timestamps count as not older: anything
-// that could revoke an approval fails safe.
+// that could revoke an approval fails safe. The forge states whole seconds and a receipt milliseconds,
+// so what happened in the second of `since` counts as later too.
 function notOlder(createdAt, since) {
   const at = Date.parse(createdAt ?? '');
-  const from = Date.parse(since ?? '');
+  const from = Math.floor(Date.parse(since ?? '') / 1000) * 1000;
   return Number.isNaN(at) || Number.isNaN(from) || at >= from;
 }
 
@@ -1627,6 +1656,12 @@ async function viewOperation(input, deps) {
     cwd: artifact.cwdReal,
     runner: deps.runner,
     precheck: deps.precheckDeltas,
+    artifact: {
+      artifactDir: artifact.artifactDir,
+      file: artifact.file?.path,
+      bytesHash: artifact.bytesHash,
+    },
+    deliveredFollowUp: deps.deliveredFollowUp,
   });
   const trackOffer = optionalBoolean(input.trackOffer, 'trackOffer') && kind === 'plan';
   const offerCheckpoint =
@@ -1986,7 +2021,9 @@ async function verifyOperation(input, deps) {
     line: decisionLine(decision),
     serializationVersion: serializationVersionOf(kind),
     ...viewSource,
-    ...(includeReceiptSnapshot && decision.state === 'approved' && decision.source === 'receipt'
+    ...((includeReceiptSnapshot || deps.receiptSnapshot) &&
+    decision.state === 'approved' &&
+    decision.source === 'receipt'
       ? { receiptSnapshot: stored }
       : {}),
     ...(withdrawals === undefined ? {} : { withdrawals }),
@@ -2015,7 +2052,10 @@ export async function executeOperation(operation, input = {}, deps = {}) {
       fsPromises: deps.fsPromises ?? fsPromises,
       now: deps.now ?? (() => Date.now()),
       precheckDeltas: deps.precheckDeltas,
+      deliveredFollowUp: deps.deliveredFollowUp,
       forgeOnly: deps.forgeOnly === true,
+      // Module callers only: the receipt that decided, which a plan's input never asks for.
+      receiptSnapshot: deps.receiptSnapshot === true,
       mergeEvidence: deps.mergeEvidence,
     });
     return { ok: true, operation, data };
@@ -2077,6 +2117,78 @@ export async function verifySquashPlanReceipt(
           ? 'confirmation-stale'
           : 'confirmation-required'),
   };
+}
+
+// A person's receipt for exactly one plan, read offline from the runtime state of this machine:
+// `{ state: 'approved', repository, digest, time }`, else `{ state, blocker }` with the receipt's own
+// state and `receipt-required`, `receipt-stale` or the blocker of the read. `input` is that of `verify`
+// without a pull request; without a `commit` the plan is read from the checkout `cwd`. `digest` is the
+// view the caller judges, when it already read one.
+export async function readPersonReceipt(input, { digest, remoteUrl } = {}, deps) {
+  const reply = await executeOperation(
+    'verify',
+    { ...input, kind: 'plan' },
+    {
+      ...deps,
+      receiptSnapshot: true,
+      ...(remoteUrl === undefined ? {} : { mergeEvidence: { remoteUrl } }),
+    },
+  );
+  if (!reply.ok) return { state: 'blocked', blocker: 'plan-approval-read-failed' };
+  const { state, source, blocker, repository, digest: approved, receiptSnapshot } = reply.data;
+  if (state !== 'approved' || source !== 'receipt') {
+    return {
+      state,
+      blocker: blocker ?? (state === 'stale' ? 'receipt-stale' : 'receipt-required'),
+    };
+  }
+  if (digest !== undefined && digest !== approved) {
+    return { state: 'stale', blocker: 'approval-digest-mismatch' };
+  }
+  return { state, repository, digest: approved, time: receiptSnapshot.time };
+}
+
+// Whether one of the `withdrawals` a confirmation view lists revokes a receipt of that time. One
+// without an author is shown, but nobody can establish who objected.
+export function receiptRevokedBy(withdrawals, time) {
+  return withdrawals.some((entry) => entry.author !== null && notOlder(entry.time, time));
+}
+
+// The withdrawals on one pull request for plans of a candidate that may not be pushed yet, on GitHub
+// and Gitea: `{ blocker, detail }` when the forge cannot be read or answers for another pull request,
+// else `{ blocker: null, revocation }`. It asks for no plan marker and no particular head: the caller
+// takes the number from its run record and proves that the pull request's head is inside the candidate.
+// `revocation({ digest, time })` judges one receipt by the author rules of `verify`: null, `withdrawn`,
+// `approval-withdrawal-unverifiable` for a comment that may have been edited away from a withdrawal, or
+// `forge-read-failed` when an author or a permission is not known.
+export async function readPlanWithdrawals({ cwd, pullRequest, repository, remoteUrl }, { runner }) {
+  const envelope = await executeTrackerOperation(
+    'pr-approval-evidence-read',
+    { cwd, number: requirePullRequest(pullRequest), remote: remoteUrl },
+    { runner, strictApprovalEvidence: true },
+  );
+  if (envelope?.ok !== true) {
+    const { code, details } = envelope?.error ?? {};
+    return { blocker: 'forge-read-failed', detail: details?.reason ?? code ?? 'unreadable' };
+  }
+  const evidence = envelope.data.result;
+  const { host, owner, repository: name } = evidence.repository ?? {};
+  if (
+    `${host}/${owner}/${name}`.toLowerCase() !== repository ||
+    evidence.pullRequest?.number !== pullRequest ||
+    evidence.pullRequest.sameRepository !== true
+  ) {
+    return { blocker: 'pull-request-identity-unproven', detail: 'other-pull-request' };
+  }
+  const revocation = ({ digest, time }) => {
+    const reason = receiptWithdrawal(evidence, digest, time);
+    if (reason === null || reason === 'withdrawn') return reason;
+    const unknownViewer = evidence.provider === 'forgejo' && evidence.viewer === null;
+    return reason === 'approval-withdrawal-unverifiable' && !unknownViewer
+      ? reason
+      : 'forge-read-failed';
+  };
+  return { blocker: null, revocation };
 }
 
 // Verify the exact archived view, first against an offline receipt on the local route, then

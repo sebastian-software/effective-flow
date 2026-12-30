@@ -31,7 +31,8 @@ which the run keeps until its `run-close`, and grants no recovery. A refusal is 
 `ledger-invalid`, `run-closed`, `wrong-source`, `adoption-invalid`, or `already-adopted` while an
 earlier adopting pass still has its record), and a claim another run holds is `ISSUE_CLAIMED`. No claim token enters a caller line, envelope or this run's context.
 
-Issue Buddy decides nothing by score: it neither scores nor records decisions and never reads the
+Issue Buddy decides nothing by score: it neither scores nor records decisions, records no blocker but the
+one below, and never reads the
 plan's "Decided by score" machine block; the Automation caller extracts it from the published plan.
 
 ### Private publication consent
@@ -52,10 +53,20 @@ after collection with `{issue: null, stage: "consent", code: "CONSENT_REFUSED"}`
 covers this one pass and is never persisted. `plan-publication`'s republication-only
 `consent: given-by-caller` is a different input and stays unchanged.
 
+### Security blocker
+
+As soon as Phase 4's `planning-check-read` returns `stopped`, before every other step, make the literal
+`autopilot.mjs blocker-record` call
+`{cwd, runId: <received run-id>, kind: "security", localOnly: {reportPath, findingId}}` with both values
+from that envelope, never from another text. Without a report pass
+`<RUNTIME_STATE_ROOT>/.effective-flow/review/` and `R-0000000`. The ledger keeps the reference for the
+caller after `pass-close`. An error stops the pass as `issue-buddy-security-stop` says, but still run its
+steps 2 to 4 first; after a failed verification its step 3 keeps the plan.
+
 ### Forwarding into the planning envelope
 
 When the invocation carried the three scored control lines, copy the received control lines
 verbatim, in their received order, into Phase 4's planning envelope directly above
 `--- end of control lines ---`, below any `Progress context:`. `Decision budget:` is copied
 unchanged, because this pass records no decision. The consent line is never forwarded. Without
-the scored lines the envelope stays exactly the five-line form plus its `Execution root:` line.
+the scored lines the envelope stays exactly the six-line form plus its `Execution root:` line.

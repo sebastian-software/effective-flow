@@ -102,6 +102,29 @@ The run rules stay with [`concept-run-rules`](../../src/shared/concept-run-rules
 helper's operations are described in the
 [build system guide](../developer-guide/build-system.md).
 
+### Amendment 2026-12-30: decisions after delivery
+
+A person can change a single scored decision of a delivered package on the run's draft pull request.
+
+**The archived plan is the lasting source of a delivered decision, not the run record.** It is tracked,
+travels with the pull request and can be read on every machine. The ledger of a package thread stays
+the source only while its package is not delivered. The record keeps the run's facts, and `iterate`
+never writes it or a ledger. A package result is refused until its archived plan holds exactly the
+ledger's decisions with an ID, so this narrows "A package's result comes from that thread's ledger":
+the ledger still gates the result, but the plan outlives it.
+
+**The ID follows the order of recording.** `<package>-D<n>` counts the decisions of one package, those
+of its plan first. One counter for the whole run was rejected: it needs a shared writer that the
+package threads do not have. An ID is binding once its package is done, and a done package is never
+repeated.
+
+**The run and `iterate` share the branch, not the record.** While the run holds the branch, `iterate`
+stops; while the run is stopped or closed, it adds commits there, which the next `sync` takes over.
+This narrows "it alone writes the concept run record" only in what it covers: the single writer
+concerns the record, not the branch. A pull request with a delivery order still needs the record of
+this machine before `iterate` changes anything. `iterate` keeps a private list of its own unpushed
+commits below `.effective-flow/concept-run-commits/`, so a crash leaves no commit of unknown origin.
+
 ## Consequences
 
 - A vanished observer blocks its concept until the user starts the run again from a thread; the takeover

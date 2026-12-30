@@ -18206,7 +18206,12 @@ test('the plan-archival fragment states its detection, states and cleanup', () =
   const opening = fragment.slice(0, fragment.indexOf('### Inputs'));
   assert.match(
     opening,
-    /`\{\{SKILL:iterate\}\}`, `\{\{SKILL:maintain\}\}` and `\{\{SKILL:merge-gate\}\}` keep no plan\s+file and carry no pointer/,
+    /`\{\{SKILL:maintain\}\}` and `\{\{SKILL:merge-gate\}\}` keep no plan\s+file and carry no pointer/,
+  );
+  // `iterate` archives one kind of plan only, and there a stop must also stop the commit.
+  assert.match(
+    prose(opening),
+    /`\{\{SKILL:iterate\}\}` names it for the follow-up plan of a changed decision, .* there a stop also stops the item's commit/,
   );
 });
 
@@ -18232,7 +18237,6 @@ test('every workflow that keeps a plan file defers plan-archival, and every exem
   // fragment that its own `worktree-integration` pointer co-loads, so the assertion follows the
   // text there rather than being satisfied vacuously by the tool body it left.
   const exemptions = new Map([
-    ['iterate', /keeps no plan file[\s\S]{0,200}no deferred pointer to `plan-archival`/],
     ['maintain', /keeps no plan file[\s\S]{0,200}no deferred pointer to `plan-archival`/],
     ['merge-gate', /no deferred pointer to `plan-archival`/],
   ]);
@@ -28741,6 +28745,8 @@ test('reviewer-assigned-change is conditional on a diff path and names no runtim
     'a reviewer assesses only its routed bucket; other hunks are context',
   );
   assert.match(text, /Without a diff path, review the assigned files as before/);
+  // Invariant: a documented duty of the caller never hides a weakness the change reaches.
+  assert.match(text, /leaves the check to the caller settles no security finding/);
 });
 
 // --- Plan publication before implementation, and its continuation ---
@@ -33599,7 +33605,7 @@ test('fix builds the record from the last Phase 4 reviewTree before the diff bas
   ordered(
     fix,
     'Then render the diff baseline, retain its `currentTree` as `reviewTree`',
-    'first build the verification record per `verification-evidence` from the last Phase 4 `reviewTree`',
+    'build the verification record per `verification-evidence` from the last Phase 4 `reviewTree`',
     'discard the diff baseline.',
     'perform the handback per "Delivery and worktree integration"',
   );

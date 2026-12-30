@@ -248,7 +248,7 @@ test('conditional row blockers record their site and the siteless kinds are name
   const flatFragment = FRAGMENT.replace(/\s+/g, ' ');
   assert.match(
     flatFragment,
-    /only a blocker without a site \(`plan-not-approved`, `appendix-scan`, `post-branch-failure`, `unknown-question`, `worktree-location-conflict`, `concept-boundary`, which only a concept run records \(`concept-run-rules`\), and a `scoring-failure` from a malformed `decision-extract` block\) omits it/,
+    /only a blocker without a site \(`plan-not-approved`, `appendix-scan`, `post-branch-failure`, `unknown-question`, `worktree-location-conflict`, `concept-boundary`, which only a concept run records \(`concept-run-rules`\), a `scoring-failure` from a malformed `decision-extract` block, and the `security` blocker of `issue-buddy-autopilot`\) omits it/,
   );
   assert.match(
     flatFragment,
@@ -360,12 +360,12 @@ function regionAfter(text, lead) {
   return text.slice(start, close + '\n```\n'.length);
 }
 
-// Pinned verbatim from origin/develop 61985a05: the envelopes emitted without autopilot inputs;
-// Issue Buddy's adds only the trusted `Execution root:` line naming its planning worktree.
+// Pinned verbatim: the envelopes emitted without autopilot inputs; Issue Buddy's adds only the
+// trusted `Execution root:` line naming its planning worktree.
 const LANGUAGE_LINE =
   'Language context: source=<de|en>; documentation.user=<de|en>; documentation.technical=<de|en>; workflow=<de|en>; forge=<de|en>; git=<de|en>';
 const ISSUE_BUDDY_ENVELOPE = [
-  "After the probe, invoke `plan` with WP2's five required argument control lines, its",
+  "After the probe, invoke `plan` with WP2's six required argument control lines, its",
   '`Execution root:` line naming `PLANNING_ROOT`, and the delimiter, substituting concrete values; the',
   'separate brief is not appended inside or after the envelope:',
   '',
@@ -375,14 +375,15 @@ const ISSUE_BUDDY_ENVELOPE = [
   LANGUAGE_LINE,
   'Issue: #<N>',
   'Issue text: <absolute trustedTextPath>',
+  'Issue Buddy pass: <passId>',
   'Execution root: <absolute PLANNING_ROOT>',
   '--- end of control lines ---',
   '```',
   '',
 ].join('\n');
 const PLANNING_ENVELOPE = [
-  'The envelope contains these five required control lines exactly once, followed by exactly one delimiter;',
-  '`Run state: non-interactive` is the first non-empty line, the other four may follow in any order:',
+  'The envelope contains these six required control lines exactly once, followed by exactly one delimiter;',
+  '`Run state: non-interactive` is the first non-empty line, the other five may follow in any order:',
   '',
   '```text',
   'Run state: non-interactive',
@@ -390,15 +391,16 @@ const PLANNING_ENVELOPE = [
   LANGUAGE_LINE,
   'Issue: #<N>',
   'Issue text: <absolute path>',
+  'Issue Buddy pass: <passId>',
   '--- end of control lines ---',
   '```',
   '',
 ].join('\n');
 const PLAN_REVIEW_HANDOFF =
-  'In an unattended run always delegate the exact generated file to `{{SKILL:plan-review}}` with `Run state: non-interactive`, `Next steps: suppressed`, the concrete six-key `Language context:` and verified roots per `unattended-planning`; do not send the planning envelope.\n';
+  'In an unattended run always delegate the exact generated file to `{{SKILL:plan-review}}` with `Run state: non-interactive`, `Next steps: suppressed`, the concrete six-key `Language context:`, for an issue plan its `Issue text:` line, and verified roots per `unattended-planning`; do not send the planning envelope.\n';
 
 // Invariant: without autopilot inputs, issue-buddy's planning envelope, the planning entry's
-// envelope and plan's file-review handoff stay byte-identical to origin/develop; the scored lines
+// envelope and plan's file-review handoff stay byte-identical to their pin; the scored lines
 // never enter them.
 test('envelopes emitted without autopilot inputs stay byte-identical', () => {
   assert.equal(
@@ -406,7 +408,7 @@ test('envelopes emitted without autopilot inputs stay byte-identical', () => {
     ISSUE_BUDDY_ENVELOPE,
   );
   assert.equal(
-    regionAfter(read('shared/unattended-planning.md'), 'The envelope contains these five'),
+    regionAfter(read('shared/unattended-planning.md'), 'The envelope contains these six'),
     PLANNING_ENVELOPE,
   );
   assert.ok(tool('plan').includes(PLAN_REVIEW_HANDOFF));
@@ -531,7 +533,10 @@ test('P-JDG and the clarity gate become blockers under scored mode', () => {
 test('planning sub-runs classify only, write the machine block and scope the dialog-only exception', () => {
   const unattended = read('shared/unattended-planning.md');
   const scored = flat(unattended.slice(unattended.indexOf('### Scored decision mode')));
-  assert.match(scored, /call only `decision-classify`; this run writes no runtime state/);
+  assert.match(
+    scored,
+    /call only `decision-classify`; besides the planner's `planning-check-record` in the issue form this run writes no runtime state/,
+  );
   assert.match(scored, /one "Decided by score" machine block/);
   assert.match(scored, /A blocker never enters the block/);
   assert.match(

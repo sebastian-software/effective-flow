@@ -168,6 +168,11 @@ thread that runs `autopilot <concept-file>` in `full-access`; it launches the pa
 - A run that fails for a reason outside the change is repeated and both are recorded. A run that cannot
   be made leaves its criterion open; a unit test never replaces it.
 
+**Changed decisions.** The run that accepts the decision report uses two dependent packages, the second
+with a requirement delta, and then two `iterate` calls, each in its own thread: one changes a decision
+without a requirement, one a decision with one. The maintainer answers every question. The result is in
+[T3 unattended run acceptance](t3-unattended-run-acceptance.md#work-package-7-decision-report-and-changed-decisions).
+
 **What the observer waits for.** One background waiter per launched thread (see
 [waits for work started during a run](#waits-for-work-started-during-a-run)): the closed ledger of that
 thread, a thread that never used its dispatch after 15 minutes, or the limit. Never a T3 status or a
