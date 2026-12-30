@@ -1,6 +1,6 @@
 # Decision report and revision of single decisions in a concept run
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Concept package:** 2026-12-27-unattended-concept-delivery-with-autopilot#7
@@ -452,3 +452,77 @@ None.
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Result:** the draft pull request of a concept run lists every scored decision under an ID, the archived plans
+hold the same decisions, and `iterate <PR> "<ID>: use <option>"` changes a single one after the user's approval. All
+acceptance criteria are met, including the real run.
+
+**State of work package 6 before the implementation:** the thread of package 6 reported run A as passed on Claude
+and on Codex, B to D on both and E on Codex. This run read the corrections, not the run evidence. The corrections of
+pull requests 1128, 1129 and 1130 changed the steps of this plan: the notice about open gaps survives every
+shortening stage of the report, relative links and collapsed code are handled in the report text, and a new observer
+may take a run over while a package thread still works.
+
+**Architecture decisions:** as planned. `src/scripts/concept-decisions-core.mjs` owns numbering, the decision record
+and its changes; `src/scripts/concept-integration-core.mjs` renders the report and the list of changed decisions;
+`src/scripts/concept-delivery-core.mjs` checks follow-up plans before the push. `iterate` follows
+`src/shared/iterate-concept-pull-request.md` and `src/shared/iterate-concept-decisions.md`.
+
+**Additions the user accepted on 2026-12-30:**
+
+- A decision with an ID that is recorded after the package result removes the stored result, so the package is
+  recorded again.
+- `review <archived follow-up plan>` offers a follow-up plan that is already pushed for a renewed approval.
+
+**Deviations from the plan:**
+
+- Two `iterate` fragments instead of one, so that a round without a decision ID loads less.
+- Archived plans identify a concept pull request only when they hold a decision record. Pull requests of attended
+  packages stay ordinary. So does a concept pull request without such records on a machine without the run.
+- A withdrawn or missing approval of a follow-up plan is a blocker of `delta-publication-refused`, not a code of its own.
+- An approved plan that contradicts a changed decision ends as `material-change`.
+- Decisions without a mark also show their question in the full report.
+- A withdrawal in the same second as an approval now wins, for ordinary plan approvals too.
+- An item may restore a requirement text exactly without a follow-up plan.
+- The merge-gate eval suite accepts `plan-contract` in its load set, because `iterate` now points to it. Later edits
+  of `plan-contract` or `plan-approval` therefore make its evidence outdated.
+
+**Known limits:**
+
+- The merge check has no run records. A forged change entry in an archived plan is stopped only before the commit
+  and before the push.
+- An edit the user makes while a writing call of `iterate` runs can be taken for that item's work.
+- From about 60,500 characters of other text in the pull request body on, the report finds no room.
+
+**Validation:**
+
+- The complete suite passed in CI on `fb431f80`, which holds the whole implementation. There is no valid complete
+  local run: the one attempt hung at the process limit of the container and was stopped.
+- After that commit came the documentation of the real run and a merge of the updated base branch with conflicts in
+  two documentation files. On that state the format check, the build and 91 targeted test files (4,271 passed, 11 skipped) and `pnpm test:distribution` passed.
+- Before the review corrections were committed, `pnpm test:preflight`, `pnpm agent:check`, `node build.mjs`,
+  `pnpm test:distribution` and 4,509 targeted tests passed.
+
+**Real run:** 2026-12-30, Claude, build of `fb431f80`, in a disposable GitHub repository. A concept run with two
+dependent packages took 31 minutes to its draft pull request. The first `iterate` call changed an ordinary decision,
+the second one a decision that affects a requirement, with a follow-up plan the user approved before any code was
+written. Details and limits are in `docs/developer-guide/t3-unattended-run-acceptance.md`.
+
+**Eval evidence:** `pnpm eval all verify`, run before the review corrections, reported no integrity error and outdated
+or missing evidence in all five suites. Nothing was recorded again; that is a separate decision.
+
+## Review findings
+
+**Date:** 2026-12-30
+**Reviewer:** three independent `nodejs-reviewer` runs, followed by re-checks of the corrections
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    29 |
+| Open / Not implemented |     0 |
+
+By severity: 0 Critical, 9 Important, 20 Note.
