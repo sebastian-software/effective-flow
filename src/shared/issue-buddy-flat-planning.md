@@ -41,7 +41,7 @@ The exact findings path is below
 `<RUNTIME_STATE_ROOT>/.effective-flow/issue-buddy/flat-planning/<passId>/<issue>/`, named
 `<phase>-<site>-<itemIndex or none>-<attempt>.json`; for a tie, the bound input uses `-input.json`
 instead of `.json`. Retain assigned paths and results without reading their contents. After the
-transport starts, bind `delegate_task`'s structured `taskId` unchanged; retry a rejected ID
+transport starts, call `bind` with `delegate_task`'s structured `taskId` unchanged as its only further field; retry a rejected ID
 from the same response without respawning. On wake, require `task_status.taskId` to match for `accept`,
 `transport` (`completed`, `declined`, `unavailable` or `ambiguous`) and the constant `terminal`
 from the completion check, not the worker summary. `ready` advances to `next`; `await-wake`
@@ -183,9 +183,9 @@ a leaf that has this field, or a weakness check with the outcome `found`, and st
 weakness it saw returns exactly `ABORT: WEAKNESS_NOT_RECORDED`; writers and scorers never return it. A reported finding that is never recorded ends the schedule as `pass-stop`.
 
 Writers have no findings-file write and report no weakness; the weakness check covers what they saw. They
-follow "Writing about a described weakness" of the same section, measured against the trusted issue text of the brief. Draft once, with `plan-lint`'s unattended `name-allocate`,
-using the open plan header, canonical path,
-required sections and naming rules in `unattended-planning`; record non-interactive blockers
+follow "Writing about a described weakness" of the same section, measured against the trusted issue text of the brief. Draft once, at the path of `effective-flow-mechanics.mjs name-allocate`
+as Entry `plan` of `unattended-planning` calls it, using the open plan header,
+required sections and naming rules there; record non-interactive blockers
 without guessing. Later writers revalidate the bound plan and findings before editing. Gap
 integration incorporates directly actionable findings and performs unattended plan validation;
 internal and batch integration apply joined findings and decisions. A changed batch plan gets full

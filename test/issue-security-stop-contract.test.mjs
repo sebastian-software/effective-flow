@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
+import { MECHANICS_OPERATIONS } from '../src/scripts/effective-flow-mechanics-core.mjs';
 import {
   EFFECT_CLASSES,
   FINDING_KEYS,
@@ -295,6 +296,14 @@ test('the flat route stops from every payload that carries the field', () => {
 });
 
 // Invariant: the flat schedule completes only after the check, within its bound.
+test('the flat draft writer takes its plan path from the helper that owns the operation', () => {
+  const [, helper, operation] = flat(FLAT_ROUTE).match(
+    /Draft once, at the path of `([a-z-]+)\.mjs ([a-z-]+)`/,
+  );
+  assert.equal(helper, 'effective-flow-mechanics');
+  assert.ok(MECHANICS_OPERATIONS.includes(operation));
+});
+
 test('the flat schedule ends with the weakness check and counts its two dispatches', () => {
   const rules = section(FLAT_ROUTE, 'Continuation and stop rules');
   ordered(rules, '4. Normalize; independent deep judgment', '5. Weakness check');
