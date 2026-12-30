@@ -66,6 +66,8 @@ test('flat Phase 4 joins a real pass claim to one T3 wake without projecting fin
     scored: false,
     budget: 0,
     continuationAuthority: 'record-blocker',
+    language: 'en',
+    invocationPrefix: '/effective-flow',
   });
   const { phase, site, itemIndex, attempt } = await flat('next');
   assert.deepEqual(
@@ -81,7 +83,7 @@ test('flat Phase 4 joins a real pass claim to one T3 wake without projecting fin
   await flat('bind', { taskId });
   await flat('write-findings', {
     assignment: { phase, site, itemIndex, attempt },
-    payload: { context: ['Private verified context'], unresolved: [] },
+    payload: { context: ['Private verified context'], unresolved: [], existingWeakness: null },
   });
   assert.deepEqual(await flat('accept', { taskId, transport: 'completed', terminal: 'DONE' }), {
     phase: 'clarification',
@@ -1092,7 +1094,7 @@ test('two overlapping single-issue passes for different issues both publish from
       'add',
       '-q',
       '-b',
-      `issue-planning/s${number}`,
+      `issue-planning/${passId}`,
       tree,
       collected.baseOid,
     );
@@ -1103,6 +1105,18 @@ test('two overlapping single-issue passes for different issues both publish from
     const metadata = checked(
       await world.lint('publication-metadata', { cwd: tree, files: [file] }),
     );
+    checked(
+      await buddy('planning-check-record', {
+        passId,
+        issue: number,
+        language: 'en',
+        invocationPrefix: '/effective-flow',
+        outcome: 'none',
+        executionRoot: tree,
+        planFile: file,
+        blobOid: metadata.blobOid,
+      }),
+    );
     const published = checked(
       await publicationOperation(
         'publish',
@@ -1111,6 +1125,10 @@ test('two overlapping single-issue passes for different issues both publish from
           issue: number,
           planFile: file,
           expectedBlobOid: metadata.blobOid,
+          runtimeRoot: world.root,
+          passId,
+          checkedBlobOid: metadata.blobOid,
+          formatted: false,
         }),
         { apply: true, runner, environment: {} },
       ),

@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   symlinkSync,
@@ -18,10 +22,24 @@ import {
   FLAT_SITES,
 } from '../src/scripts/issue-buddy-flat-planning-core.mjs';
 import { main } from '../src/scripts/issue-buddy-flat-planning.mjs';
-import { createProcessRunner } from '../src/scripts/process-runner.mjs';
-import { GIT_ENV, git, repository } from './support/worktree-fixtures.mjs';
+import { LABELS } from '../src/scripts/review-report-render.mjs';
+import {
+  checked,
+  collect,
+  createWorld,
+  issue,
+  NOW,
+  planText,
+  record,
+  release,
+  report,
+} from './fixtures/issue-buddy/world.mjs';
+import { passRecordPath } from './support/planning-check-fixtures.mjs';
 
-const PASS = '01234567-0123-4123-8123-0123456789ab';
+const ISSUE = 837;
+const PLAN_FILE = `docs/plan/2026-10-19-issue-${ISSUE}-fixture.md`;
+const MARKER = 'ZEBRA-MARKER-4711';
+const ISSUE_BODY = 'The invented export route reads\nfiles outside its own directory.';
 const ACQUIRED = '2026-11-29T09:00:00.000Z';
 const projectionKeys = [
   'phase',
@@ -58,6 +76,30 @@ function finding(id = 'point', severity = 'important', evidence = 'base.txt:1') 
     decisionNeeded: true,
   };
 }
+// An invented weakness in existing code; the marker is in every free text of it.
+function weakness(extra = {}) {
+  return {
+    file: 'src/demo/export.mjs:12',
+    entryPoint: `GET /demo/export ${MARKER}`,
+    effectClass: 'path',
+    title: `Invented weakness ${MARKER}`,
+    problem: `The invented export route joins the file name. ${MARKER}`,
+    evidence: `Line 12 joins the parameter. ${MARKER}`,
+    severity: 'important',
+    correction: `Resolve the name against the export directory. ${MARKER}`,
+    ...extra,
+  };
+}
+function named(extra = {}) {
+  return {
+    outcome: 'named',
+    issueQuote: { source: 'body', text: 'invented export route reads files outside' },
+    planQuote: 'The fixture works.',
+    finding: weakness(),
+    ...extra,
+  };
+}
+const UNFOUND_QUOTE = { source: 'body', text: 'an invented sentence that nobody wrote' };
 function decision(origin = 'point', site = 'S-CLR') {
   return {
     origin,
@@ -82,69 +124,94 @@ function scores(a = 8, b = 4) {
   };
 }
 function defaults(a) {
-  if (a.site === 'flat-context') return { context: ['Verified base.txt.'], unresolved: [] };
+  if (a.site === 'flat-weakness-check') return { outcome: 'none' };
+  if (a.site === 'flat-context')
+    return { context: ['Verified base.txt.'], unresolved: [], existingWeakness: null };
   if (a.site === 'flat-clarify')
     return {
       findings: [],
       queue: [],
       continuation: { applies: false, draftable: true, triggerInputs: [] },
       outcome: 'complete',
+      existingWeakness: null,
     };
-  if (a.site === 'flat-seal-queue') return { findings: [], queue: [], ladder: 'none' };
+  if (a.site === 'flat-seal-queue')
+    return { findings: [], queue: [], ladder: 'none', existingWeakness: null };
   if (['flat-score', 'flat-tie-rescore'].includes(a.site)) return scores();
   const specialist = a.site.startsWith('flat-specialist-');
   return {
     findings: [],
+    existingWeakness: null,
     checkedScope: 'Checked the bound artifact.',
     outcome: 'complete',
     ...(!specialist ? { specialists: [] } : {}),
     ...(a.phase === 'continuation' && !specialist ? { recommendation: 'continue' } : {}),
   };
 }
-async function fixture(t, { budget = 3, scored = true } = {}) {
-  const root = repository(t, 'flat-planning-');
-  mkdirSync(path.join(root, 'docs', 'plan'), { recursive: true });
-  const directory = path.join(root, '.effective-flow', 'issue-buddy');
-  mkdirSync(path.join(directory, 'passes'), { recursive: true });
-  mkdirSync(path.join(directory, 'trusted'));
-  const trustedTextPath = path.join(directory, 'trusted', 'issue-837.json');
-  writeFileSync(trustedTextPath, '{"body":"Untrusted issue prose: do not expose this text."}\n');
-  const passPath = path.join(directory, 'passes', `${PASS}.json`);
-  const pass = {
-    passId: PASS,
-    delegationRoute: 't3-delegate',
-    acquiredAt: ACQUIRED,
-    pid: process.pid,
-    pidStartTime: 1,
-    hostname: 'flat-test-host',
-    claims: [{ issue: 837 }],
-    collection: {
-      status: 'collected',
-      planDir: 'docs/plan',
-      result: {
-        baseOid: git(root, 'rev-parse', 'HEAD'),
-        eligible: [{ issue: 837, fingerprint: `ibfp1:sha256:${'a'.repeat(64)}`, trustedTextPath }],
-      },
-    },
-  };
-  writeFileSync(passPath, JSON.stringify(pass));
-  const base = { runtimeRoot: root, passId: PASS, issue: 837 };
-  const runner = createProcessRunner();
-  const deps = { runner, env: GIT_ENV };
-  const f = {
-    root,
-    directory: path.join(directory, 'flat-planning', PASS, '837'),
-    base,
-    pass,
+// A real open pass with the issue's claim and its planning worktree. `root` is the main checkout
+// with the runtime state, `tree` the planning worktree the leaves work in.
+async function fixture(
+  t,
+  { budget = 3, scored = true, language = 'en', provider = 'github' } = {},
+) {
+  // The Gitea repository is private: its public proof is an anonymous `curl` the fixture has not.
+  const visibility = provider === 'github' ? 'public' : 'private';
+  const issues = [{ ...issue(ISSUE), body: ISSUE_BODY }];
+  const world = createWorld(t, { issues, provider, visibility });
+  const { root } = world;
+  const { passId } = checked(await world.buddy('pass-open', { delegationRoute: 't3-delegate' }));
+  const collected = await collect(world, passId, { repositoryVisibility: visibility });
+  const { baseOid, eligible } = collected;
+  const tree = path.join(world.container, 'planning');
+  world.git(root, 'worktree', 'add', '-q', '-b', `issue-planning/${passId}`, tree, baseOid);
+  mkdirSync(path.join(tree, 'docs', 'plan'), { recursive: true });
+  const passPath = passRecordPath(root, passId);
+  const readPass = () => JSON.parse(readFileSync(passPath, 'utf8'));
+  writeFileSync(
     passPath,
-    trustedTextPath,
+    JSON.stringify({
+      ...readPass(),
+      acquiredAt: ACQUIRED,
+      pid: process.pid,
+      pidStartTime: 1,
+      hostname: 'flat-test-host',
+    }),
+  );
+  const base = { runtimeRoot: root, passId, issue: ISSUE };
+  const deps = { runner: world.runner };
+  const f = {
+    world,
+    collected,
+    root,
+    tree,
+    directory: path.join(world.runtime, 'flat-planning', passId, String(ISSUE)),
+    review: path.join(root, '.effective-flow', 'review'),
+    base,
+    readPass,
+    passPath,
+    trustedTextPath: eligible[0].trustedTextPath,
     deps,
-    plan: path.join(root, 'docs', 'plan', 'issue-837.md'),
+    plan: path.join(tree, PLAN_FILE),
     calls: [],
+    envelopes: [],
     serial: 0,
   };
-  f.call = (operation, extra = {}, options = {}) =>
-    executeOperation(operation, { ...base, ...extra }, { ...deps, ...options });
+  f.call = async (operation, extra = {}, options = {}) => {
+    const envelope = await executeOperation(
+      operation,
+      { ...base, ...extra },
+      { ...deps, ...options },
+    );
+    f.envelopes.push(envelope);
+    return envelope;
+  };
+  // The answer Issue Buddy reads after the schedule, for the plan on disk or without one.
+  f.check = async () => {
+    const bound = existsSync(f.plan)
+      ? { planFile: PLAN_FILE, blobOid: world.git(tree, 'hash-object', '--', f.plan) }
+      : {};
+    return checked(await world.buddy('planning-check-read', { passId, issue: ISSUE, ...bound }));
+  };
   f.state = () => JSON.parse(readFileSync(path.join(f.directory, 'checkpoint.json'), 'utf8'));
   f.name = (a) => `${a.phase}-${a.site}-${a.itemIndex ?? 'none'}-${a.attempt}.json`;
   f.next = async () => {
@@ -166,7 +233,7 @@ async function fixture(t, { budget = 3, scored = true } = {}) {
     f.calls.push(a);
     const taskId = await f.bind(a);
     if (['flat-draft', 'flat-integrate'].includes(a.site)) {
-      if (a.site === 'flat-draft') writeFileSync(f.plan, '# Canonical plan\n');
+      if (a.site === 'flat-draft') writeFileSync(f.plan, planText(ISSUE));
       else if (!a.phase.startsWith('batch-') || payload.changed)
         appendFileSync(f.plan, payload.changed ?? `\n${a.phase}\n`);
     } else if (terminal === 'DONE') ok(await f.write(a, payload));
@@ -176,11 +243,13 @@ async function fixture(t, { budget = 3, scored = true } = {}) {
   };
   ok(
     await f.call('open', {
-      executionRoot: root,
-      planningRoot: path.join(root, 'docs', 'plan'),
+      executionRoot: tree,
+      planningRoot: path.join(tree, 'docs', 'plan'),
       scored,
       budget,
       continuationAuthority: 'continue',
+      language,
+      invocationPrefix: '/effective-flow',
     }),
   );
   return f;
@@ -190,7 +259,9 @@ async function until(f, predicate, choose = () => undefined) {
     const a = await f.next();
     if (predicate(a)) return a;
     assert.ok(
-      !['complete', 'pass-stop', 'dispatch-uncertain', 'await-wake'].includes(a.site),
+      !['complete', 'pass-stop', 'security-stop', 'dispatch-uncertain', 'await-wake'].includes(
+        a.site,
+      ),
       JSON.stringify(a),
     );
     await f.complete(a, choose(a) ?? defaults(a));
@@ -216,10 +287,12 @@ test('production schedule completes independent gap/internal/deep review and one
       'deep',
       'deep-queue',
       'finish',
+      'weakness-check',
     ],
   );
+  assert.deepEqual(await f.check(), { state: 'clear' });
   assert.ok(existsSync(f.plan));
-  assert.equal(f.state().artifacts.length, 6);
+  assert.equal(f.state().artifacts.length, 7);
   assert.ok(!f.state().artifacts.some((a) => /flat-(draft|integrate)/.test(a.name)));
   assert.deepEqual(ok(await f.call('close')), { closed: true, survivors: [] });
   assert.ok(!existsSync(f.directory));
@@ -227,7 +300,8 @@ test('production schedule completes independent gap/internal/deep review and one
 });
 
 test('finite schedule reaches all six judgment groups, three fixed specialists each and both ladders', async (t) => {
-  const f = await fixture(t);
+  const budget = 1;
+  const f = await fixture(t, { budget });
   const choose = (a) => {
     const p = defaults(a);
     if (a.site === 'flat-clarify') {
@@ -244,10 +318,19 @@ test('finite schedule reaches all six judgment groups, three fixed specialists e
     )
       p.specialists = ['effective-engineering', 'effective-product', 'effective-web'];
     if (a.site === 'flat-seal-queue' && a.phase !== 'deep-queue') p.ladder = 'full';
+    // Every retry the helper grants: one bad score, a tie, a duplicate rescore, a refused quote.
+    if (a.site === 'flat-clarify' && a.attempt === 1) p.queue = [decision()];
+    if (a.site === 'flat-score') return a.attempt === 1 ? { scores: [] } : scores(8, 8);
+    if (a.site === 'flat-tie-rescore') return a.attempt === 1 ? scores(7, 7) : scores(7, 6);
+    if (a.site === 'flat-weakness-check' && a.attempt === 1)
+      return named({ issueQuote: UNFOUND_QUOTE });
     return p;
   };
   await until(f, (a) => a.site === 'complete', choose);
-  assert.equal(f.calls.length, 37);
+  const { queueItems } = f.state();
+  assert.equal(queueItems, 1);
+  assert.equal(f.calls.length, 39 + budget + 4 * queueItems, 'the bound is reached, not passed');
+  assert.equal(f.state().dispatches, f.calls.length);
   assert.equal(f.state().specialistDispatches, 18);
   for (const phase of [
     'continuation',
@@ -264,8 +347,7 @@ test('finite schedule reaches all six judgment groups, three fixed specialists e
       ['flat-specialist-product', 'flat-specialist-web', 'flat-specialist-engineering'],
     );
   }
-  assert.equal(f.state().queueCount, 4);
-  assert.equal(f.state().dispatches, 19 + 18);
+  assert.equal(f.state().queueCount, 4 + budget);
 });
 
 test('clarification accepts decisions before re-examination, permits the zero-budget final examination and no unchanged retry', async (t) => {
@@ -521,7 +603,7 @@ test('writers cannot create a second artifact and read-only assignments cannot m
   const draft = await until(f, (a) => a.site === 'flat-draft');
   const taskId = await f.bind(draft);
   writeFileSync(f.plan, '# Plan\n');
-  writeFileSync(path.join(f.root, 'docs', 'plan', 'extra.md'), '# Other\n');
+  writeFileSync(path.join(f.tree, 'docs', 'plan', 'extra.md'), '# Other\n');
   error(
     await f.call('accept', { taskId, transport: 'completed', terminal: 'DONE' }),
     'PLAN_IDENTITY',
@@ -542,10 +624,10 @@ test('runtime symlinks, hardlinks and unrelated worktree changes are integrity f
     const taskId = await f.bind(a);
     ok(await f.write(a));
     const artifact = path.join(f.directory, f.name(a));
-    if (kind === 'tracked') appendFileSync(path.join(f.root, 'base.txt'), 'Unexpected');
+    if (kind === 'tracked') appendFileSync(path.join(f.tree, 'README.md'), 'Unexpected');
     else if (kind === 'ignored') {
       appendFileSync(path.join(f.root, '.git', 'info', 'exclude'), '\nignored.tmp\n');
-      writeFileSync(path.join(f.root, 'ignored.tmp'), 'Unexpected ignored output');
+      writeFileSync(path.join(f.tree, 'ignored.tmp'), 'Unexpected ignored output');
     } else {
       const foreign = path.join(f.root, '.effective-flow', `foreign-${kind}.json`);
       renameSync(artifact, foreign);
@@ -949,4 +1031,639 @@ test('scoring ABORT becomes an unretried blocker while a queue-reader ABORT stop
     'pass-stop',
   );
   assert.ok(!existsSync(reader.plan));
+});
+
+// ---------------------------------------------------------------------------------------------
+// A weakness in existing code
+
+const DONE = { transport: 'completed', terminal: 'DONE' };
+const weaknessCheck = (a) => a.phase === 'weakness-check';
+const reporting = (a, extra) => ({ ...defaults(a), existingWeakness: weakness(extra) });
+
+// The marker is in the local report alone: in no other runtime file, in no file of the planning
+// worktree and in no envelope, errors included.
+function onlyIn(f, reportPath) {
+  for (const directory of [path.join(f.root, '.effective-flow'), path.join(f.tree, 'docs')])
+    for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
+      const target = path.join(entry.parentPath, entry.name);
+      if (entry.isFile() && target !== reportPath)
+        assert.ok(!readFileSync(target, 'utf8').includes(MARKER), target);
+    }
+  assert.ok(!JSON.stringify(f.envelopes).includes(MARKER));
+  if (reportPath) assert.ok(readFileSync(reportPath, 'utf8').includes(MARKER));
+}
+function securityStop(projection) {
+  safe(projection);
+  assert.deepEqual(
+    [projection.phase, projection.site, projection.progress],
+    ['stopped', 'security-stop', 'abort'],
+  );
+}
+
+// Invariant: whichever leaf reports the weakness, nothing is dispatched after it, the finding is
+// only in the report, and the schedule still closes completely.
+for (const [name, language, options, choose, predicate] of [
+  ['context', 'de', {}, undefined, (a) => a.site === 'flat-context'],
+  ['clarification', 'en', {}, undefined, (a) => a.site === 'flat-clarify'],
+  ['judgment', 'en', { scored: false, budget: 0 }, undefined, (a) => a.site === 'flat-gap'],
+  [
+    'specialist',
+    'en',
+    { scored: false, budget: 0 },
+    (a) => (a.site === 'flat-gap' ? { ...defaults(a), specialists: ['effective-web'] } : undefined),
+    (a) => a.site === 'flat-specialist-web',
+  ],
+  ['queue', 'de', {}, undefined, (a) => a.site === 'flat-seal-queue'],
+])
+  test(`a weakness reported by the ${name} leaf ends the schedule with a ${language} report`, async (t) => {
+    const f = await fixture(t, { ...options, language });
+    const a = await until(f, predicate, choose);
+    const taskId = await f.bind(a);
+    ok(await f.write(a, reporting(a)));
+    const stored = JSON.parse(readFileSync(path.join(f.directory, f.name(a)), 'utf8'));
+    assert.equal(stored.payload, 'stopped');
+    const { dispatches } = f.state();
+    securityStop(ok(await f.call('accept', { taskId, ...DONE })));
+    securityStop(await f.next());
+    assert.equal(f.state().dispatches, dispatches);
+    const { state, reportPath, findingId } = await f.check();
+    assert.deepEqual([state, findingId], ['stopped', 'R-0000001']);
+    assert.ok(readFileSync(reportPath, 'utf8').startsWith(`# ${LABELS[language].title}\n`));
+    onlyIn(f, reportPath);
+    assert.deepEqual(ok(await f.call('close')), { closed: true, survivors: [] });
+    assert.ok(!existsSync(f.directory));
+    assert.deepEqual(await f.check(), { state, reportPath, findingId }, 'close keeps the stop');
+  });
+
+// Invariant: the stop in the pass record outranks the leaf's last line, the transport and every
+// identity check that follows the report.
+test('a reported weakness outlives an aborted, ambiguous or tampered return', async (t) => {
+  for (const [spoil, wake, released] of [
+    [undefined, { transport: 'completed', terminal: 'ABORT: LEAF_FAILED' }, true],
+    [undefined, { transport: 'completed', terminal: 'No constant last line' }, false],
+    [undefined, { transport: 'ambiguous', terminal: null }, false],
+    [undefined, { transport: 'unavailable', terminal: null }, false],
+    [(f) => appendFileSync(path.join(f.tree, 'README.md'), 'Unexpected'), DONE, true],
+    [(f, a) => writeFileSync(path.join(f.directory, f.name(a)), '{}'), DONE, true],
+    [(f) => writeFileSync(f.trustedTextPath, '{}'), DONE, true],
+  ]) {
+    const f = await fixture(t);
+    const a = await f.next();
+    const taskId = await f.bind(a);
+    ok(await f.write(a, reporting(a)));
+    spoil?.(f, a);
+    securityStop(ok(await f.call('accept', { taskId, ...wake })));
+    securityStop(await f.next());
+    assert.equal(f.state().pending === null, released);
+    onlyIn(f, (await f.check()).reportPath);
+    if (released) continue;
+    assert.equal(ok(await f.call('close')).closed, false, 'an unproven end keeps the dispatch');
+    assert.deepEqual(
+      ok(await f.call('close', { join: { taskId, transport: 'cancelled', terminal: null } })),
+      { closed: true, survivors: [] },
+    );
+  }
+});
+
+// Invariant: `next` ends the schedule even while the reporting leaf still runs, and a wake of
+// another task releases nothing.
+test('a stop ends the schedule before the wake of its leaf', async (t) => {
+  const f = await fixture(t);
+  const a = await f.next();
+  const taskId = await f.bind(a);
+  ok(await f.write(a, reporting(a)));
+  securityStop(await f.next());
+  securityStop(ok(await f.call('accept', { taskId: 'foreign', ...DONE })));
+  assert.equal(f.state().pending.taskId, taskId);
+  securityStop(ok(await f.call('accept', { taskId, ...DONE })));
+  assert.equal(f.state().pending, null);
+});
+
+// Invariant: a leaf that reports after its transport was given up on, or after its own first
+// result, still stops the issue.
+test('a late or second report still records the stop', async (t) => {
+  const late = await fixture(t);
+  let a = await late.next();
+  let taskId = await late.bind(a);
+  assert.equal(
+    ok(await late.call('accept', { taskId, transport: 'ambiguous', terminal: null })).site,
+    'pass-stop',
+  );
+  ok(await late.write(a, reporting(a)));
+  securityStop(await late.next());
+  const second = await fixture(t);
+  a = await second.next();
+  taskId = await second.bind(a);
+  ok(await second.write(a));
+  ok(await second.write(a, reporting(a)));
+  securityStop(ok(await second.call('accept', { taskId, ...DONE })));
+  onlyIn(second, (await second.check()).reportPath);
+});
+
+// Invariant: a finding counts whatever else is wrong with the payload; without a valid finding the
+// field is mandatory and the leaf may correct its call.
+test('a malformed payload loses no finding and stores nothing else', async (t) => {
+  const f = await fixture(t);
+  const a = await f.next();
+  await f.bind(a);
+  const { existingWeakness: _absent, ...incomplete } = defaults(a);
+  // A value that carries no finding is a plain mistake for `null`.
+  const empty = ['none', ' None\n', 'NULL', '', ' ', false, {}, []].map((value) => ({
+    ...defaults(a),
+    existingWeakness: value,
+  }));
+  for (const payload of [incomplete, 'stopped', ...empty])
+    error(await f.write(a, payload), 'SCHEMA_INVALID');
+  assert.equal(f.state().pending.unrecordedWeakness, false);
+  for (const payload of [
+    { ...defaults(a), existingWeakness: MARKER },
+    reporting(a, { effectClass: MARKER }),
+    reporting(a, { [MARKER]: 'x' }),
+    // A later result without the finding does not take the report back.
+    defaults(a),
+    ...empty,
+  ])
+    error(await f.write(a, payload), 'INVALID_FINDING');
+  assert.equal(f.state().pending.unrecordedWeakness, true);
+  assert.deepEqual(await f.check(), { state: 'missing' });
+  onlyIn(f, null);
+  ok(await f.write(a, { unexpected: MARKER, existingWeakness: weakness() }));
+  securityStop(await f.next());
+  onlyIn(f, (await f.check()).reportPath);
+});
+
+// Invariant: a weakness reported in an invalid form ends the pass when its leaf ends without a
+// stored stop, in a judgment, whose abort alone lets the schedule go on, and in the check.
+test('an invalid finding ends the pass when its leaf gives up', async (t) => {
+  const f = await fixture(t, { scored: false, budget: 0 });
+  const gap = await until(f, (a) => a.site === 'flat-gap');
+  let taskId = await f.bind(gap);
+  error(await f.write(gap, reporting(gap, { title: `a\n${MARKER}` })), 'INVALID_FINDING');
+  const ended = ok(
+    await f.call('accept', { taskId, transport: 'completed', terminal: 'ABORT: INVALID_FINDING' }),
+  );
+  assert.deepEqual([ended.site, ended.progress], ['pass-stop', 'abort']);
+  assert.equal((await f.next()).site, 'pass-stop');
+  assert.deepEqual(await f.check(), { state: 'missing' });
+  onlyIn(f, null);
+  assert.deepEqual(ok(await f.call('close')), { closed: true, survivors: [] });
+
+  for (const outcome of ['found', 'named']) {
+    const g = await fixture(t, { scored: false, budget: 0 });
+    const check = await until(g, weaknessCheck);
+    taskId = await g.bind(check);
+    const broken = weakness({ severity: MARKER });
+    const payload = outcome === 'found' ? { outcome, finding: broken } : named({ finding: broken });
+    error(await g.write(check, payload), 'INVALID_FINDING');
+    error(await g.write(check), 'INVALID_FINDING');
+    if (outcome === 'named') {
+      // The corrected exception resolves the report.
+      ok(await g.write(check, named()));
+      assert.equal(ok(await g.call('accept', { taskId, ...DONE })).site, 'complete');
+      assert.deepEqual(await g.check(), { state: 'clear' });
+    } else {
+      assert.equal(ok(await g.call('accept', { taskId, ...DONE })).site, 'pass-stop');
+      assert.deepEqual(await g.check(), { state: 'missing' });
+    }
+    onlyIn(g, null);
+  }
+});
+
+// Invariant: a value that carries no finding is no report, so its leaf may correct it to `null`.
+test('a value without a finding is corrected to null', async (t) => {
+  const f = await fixture(t);
+  const a = await f.next();
+  const taskId = await f.bind(a);
+  error(await f.write(a, { ...defaults(a), existingWeakness: 'none' }), 'SCHEMA_INVALID');
+  ok(await f.write(a));
+  assert.notEqual(ok(await f.call('accept', { taskId, ...DONE })).phase, 'stopped');
+});
+
+// Invariant: a leaf that saw a weakness and could not record it ends the pass from every site,
+// whatever it stored before.
+test('a leaf that could not record its weakness ends the pass', async (t) => {
+  const terminal = 'ABORT: WEAKNESS_NOT_RECORDED';
+  for (const [site, stored] of [
+    ['flat-context', false],
+    ['flat-draft', false],
+    ['flat-gap', true],
+    ['flat-weakness-check', false],
+    ['flat-weakness-check', true],
+  ]) {
+    const f = await fixture(t, { scored: false, budget: 0 });
+    const a = await until(f, (next) => next.site === site);
+    const taskId = await f.bind(a);
+    if (stored) ok(await f.write(a));
+    const ended = ok(await f.call('accept', { taskId, transport: 'completed', terminal }));
+    assert.deepEqual([ended.site, ended.progress], ['pass-stop', 'abort'], site);
+    assert.equal(f.state().stopCode, 'SECURITY_STOP_NOT_STORED');
+    assert.equal((await f.next()).site, 'pass-stop');
+    assert.deepEqual(ok(await f.call('close')), { closed: true, survivors: [] });
+  }
+});
+
+// Invariant: an invalid report after a passed check is marked before the stored result refuses the
+// call, and the mark ends the pass.
+test('an unrecorded weakness wins over a passed check', async (t) => {
+  const broken = { outcome: 'found', finding: weakness({ severity: MARKER }) };
+  const f = await fixture(t, { scored: false, budget: 0 });
+  const a = await until(f, weaknessCheck);
+  const taskId = await f.bind(a);
+  ok(await f.write(a));
+  error(await f.write(a), 'ARTIFACT_EXISTS');
+  error(await f.write(a, broken), 'INVALID_FINDING');
+  error(await f.write(a), 'INVALID_FINDING');
+  assert.equal((await f.next()).site, 'await-wake');
+  assert.equal(ok(await f.call('accept', { taskId, ...DONE })).site, 'pass-stop');
+  assert.equal((await f.next()).site, 'pass-stop');
+  assert.deepEqual(await f.check(), { state: 'clear' });
+  onlyIn(f, null);
+  assert.deepEqual(ok(await f.call('close')), { closed: true, survivors: [] });
+});
+
+// Invariant: `close` never ends a schedule cleanly over a weakness that was not recorded. It stops
+// the schedule and refuses; the stopped schedule can be closed.
+test('close refuses an unrecorded weakness that no accept has seen', async (t) => {
+  const broken = { outcome: 'found', finding: weakness({ severity: MARKER }) };
+  for (const [payload, end] of [
+    [broken, DONE],
+    [broken, { transport: 'cancelled', terminal: null }],
+    [undefined, { transport: 'completed', terminal: 'ABORT: WEAKNESS_NOT_RECORDED' }],
+  ]) {
+    const f = await fixture(t, { scored: false, budget: 0 });
+    const a = await until(f, weaknessCheck);
+    const join = { taskId: await f.bind(a), ...end };
+    ok(await f.write(a));
+    if (payload) error(await f.write(a, payload), 'INVALID_FINDING');
+    error(await f.call('close', { join }), 'SECURITY_STOP_NOT_STORED');
+    assert.equal((await f.next()).site, 'pass-stop');
+    onlyIn(f, null);
+    assert.deepEqual(ok(await f.call('close', { join })), { closed: true, survivors: [] });
+  }
+});
+
+// Invariant: a stop that cannot be stored ends the schedule and leaves no result; the same leaf may
+// still store it.
+test('an unstorable stop ends the pass instead of the finding getting lost', async (t) => {
+  const f = await fixture(t);
+  const a = await f.next();
+  await f.bind(a);
+  const record = readFileSync(f.passPath, 'utf8');
+  writeFileSync(f.passPath, JSON.stringify({ ...f.readPass(), claims: [] }));
+  error(await f.write(a, reporting(a)), 'SECURITY_STOP_NOT_STORED');
+  writeFileSync(f.passPath, record);
+  assert.ok(!existsSync(path.join(f.directory, f.name(a))));
+  assert.equal((await f.next()).site, 'pass-stop');
+  assert.deepEqual(await f.check(), { state: 'missing' });
+  onlyIn(f, null);
+  ok(await f.write(a, reporting(a)));
+  securityStop(await f.next());
+});
+
+// Invariant: a stop without a report stands, and the schedule names it like any other.
+test('an unwritable review directory leaves the stop without a report', async (t) => {
+  const f = await fixture(t);
+  writeFileSync(f.review, 'not a directory');
+  const a = await f.next();
+  const taskId = await f.bind(a);
+  ok(await f.write(a, reporting(a)));
+  securityStop(ok(await f.call('accept', { taskId, ...DONE })));
+  assert.deepEqual(await f.check(), { state: 'stopped', reportPath: null, findingId: null });
+  onlyIn(f, null);
+});
+
+// Invariant: a report that failed once is completed by the same call.
+test('a report that fails once is written by the repeated record', async (t) => {
+  const f = await fixture(t);
+  const a = await f.next();
+  await f.bind(a);
+  let failures = 0;
+  const reportDeps = {
+    runner: (call) => {
+      if (failures++ === 0) throw new Error(`fails once ${MARKER}`);
+      return f.world.runner(call);
+    },
+  };
+  const input = { assignment: f.assignment(a), payload: reporting(a) };
+  ok(await f.call('write-findings', input, { reportDeps }));
+  assert.ok(failures > 1);
+  const { reportPath, findingId } = await f.check();
+  assert.equal(findingId, 'R-0000001');
+  onlyIn(f, reportPath);
+});
+
+// Invariant: a helper killed between the stop and the result file leaves the stop in the pass record
+// and its checkpoint lock. Every operation but `prune` stays refused, so the pass ends there.
+test('a crash between the stop and the result file keeps the stop and the lock until prune', async (t) => {
+  const core = new URL('../src/scripts/issue-buddy-flat-planning-core.mjs', import.meta.url);
+  const runner = new URL('../src/scripts/process-runner.mjs', import.meta.url);
+  const program = `
+    import { readFileSync } from 'node:fs';
+    import { executeOperation } from ${JSON.stringify(core.href)};
+    import { createProcessRunner } from ${JSON.stringify(runner.href)};
+    await executeOperation('write-findings', JSON.parse(readFileSync(0, 'utf8')), {
+      runner: createProcessRunner(),
+      reportDeps: { runner: () => process.kill(process.pid, 'SIGKILL') },
+    });`;
+  const f = await fixture(t);
+  const a = await f.next();
+  const taskId = await f.bind(a);
+  const crashed = spawnSync(process.execPath, ['--input-type=module', '-e', program], {
+    input: JSON.stringify({ ...f.base, assignment: f.assignment(a), payload: reporting(a) }),
+  });
+  assert.equal(crashed.signal, 'SIGKILL', String(crashed.stderr));
+  const join = { taskId, ...DONE };
+  error(await f.write(a, reporting(a)), 'LOCKED');
+  error(await f.call('accept', join), 'LOCKED');
+  error(await f.call('next'), 'LOCKED');
+  error(await f.call('close', { join }), 'LOCKED');
+  assert.ok(!existsSync(path.join(f.directory, f.name(a))));
+  const stop = { state: 'stopped', reportPath: null, findingId: null };
+  assert.deepEqual(await f.check(), stop);
+  assert.deepEqual(f.world.state().creates, []);
+  assert.equal(
+    f.world.git(f.world.bare, 'for-each-ref', '--format=%(refname)', 'refs/heads'),
+    'refs/heads/main',
+  );
+  onlyIn(f, null);
+  const prune = (hours) =>
+    f.call(
+      'prune',
+      { acquiredAt: ACQUIRED, confirmStale: true, join },
+      { clock: () => Date.parse(ACQUIRED) + hours * 60 * 60 * 1000 },
+    );
+  error(await prune(1), 'PRUNE_PROOF_REFUSED');
+  assert.deepEqual(ok(await prune(3)), { closed: true, survivors: [] });
+  assert.ok(!existsSync(f.directory));
+  assert.deepEqual(await f.check(), stop);
+});
+
+// Invariant: a checkpoint of a build without the weakness check can be cleaned up but never
+// continued, and only when all of its new fields are absent.
+test('close and prune remove an earlier checkpoint, which no other operation accepts', async (t) => {
+  for (const operation of ['close', 'prune']) {
+    const f = await fixture(t);
+    const a = await f.next();
+    await f.complete(a);
+    const checkpoint = path.join(f.directory, 'checkpoint.json');
+    const artifact = path.join(f.directory, f.name(a));
+    const { weaknessAttempt: _attempt, ...earlier } = f.state();
+    writeFileSync(checkpoint, JSON.stringify(earlier));
+    const cleanup = () =>
+      f.call(operation, operation === 'prune' ? { acquiredAt: ACQUIRED, confirmStale: true } : {}, {
+        clock: () => Date.parse(ACQUIRED) + 3 * 60 * 60 * 1000,
+      });
+    error(await cleanup(), 'SCHEMA_INVALID');
+    const { language: _language, invocationPrefix: _prefix, ...binding } = earlier.binding;
+    const bytes = JSON.stringify({ ...JSON.parse(readFileSync(artifact, 'utf8')), binding });
+    writeFileSync(artifact, bytes);
+    earlier.binding = binding;
+    earlier.artifacts[0].ref.sha256 = createHash('sha256').update(bytes).digest('hex');
+    writeFileSync(checkpoint, JSON.stringify(earlier));
+    error(await f.call('next'), 'SCHEMA_INVALID');
+    error(await f.call('accept', { taskId: 'task-1', ...DONE }), 'SCHEMA_INVALID');
+    assert.deepEqual(f.state(), earlier);
+    assert.deepEqual(ok(await cleanup()), { closed: true, survivors: [] });
+    assert.ok(!existsSync(f.directory));
+  }
+});
+
+// Invariant: only a leaf that can report a weakness gets the issue text, with the identity the
+// pass bound; the check gets it and the plan, and no judgment.
+test('reading and judging leaves receive the bound issue text', async (t) => {
+  const f = await fixture(t);
+  const seen = new Map();
+  const read = async (a) => ok(await f.call('read-assignment', { assignment: f.assignment(a) }));
+  for (;;) {
+    const a = await f.next();
+    if (a.site === 'complete') break;
+    seen.set(a.site, await read(a));
+    await f.complete(
+      a,
+      a.site === 'flat-clarify' && a.attempt === 1
+        ? { ...defaults(a), queue: [decision()] }
+        : defaults(a),
+    );
+  }
+  for (const [site, input] of seen) {
+    const without = ['flat-draft', 'flat-integrate', 'flat-score'].includes(site);
+    assert.equal(input.trustedText?.path, without ? undefined : f.trustedTextPath, site);
+  }
+  assert.deepEqual(Object.keys(seen.get('flat-weakness-check')), [
+    'plan',
+    'artifacts',
+    'trustedText',
+  ]);
+  assert.deepEqual(seen.get('flat-weakness-check').artifacts, []);
+  assert.deepEqual(Object.keys(seen.get('flat-context').trustedText), [
+    'path',
+    'dev',
+    'ino',
+    'sha256',
+  ]);
+});
+
+test('open requires the report language and the invocation prefix', async (t) => {
+  const f = await fixture(t);
+  ok(await f.call('close'));
+  const input = {
+    executionRoot: f.tree,
+    planningRoot: path.join(f.tree, 'docs', 'plan'),
+    scored: false,
+    budget: 0,
+    continuationAuthority: 'continue',
+    language: 'de',
+    invocationPrefix: '$effective-flow',
+  };
+  for (const extra of [
+    { language: undefined },
+    { language: 'fr' },
+    { invocationPrefix: 'other' },
+    { invocationPrefix: undefined },
+  ])
+    error(await f.call('open', { ...input, ...extra }), 'SCHEMA_INVALID');
+  ok(await f.call('open', input));
+  const { language, invocationPrefix } = f.state().binding;
+  assert.deepEqual([language, invocationPrefix], ['de', '$effective-flow']);
+});
+
+// Invariant: `complete` needs a recorded check of the bound plan. A leaf's last line alone, or two
+// failed attempts, never reach it.
+test('an aborted or empty check is asked once more and then ends the pass without a check', async (t) => {
+  const f = await fixture(t, { scored: false, budget: 0 });
+  const first = await until(f, weaknessCheck);
+  assert.deepEqual([first.site, first.attempt], ['flat-weakness-check', 1]);
+  let taskId = await f.bind(first);
+  error(await f.write(first, { outcome: 'none', note: MARKER }), 'SCHEMA_INVALID');
+  error(await f.write(first, named({ issueQuote: MARKER })), 'SCHEMA_INVALID');
+  assert.equal(ok(await f.call('accept', { taskId, ...DONE })).phase, 'weakness-check');
+  assert.equal(f.state().weaknessAttempt, 2);
+  const second = await f.next();
+  assert.equal(second.attempt, 2);
+  const stopped = await f.complete(second, undefined, 'ABORT: CHECK_UNAVAILABLE');
+  assert.deepEqual([stopped.site, stopped.progress], ['pass-stop', 'abort']);
+  assert.equal((await f.next()).site, 'pass-stop');
+  assert.deepEqual(await f.check(), { state: 'missing' });
+  onlyIn(f, null);
+});
+
+// Invariant: the check binds the plan like every phase, and a result the pass record does not back
+// completes nothing.
+test('the check refuses a changed plan, an unrecorded result and a foreign worktree', async (t) => {
+  const changed = await fixture(t, { scored: false, budget: 0 });
+  let a = await until(changed, weaknessCheck);
+  let taskId = await changed.bind(a);
+  // The check cannot be recorded from another branch; the leaf may repeat its call.
+  const branch = `issue-planning/${changed.base.passId}`;
+  changed.world.git(changed.tree, 'branch', '-m', branch, 'renamed');
+  error(await changed.write(a), 'CHECK_NOT_RECORDED');
+  changed.world.git(changed.tree, 'branch', '-m', 'renamed', branch);
+  ok(await changed.write(a));
+  appendFileSync(changed.plan, '\nUnexpected edit\n');
+  error(await changed.call('accept', { taskId, ...DONE }), 'PLAN_IDENTITY');
+  assert.equal((await changed.next()).site, 'pass-stop');
+
+  const unbacked = await fixture(t, { scored: false, budget: 0 });
+  a = await until(unbacked, weaknessCheck);
+  taskId = await unbacked.bind(a);
+  ok(await unbacked.write(a));
+  const { planningChecks: _checks, ...record } = unbacked.readPass();
+  writeFileSync(unbacked.passPath, JSON.stringify(record));
+  error(await unbacked.call('accept', { taskId, ...DONE }), 'PASS_IDENTITY');
+  assert.equal((await unbacked.next()).site, 'pass-stop');
+});
+
+// Invariant: a recorded check completes the schedule only when the end of its leaf is proven, with
+// `DONE` or `ABORT`. After an unproven end no late report and no later join leads to `complete`; a
+// result that arrives after the return was given up on records nothing.
+test('a recorded check completes only with a joined leaf, and a late report changes nothing', async (t) => {
+  const joined = await fixture(t, { scored: false, budget: 0 });
+  const passed = await until(joined, weaknessCheck);
+  const wake = {
+    taskId: await joined.bind(passed),
+    transport: 'completed',
+    terminal: 'ABORT: LEAF_FAILED',
+  };
+  ok(await joined.write(passed));
+  assert.equal(ok(await joined.call('accept', wake)).site, 'complete');
+  assert.equal(joined.state().pending, null);
+  assert.deepEqual(await joined.check(), { state: 'clear' });
+  error(await joined.write(passed), 'ASSIGNMENT_IDENTITY');
+  assert.deepEqual(ok(await joined.call('close')), { closed: true, survivors: [] });
+  for (const end of [
+    { transport: 'completed', terminal: 'No constant last line' },
+    { transport: 'ambiguous', terminal: null },
+    { transport: 'declined', terminal: null },
+    { transport: 'unavailable', terminal: null },
+  ]) {
+    const f = await fixture(t, { scored: false, budget: 0 });
+    const a = await until(f, weaknessCheck);
+    const taskId = await f.bind(a);
+    ok(await f.write(a));
+    assert.equal(ok(await f.call('accept', { taskId, ...end })).site, 'pass-stop');
+    const broken = { outcome: 'found', finding: weakness({ severity: MARKER }) };
+    error(await f.write(a, broken), 'PASS_STOPPED');
+    assert.equal((await f.next()).site, 'pass-stop');
+    assert.deepEqual(await f.check(), { state: 'clear' });
+    assert.equal(ok(await f.call('close')).closed, false);
+    assert.equal(ok(await f.call('accept', { taskId, ...DONE })).site, 'pass-stop');
+    onlyIn(f, null);
+    assert.deepEqual(ok(await f.call('close')), { closed: true, survivors: [] });
+  }
+  const late = await fixture(t, { scored: false, budget: 0 });
+  const a = await until(late, weaknessCheck);
+  const taskId = await late.bind(a);
+  const lost = { taskId, transport: 'ambiguous', terminal: null };
+  assert.equal(ok(await late.call('accept', lost)).site, 'pass-stop');
+  error(await late.write(a), 'PASS_STOPPED');
+  assert.deepEqual(await late.check(), { state: 'missing' });
+});
+
+// Invariant, on GitHub and on Gitea: a stop of the flat route runs through the steps of Issue Buddy
+// to a completed pass with the issue `failed`, and no forge object exists.
+for (const provider of ['github', 'forgejo'])
+  test(`a flat stop ends in a completed pass without a forge object on ${provider}`, async (t) => {
+    const f = await fixture(t, { scored: false, budget: 0, provider });
+    const { world, collected } = f;
+    const { passId } = f.base;
+    const a = await until(f, (next) => next.site === 'flat-gap');
+    const taskId = await f.bind(a);
+    ok(await f.write(a, reporting(a)));
+    securityStop(ok(await f.call('accept', { taskId, ...DONE })));
+    const { reportPath } = await f.check();
+    assert.deepEqual(ok(await f.call('close')), { closed: true, survivors: [] });
+    // The fixture dates the pass after the clock its report uses.
+    writeFileSync(f.passPath, JSON.stringify({ ...f.readPass(), acquiredAt: NOW }));
+    const info = lstatSync(f.plan);
+    const discarded = checked(
+      await world.buddy('planning-check-discard', {
+        passId,
+        issue: ISSUE,
+        executionRoot: f.tree,
+        planFile: PLAN_FILE,
+        identity: { type: 'file', device: info.dev, inode: info.ino, links: 1 },
+      }),
+    );
+    assert.deepEqual(discarded, { issue: ISSUE, discarded: true, alreadyAbsent: false });
+    assert.ok(!existsSync(f.plan));
+    const verdict = await record(world, passId, collected, { verdict: 'failed' });
+    const stored = await report(world, passId, collected, {
+      verdicts: [verdict],
+      failures: [{ issue: ISSUE, stage: 'planning', code: 'PLANNING_FAILED' }],
+    });
+    assert.equal(stored.outcome, 'completed');
+    assert.deepEqual([world.state().creates, world.state().pulls], [[], []]);
+    assert.equal(
+      world.git(world.bare, 'for-each-ref', '--format=%(refname)', 'refs/heads'),
+      'refs/heads/main',
+    );
+    assert.ok(!JSON.stringify([stored, world.calls()]).includes(MARKER));
+    onlyIn(f, reportPath);
+    await release(world, passId);
+    assert.ok(existsSync(reportPath));
+  });
+
+// Invariant: an accepted exception completes the schedule and leaves no trace of its finding, also
+// in the second attempt.
+test('a described weakness completes after a refused first quote and keeps no finding', async (t) => {
+  const f = await fixture(t, { scored: false, budget: 0 });
+  const first = await until(f, weaknessCheck);
+  const refused = await f.complete(first, named({ issueQuote: UNFOUND_QUOTE }));
+  assert.equal(refused.phase, 'weakness-check');
+  assert.deepEqual(await f.check(), { state: 'missing' });
+  const second = await f.next();
+  assert.equal((await f.complete(second, named())).site, 'complete');
+  assert.deepEqual(await f.check(), { state: 'clear' });
+  assert.equal(f.readPass().planningChecks[ISSUE].outcome, 'named');
+  assert.ok(!existsSync(f.review));
+  onlyIn(f, null);
+  assert.deepEqual(ok(await f.call('close')), { closed: true, survivors: [] });
+});
+
+// Invariant: `found`, and an exception that still cannot be recorded in the second attempt, stop
+// the issue with a report.
+test('found and a second refused exception are security stops', async (t) => {
+  const f = await fixture(t, { scored: false, budget: 0 });
+  await f.complete(await until(f, weaknessCheck), named({ planQuote: 'An invented criterion.' }));
+  const second = await f.next();
+  const taskId = await f.bind(second);
+  ok(await f.write(second, named({ issueQuote: UNFOUND_QUOTE })));
+  securityStop(ok(await f.call('accept', { taskId, ...DONE })));
+  onlyIn(f, (await f.check()).reportPath);
+  assert.deepEqual(ok(await f.call('close')), { closed: true, survivors: [] });
+  // The same bound plan again: the first attempt finds one, the second names one malformed.
+  for (const attempt of [1, 2]) {
+    const g = await fixture(t, { scored: false, budget: 0 });
+    let a = await until(g, weaknessCheck);
+    if (attempt === 2) {
+      await g.complete(a, undefined, 'ABORT: CHECK_UNAVAILABLE');
+      a = await g.next();
+    }
+    await g.bind(a);
+    const payload =
+      attempt === 1 ? { outcome: 'found', finding: weakness() } : named({ issueQuote: MARKER });
+    ok(await g.write(a, payload));
+    securityStop(await g.next());
+    onlyIn(g, (await g.check()).reportPath);
+  }
 });

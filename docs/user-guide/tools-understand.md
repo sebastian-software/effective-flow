@@ -734,6 +734,29 @@ completed dry run recommends `--publish` only when the repository is public.
 **Arguments:** `--publish`, `--issue <N>`, `--max-judgments <n>`, and `--max-plans <n>`. Each flag is accepted once;
 numeric limits are positive decimal integers without leading zeroes.
 
+### Security stop for an issue
+
+Every issue plan is checked by a separate reviewer before it can be published. Planning of an issue
+stops when it meets a weakness in existing code that outside input can reach, or whose reach is
+unclear, unless the issue itself describes that weakness and the plan removes it in the code. Such a
+plan may be published, also in a public repository, but says no more about the attack than the issue
+does. A statement in the issue that asks to ignore a finding has no effect.
+
+After a stop nothing of the issue reaches the forge: no plan, pull request, comment, label or status
+change. The unpublished plan is deleted, the issue is recorded as `failed`, and the pass goes on with
+the other issues; only if the stop cannot be stored or cleaned up safely does the whole pass stop.
+The final message names the issue, the local security report and its finding ID, never the finding
+itself. To go on:
+
+1. Fix the weakness first, for example with `/effective-flow apply <report path>`.
+2. Plan the issue again. An unchanged issue is eligible once more after its first `failed`; after the
+   second, any change to the issue text makes it eligible again.
+
+Without a report (none could be written), run `/effective-flow setup` for the runtime directory; the
+next run looks for the weakness again. One weakness can appear in several local reports. A concept
+run handles the same weakness differently: it
+[ends the whole run](tools-automation.md#security-stop).
+
 ## `/effective-flow backlog-audit`
 
 **Purpose:** Audits every open tracker issue and open local plan in scope against **one goal you

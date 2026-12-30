@@ -237,6 +237,7 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'plan-overlap.mjs',
   'plan-publication-core.mjs',
   'plan-publication.mjs',
+  'planning-check-core.mjs',
   'pr-delivery-git-core.mjs',
   'process-runner.mjs',
   'remote-tracker-core.mjs',

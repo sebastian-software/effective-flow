@@ -14,6 +14,7 @@ import {
 import { executeOperation as publication } from '../../../src/scripts/plan-publication-core.mjs';
 import { executeOperation as tracker } from '../../../src/scripts/remote-tracker-core.mjs';
 import { executeOperation as lint } from '../../../src/scripts/plan-lint-core.mjs';
+import { passedPlanningCheck, passRecordPath } from '../../support/planning-check-fixtures.mjs';
 
 export const NOW = '2026-10-19T12:00:00.000Z';
 export const PLAN = 'docs/plan/2026-10-19-issue-1-fixture.md';
@@ -110,9 +111,14 @@ export function checked(envelope) {
   assert.equal(envelope.ok, true, JSON.stringify(envelope));
   return envelope.data;
 }
-export function createWorld(t, { issues = [issue()], visibility = 'public' } = {}) {
+// `provider` picks the forge the origin names: `github`, answered as `gh`, or `forgejo` (Gitea),
+// answered as `gt`.
+export function createWorld(
+  t,
+  { issues = [issue()], visibility = 'public', provider = 'github' } = {},
+) {
   const container = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), 'issue-buddy-pass-')));
-  return initializeWorld(t, container, issues, visibility);
+  return initializeWorld(t, container, issues, visibility, provider);
 }
 
 export async function createCrashWorld(t) {
@@ -141,13 +147,13 @@ export async function createCrashWorld(t) {
   throw new Error('Could not allocate a crash fixture with an available Issue Buddy mutex port');
 }
 
-function initializeWorld(t, container, issues, visibility) {
+function initializeWorld(t, container, issues, visibility, provider = 'github') {
   t.after(() => fs.rmSync(container, { recursive: true, force: true }));
   const root = path.join(container, 'primary');
   const bare = path.join(container, 'remote.git');
   fs.mkdirSync(root);
   fs.mkdirSync(path.join(container, 'home'));
-  const world = loadWorld(container);
+  const world = loadWorld(container, { provider });
   world.git(container, 'init', '--bare', '--initial-branch=main', bare);
   world.git(root, 'init', '--initial-branch=main');
   world.git(root, 'config', 'user.name', 'Fixture Publisher');
@@ -161,7 +167,81 @@ function initializeWorld(t, container, issues, visibility) {
   world.state({ issues, visibility, pulls: [], creates: [], failCreate: false });
   return world;
 }
-export function loadWorld(container, { checkpoint = async () => {}, observedFs } = {}) {
+const ORIGINS = {
+  github: 'https://github.com/acme/fixture.git',
+  forgejo: 'https://code.example.test/acme/fixture.git',
+};
+const GT_HELP =
+  '--include --method --input --header --title --body --label --add-label --remove-label --head ' +
+  '--base --draft --json --color --description --page --limit --repo --host; a pull request is a ' +
+  'draft while its title starts with "WIP:" or "[WIP]"';
+
+// The reads and the one write (`gt pr create`) a pass needs on Gitea; any other `gt` call fails.
+function gitea(world, call) {
+  const { args } = call;
+  const ok = (value = '', stderr = '') => ({
+    status: 0,
+    stdout: typeof value === 'string' ? value : JSON.stringify(value),
+    stderr,
+  });
+  if (args[0] === '--version')
+    return ok('gt version 2.1.0 (2026-11-30)\nhttps://gitea.com/gitea/cli/releases/tag/v2.1.0\n');
+  if (args[0] === 'auth')
+    return ok([
+      {
+        active: true,
+        credential_available: true,
+        host: 'https://code.example.test',
+        user: 'me',
+      },
+    ]);
+  if (args.at(-1) === '--help') return ok(GT_HELP);
+  const state = world.state();
+  if (args[0] === 'pr' && args[1] === 'create') {
+    const value = (flag) => args[args.indexOf(flag) + 1];
+    const draft = args.includes('--draft');
+    const number = state.pulls.length + 100;
+    const url = `https://code.example.test/acme/fixture/pulls/${number}`;
+    const title = `${draft ? 'WIP: ' : ''}${value('--title')}`;
+    state.creates.push({ title, body: value('--body'), head: value('--head') });
+    state.pulls.push({
+      number,
+      title,
+      body: value('--body'),
+      state: 'open',
+      draft,
+      mergeable: true,
+      html_url: url,
+      head: { ref: value('--head'), repo: REPOSITORY },
+      base: { ref: value('--base'), repo: REPOSITORY },
+    });
+    world.state(state);
+    return ok({ number, url });
+  }
+  assert.equal(args[0], 'api', `unexpected gt ${args.join(' ')}`);
+  assert.ok(!args.includes('--method'), `unexpected gt write ${args.join(' ')}`);
+  const url = new URL(args[1], 'https://code.example.test/api/v1/');
+  const reply = (body) =>
+    ok(body, `HTTP/1.1 200 OK\r\nX-Total-Count: ${Array.isArray(body) ? body.length : 1}\r\n\r\n`);
+  const at = url.pathname.replace('/api/v1/repos/acme/fixture', '');
+  if (at === '')
+    return reply({
+      ...REPOSITORY,
+      private: state.visibility === 'private',
+      internal: false,
+      permissions: { push: true },
+    });
+  if (at === '/issues') return reply(state.issues);
+  if (at === '/pulls') return reply(state.pulls);
+  if (/^\/issues\/[1-9][0-9]*\/comments$/.test(at)) return reply([]);
+  if (at === '/collaborators/owner/permission') return reply({ permission: 'write' });
+  assert.fail(`Unexpected forge endpoint ${args[1]}`);
+}
+
+export function loadWorld(
+  container,
+  { checkpoint = async () => {}, observedFs, provider = 'github' } = {},
+) {
   const root = path.join(container, 'primary');
   const bare = path.join(container, 'remote.git');
   const forgeFile = path.join(container, 'forge.json');
@@ -284,9 +364,12 @@ export function loadWorld(container, { checkpoint = async () => {}, observedFs }
     );
     if (call.executable === 'git' && call.args[0] === 'remote' && call.args[1] === 'get-url') {
       assert.equal(call.args.at(-1), 'origin');
-      return ok('https://github.com/acme/fixture.git\n');
+      return ok(`${ORIGINS[provider]}\n`);
     }
     if (call.executable === 'gh') return forge(call);
+    if (call.executable === 'gt') return gitea(world, call);
+    // The anonymous requests of the Gitea probe find no server.
+    if (call.executable === 'curl') return { status: 7, stdout: '', stderr: '' };
     assert.equal(call.executable, 'git');
     const push = call.args[0] === 'push';
     if (push) await checkpoint('before-push');
@@ -302,10 +385,19 @@ export function loadWorld(container, { checkpoint = async () => {}, observedFs }
   world.buddy = (operation, input = {}) => buddy(operation, { cwd: root, ...input }, world.options);
   world.tracker = (operation, input = {}) =>
     tracker(operation, { cwd: root, ...input }, { runner: world.runner });
-  world.publication = (operation, input) =>
+  // A `publish` that names no pass gets a passed planning check of the one open pass.
+  const planningCheck = (operation, input) => {
+    if (operation !== 'publish' || input.passId !== undefined) return {};
+    const records = fs.readdirSync(path.join(world.runtime, 'passes'));
+    assert.equal(records.length, 1, 'the fixture needs exactly one open pass');
+    const passId = path.basename(records[0], '.json');
+    assert.ok(fs.existsSync(passRecordPath(root, passId)));
+    return passedPlanningCheck(root, { cwd: root, ...input }, { passId });
+  };
+  world.publication = async (operation, input) =>
     publication(
       operation,
-      { cwd: root, ...input },
+      { cwd: root, ...input, ...planningCheck(operation, input) },
       { apply: operation !== 'inspect-branch', runner: world.runner, environment: {} },
     );
   world.lint = (operation, input) =>

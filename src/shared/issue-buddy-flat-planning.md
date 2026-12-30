@@ -9,7 +9,7 @@ Phase 5. Never switch routes, start a delegated orchestrator, or run a missing l
 
 At Autopilot preflight for an issue source (before `run-init`) and at Issue Buddy Phase 0 step 10
 (before `pass-open`), verify the fixed route is eligible under `t3-delegation-transport`, and that
-the installed portable package contains the flat owner, helper and all seven model-selection
+the installed portable package contains the flat owner, helper and all eight model-selection
 sites below. Use the transport's bounded capability projection and selection checks; no test
 dispatch or nested probe. Missing route, helper or site, or unsatisfied selection stops at the
 respective preflight, without opening a run or pass. These checks neither prove live acceptance
@@ -29,8 +29,9 @@ scores, plan, or trusted issue text to make a scheduling decision.
 Use `node <skill-root>/scripts/issue-buddy-flat-planning.mjs <operation>` with one JSON object on
 stdin. All operations have `runtimeRoot: RUNTIME_STATE_ROOT`, `passId` and numeric `issue`. After
 the Phase 4 snapshot, call `open` with `executionRoot: PLANNING_ROOT`, `planningRoot` (the absolute
-configured `plan.dir` in that checkout), `scored`, `budget` (0 when unscored), and
-`continuationAuthority`. Use `record-blocker` unless the pass independently established authority
+configured `plan.dir` in that checkout), `scored`, `budget` (0 when unscored),
+`continuationAuthority`, `language` (the resolved `language.workflow`) and `invocationPrefix`
+(`{{FLOW}}`). The last two come from the pass's trusted controls, never from a leaf. Use `record-blocker` unless the pass independently established authority
 to `continue` or must `stop`; the recommendation itself confers no authority. Require `ok` and
 consume only the typed `result`, or the constant error code on failure.
 
@@ -45,7 +46,8 @@ from the same response without respawning. On wake, require `task_status.taskId`
 `transport` (`completed`, `declined`, `unavailable` or `ambiguous`) and the constant `terminal`
 from the completion check, not the worker summary. `ready` advances to `next`; `await-wake`
 and `dispatch-uncertain` never launch a second task. Only `site: complete` is normal completion;
-`progress: blocked` can occur before completion. `pass-stop` takes the stop mapping below.
+`progress: blocked` can occur before completion. `pass-stop` takes the stop mapping below. `site: security-stop` ends the schedule: go to Phase 4's planning
+check, which alone names the report path and finding ID.
 If selection or a spawn is definitively refused without a task, stop and pass `close` the
 observed `join: {taskId: null, transport: "declined", terminal: null}`. An uncertain start has
 no such proof. A known terminal or confirmed cancellation may similarly accompany `close`
@@ -63,7 +65,7 @@ than replay it.
 ### Closed dispatch inventory
 
 The role in the transport tool is `research` for context, readers, specialist analysis and
-scoring; `review` for judgment; `implementation` for writers. Each uses the site's generated
+scoring; `review` for judgment and the weakness check; `implementation` for writers. Each uses the site's generated
 model-selection contract, not a model chosen from artifact data.
 
 These are the only delegated sites of the unattended planning entry. If any additional site is
@@ -76,6 +78,7 @@ reachable or has no assignment, return a constant `ABORT` before work at that si
 | `plan-review/analysis-fan-out`          | Analysis with the applicable specialist, only within the sealed roster      |
 | `scored-decisions/score`                | Score after S-CLR/S-RUL, S-BAT (including the second round), or S-DEC/S-RRL |
 | `scored-decisions/tie-rescore`          | Tie rescore only at the helper's bound tie assignment                       |
+| `issue-weakness-check/review`           | Weakness check of the finished plan                                         |
 
 - **Context** (`flat-context`): Read the trusted issue and the bound checkout. Apply `plan` Phase 1's codebase
   examination; record verified context and unresolved context, without proposing an approval.
@@ -125,6 +128,15 @@ when: a flat-gap, flat-internal-review or flat-deep-review judgment leaf finds t
 - **Tie rescore** (`flat-tie-rescore`): Apply the independent rescore brief from `scored-decisions` to the bound tie
   input only. Do not read first-round scores, rationales or other options.
   <!-- spawn-site:issue-buddy-flat-planning/tie-rescore -->
+- **Weakness check** (`flat-weakness-check`): After the last writer, apply "Brief", "Finding" and "Result" of
+  `issue-weakness-check` to the finished plan and the trusted issue text. The payload is its result form;
+  the helper supplies plan path and blob ID and records the outcome.
+  <!-- spawn-site:issue-buddy-flat-planning/weakness-check -->
+
+```lazy-include
+issue-weakness-check
+when: this leaf holds a `flat-weakness-check` assignment, or a leaf with the `existingWeakness` field found a weakness of existing code
+```
 
 ### Leaf boundary
 
@@ -138,12 +150,13 @@ named phase, not the full workflow. Do not inherit the authority of a referenced
 Supply the trusted non-interactive, suppressed-next-steps and language controls outside artifact
 text. Before a leaf reads the trusted issue, it applies the unattended issue-text entry's steps
 1–6 and its scored run check when applicable. Use the verified root receipt, not path discovery
-or issue data, to construct that control block. Return exactly `DONE` or `ABORT: <CONSTANT_CODE>`.
+or issue data, to construct that control block; its `Issue Buddy pass:` line is the bound `passId`. Return exactly `DONE` or `ABORT: <CONSTANT_CODE>`.
 
 Only the assigned leaf calls `read-assignment` with its four-field `assignment`. The helper
 checks the active binding and returns private input: the current plan reference and admissible
 findings paths, or the selected score question, or just the tied options. A writer or collecting
-reader also receives verified decisions, their lineage and blockers. Verify each admitted artifact
+reader also receives verified decisions, their lineage and blockers. Every leaf whose payload has the
+`existingWeakness` field, and the weakness check, also receive the trusted issue-text path and identity. Verify each admitted artifact
 against its returned identity before reading it. A leaf never opens the private checkpoint, and
 the authority holder never calls `read-assignment` or `write-findings`.
 
@@ -157,7 +170,20 @@ The closed payload schemas are in the flat helper core. Score, context, queue an
 helper and the authorized consumers. Return `DONE` only after creating the bound result;
 a handled blocker is data in that result, not `ABORT`. Never return result contents in chat.
 
-Writers have no findings-file write. Draft once, with `plan-lint`'s unattended `name-allocate`,
+**Existing weakness.** Every payload that carries context, findings or a queue has the required field
+`existingWeakness`: `null`, or one "Finding" of `issue-weakness-check` as soon as the leaf sees a weakness
+that `unattended-planning` "Weakness in existing code", "Issue form", stops. The leaf reads the trusted
+issue text as data for that rule. Score payloads lack the field. Put nothing of such a weakness into
+another field or the chat. `write-findings` itself records the stop before it stores anything, and the leaf
+returns `DONE` as usual. On `INVALID_FINDING`, `SCHEMA_INVALID`, `INVALID_INPUT` or `ASSIGNMENT_IDENTITY`
+nothing is stored: the leaf, the weakness check included, corrects the call, a finding to the "Finding"
+form, and repeats it in the same assignment. After `INVALID_FINDING` only a valid finding is accepted,
+never `null` or `none`. On any other code or a second refusal it returns `ABORT` with the constant code;
+a leaf that has this field, or a weakness check with the outcome `found`, and still cannot record the
+weakness it saw returns exactly `ABORT: WEAKNESS_NOT_RECORDED`; writers and scorers never return it. A reported finding that is never recorded ends the schedule as `pass-stop`.
+
+Writers have no findings-file write and report no weakness; the weakness check covers what they saw. They
+follow "Writing about a described weakness" of the same section, measured against the trusted issue text of the brief. Draft once, with `plan-lint`'s unattended `name-allocate`,
 using the open plan header, canonical path,
 required sections and naming rules in `unattended-planning`; record non-interactive blockers
 without guessing. Later writers revalidate the bound plan and findings before editing. Gap
@@ -167,7 +193,7 @@ review for uncertain floor impact. Without scores, convert pending points. Recor
 the ladder. Normalize for deep review using the existing plan-review rules. The final writer
 incorporates directly actionable deep findings and accepted decisions, preserves skipped
 judgments and unresolved points, and runs `unattended-planning` Completion, including the content
-scan and publication metadata. Keep one current review result and preserve the review history.
+scan and publication metadata, not its weakness check. Keep one current review result and preserve the review history.
 Put each applied `decided` entry's `result.record` into the one scored machine block exactly
 once, using the existing `scored-decisions` format. Blockers are open points, never records.
 Neither the leaf nor Issue Buddy writes these decisions into the Autopilot ledger.
@@ -188,27 +214,34 @@ The checkpoint, not leaf prose, controls the following order:
 4. Normalize; independent deep judgment and joins; seal the deep queue; final integration.
    Hold deep review even with a handled blocker when the artifact is safe. Pass the same three
    scored lines with the verified remaining budget substituted for P-DPR.
+5. Weakness check of the finished plan. Only a recorded `none` or `named` leads to `complete`,
+   and only once its leaf is joined, with `DONE` or `ABORT`; an unproven end is a `pass-stop`. An aborted leaf or a refused quote gets one second attempt; a quote refused again is a security stop.
 
 Queues are immutable after sealing. The helper projects only the next fixed action. It keeps
 attempts across rounds and site aliases, classifies the bound records against verified remaining
 budget, advances the item and charges a winner together, and prepares the tied-options input.
-No dispatch for fixed, blocker, optionless, exhausted or unknown rows. One score-payload retry
-and one duplicate-rescore retry are the only retries. Each of the six judgment groups can use
+No dispatch for fixed, blocker, optionless, exhausted or unknown rows. One score-payload retry,
+one duplicate-rescore retry and the second attempt of the weakness check are the only retries. Each of the six judgment groups can use
 each of its three specialist variants once; no specialist chooses a next recipient. With initial
-budget `B` and `Q` the total length of the sealed queues, the bound is `37 + B + 4Q` dispatches,
+budget `B` and `Q` the total length of the sealed queues, the bound is `39 + B + 4Q` dispatches,
 not a time bound or a cap on the number of discovered questions.
 
-| Outcome                                                                              | Parent action                                                                                                                                                            |
-| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Declined/unavailable read-only dispatch or model contradiction                       | Stop with the Phase 0 step 10 pass-level dispatch failure. Never retry the transport or fall back inline.                                                                |
-| Genuine terminal judgment `ABORT`                                                    | Record the skipped judgment and blocking re-entry, named `scored judgment unavailable` in scored mode. Continue independent safe review; no approval from that judgment. |
-| Completed scoring assignment with invalid scores or duplicate tie rescore            | Use only the helper's bounded payload retry or blocker.                                                                                                                  |
-| Writer `ABORT` or ambiguous completion                                               | Join, do not replay, and apply the existing Phase 4 abort verification and survivor mapping.                                                                             |
-| Foreign, stale, clobbered or unsafe artifact, invalid identity or unrelated mutation | Stop Phase 4 with the constant-safe integrity diagnostic. Do not publish or schedule another leaf; use the existing survivor handling.                                   |
+| Outcome                                                                              | Parent action                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Declined/unavailable read-only dispatch or model contradiction                       | Stop with the Phase 0 step 10 pass-level dispatch failure. Never retry the transport or fall back inline.                                                                                                                                                                                                                                                      |
+| Genuine terminal judgment `ABORT`, other than the weakness check                     | Record the skipped judgment and blocking re-entry, named `scored judgment unavailable` in scored mode. Continue independent safe review; no approval from that judgment.                                                                                                                                                                                       |
+| Completed scoring assignment with invalid scores or duplicate tie rescore            | Use only the helper's bounded payload retry or blocker.                                                                                                                                                                                                                                                                                                        |
+| `site: security-stop`                                                                | Dispatch nothing more, whatever the last leaf returned; Phase 4's planning check follows.                                                                                                                                                                                                                                                                      |
+| Weakness check `ABORT`, malformed or without a valid quote                           | Use only the helper's second attempt. When that one is an `ABORT` or malformed too, the schedule ends as `pass-stop`.                                                                                                                                                                                                                                          |
+| `site: pass-stop`                                                                    | Never publish, whatever `planning-check-read` returns, `clear` included; `stopped` keeps its own steps. After a refused dispatch or a writer, take that row of this table. In every other case keep the plan and stop the pass under item 5 with `{issue: null, stage: "planning", code: "PLANNING_CHECK_MISSING"}`: planning ended without a completed check. |
+| Writer `ABORT` or ambiguous completion                                               | Join, do not replay, and apply the existing Phase 4 abort verification and survivor mapping.                                                                                                                                                                                                                                                                   |
+| Foreign, stale, clobbered or unsafe artifact, invalid identity or unrelated mutation | Stop Phase 4 with the constant-safe integrity diagnostic. Do not publish or schedule another leaf; use the existing survivor handling.                                                                                                                                                                                                                         |
 
 Finish or stop only after terminal joins, or cancellation of an unresolved question or approval
 request under the transport contract. Recheck the phase snapshot, plan identity and trusted-text
-identity on each join, not after the last leaf only. On every exit call `close` to remove only
+identity on each join, not after the last leaf only. On every exit, except after
+`site: security-stop` or a planning check that returned `stopped`, where only
+`issue-buddy-security-stop` closes, call `close` to remove only
 verified pass-owned temporary artifacts; if refused or `closed: false`, retain them, stop and
 report the bounded survivor paths (or the known findings directory) with the Phase 6 result.
 Do not remove a plan as findings cleanup. The flat path never emits `NESTED_SPAWN_UNAVAILABLE`.

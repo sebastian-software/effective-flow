@@ -1,6 +1,6 @@
 # Security stop for single issues planned unattended
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Base branch:** origin/effective-flow/concept-autopilot-integration
@@ -380,7 +380,7 @@ Each step ends with its targeted tests green.
   forges, crash between storing the stop and writing the report, unwritable review directory, repeated call.
 - Contract tests of the rule, the exception, the Issue Buddy steps and the single source of the question.
 - Real runs as described above, in announced threads of their own per
-  [`t3-acceptance-runs.md`](../developer-guide/t3-acceptance-runs.md), in a disposable repository. No real weakness of a
+  [`t3-acceptance-runs.md`](../../developer-guide/t3-acceptance-runs.md), in a disposable repository. No real weakness of a
   real project is used.
 - `pnpm eval all verify` before and after, to name new evidence debt. No behavioural suite covers Issue Buddy, so no
   recording is planned.
@@ -453,3 +453,59 @@ The numbers cover the two internal reviews and the deep review. All findings are
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Date:** 2026-12-30
+**Result:** Implemented on this branch. The real runs on T3 Code and on the native route are still open.
+
+**Requirement:** An unattended plan for a single issue, by Issue Buddy alone or through `autopilot` on an
+issue, stops at an externally exploitable weakness in existing code and publishes nothing of it. Concept
+runs stay unchanged. The base branch had not moved since the plan was written, so no reference needed a
+correction.
+
+**Implementation:** Steps 1 to 11 are implemented as planned. The shared question is in
+`src/shared/existing-weakness-question.md`, the check in `src/shared/issue-weakness-check.md`, the steps
+after a stop in `src/shared/issue-buddy-security-stop.md`, and the result schema and quote check in
+`src/scripts/planning-check-core.mjs`.
+
+**Decisions and additions beyond the plan's wording:**
+
+- `publish` now always requires `expectedBlobOid`. Before, it could be left out.
+- `close` and `prune` still accept flat checkpoints of an older version, so that these can be cleaned up.
+- When the end of a flat leaf is not proven, the whole pass stops, also when a passed check is already stored.
+- `docs/adr/unattended-run-state.md` and `docs/developer-guide/plan-conventions.md` were updated in addition.
+
+**Validation:** There is no valid complete local run of `pnpm test`. The one local run stopped making
+progress after processes in the container had been killed, and it was ended. The complete suite is left to the
+CI of the pull request. On the final state these local checks ran:
+
+- `pnpm agent:check --threads=2`, `node build.mjs` and `pnpm test:distribution`: passed
+- `pnpm test:workflow-contracts` for the 58 changed files: 2,978 passed, 7 skipped, 0 failed
+- the 16 changed test files: 1,382 passed, 0 failed
+
+Apart from whitespace, the built `concept-plan-check.md` equals the one of the base commit.
+
+**Eval evidence:** `pnpm eval all verify` exits 0 without an integrity error. It reports stale evidence in
+`merge-gate`, `iterate`, `next-steps` and `focus`. No suite covers Issue Buddy, and no new recording is planned.
+
+**Still open:**
+
+- The real runs of the acceptance criteria, on T3 Code and on the native route. Only they can show how a model
+  judges a described and an undescribed weakness; the tests cover the texts and the helpers.
+- The result of the complete suite in CI.
+
+## Review findings
+
+**Date:** 2026-12-30
+**Reviewer:** one independent reviewer: one full review, a full pass after the first correction and re-checks of
+each later one. The last re-check found nothing new.
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    24 |
+| Open / Not implemented |     0 |
+
+None was critical, 9 were important and 15 were notes.
