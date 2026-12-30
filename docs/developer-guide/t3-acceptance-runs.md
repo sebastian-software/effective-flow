@@ -173,6 +173,11 @@ with a requirement delta, and then two `iterate` calls, each in its own thread: 
 without a requirement, one a decision with one. The maintainer answers every question. The result is in
 [T3 unattended run acceptance](t3-unattended-run-acceptance.md#work-package-7-decision-report-and-changed-decisions).
 
+**Parallel packages.** The run that accepts parallel work uses three packages without dependencies: 1 and 2 in
+different areas, 3 changing files of package 1. Record when each thread starts and ends, the answers of the
+independence check and what woke the observer. The result is in
+[T3 unattended run acceptance](t3-unattended-run-acceptance.md#work-package-8-independent-packages-in-parallel).
+
 **What the observer waits for.** One background waiter per launched thread (see
 [waits for work started during a run](#waits-for-work-started-during-a-run)): the closed ledger of that
 thread, a thread that never used its dispatch after 15 minutes, or the limit. Never a T3 status or a

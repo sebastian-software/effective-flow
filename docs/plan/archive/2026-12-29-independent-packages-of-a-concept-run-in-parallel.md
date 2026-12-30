@@ -1,6 +1,6 @@
 # Independent packages of a concept run in parallel
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Concept package:** 2026-12-27-unattended-concept-delivery-with-autopilot#8
@@ -589,3 +589,77 @@ The counts cover the gap analysis and the review of 2026-12-29 against `e9fc7e7b
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Result:** a concept run plans and implements up to three packages at the same time when a check found them
+independent. Packages that affect each other run one after another, a waiting plan is checked again after each
+delivery, and a missed overlap sends the package back once to run alone. All acceptance criteria are met, including
+the real runs on Claude and on Codex.
+
+**State of package 7 before the implementation:** pull request 1126 was merged into the integration branch on 2026-12-30 as
+`6fe6deca`. This branch contains it through a merge commit, and it contains `17ce2ab9`. The merge follows the
+precedent of package 7; the general rule would have continued the plan branch without one.
+
+**Architecture decisions:** as planned. `src/scripts/concept-independence-core.mjs` compares two packages,
+`src/scripts/concept-run-core.mjs` owns limits, order and answers, and `src/scripts/concept-integration-core.mjs` owns start
+branches, the push refusal after a security finding and the report. The observer follows
+`src/shared/autopilot-concept-parallel.md` for the two checks.
+
+**Adapted steps:**
+
+- **Step 4 and approval view point 3:** in a chain of three planned packages, 3 waits for a lower planned 2 even when
+  only 2 waits for 1. This keeps the rule "the lower number first" free of exceptions.
+- **Steps 8 and 10:** the start branch of a planning thread is a local branch made by `plan-start-branch`. It is removed by the
+  next call that opens, releases or commits a plan, and stays when it is checked out or was moved.
+- **Weakness question:** it comes from `existing-weakness-question.md`, not from `concept-plan-check`.
+- **Report:** reasons pass the content scan when the report is rendered, not in a step of their own. Reasons the helper
+  finds itself are general sentences in the report language and do not name the shared files.
+- **Package 7:** its refusals about `revises` and follow-up plans still stop the pass and are no missed overlap.
+- **Moving branch:** besides the two planned comparisons, `capability-specs canonical` also reads the commit the package
+  started from.
+- **Answers:** the additional source `integration` marks a pair whose joined state failed without an earlier answer, and
+  `parallelReason` keeps the reason parallel work relied on.
+- **Files:** `build-lib.mjs`, `subagent-progress-coverage.md`, `tools-understand.md` and `AGENTS.md` changed too, and the
+  tests stand in files of their own.
+
+**Added by the review:**
+
+- A new start on a merged or closed pull request ends an open run and its threads.
+- A worker of the observer that was lost gives no result and costs a package no repetition.
+- An approval from before the last planning of a package no longer counts, also when the new plan has the same text.
+
+**Known limits:**
+
+- Between the last check of the ledgers and `git push` a finding can still arrive; the plan accepts this gap.
+- The behavior after a lost worker is covered by contract tests of the instructions only.
+- `run-next` and the push check of Gitea run against a simulated forge.
+
+**Validation:**
+
+- The complete suite passed locally before the review corrections: 10,518 tests, 10,499 passed, 19 skipped, none
+  failed. It ran in the form CI uses, as one shard with four parallel test files.
+- After the corrections the format check, the build, `pnpm test:distribution` and 1,108 tests in 23 affected files passed. One
+  sentence of the observer instructions changed after that; the build and 41 contract tests passed on it.
+- `pnpm agent:check` needs `--threads=4` in the container, which otherwise runs out of memory.
+
+**Real runs:** 2026-12-30, build of `f5872781`, in a disposable GitHub repository. Both ran packages 1 and 2 at the same
+time, implemented 3 after 1 was delivered and ended in one draft pull request whose report says so, on Claude after 26
+and on Codex after 23 minutes. Details and limits are in `docs/developer-guide/t3-unattended-run-acceptance.md`.
+
+**Eval evidence:** `pnpm eval all verify` reported no integrity error. The evidence of merge-gate, iterate, next-steps and
+focus is outdated. Nothing was recorded again; that is a separate decision.
+
+## Review findings
+
+**Date:** 2026-12-30
+**Reviewer:** two independent `nodejs-reviewer` runs, two full passes over the corrections and one narrow re-check
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    24 |
+| Open / Not implemented |     0 |
+
+By severity: 0 Critical, 6 Important, 18 Note.

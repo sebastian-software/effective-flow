@@ -572,3 +572,44 @@ Limits:
   were not run; only tests cover them.
 - The text of the archived plans outside the decision record still describes the old choice. The run said so;
   the record and the list of changed decisions take precedence.
+
+## Work package 8: independent packages in parallel
+
+One real run on Claude and one on Codex on 2026-12-30, at the same time, with the build of `f5872781`, in the
+disposable GitHub repository of work package 6 and against its base branch. Each concept had three packages
+without dependencies: 1 and 2 in different areas, 3 in the area of package 1, whose `index.mjs` and `README.md` both
+change. The maintainer approved both concepts and opened the Codex observer. The models were Claude Opus 5.6
+and GPT-6.2 Sol. Both runs passed on the first attempt.
+
+| Step (UTC)                                         | Claude              | Codex               |
+| -------------------------------------------------- | ------------------- | ------------------- |
+| Run opened                                         | 22:21:28            | 22:21:45            |
+| Planning of 1, 2 and 3 dispatched                  | 22:21:57 – 22:22:34 | 22:22:20 – 22:22:25 |
+| Implementation of 1 dispatched                     | 22:27:50            | 22:27:54            |
+| Implementation of 2 dispatched, 1 still running    | 22:28:29            | 22:29:34            |
+| Implementation of 1 and of 2 seen as finished      | 22:32:34, 22:34:04  | 22:32:04, 22:32:44  |
+| 1 delivered                                        | 22:33:14            | 22:32:34            |
+| 2 delivered by a merge commit after its validation | 22:36:24            | 22:34:54            |
+| Plan of 3 checked again, implementation dispatched | 22:38:00            | 22:35:57            |
+| 3 delivered                                        | 22:44:24            | 22:41:54            |
+| Final check without gaps                           | 22:46:01            | 22:44:04            |
+
+Dispatch and check times come from the run record; the others were sampled every ten seconds.
+
+- **Parallel work:** three planning threads ran at once, then the implementations of 1 and 2.
+- **Independence check:** 1 and 3 were `affected` through the two shared files, without a reviewer. The
+  reviewer called 1 and 2, and 2 and 3, `independent`.
+- **Waiting package:** 3 was implemented only after 1 was delivered. Its plan passed the second check against the new
+  state on both providers and was not written again.
+- **Waiters:** each thread had its own. An ended waiter woke the observer again after every pause, three times on
+  Claude and five times on Codex. A thread that ended while the observer still worked was collected in
+  the same turn; on Codex its notice then arrived late and changed nothing.
+- **Pull request:** each run ended in one draft whose report names packages 1 and 2 as implemented at the same time,
+  with the reason.
+
+Limits:
+
+- Neither run met a missed overlap, a plan written again, a security finding, missing capacity, a takeover or a
+  thread that ended during a validation in the background. Tests with real temporary repositories or contract tests
+  cover these.
+- One run per provider, on GitHub. Gitea is covered by the simulated forge only.
