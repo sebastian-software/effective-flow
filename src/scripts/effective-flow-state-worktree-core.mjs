@@ -3,7 +3,8 @@
 //
 //   worktree record-init  {cwd, executionRoot, record}
 //   worktree transition   {cwd, executionRoot, recordId, from, to, reason, sessionId, branch?,
-//                          workflow?, fetchedHeadOid?, release?, adoption?, visibility?}
+//                          workflow?, fetchedHeadOid?, release?, adoption?, visibility?,
+//                          ownerEnded?, expectedSessionId?}
 //   worktree inspect      {cwd, executionRoot, sessionId?}
 //   worktree path-resolve {cwd, purpose, sessionId, group?}
 //   worktree path-prepare {cwd, purpose, sessionId, group?}
@@ -384,11 +385,22 @@ export const RELEASE_TRANSITIONS = Object.freeze({
 });
 export const RELEASE_DISCRIMINATOR = 'partial-diff';
 // The adoption discriminator of `worktree transition` with `to: "active"`: `plan-pr-continuation`
-// (the default when `adoption` is absent) or `partial-diff-resume`, whose proofs live in
-// `effective-flow-state-recovery-core.mjs`.
+// (the default when `adoption` is absent), `iterate-continuation`, or `partial-diff-resume`, whose
+// proofs live in `effective-flow-state-recovery-core.mjs`. `iterate-continuation` alone also takes a
+// record that is still `active`, because a run that waits for capacity or broke off leaves it so. The
+// record cannot prove that its owner ended, so the caller states the person's word as `ownerEnded` and
+// names the owner it is about as `expectedSessionId`, so one word never takes the record twice. The
+// record then names the new session, and every later write of the old one is NOT_OWNER.
 export const PLAN_PR_ADOPTION = 'plan-pr-continuation';
 export const RESUME_ADOPTION = 'partial-diff-resume';
-export const ADOPTIONS = Object.freeze([PLAN_PR_ADOPTION, RESUME_ADOPTION]);
+export const ITERATE_ADOPTION = 'iterate-continuation';
+export const ADOPTIONS = Object.freeze([PLAN_PR_ADOPTION, RESUME_ADOPTION, ITERATE_ADOPTION]);
+// `from` → allowed `to` of the `iterate-continuation` adoption.
+export const ITERATE_TRANSITIONS = Object.freeze({
+  active: Object.freeze(['active']),
+  aborted: Object.freeze(['active']),
+  failed: Object.freeze(['active']),
+});
 // The `core.fsmonitor=false` configuration of every Git call inside a proven worktree or source.
 const IN_WORKTREE_GIT_CONFIG = Object.freeze(['core.fsmonitor=false']);
 export const ELIGIBILITY_CONDITIONS = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -2577,9 +2589,9 @@ export function requireRecordId(value, label = 'recordId') {
   return value;
 }
 
-export function requireSessionId(value) {
+export function requireSessionId(value, label = 'sessionId') {
   if (typeof value !== 'string' || !SESSION_ID_PATTERN.test(value)) {
-    fail('INVALID_INPUT', `sessionId must match ${SESSION_ID_PATTERN.source}`);
+    fail('INVALID_INPUT', `${label} must match ${SESSION_ID_PATTERN.source}`);
   }
   return value;
 }
@@ -2871,7 +2883,7 @@ function requireTransition(input) {
   } else if (input.adoption !== undefined) {
     fail('INVALID_INPUT', 'adoption is only valid for an adoption (to: active)');
   }
-  if (adoptionKind === PLAN_PR_ADOPTION) {
+  if (adoptionKind === PLAN_PR_ADOPTION || adoptionKind === ITERATE_ADOPTION) {
     if (typeof input.fetchedHeadOid !== 'string' || !OID_PATTERN.test(input.fetchedHeadOid)) {
       fail('INVALID_INPUT', 'fetchedHeadOid must be a full commit OID for an adoption');
     }
@@ -2892,6 +2904,20 @@ function requireTransition(input) {
     }
   } else if (input.visibility !== undefined) {
     fail('INVALID_INPUT', 'visibility is only valid for a partial-diff-resume adoption');
+  }
+  const claimsActive = adoptionKind === ITERATE_ADOPTION && input.from === 'active';
+  if (claimsActive ? input.ownerEnded !== true : input.ownerEnded !== undefined) {
+    fail(
+      'INVALID_INPUT',
+      `ownerEnded must be true for an ${ITERATE_ADOPTION} adoption of an active record and is valid only there`,
+    );
+  }
+  if (claimsActive) requireSessionId(input.expectedSessionId, 'expectedSessionId');
+  else if (input.expectedSessionId !== undefined) {
+    fail(
+      'INVALID_INPUT',
+      `expectedSessionId is only valid for an ${ITERATE_ADOPTION} adoption of an active record`,
+    );
   }
   let release = false;
   if (input.release !== undefined) {
@@ -2942,7 +2968,11 @@ export async function transition(input, deps, { releaseProofs = null, resumeProo
   if (resume && typeof resumeProofs !== 'function') {
     fail('INTERNAL_ERROR', 'the resume adoption runs through effective-flow-state-recovery-core');
   }
-  const allowed = request.release ? RELEASE_TRANSITIONS : TRANSITIONS;
+  const allowed = request.release
+    ? RELEASE_TRANSITIONS
+    : request.adoptionKind === ITERATE_ADOPTION
+      ? ITERATE_TRANSITIONS
+      : TRANSITIONS;
   if (!allowed[request.from]?.includes(request.to)) {
     return new StateOutcome('TRANSITION_INVALID', { from: request.from, to: request.to });
   }
@@ -2981,6 +3011,13 @@ export async function transition(input, deps, { releaseProofs = null, resumeProo
           return new StateOutcome('NOT_OWNER', {
             recordId: record.recordId,
             reason: 'session-mismatch',
+          });
+        }
+        // The word that an owner ended covers that owner, not one that took the record since.
+        if (input.expectedSessionId !== undefined && record.sessionId !== input.expectedSessionId) {
+          return new StateOutcome('NOT_OWNER', {
+            recordId: record.recordId,
+            reason: 'owner-changed',
           });
         }
         for (const key of ['branch', 'workflow']) {
@@ -3064,17 +3101,34 @@ export async function transition(input, deps, { releaseProofs = null, resumeProo
 // The adoption proofs of `plan-pr-continuation.md`: purpose `delivery`, the same branch and
 // workflow, `creationOid` equal to the fetched head and an ancestor of the tip, and the removal
 // conditions 2 to 7 and 9 (registration, receipt, branch, clean status, no foreign claim).
+// `iterate-continuation` takes only a record of `iterate`. Its worktree may have been created on commits
+// that were not pushed, so there the fetched head has to be an ancestor of the tip instead: the branch
+// only adds commits to the pull request.
 async function adoptionProofs(context, roots, record, input, held) {
   const proofs = [];
   if (record.purpose !== 'delivery') proofs.push('purpose');
   if (input.branch !== record.branch) proofs.push('branch');
   if (input.workflow !== record.workflow) proofs.push('workflow');
-  if (input.fetchedHeadOid !== record.creationOid) proofs.push('fetched-head');
+  const iterate = input.adoption === ITERATE_ADOPTION;
+  if (iterate && record.workflow !== 'iterate' && !proofs.includes('workflow')) {
+    proofs.push('workflow');
+  }
+  const headProven = iterate
+    ? gitOk(
+        await runGit(context, context.cwd, [
+          'merge-base',
+          '--is-ancestor',
+          input.fetchedHeadOid,
+          `refs/heads/${record.branch}`,
+        ]),
+      )
+    : input.fetchedHeadOid === record.creationOid;
+  if (!headProven) proofs.push('fetched-head');
   const worktrees = await listWorktrees(context);
   const facts = await gatherFacts(context, roots, worktrees, record, { ownLock: held.token });
-  const conditions = evaluateEligibility(facts, { statuses: ['aborted', 'failed'] }).filter(
-    (condition) => condition !== 8,
-  );
+  const conditions = evaluateEligibility(facts, {
+    statuses: iterate ? ['active', 'aborted', 'failed'] : ['aborted', 'failed'],
+  }).filter((condition) => condition !== 8);
   if (proofs.length === 0 && conditions.length === 0) return null;
   return new StateOutcome('NOT_ELIGIBLE', { recordId: record.recordId, proofs, conditions });
 }

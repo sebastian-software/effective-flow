@@ -31,6 +31,7 @@ import {
   conceptRunReferenceValid,
   executeOperation,
   exitCodeFor,
+  readConceptRuns,
 } from '../src/scripts/concept-run-approval-core.mjs';
 import {
   approvalDigest,
@@ -1025,4 +1026,36 @@ test('cli: one JSON envelope per call, exit 3 for a forbidden role and 2 for bad
   const closed = call(['concept-read'], world.input('concept-read'));
   assert.equal(closed.status, 1);
   assert.equal(closed.envelope.error.code, 'RUN_NOT_OPEN');
+});
+
+test('readConceptRuns lists every run in the order they started, damaged ones included', async (t) => {
+  const world = createWorld(t);
+  const read = () =>
+    readConceptRuns({ runtimeRoot: world.repo, cwd: world.repo }, { runner: world.runner });
+  assert.deepEqual(await read(), []);
+  world.openRun({ runId: OTHER_RUN_ID, record: { status: 'closed' } });
+  world.openRun({ record: { pullRequest: 9 } });
+  const damaged = 'cr-20261227T120000Z-00000001';
+  mkdirSync(world.runDir(damaged));
+  writeFileSync(join(world.runDir(damaged), 'run.json'), '{');
+  mkdirSync(join(world.runDir(), '..', 'notes'));
+  const runs = await read();
+  assert.deepEqual(
+    runs.map(({ conceptRunId, blocker, record }) => [
+      conceptRunId,
+      blocker,
+      record?.status,
+      record?.pullRequest,
+    ]),
+    [
+      [RUN_ID, null, 'open', 9],
+      [OTHER_RUN_ID, null, 'closed', undefined],
+      [damaged, 'run-record-invalid', undefined, undefined],
+    ],
+  );
+  // A directory that leads elsewhere is refused instead of read.
+  const directory = join(world.repo, '.effective-flow', 'concept-runs');
+  renameSync(directory, join(world.container, 'elsewhere'));
+  symlinkSync(join(world.container, 'elsewhere'), directory);
+  await assert.rejects(read());
 });

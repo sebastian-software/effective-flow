@@ -7281,6 +7281,13 @@ test('ledger-prune keeps a package ledger until run-prune removed its concept ru
 // ---------------------------------------------------------------------------------------------
 // The result of a concept run's implementation, and the end of a dead thread
 
+const clearDecision = () =>
+  decision([
+    ['A', 9],
+    ['B', 4],
+    ['C', 3],
+  ]);
+
 async function implementing(t) {
   const world = await openPackageRun(t);
   await world.plannedPackage(1);
@@ -7316,6 +7323,99 @@ test('package-result-record needs the gate, the archived plan and the verified h
   assert.deepEqual(read.result, { branch: thread.branch, headOid: delivered.headOid, notes });
   assert.deepEqual(read.decisions, []);
   assert.equal(read.securityStop, null);
+});
+
+const recordDecision = (world, runId, record) =>
+  world.ok(world.autopilot('decision-record', { cwd: world.repo, runId, record }));
+
+// Invariant: a package is finished only with every decision that has an ID in its archived plan.
+test('package-result-record refuses an archived plan without exactly the decisions of the ledger', async (t) => {
+  const { world, thread } = await implementing(t);
+  await recordDecision(world, thread.runId, clearDecision());
+  const bare = await world.deliverImplementation(thread, undefined, { record: false });
+  const refused = await world.recordResult(bare);
+  assert.equal(refused.error?.code, 'DECISIONS_NOT_RECORDED', JSON.stringify(refused));
+  assert.deepEqual(refused.error.details, {
+    archivePath: bare.archivePath,
+    reason: 'record-missing',
+  });
+  assert.equal(world.ledger(thread.runId).packageResult, undefined);
+});
+
+// Invariant: a finished package never misses a later decision: it takes the result back, and only
+// bookkeeping, which has no ID, leaves it.
+test('a later decision with an ID removes the recorded package result', async (t) => {
+  const { world, thread } = await implementing(t);
+  await recordDecision(world, thread.runId, clearDecision());
+  const done = await world.deliverImplementation(thread);
+  await world.ok(world.recordResult(done));
+  await recordDecision(world, thread.runId, { ...clearDecision(), site: 'S-INC' });
+  assert.equal(world.ledger(thread.runId).packageResult.headOid, done.headOid);
+  await world.ok(world.recordResult(done));
+
+  await recordDecision(world, thread.runId, clearDecision());
+  assert.equal(world.ledger(thread.runId).packageResult, undefined);
+  const late = await world.recordResult(done);
+  assert.equal(late.error?.code, 'DECISIONS_NOT_RECORDED', JSON.stringify(late));
+  assert.equal(late.error.details.reason, 'different');
+  assert.deepEqual(late.error.details.missing, ['1-D2']);
+});
+
+// Invariant: only a concept run keeps more of a clear decision, so ledger and appendix of every other
+// run stay as they were.
+test('a concept run keeps all options and the strongest alternative of a clear decision', async (t) => {
+  const { world, thread } = await implementing(t);
+  await recordDecision(world, thread.runId, clearDecision());
+  const [kept] = world.ledger(thread.runId).decisions;
+  assert.equal(kept.classification, 'silent');
+  assert.deepEqual(kept.options, [
+    { label: 'A', score: 9 },
+    { label: 'B', score: 4 },
+    { label: 'C', score: 3 },
+  ]);
+  assert.deepEqual(kept.alternatives, [{ label: 'B', score: 4, reason: 'B reason' }]);
+
+  const root = repository(t);
+  const runId = await init(root);
+  const answer = await op('decision-record', { cwd: root, runId, record: clearDecision() });
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  assert.equal(Object.hasOwn(answer.data, 'options'), false);
+  const ledger = JSON.parse(readFileSync(join(root, AUTOPILOT_DIR, runId, 'run.json'), 'utf8'));
+  const { recordedAt: _recordedAt, ...ordinary } = ledger.decisions[0];
+  assert.equal(
+    JSON.stringify(ordinary),
+    JSON.stringify({
+      site: 'S-CLR',
+      question: 'Which storage layout should the cache use?',
+      classification: 'silent',
+      tieResolved: false,
+      winner: { label: 'A', score: 9, reason: 'A reason' },
+      alternatives: [],
+    }),
+  );
+});
+
+test('kept options put the winner of a tie first and show its second round', () => {
+  const { options } = classifyDecision(
+    {
+      ...decision([
+        ['A', 7],
+        ['B', 7],
+        ['C', 2],
+      ]),
+      tieScores: [
+        { label: 'A', score: 5, reason: 'x' },
+        { label: 'B', score: 6, reason: 'y' },
+      ],
+    },
+    DECISION_CAP,
+    { keepOptions: true },
+  );
+  assert.deepEqual(options, [
+    { label: 'B', score: 7, rescore: 6 },
+    { label: 'A', score: 7, rescore: 5 },
+    { label: 'C', score: 2 },
+  ]);
 });
 
 test('package-result-record belongs to the implementation of a concept run only', async (t) => {

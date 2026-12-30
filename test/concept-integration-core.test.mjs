@@ -6,7 +6,13 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { MACHINE_BLOCK_BEGIN, MACHINE_BLOCK_END } from '../src/scripts/autopilot-core.mjs';
 import {
+  applyDecisionChanges,
+  executeOperation as decisionOperation,
+} from '../src/scripts/concept-decisions-core.mjs';
+import {
+  CHANGES_RESERVE_CHARS,
   CONCEPT_INTEGRATION_OPERATIONS,
   REPORT_BEGIN,
   REPORT_DROPS,
@@ -544,14 +550,119 @@ test('requirement changes need the publication evidence of the run’s own pull 
   assert.equal(world.git('diff', '--name-only', thread.headOid, committed.headOid), file);
 
   const plain = await world.evidence();
-  const plan = (pullRequest) => ({ approval: { approver: 'observer', pullRequest } });
+  const plan = (pullRequest) => ({
+    file: thread.archivePath,
+    approval: { approved: true, approver: 'observer', pullRequest },
+  });
   const reasonOf = async (change) =>
     (await world.refused('push', { evidence: { ...plain, ...change } })).details.reason;
   assert.equal(await reasonOf({}), 'no-publication-authority');
   const authority = 'publication';
   assert.equal(await reasonOf({ authority, plans: [plan(7)] }), 'other-pull-request');
-  assert.equal(await reasonOf({ authority, plans: [] }), 'other-pull-request');
+  assert.equal(await reasonOf({ authority, plans: [] }), 'approval-missing');
   await world.done('push', { evidence: { ...plain, authority, plans: [plan(null)] } });
+});
+
+// Invariant: a push names one admitted approval for every plan it adds to the delivery order: the person's
+// for a follow-up plan, the observer's for every other one, and neither in place of the other.
+test('a further run pushes beside follow-up plans, alone and together with package plans', async (t) => {
+  const world = await integrationWorld(t);
+  await world.publish();
+  await world.deliver(1);
+  world.editRecord((record) => {
+    record.pullRequest = 7;
+  });
+  const file = `${PLAN_DIR}/archive/${CONCEPT}.delivery-order.json`;
+  const { conceptRunId } = world;
+  const followUp = {
+    conceptRunId,
+    package: 1,
+    plan: '2026-12-29-follow-up.md',
+    revises: '1-D1',
+  };
+  const order = (entries) => `${JSON.stringify({ schemaVersion: 1, concept: CONCEPT, entries })}\n`;
+  world.person({
+    [file]: order([followUp]),
+    [`${PLAN_DIR}/archive/${followUp.plan}`]: '# Follow-up\n',
+  });
+  await world.done('sync');
+
+  const person = {
+    file: `${PLAN_DIR}/archive/${followUp.plan}`,
+    approval: { approved: true, approver: 'person', revises: '1-D1', pullRequest: 7 },
+  };
+  const having = (plan, change) => ({ ...plan, approval: { ...plan.approval, ...change } });
+  const push = async (plans) =>
+    world.integrate('push', {
+      evidence: { ...(await world.evidence()), authority: 'publication', plans },
+    });
+  const reasonOf = async (plans) => {
+    const { error } = await push(plans);
+    assert.equal(error?.code, 'EVIDENCE_STALE');
+    return error.details.reason;
+  };
+  const integrate = async (number) => {
+    const thread = await world.implement(number);
+    const { headOid, validationRequired } = await world.done('integrate', { package: number });
+    if (validationRequired) await world.done('validation-record', { headOid });
+    return thread;
+  };
+
+  // Alone: package 2 changes no requirement, so the order holds the follow-up plan only.
+  await integrate(2);
+  assert.equal(await reasonOf([]), 'approval-missing');
+  assert.equal(await reasonOf(undefined), 'approval-missing');
+  assert.equal(await reasonOf([person, person]), 'approval-missing');
+  assert.equal(await reasonOf([{ ...person, file: `${file}.md` }]), 'approval-missing');
+  for (const change of [
+    { approved: false },
+    { approver: 'observer' },
+    { approver: 'observer', revises: undefined },
+    { revises: '1-D2' },
+    { revises: undefined },
+  ]) {
+    assert.equal(await reasonOf([having(person, change)]), 'approval-missing');
+  }
+  for (const pullRequest of [8, null, undefined]) {
+    assert.equal(await reasonOf([having(person, { pullRequest })]), 'other-pull-request');
+  }
+  assert.equal((await push([person])).data?.result, 'pushed');
+  await world.done('mark-done', { package: 2 });
+
+  // Together with the plan of a package, which only the observer's own operation may add.
+  const thread = await integrate(3);
+  const target = join(world.checkout(), file);
+  const entry = { conceptRunId, package: 3, plan: thread.archivePath.split('/').at(-1) };
+  for (const entries of [
+    [followUp, { ...entry, revises: '3-D1' }],
+    [{ ...followUp, revises: '1-D2' }, entry],
+    [entry],
+  ]) {
+    writeFileSync(target, order(entries));
+    const refused = await world.refused('commit-order', { artifactDir: PLAN_DIR });
+    assert.equal(refused.code, 'ORDER_FILE_INVALID');
+  }
+  writeFileSync(target, order([followUp, entry]));
+  await world.done('commit-order', { artifactDir: PLAN_DIR });
+  const observer = {
+    file: thread.archivePath,
+    approval: { approved: true, approver: 'observer', pullRequest: 7 },
+  };
+  assert.equal(await reasonOf([observer]), 'approval-missing');
+  assert.equal(await reasonOf([person]), 'approval-missing');
+  assert.equal(
+    await reasonOf([person, having(observer, { approver: 'person' })]),
+    'approval-missing',
+  );
+  assert.equal(
+    await reasonOf([having(person, { pullRequest: 8 }), observer]),
+    'other-pull-request',
+  );
+  assert.equal(
+    await reasonOf([person, having(observer, { pullRequest: 8 })]),
+    'other-pull-request',
+  );
+  assert.equal((await push([observer, person])).data?.result, 'pushed');
 });
 
 test('the commit of the order file keeps a validation, any other commit loses it', async (t) => {
@@ -1023,7 +1134,7 @@ test('the report tells a conflict of the delivery base from a merge that failed 
     await world.done('rollback');
     const { base } = await world.done('base-record', { result: 'unresolved' });
     assert.equal(base.attempt.cause, cause);
-    for (const outsideLength of [0, 64_500]) {
+    for (const outsideLength of [0, 60_000]) {
       const { report } = await world.done('report-render', { provider: 'github', outsideLength });
       assert.match(report, said);
       assert.doesNotMatch(report, unsaid);
@@ -1122,14 +1233,8 @@ const decision = (change = {}) => ({
 test('the report names decisions first, then every package, what did not run and the final check', async (t) => {
   const world = await integrationWorld(t);
   await world.publish();
-  const completion = [
-    '## Build completion',
-    '',
-    '**Result:** done',
-    '',
-    '**Deviations:** none of the tests moved',
-    '',
-  ];
+  // The decision record created the completion section; a workflow adds its report to it.
+  const completion = ['**Result:** done', '', '**Deviations:** none of the tests moved', ''];
   const { readPackageLedger } = world.deps();
   const delivered = await world.deliver(1, {
     notes: ['The parser is in lib/, closes #12 for @someone.'],
@@ -1280,12 +1385,13 @@ test('a report over the limit drops the plan summaries first and says so', async
   await world.publish();
   await world.plannedPackage(1, { text: planText({ body: `${'word '.repeat(80)}end.` }) });
   const full = await world.done('report-render', { provider: 'github' });
-  const outsideLength = 65_536 - full.report.length + 1;
+  const outsideLength = 65_536 - CHANGES_RESERVE_CHARS - full.report.length + 1;
   const { report, dropped } = await world.done('report-render', {
     provider: 'github',
     outsideLength,
   });
-  assert.deepEqual(dropped, ['plan-summaries']);
+  // Without a decision the first stage saves nothing, so the second follows at once.
+  assert.deepEqual(dropped, ['clear-decisions', 'plan-summaries']);
   assert.match(report, /plan summaries were left out, because the report exceeds the limit/);
   assert.equal(report.includes('word word'), false);
   // The last resort still says where each package stands, with no text of a plan or a blocker.
@@ -1304,7 +1410,7 @@ test('a report over the limit drops the plan summaries first and says so', async
     const least = await world.done('report-render', {
       provider: 'github',
       language,
-      outsideLength: 64_500,
+      outsideLength: 60_000,
     });
     assert.equal(least.report.includes('word word'), false);
     assert.deepEqual(least.dropped, REPORT_DROPS);
@@ -1321,14 +1427,337 @@ test('a report over the limit drops the plan summaries first and says so', async
   assert.deepEqual([none.details.packages, none.details.plans], [[], [1]]);
 });
 
+// A numbered decision as `concept-decisions-core.mjs` hands it on. `lead` is the distance between the
+// choice and its strongest alternative.
+const numbered = (id, { lead = 5, ...change } = {}) => {
+  const [number, order] = id.split('-D').map(Number);
+  const options = [{ label: `File of ${id}`, score: 9 - lead }];
+  return {
+    id,
+    package: number,
+    number: order,
+    stage: null,
+    question: `Which store for ${id}?`,
+    choice: { label: `SQLite of ${id}`, score: 9 },
+    reason: 'It is in use.',
+    options,
+    strongestAlternative: options[0],
+    needsUserDecision: null,
+    ...change,
+  };
+};
+const reported = (number, change = {}) => ({
+  number,
+  dependencies: [],
+  state: 'done',
+  decisions: [],
+  bookkeeping: 0,
+  decisionNotice: null,
+  newRunOnly: false,
+  notes: [],
+  commits: null,
+  plan: { path: `docs/plan/p${number}.md`, verdict: 'within-concept', reason: 'fine' },
+  implementation: { archivePath: `docs/plan/archive/p${number}.md` },
+  approval: { verdict: 'within-concept', reason: 'It fits.' },
+  planText: planText({ number }),
+  blocker: null,
+  ...change,
+});
+const rendered = (packages, options = {}, facts = {}) =>
+  renderReport(
+    {
+      packages,
+      standing: { skipped: [], waiting: [], notStarted: [] },
+      planUrl: (file) => `https://example.com/${file}`,
+      ...facts,
+    },
+    options,
+  );
+const change = (values = {}) => ({
+  changes: [
+    { date: '2026-12-30', before: 'SQLite', choice: 'File', reason: 'x', followUpPlan: null },
+  ],
+  current: { label: 'File', score: 4, changed: true },
+  ...values,
+});
+
+// Invariant: a marked decision can be judged from the first section alone, in both languages.
+test('a marked decision stands first with choice, alternative, users and the reason of its mark', () => {
+  const packages = [
+    reported(1, { notes: ['It follows 3-D1.'] }),
+    reported(3, {
+      decisions: [
+        numbered('3-D1', { needsUserDecision: 'The license is open.' }),
+        numbered('3-D2', { lead: 0, choice: { label: 'A', score: 9, rescore: 8 } }),
+      ],
+      bookkeeping: 2,
+      notes: ['It builds on 3-D1 itself.'],
+    }),
+    reported(4, { notes: ['Uses 3-D12, 13-D1 and x-3-D1.'] }),
+    reported(5, { planText: planText({ number: 5, body: 'It keeps (3-D1), see there.' }) }),
+    reported(6, { notes: ['Reads the store of 3-D1.'] }),
+  ];
+  const { report } = rendered(packages);
+  const expected = [
+    '- **3-D1** (Work package 3): Which store for 3-D1?',
+    '  - **Choice:** SQLite of 3-D1 (9/10)',
+    '  - **Strongest alternative:** File of 3-D1 (4/10)',
+    '  - **Used by:** Work package 5, Work package 6',
+    '  - **Reason of the mark:** The license is open.',
+  ];
+  assert.ok(report.includes(`### Needs your decision\n\n${expected.join('\n')}\n`), report);
+  assert.match(report, /"Used by" lists only packages whose plan or notes name the ID/);
+  assert.match(
+    report,
+    / {2}- \*\*3-D2:\*\* Which store for 3-D2\? → A \(9\/10, tie-break 8\/10\)\. Strongest alternative: File of 3-D2 \(9\/10\)/,
+  );
+  assert.match(report, /Decisions about the run's own bookkeeping:\*\* 2/);
+  assert.equal(report.split('**3-D1').length, 2, 'a marked decision is listed once');
+  const german = rendered(packages, { language: 'de' }).report;
+  for (const part of [
+    '- **3-D1** (Arbeitspaket 3): Which store for 3-D1?',
+    '  - **Gewählt:** SQLite of 3-D1 (9/10)',
+    '  - **Stärkste Alternative:** File of 3-D1 (4/10)',
+    '  - **Verwendet von:** Arbeitspaket 5, Arbeitspaket 6',
+    '  - **Grund der Markierung:** The license is open.',
+    'Stichwertung 8/10',
+    '„Verwendet von“ nennt nur Pakete',
+  ]) {
+    assert.ok(german.includes(part), part);
+  }
+});
+
+test('a decision text keeps the spaces of code and only the label of a relative link', () => {
+  const question = 'Keep  `a   b` of [the concept](../x.md)? effective-flow-concept-report: x';
+  const { report } = rendered([
+    reported(1, { decisions: [numbered('1-D1', { question, needsUserDecision: 'Yes.' })] }),
+  ]);
+  assert.ok(report.includes('Keep `a   b` of the concept? effective-flow-concept-report x'));
+});
+
+// Invariant: a text that hides a mention, a closing keyword or a tag behind another one is not shown raw,
+// neither in a full point nor in a line.
+test('a decision text in the report never mentions, closes or hides anything', () => {
+  const question = 'Ask @@octocat, Fixes: fixes #1, effective-flow-concept-report:: x, `Map<K>`?';
+  const choice = { label: 'Return Promise<Result>', score: 9 };
+  const { report } = rendered([
+    reported(1, {
+      decisions: [
+        numbered('1-D1', { question, choice, needsUserDecision: 'Yes.' }),
+        numbered('1-D2', { question, choice }),
+      ],
+    }),
+  ]);
+  const shown = 'Ask octocat, #1, effective-flow-concept-report x, `Map<K>`?';
+  assert.equal(report.split(shown).length, 3);
+  assert.equal(report.split('Return Promise\\<Result> (9/10)').length, 3);
+  assert.equal(report.split('effective-flow-concept-report:').length, 3, 'only the two markers');
+});
+
+// Invariant: a person's change is never covered by the approval of the observer.
+test('a changed decision shows who changed it, its follow-up plan and what was approved', () => {
+  const followUpPlan = 'docs/plan/archive/2026-12-30-x.md';
+  const [plain] = change().changes;
+  const packages = [
+    reported(1, {
+      decisions: [
+        numbered('1-D1', change({ changes: [{ ...plain, followUpPlan }] })),
+        numbered('1-D2'),
+        numbered('1-D3', {
+          ...change({ current: { label: 'New', score: null, changed: true } }),
+          needsUserDecision: 'Open.',
+        }),
+      ],
+    }),
+    reported(2),
+  ];
+  const { report } = rendered(packages);
+  assert.match(
+    report,
+    /1-D1:\*\* .* → File \(4\/10\), changed by a person on 2026-12-30\. .*Before: SQLite of 1-D1\. Follow-up plan: \[2026-12-30-x\.md\]\(https:\/\/example\.com\/docs\/plan\/archive\/2026-12-30-x\.md\)/,
+  );
+  assert.match(report, /\*\*Choice:\*\* New \(not scored\)\n/);
+  assert.match(report, /\*\*Changed by a person:\*\* 2026-12-30\. Before: SQLite of 1-D3\n/);
+  assert.match(
+    report,
+    /Observer approval of the original plan:\*\* within the concept\. It fits\.\n {2}- The observer did not approve the later change of 1-D1, 1-D3\./,
+  );
+  assert.equal(report.split('**Observer approval:**').length, 2, 'only the unchanged package');
+  const short = rendered(packages, { drops: REPORT_DROPS.slice(0, 1) }).report;
+  assert.match(short, /1-D1:\*\* File \(4\/10\), changed by a person on 2026-12-30\n/);
+  assert.match(
+    rendered(packages, { language: 'de' }).report,
+    /für den ursprünglichen Plan:\*\* .*\n {2}- Die spätere Änderung von 1-D1, 1-D3 hat der Beobachter nicht freigegeben\./,
+  );
+  // Changed back: the last step, never the same choice twice.
+  const back = change({ current: { label: 'SQLite of 1-D1', score: 9, changed: true } });
+  back.changes = [{ ...plain, before: 'File', choice: 'SQLite of 1-D1' }];
+  const returned = rendered([reported(1, { decisions: [numbered('1-D1', back)] })]).report;
+  assert.match(returned, /→ SQLite of 1-D1 \(9\/10\), changed by .* Before: File\n/);
+});
+
+const LARGE = [
+  reported(1, {
+    decisions: [
+      numbered('1-D1', { needsUserDecision: 'MARK-REASON.' }),
+      numbered('1-D2', { question: 'CLEAR-QUESTION?' }),
+      numbered('1-D3', { question: 'CLOSE-QUESTION?', lead: 3 }),
+      numbered('1-D4', { strongestAlternative: null, options: [] }),
+    ],
+    plan: { path: 'docs/plan/p1.md', verdict: 'extension-unavoidable', reason: 'EXTENSION.' },
+    planText: planText({ body: 'PLAN-SUMMARY.' }),
+    commits: { total: 1, listed: [{ oid: 'a'.repeat(40), subject: 'COMMIT-SUBJECT' }] },
+    notes: ['KNOWLEDGE-NOTE.'],
+  }),
+  reported(2, {
+    state: 'blocked',
+    implementation: undefined,
+    decisions: [numbered('2-D1', { needsUserDecision: 'SECOND-MARK.' }), numbered('2-D2')],
+    blocker: { kind: 'review', summary: 'BLOCKER-TEXT.' },
+  }),
+];
+const LARGE_IDS = ['1-D1', '1-D2', '1-D3', '1-D4', '2-D1', '2-D2'];
+const GAPS = { finalCheck: { gaps: ['A gap.'] } };
+
+// Invariant: a report gets shorter in one fixed order; marked points, blockers, extensions, the notice
+// about open gaps and every ID outlast each stage but the last, which still has the IDs and the notice.
+test('each stage of a long report leaves out exactly its own texts and says so', () => {
+  assert.deepEqual(REPORT_DROPS, [
+    'clear-decisions',
+    'plan-summaries',
+    'commits',
+    'notes',
+    'close-decisions',
+    'details',
+  ]);
+  const lost = [
+    'CLEAR-QUESTION',
+    'PLAN-SUMMARY',
+    'COMMIT-SUBJECT',
+    'KNOWLEDGE-NOTE',
+    'CLOSE-QUESTION',
+  ];
+  const kept = ['MARK-REASON', 'SECOND-MARK', 'EXTENSION', 'BLOCKER-TEXT', 'File of 1-D1'];
+  for (const language of ['en', 'de']) {
+    const notices = [];
+    for (let count = 0; count <= REPORT_DROPS.length; count += 1) {
+      const { report } = rendered(LARGE, { language, drops: REPORT_DROPS.slice(0, count) }, GAPS);
+      const last = count === REPORT_DROPS.length;
+      for (const id of LARGE_IDS) assert.match(report, new RegExp(`\\b${id}\\b`), `${id} ${count}`);
+      assert.match(report, /names open gaps|nennt offene Lücken/);
+      lost.forEach((text, index) =>
+        assert.equal(report.includes(text), !last && index >= count, `${text} ${count}`),
+      );
+      for (const text of kept) assert.equal(report.includes(text), !last, `${text} ${count}`);
+      const quoted = report.split('\n').filter((line) => line.startsWith('> '));
+      assert.equal(quoted.length, last ? 1 : count);
+      if (count > 0) notices.push(quoted.at(-1));
+    }
+    assert.equal(new Set(notices).size, REPORT_DROPS.length, 'every stage has its own notice');
+  }
+  const { report } = rendered(LARGE, { drops: REPORT_DROPS.slice(0, 5) }, GAPS);
+  assert.match(report, / {2}- \*\*1-D2:\*\* SQLite of 1-D2 \(9\/10\)\n/);
+  assert.match(report, / {2}- \*\*1-D3:\*\* SQLite of 1-D3 \(9\/10\)\n/);
+});
+
+test('the last stage names the marked decisions first, with state, blocker kind and plan', () => {
+  const { report } = rendered(LARGE, { drops: REPORT_DROPS }, GAPS);
+  const expected = [
+    '### Needs your decision',
+    '',
+    '- Work package 1, marked decisions: 1-D1. Plan: `p1.md`',
+    '- Work package 2, marked decisions: 2-D1. Plan: `p2.md`',
+    '',
+    'The final check below names open gaps. Decide whether they need a change.',
+    '',
+    '- Work package 1: finished. Further decisions: 1-D2, 1-D3, 1-D4. Plan: `p1.md`',
+    '- Work package 2: blocked (`review`). Further decisions: 2-D2. Plan: `p2.md`',
+  ];
+  assert.ok(report.includes(expected.join('\n')), report);
+  const german = rendered(LARGE, { drops: REPORT_DROPS, language: 'de' }).report;
+  assert.match(german, /- Arbeitspaket 1, markierte Entscheidungen: 1-D1\. Plan: `p1\.md`/);
+  assert.match(german, /- Arbeitspaket 2: blockiert \(`review`\)\. Weitere Entscheidungen: 2-D2/);
+});
+
+// Invariant: the last stage has room for far more packages than a concept has, each with the most
+// decisions a package can score, all of them marked and with a notice.
+test('the last stage of a very large run fits beside the block of changed decisions', () => {
+  const packages = Array.from({ length: 100 }, (_, index) => {
+    const number = index + 1;
+    return reported(number, {
+      implementation: { archivePath: `docs/plan/archive/2026-12-28-${'x'.repeat(50)}.md` },
+      decisions: Array.from({ length: 20 }, (_item, order) =>
+        numbered(`${number}-D${order + 1}`, {
+          needsUserDecision: order % 2 === 0 ? 'Open.' : null,
+        }),
+      ),
+    });
+  });
+  for (const language of ['en', 'de']) {
+    const { report } = rendered(packages, { language, drops: REPORT_DROPS });
+    assert.ok(report.length <= 65_536 - CHANGES_RESERVE_CHARS, String(report.length));
+    assert.equal(report.match(/\b\d+-D\d+\b/g).length, 2_000);
+  }
+});
+
+test('a source that cannot be read is named in every stage, with all IDs', () => {
+  for (const [decisionNotice, said] of [
+    [{ kind: 'record-unreadable', line: 12 }, /cannot be read \(line 12\).*later changes may be/],
+    [{ kind: 'record-unreadable', line: null }, /cannot be read\. .*later changes may be/],
+    [{ kind: 'incomplete' }, /could not be read completely/],
+  ]) {
+    const packages = [reported(1, { decisions: [numbered('1-D1')], decisionNotice })];
+    for (const drops of [[], REPORT_DROPS.slice(0, 5), REPORT_DROPS]) {
+      const { report } = rendered(packages, { drops });
+      assert.match(report, said);
+      assert.match(report, /\b1-D1\b/);
+      // The approval may be older than a change nobody can read here.
+      assert.doesNotMatch(report, /Observer approval:/);
+    }
+    assert.match(rendered(packages, { language: 'de' }).report, /nicht (vollständig )?lesbar/);
+  }
+});
+
+// Invariant: a content finding costs one text, never the decision, its ID or its mark.
+test('a content finding in a decision removes only that text', () => {
+  const secret = `ghp_${'a'.repeat(36)}`;
+  const packages = [
+    reported(1, {
+      decisions: [
+        numbered('1-D1', { question: `Use ${secret}?`, needsUserDecision: 'Open.' }),
+        numbered('1-D2', { needsUserDecision: `Because of ${secret}.` }),
+        numbered('1-D3', { choice: { label: secret, score: 9 } }),
+        // Only the whole line is a finding.
+        numbered('1-D4', { question: 'Is it password:', choice: { label: 'hunter2x9', score: 9 } }),
+      ],
+    }),
+  ];
+  const { report, omitted } = rendered(packages);
+  assert.equal(report.includes(secret), false);
+  assert.match(report, /- \*\*1-D1\*\* \(Work package 1\): Text left out because of/);
+  assert.match(report, /Choice:\*\* SQLite of 1-D1 \(9\/10\)/);
+  assert.match(report, /\*\*Reason of the mark:\*\* Text left out because of/);
+  assert.match(report, /1-D3:\*\* Which store for 1-D3\? → Text left out .* \(9\/10\)/);
+  assert.match(report, /\*\*1-D4:\*\* /);
+  assert.match(report, /Work package 1: 1-D1 \(Question\) was left out because of/);
+  assert.deepEqual(
+    omitted.map(({ text }) => text).filter((text) => !text.startsWith('1-D4')),
+    ['1-D1 (Question)', '1-D2 (Reason of the mark)', '1-D3 (Choice)'],
+  );
+});
+
 // Invariant: whatever a thread wrote, the run has a report: its last resort holds only fixed texts,
-// numbers and states.
+// numbers, states, IDs and the plain name of a plan file.
 test('the least report shows no word of a thread, a plan or a commit', () => {
-  const free = 'FREE-TEXT';
+  const free = 'FREE TEXT';
   const entry = {
     number: 1,
     state: 'done',
-    decisions: [decision({ question: free, needsUserDecision: free })],
+    decisions: [
+      numbered('1-D1', { question: free, needsUserDecision: free }),
+      numbered('1-D2', { choice: { label: free, score: 9 } }),
+    ],
+    decisionNotice: null,
     notes: [free],
     commits: { total: 1, listed: [{ oid: 'a'.repeat(40), subject: free }] },
     plan: { path: `docs/plan/${free}.md`, verdict: 'extension-unavoidable', reason: free },
@@ -1379,7 +1808,9 @@ test('a draft with open plans that change requirements says why its merge check 
   const entry = {
     number: 1,
     state: 'blocked',
-    decisions: [decision({ site: 'S-CRD', needsUserDecision: 'A new dependency.' })],
+    decisions: [numbered('1-D1', { needsUserDecision: 'A new dependency.' })],
+    decisionNotice: null,
+    newRunOnly: true,
     notes: [],
     commits: null,
     plan: {
@@ -1407,6 +1838,306 @@ test('a draft with open plans that change requirements says why its merge check 
   assert.match(report, /Work package 2: waits for package 1/);
   assert.match(report, /Work package 3: not started/);
   assert.equal(report.split(REPORT_END).length, 2, 'no text of a thread closes the report');
+});
+
+const scored = (question, change = {}) => ({
+  site: 'S-APP',
+  question,
+  options: ['SQLite', 'File'],
+  scores: [
+    { label: 'SQLite', score: 9, reason: 'It is in use.' },
+    { label: 'File', score: 3, reason: 'It is simple.' },
+  ],
+  ...change,
+});
+// The assumptions of a plan with its machine block.
+const planned = (...records) => [
+  '## Assumptions and open points',
+  '',
+  '### Decided by score',
+  '',
+  MACHINE_BLOCK_BEGIN,
+  '```json',
+  JSON.stringify(records),
+  '```',
+  MACHINE_BLOCK_END,
+  '',
+];
+const reportOf = async (world, input) =>
+  (await world.done('report-render', { provider: 'github', ...input })).report;
+// Edits the archived plan of a delivered package on the pushed branch, as a person does.
+const editArchived = async (world, { archivePath }, edit) => {
+  const text = git(world.bare, 'show', `${world.remoteHead()}:${archivePath}`);
+  world.person({ [archivePath]: `${edit(text)}\n` });
+  await world.done('sync');
+};
+
+// Invariant: a decision has the same ID, choice and score in the report and in the archived plan, and
+// the run's bookkeeping shows only as a number.
+test('a finished package shows its record, the change of a person and a broken record', async (t) => {
+  const world = await integrationWorld(t);
+  await world.publish();
+  const first = scored('Which store?', { needsUserDecision: 'The license is open.' });
+  const extra = planned(first);
+  const thread = await world.deliver(1, {
+    plan: { text: planText({ extra }) },
+    decisions: [first, scored('Which log?'), scored('Repeat?', { site: 'S-INC' })],
+    notes: ['Later work reads 1-D2.'],
+  });
+  await world.plannedPackage(3, { text: planText({ number: 3, body: 'It keeps 1-D2.' }) });
+  const before = await reportOf(world);
+  assert.match(before, /- \*\*1-D1\*\* \(Work package 1\): Which store\?\n/);
+  assert.match(before, /1-D2:\*\* Which log\? → SQLite \(9\/10\)\..*Used by: Work package 3\n/);
+  assert.match(before, /Observer approval:\*\* /);
+  assert.match(before, /own bookkeeping:\*\* 1\n/);
+  assert.equal(before.includes('Repeat?'), false);
+  assert.equal(before.includes('1-D3'), false);
+
+  // `iterate` writes the change into the archived plan and pushes it.
+  const directory = world.worktree(world.remoteHead());
+  await world.ok(
+    decisionOperation(
+      'change',
+      {
+        cwd: directory,
+        planPath: thread.archivePath,
+        id: '1-D2',
+        choice: 'File',
+        reason: 'No database.',
+      },
+      world.deps(),
+    ),
+  );
+  git(directory, 'commit', '-q', '-am', 'change a decision');
+  git(directory, 'push', '-q', 'origin', `HEAD:refs/heads/${NAME}`);
+  await world.done('sync');
+  const changed = await reportOf(world);
+  assert.match(changed, /1-D2:\*\* Which log\? → File \(3\/10\), changed by a person on /);
+  assert.match(changed, /did not approve the later change of 1-D2\./);
+
+  // By hand: a line of the record nobody can read, then no record at all.
+  const line = '- **Choice:** SQLite (9/10)';
+  await editArchived(world, thread, (text) => text.replace(line, '- **Choice:** SQLite'));
+  for (const outsideLength of [0, 59_500]) {
+    const broken = await reportOf(world, { outsideLength });
+    assert.match(broken, /decision record in the archived plan cannot be read \(line \d+\)/);
+    for (const id of ['1-D1', '1-D2']) assert.ok(broken.includes(id), id);
+  }
+  await editArchived(world, thread, (text) =>
+    text.slice(0, text.indexOf('<!-- effective-flow-decision-record:begin')),
+  );
+  const removed = await reportOf(world);
+  assert.match(removed, /cannot be read\. The decisions come from the private record/);
+  assert.match(removed, /1-D2:\*\* Which log\? → SQLite \(9\/10\)\./);
+
+  // Without the ledger too, the planned decision stays and the gap is named.
+  const { readPackageLedger } = world.deps();
+  const lost = await world.integrate(
+    'report-render',
+    { provider: 'github' },
+    {
+      readPackageLedger: async (...args) => {
+        const ledger = await readPackageLedger(...args);
+        return ledger.sourcePlanPath === null ? ledger : { state: 'missing' };
+      },
+    },
+  );
+  assert.match(lost.data.report, /could not be read completely/);
+  assert.match(lost.data.report, /- \*\*1-D1\*\* /);
+});
+
+// Invariant: a German plan keeps its decisions readable from the open plan to a changed one.
+test('a German plan shows its decisions and a later change in a German report', async (t) => {
+  const world = await integrationWorld(t);
+  await world.publish();
+  const mark = scored('Welcher Speicher?', { needsUserDecision: 'Die Lizenz ist offen.' });
+  // Every heading is German, so the plan is classified as German.
+  const headings = {
+    '## Assumptions and open points': '## Annahmen und offene Punkte',
+    '### Decided by score': '### Nach Bewertung entschieden',
+    '## Approval view': '## Freigabeansicht',
+    '**Intent:** Ship the package.': '**Absicht:** Das Paket liefern.',
+    '## Requirement': '## Anforderung',
+    '## Plan review': '## Plan-Review',
+    '**Result:** Approved': '**Ergebnis:** Freigegeben',
+    '**Base branch:** origin/integration': '**Basisbranch:** origin/integration',
+  };
+  const german = planText({
+    status: '**Planungsstatus:** Nicht umgesetzt',
+    openPoints: ['## Offene Punkte', '', '- Keine offenen Punkte.'],
+    extra: planned(mark),
+  })
+    .split('\n')
+    .map((line) => headings[line] ?? line)
+    .join('\n');
+  const thread = await world.deliver(1, { plan: { text: german }, decisions: [mark] });
+  const archivedText = () => git(world.bare, 'show', `${world.remoteHead()}:${thread.archivePath}`);
+  assert.match(archivedText(), /## Workflow-Abschluss\n[\s\S]*### Bewertete Entscheidungen/);
+  const first = await reportOf(world, { language: 'de' });
+  assert.match(first, /- \*\*1-D1\*\* \(Arbeitspaket 1\): Welcher Speicher\?/);
+
+  const directory = world.worktree(world.remoteHead());
+  await world.ok(
+    decisionOperation(
+      'change',
+      {
+        cwd: directory,
+        planPath: thread.archivePath,
+        id: '1-D1',
+        choice: 'File',
+        reason: 'Einfacher.',
+      },
+      world.deps(),
+    ),
+  );
+  git(directory, 'commit', '-q', '-am', 'change a decision');
+  git(directory, 'push', '-q', 'origin', `HEAD:refs/heads/${NAME}`);
+  await world.done('sync');
+  assert.match(archivedText(), /\*\*Geändert am /);
+  const changed = await reportOf(world, { language: 'de' });
+  assert.match(changed, /\*\*Gewählt:\*\* File \(3\/10\)/);
+  assert.doesNotMatch(changed, /nicht (vollständig )?lesbar/);
+});
+
+// Invariant: a package delivered before decisions were recorded is shown from its ledger, whose
+// entries know no options, without a notice.
+test('a finished package without a record is shown from its ledger', async (t) => {
+  const world = await integrationWorld(t);
+  await world.publish();
+  const thread = await world.deliver(1);
+  const { readPackageLedger } = world.deps();
+  const render = () =>
+    world.integrate(
+      'report-render',
+      { provider: 'github' },
+      {
+        readPackageLedger: async (...args) => ({
+          ...(await readPackageLedger(...args)),
+          decisions: [decision({ needsUserDecision: 'Public.' }), decision()],
+        }),
+      },
+    );
+  // The archived plan never had a record: not at the delivered head and not at the pushed one.
+  const strip = (text) => text.slice(0, text.indexOf('## Build completion'));
+  await editArchived(world, thread, strip);
+  world.editRecord(({ packages }) => {
+    packages.find(({ number }) => number === 1).implementation.headOid = world.remoteHead();
+  });
+  const { report } = (await render()).data;
+  assert.match(report, /- \*\*1-D1\*\* \(Work package 1\): Which format\?\n/);
+  assert.match(report, /\*\*Strongest alternative:\*\* none recorded/);
+  assert.match(report, /1-D2:\*\* Which format\? → JSON \(8\/10\)/);
+  assert.doesNotMatch(report, /cannot be read|could not be read/);
+});
+
+// Invariant: a marked decision is visible in every state after its plan exists.
+test('a planned, blocked or paused package shows its decisions', async (t) => {
+  const world = await integrationWorld(t);
+  await world.publish();
+  const mark = scored('Which license?', { needsUserDecision: 'A person has to agree.' });
+  const extra = planned(mark, scored('Which log?'));
+  await world.plannedPackage(1, { text: planText({ extra }) });
+  const markedFirst =
+    /### Needs your decision\n\n- \*\*1-D1\*\* \(Work package 1\): Which license\?/;
+  const check = async (state) => {
+    const report = await reportOf(world);
+    assert.match(report, markedFirst, state);
+    assert.match(report, /1-D2:\*\* Which log\?/);
+    assert.match(report, new RegExp(`State:\\*\\* ${state}`));
+    assert.doesNotMatch(report, /could not be read/);
+    return report;
+  };
+  await check('planned, not implemented');
+  const { commit } = await world.done('commit-plan', { package: 1 });
+  const { runId } = await world.startImplementation(1, { baseCommit: commit });
+  // Until the thread is collected the run does not know its ledger, so the plan counts.
+  await check('being implemented');
+  // What `package-collect` leaves of a thread that stopped.
+  const collected = (state) =>
+    world.editRecord(({ packages }) => {
+      const entry = packages.find(({ number }) => number === 1);
+      entry.state = state;
+      entry.dispatches.at(-1).autopilotRunId = runId;
+      if (state === 'blocked') entry.blocker = { kind: 'review', summary: 'Open.' };
+    });
+  const record = (value) =>
+    world.ok(world.autopilot('decision-record', { cwd: world.repo, runId, record: value }));
+  // It stopped before it had copied all decisions of the plan.
+  await record(mark);
+  collected('paused');
+  await check('paused, waiting for test capacity');
+  await record(scored('Which log?'));
+  await record(scored('Which cache?'));
+  assert.match(await check('paused, waiting for test capacity'), /1-D3:\*\* Which cache\?/);
+  collected('blocked');
+  assert.match(await check('blocked'), /1-D3:\*\* Which cache\?/);
+});
+
+// Invariant: a decision about a private finding leaves no trace, not even a gap in the numbers.
+test('a local-only decision leaves no trace in the report', async (t) => {
+  const world = await integrationWorld(t);
+  await world.publish();
+  await world.deliver(1, { decisions: [scored('Which store?'), scored('Which log?')] });
+  const clean = await reportOf(world);
+  const marker = 'PRIVATE-FINDING-7f3a';
+  const { autopilotRunId } = world.package(1).dispatches.at(-1);
+  const file = join(world.ledgerDir, autopilotRunId, 'run.json');
+  const ledger = JSON.parse(readFileSync(file, 'utf8'));
+  ledger.decisions.splice(1, 0, {
+    site: 'S-APP',
+    localOnly: { reportPath: `.effective-flow/${marker}.md`, findingId: marker },
+    classification: 'silent',
+    recordedAt: ledger.decisions[0].recordedAt,
+  });
+  writeFileSync(file, JSON.stringify(ledger));
+  assert.equal(await reportOf(world), clean);
+});
+
+// Invariant: the block of changed decisions always finds its room beside a report at its limit, and a
+// later report leaves it as it is.
+test('a new report at the length limit keeps the block of changed decisions', async (t) => {
+  const world = await integrationWorld(t);
+  await world.publish();
+  await world.deliver(1, { notes: ['word '.repeat(90)], decisions: [scored('Which store?')] });
+  const intro = 'Intro of a person.';
+  const first = await world.done('report-render', { provider: 'github' });
+  const added = await world.done('report-apply', { body: intro, report: first.report });
+  await world.ok(
+    world.observe('pull-request-record', {
+      pullRequest: 7,
+      packages: first.packages,
+      reportSha256: first.sha256,
+    }),
+  );
+  const block = [
+    '<!-- effective-flow-concept-changes:begin -->',
+    `- **1-D1:** ${'x'.repeat(CHANGES_RESERVE_CHARS - 200)}`,
+    '<!-- effective-flow-concept-changes:end -->',
+  ].join('\n');
+  // The person's text fills the body up to the block's room.
+  const room = 65_536 - CHANGES_RESERVE_CHARS - first.report.length;
+  const filled = added.body.replace(intro, 'y'.repeat(room - 10));
+  const { body, form } = applyDecisionChanges({ body: filled, full: block, short: null });
+  assert.equal(form, 'full');
+  await world.ok(
+    world.observe('final-check-record', {
+      headOid: world.record().pushedHead,
+      gaps: ['gap '.repeat(100)],
+    }),
+  );
+  const second = await world.done('report-render', { provider: 'github' });
+  const refused = await world.refused('report-apply', { body, report: second.report });
+  assert.equal(refused.code, 'REPORT_TOO_LARGE');
+  const { outsideLength } = refused.details;
+  const shorter = await world.done('report-render', { provider: 'github', outsideLength });
+  assert.ok(shorter.dropped.length > 0);
+  assert.match(shorter.report, /names open gaps/);
+  assert.match(shorter.report, /1-D1/);
+  const replaced = await world.done('report-apply', { body, report: shorter.report });
+  assert.equal(replaced.result, 'replaced');
+  assert.ok(replaced.body.includes(`\n${block}\n\n${REPORT_BEGIN}`));
+  assert.ok(replaced.body.startsWith('yyy'));
+  assert.ok(replaced.body.length <= 65_536);
 });
 
 test('only the last written report is replaced; text around it and a changed report stay', async (t) => {

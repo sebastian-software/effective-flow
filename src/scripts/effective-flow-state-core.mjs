@@ -460,6 +460,8 @@ export const OPERATION_KEYS = Object.freeze({
     'release',
     'adoption',
     'visibility',
+    'ownerEnded',
+    'expectedSessionId',
   ]),
   'worktree inspect': Object.freeze(['cwd', 'executionRoot', 'sessionId']),
   'worktree remove': Object.freeze([

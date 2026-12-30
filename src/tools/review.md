@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates a comprehensive code review, or a deep interactive plan review when a plan-file argument is given: scope determination, design-decision detection, technical validation, domain review, and report generation."
 catalogHint: "Checks code for quality and findings – or, more deeply, an existing plan."
-contextBudget: 924
+contextBudget: 929
 ---
 
 # Effective Flow Review
@@ -341,6 +341,11 @@ the ref check of `review-scope` "Reading the argument" also runs before a match 
   artifact was meant, and start neither review. Only a bare file name or a title slug can be
   ambiguous — a full path names its directory, and a bare four-digit value stays a legacy plan
   reference.
+
+**Archived follow-up plan.** A plan match in `<plan.dir>/archive/` whose Source is exactly
+`effective-flow iterate` is only approved again, and its file is never written: of the steps below
+skip 2, 3 and the issue mirror, and run step 4's offer without a plan-review result. Then end; the
+next step is the command that stopped for the missing approval.
 
 For an unambiguous plan match:
 

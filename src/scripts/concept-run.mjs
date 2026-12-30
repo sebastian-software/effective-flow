@@ -34,6 +34,8 @@
 // `threadEnded` answers `pending` with that reason. `threadGone: true` is the user's statement that the
 // thread no longer exists; a dispatch with a recorded thread refuses it. `declinedThreadId` takes a
 // recorded thread out again that declined because another one holds the dispatch.
+// `package-context` returns beside the packages the `changedDecisions` of a person, the `followUpPlans`
+// that carry changed requirements and the `unreadablePlans` that may hold more of them.
 // `start-check`, `run-next`, `dispatch-check`, `package-context`, `thread-wait`, `run-read` and
 // `run-list` only read.
 // `thread-wait` runs until the dispatch's thread has ended or `limitMinutes` (1 to 110) have passed and

@@ -40,7 +40,7 @@ A plan file records intent and acceptance criteria. The agent review records its
 
 ### Concept run
 
-On T3 Code, `autopilot <concept-file>` makes the thread the observer. It launches one thread per work package and stage, one after another. Each implementation ends in a local branch. Only the observer changes the integration branch and keeps one draft pull request. The run record decides every next step ([ADR](../adr/concept-run-record.md), [ADR](../adr/one-integration-branch-per-concept.md)).
+On T3 Code, `autopilot <concept-file>` makes the thread the observer. It launches one thread per work package and stage, one after another. Each implementation ends in a local branch. The observer changes the integration branch and keeps one draft pull request. The run record decides every next step ([ADR](../adr/concept-run-record.md), [ADR](../adr/one-integration-branch-per-concept.md)). The archived plan of each package records its scored decisions under IDs; while the run is stopped or closed, `iterate` changes one of them on that branch after a person's approval.
 
 ### Capability activation
 

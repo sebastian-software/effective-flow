@@ -153,6 +153,8 @@ test('the six operations have the planned closed key sets and refuse unknown key
         'release',
         'adoption',
         'visibility',
+        'ownerEnded',
+        'expectedSessionId',
       ],
       'worktree inspect': ['cwd', 'executionRoot', 'sessionId'],
       'worktree remove': [
@@ -723,6 +725,98 @@ test('transition: adoption with each proof failing alone', async (t) => {
   assert.equal(adopted.status, 'active');
   assert.equal(adopted.reason, null);
   assert.equal(adopted.sessionId, NEW_SESSION);
+});
+
+// Invariant: `iterate` takes up its own clean worktree with commits the pull request lacks, also one a
+// run left `active`, there only on the person's word that this run ended. Afterwards the old session
+// owns nothing, and no other workflow's record and no diverged or dirty branch is taken.
+test('transition: iterate continues its own worktree', async (t) => {
+  const NEXT = 'iterate-fedcba9876543210';
+  const claimed = { from: 'active', ownerEnded: true, expectedSessionId: SESSION };
+  const scenario = async ({ from = 'aborted', workflow = 'iterate', prepare, ...extra } = {}) => {
+    const root = repository(t);
+    const { worktree, record } = await initialized(root, { workflow });
+    if (from !== 'active') await moveTo(root, record, from, 'push refused');
+    git(worktree.worktreePath, 'commit', '-q', '--allow-empty', '-m', 'own commit');
+    const input = {
+      cwd: root,
+      executionRoot: root,
+      recordId: record.recordId,
+      from,
+      to: 'active',
+      reason: null,
+      sessionId: NEXT,
+      branch: record.branch,
+      workflow: 'iterate',
+      fetchedHeadOid: record.creationOid,
+      adoption: 'iterate-continuation',
+      ...extra,
+    };
+    await prepare?.({ root, worktree, input });
+    const before = readFileSync(recordFile(root));
+    return { root, record, worktree, before, envelope: await call('worktree transition', input) };
+  };
+  for (const options of [{}, { from: 'failed' }, claimed]) {
+    const { root, record, envelope } = await scenario(options);
+    expectOk(envelope);
+    assert.deepEqual([readRecord(root).status, readRecord(root).sessionId], ['active', NEXT]);
+    const late = { cwd: root, executionRoot: root, recordId: record.recordId, from: 'active' };
+    expectOutcome(
+      await call('worktree transition', { ...late, to: 'failed', reason: 'x', sessionId: SESSION }),
+      'NOT_OWNER',
+    );
+  }
+  // A worktree created on commits that were never pushed keeps its head proof.
+  const later = await scenario({
+    prepare: ({ root, input }) => (input.fetchedHeadOid = git(root, 'rev-parse', 'HEAD')),
+  });
+  expectOk(later.envelope);
+
+  const diverged = ({ root, input }) => {
+    const tree = git(root, 'rev-parse', 'HEAD^{tree}');
+    input.fetchedHeadOid = git(root, 'commit-tree', tree, '-p', 'HEAD', '-m', 'pushed by another');
+  };
+  const dirty = ({ worktree }) => writeFileSync(join(worktree.worktreePath, 'dirty.txt'), 'x\n');
+  for (const [proofs, conditions, options] of [
+    [['workflow'], [], { workflow: 'fix' }],
+    [['workflow'], [], { workflow: 'fix', prepare: ({ input }) => (input.workflow = 'fix') }],
+    [['fetched-head'], [], { prepare: diverged }],
+    [[], [7], { ...claimed, prepare: dirty }],
+  ]) {
+    const { root, envelope, before } = await scenario(options);
+    const outcome = expectOutcome(envelope, 'NOT_ELIGIBLE');
+    assert.deepEqual([outcome.proofs, outcome.conditions], [proofs, conditions]);
+    assert.deepEqual(readFileSync(recordFile(root)), before);
+  }
+  for (const options of [
+    { from: 'active' },
+    { ...claimed, ownerEnded: false },
+    { ...claimed, expectedSessionId: undefined },
+    { expectedSessionId: SESSION },
+    { ownerEnded: true },
+    { adoption: 'plan-pr-continuation', ownerEnded: true },
+    { fetchedHeadOid: undefined },
+  ]) {
+    expectError((await scenario(options)).envelope, 'INVALID_INPUT');
+  }
+  // One inspected state and two answers for it: only the first call gets the worktree.
+  const { root, record, envelope } = await scenario(claimed);
+  expectOk(envelope);
+  const taken = readFileSync(recordFile(root));
+  const second = await call('worktree transition', {
+    ...{ cwd: root, executionRoot: root, recordId: record.recordId, reason: null },
+    ...{ to: 'active', branch: record.branch, workflow: 'iterate', ...claimed },
+    fetchedHeadOid: record.creationOid,
+    adoption: 'iterate-continuation',
+    sessionId: 'iterate-0011223344556677',
+  });
+  assert.equal(expectOutcome(second, 'NOT_OWNER').reason, 'owner-changed');
+  assert.deepEqual(readFileSync(recordFile(root)), taken);
+  // Without the discriminator an active record is never taken.
+  expectOutcome(
+    (await scenario({ from: 'active', adoption: undefined })).envelope,
+    'TRANSITION_INVALID',
+  );
 });
 
 // ---------------------------------------------------------------------------------------------

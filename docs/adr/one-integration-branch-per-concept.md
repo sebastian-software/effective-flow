@@ -17,8 +17,9 @@ build a stack of pull requests that nobody is there to merge in order.
 ## Decision
 
 **One concept has one integration branch and one draft pull request.** The branch is
-`<branchPrefix>/concept/<concept name>`, created from the delivery base. Only the observer changes it,
-never by force push, rebase or a reset of pushed commits. A push states the remote commit it was checked
+`<branchPrefix>/concept/<concept name>`, created from the delivery base. While a run works on
+it, only the observer changes it; while the run is stopped or closed, `iterate` adds commits at the
+user's request. Neither uses force push, rebase or a reset of pushed commits. A push states the remote commit it was checked
 against (`--force-with-lease`) and only moves the branch forward, so it never restores a branch a person
 deleted or rewound in between. The draft opens after the first finished
 package and carries the run's report. The run never marks it ready and never merges it.

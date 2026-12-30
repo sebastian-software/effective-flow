@@ -156,6 +156,35 @@ request appends to the same file; after a merge no further run of the concept st
   approval receipt" and "Both local delivery and direct worktree completion check the exact
   fast-forward or merge candidate": for these plans no local evidence passes.
 
+### Amendment 2026-12-30: follow-up plans of changed decisions
+
+A person can change a decision of a delivered package that affects a requirement
+([human intent approval](human-intent-approval.md)). The combined delta rules of the amendment above
+then apply to one more kind of plan.
+
+- **A new delta, not a rewritten one.** `iterate` writes a follow-up plan whose delta starts from the
+  requirement as the branch holds it, so the precheck, the approval, `requirement-deltas apply` and the
+  documentation check work unchanged, and later plans keep their `Base:` hashes. Rewriting the delta of
+  the delivered plan was rejected: it fails in each of these four places, because they compare with a
+  branch that already holds that delta, and it would rewrite what the observer approved.
+- **The order gains a writer and a field.** `iterate` adds the entry of a follow-up plan with the
+  decision in `revises`, so this narrows "The observer of a concept run writes the order". A pushed
+  entry never changes and is never taken back. An installed version that does not know `revises` reads
+  the file as malformed and does not push.
+- **Publication evidence.** An entry with `revises` passes only with a person's receipt and no
+  withdrawal; every other entry needs the observer approval as before. The field alone proves nothing:
+  the plan must be one that `iterate` wrote, the decision must hold the change that links to it, and it
+  must not be the plan of a package in the run records. A follow-up plan without `revises` fails as well.
+  A refusal for such an entry
+  never counts against the package that a later run is integrating: the observer stops the pass and
+  names the follow-up plan.
+- **A check before each commit.** On a concept pull request, `iterate` commits no changed requirement
+  or delta section that no approved follow-up plan covers, attended or not. A new, changed, deleted or
+  stripped open plan with requirement deltas fails too. One change passes without a plan: a spec that
+  returns exactly to the text its approved plans prescribe, which the check names in `restored`. That
+  needs the run record, the delivery base and the approvals on this machine. It does not replace the
+  check before the push.
+
 ## Consequences
 
 The checked pair binds the approval and spec comparison to the proposed local integration.

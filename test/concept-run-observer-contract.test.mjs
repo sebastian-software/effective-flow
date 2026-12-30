@@ -8,7 +8,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-import { CONCEPT_INTEGRATION_OPERATIONS } from '../src/scripts/concept-integration-core.mjs';
+import {
+  CONCEPT_INTEGRATION_OPERATIONS,
+  REPORT_DROPS,
+} from '../src/scripts/concept-integration-core.mjs';
 import { CONCEPT_RUN_OPERATIONS, NEXT_ACTIONS } from '../src/scripts/concept-run-core.mjs';
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
@@ -273,6 +276,47 @@ test('every refusal of a push has its consequence', () => {
   // Two states without an exit would leave the observer guessing.
   assert.match(rowOf('`REMOTE_MOVED`'), /`sync` answers `conflict`: `rollback`, then `run-next`/);
   states(push, 'Without a package: `rollback` and "Stop the pass", naming the `paths`');
+});
+
+// Invariant: what a person approved, withdrew or changed after delivery never costs the package that is being
+// integrated: the pass stops and names the follow-up plan.
+test('a refused follow-up plan stops the pass and never rejects the package', () => {
+  const rows = INTEGRATION.split('\n').filter((line) => /^\| (Check|Push): /.test(line));
+  const at = (code) => rows.findIndex((line) => line.includes(code));
+  const core = read('scripts/concept-delivery-core.mjs');
+  for (const code of [
+    'follow-up-approval-withdrawn',
+    'follow-up-approval-required',
+    'pushed-entry-changed',
+  ]) {
+    assert.ok(core.includes(`'${code}'`), `unknown code ${code}`);
+    const row = flat(rows[at(`\`${code}\``)] ?? `no row for ${code}`);
+    assert.match(row, /or any failure that names `revises`/);
+    assert.match(row, /`rollback`, then "Stop the pass" with the `plan`, `revises` and `repair`/);
+    assert.match(row, /whatever stands beside it/);
+    assert.match(row, /stays `implemented`.*never `package-reject` it/);
+    assert.ok(at(`\`${code}\``) < at('every other code'), 'the row precedes the general one');
+  }
+  states(
+    section(INTEGRATION, 'Push'),
+    'A failure with a `blocker` (`delta-publication-refused`, `delta-order-invalid`) has that as its code in this table',
+  );
+  states(section(END, 'Stop the pass'), 'a follow-up plan by its path and decision ID');
+});
+
+// Invariant: the observer never touches the changed decisions in the body, and its shortening names are
+// those of the helper.
+test('the body holds two independent blocks and the report names what it shortened', () => {
+  const step = section(RUN, 'Pull request');
+  states(
+    step,
+    'two blocks that never depend on each other',
+    'the block of changed decisions, which only `{{SKILL:iterate}}` writes',
+    '`report-apply` keeps that block and every other text outside the report',
+    'The ID of every decision always stays',
+  );
+  ordered(step, ...REPORT_DROPS.map((drop) => `\`${drop}\``));
+  states(section(END, 'End'), '`{{SKILL:iterate}} <PR> "<ID>: use <option>"` changes a decision');
 });
 
 // Invariant: one draft per run, also after a crash directly behind its creation, and text of a person in

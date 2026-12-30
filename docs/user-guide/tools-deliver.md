@@ -704,7 +704,8 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    thing missing: before it marks a draft ready, or, on a pull request that is already ready, when
    every other merge condition holds. It first shows the pull request, target and head, each plan in
    order with its requirement changes and the state of its observer approval (the run's own approval,
-   not yours), the combined change per requirement, whether a run is still open and a short digest.
+   not yours; the plan of a [decision you changed](tools-automation.md#changing-a-decision) shows your
+   approval and the decision ID instead), the combined change per requirement, whether a run is still open and a short digest.
    `Confirm` records your approval of all these plans for exactly this head; any later commit needs a
    new confirmation. `Stop` writes nothing and ends the run. Before asking, the gate may merge the
    base into a branch that the forge requires to be up to date. If someone withdraws approval by

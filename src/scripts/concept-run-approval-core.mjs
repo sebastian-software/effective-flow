@@ -42,6 +42,7 @@ import { DELTA_DATA_PREAMBLE } from './requirement-deltas-parse-core.mjs';
 import {
   RUNTIME_STATE_DIR,
   RuntimeStateError,
+  assertDirectoryChain,
   atomicWrite,
   ensureGuardedDirectory,
 } from './runtime-state-guard.mjs';
@@ -305,6 +306,23 @@ export async function readConceptRun(input, deps = {}) {
     fs: deps.fs ?? nodeFs,
     fsPromises: deps.fsPromises ?? fsPromises,
   });
+}
+
+// Every run directory of this runtime root in the order the runs started, each as `readConceptRun`
+// reads it with its `conceptRunId`.
+export async function readConceptRuns(input, deps = {}) {
+  const fs = deps.fsPromises ?? fsPromises;
+  const context = await runtimeContext(input, deps.runner);
+  const directory = path.join(context.cwd, CONCEPT_RUNS_DIR);
+  if (!(await assertDirectoryChain(context.cwd, directory, { allowMissing: true }))) return [];
+  const runs = [];
+  // A run ID begins with the time of its start.
+  for (const conceptRunId of (await fs.readdir(directory)).filter(validConceptRunId).sort()) {
+    const { runtimeRoot, cwd } = input;
+    const run = await readConceptRun({ runtimeRoot, cwd, conceptRunId }, deps);
+    runs.push({ ...run, conceptRunId });
+  }
+  return runs;
 }
 
 const RUN_REFUSALS = Object.freeze({

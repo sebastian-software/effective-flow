@@ -17,6 +17,7 @@
 - **Package dispatch**: The one-time permission with which the observer hands one stage of a work package to a thread. Avoid: delegation.
 - **Thread waiter**: The observer's time-limited background command that looks for the closed ledger of one launched thread. Avoid: wake, poller.
 - **Capacity hold**: The state of a concept-run thread that keeps its run open and tries again later because no test capacity was free. Avoid: blocker, retry, capacity pause.
+- **Decision ID**: The name `<package>-D<n>` of one scored decision of a concept run, in the report and in the archived plan. Avoid: finding ID, site ID.
 - **Security stop**: The end of unattended planning because of an externally exploitable weakness in existing code; it ends a whole concept run, or only the affected issue in Issue Buddy. Avoid: blocker, not-ready.
 
 ## Delivery terms
@@ -25,6 +26,6 @@
 - **Delivery branch**: The release-written `main` branch carrying the portable skill and consumer documentation. Avoid: source branch.
 - **Activation target**: The ref at which the structure gate verifies a project's migration proof. Avoid: delivery base.
 - **Plan archive**: The collection of completed plans that records delivery history. Avoid: open backlog.
-- **Integration branch**: The one branch of a concept run that receives all finished packages and carries its draft PR. Only the observer changes it. Avoid: source branch, package branch.
+- **Integration branch**: The one branch of a concept run that receives all finished packages and carries its draft PR. While the observer works on it, only the observer changes it; while the run is stopped or closed, `iterate` adds commits at the user's request. Avoid: source branch, package branch.
 - **Package integration**: The step that brings the verified commit of one work package onto the integration branch and proves that the remote branch contains it. Avoid: merge.
-- **Delivery order**: The tracked sequence in which the plans of a concept run that change requirements were integrated. Avoid: package number, plan order.
+- **Delivery order**: The tracked sequence in which the plans that change requirements were added to the integration branch, follow-up plans of changed decisions included. Avoid: package number, plan order.

@@ -114,6 +114,46 @@ and the verified head. It opens no pull request and looks for none (`plan-pr-con
 apply), pushes nothing and compares nothing with the delivery base, also when it is blocked: a package
 has no pull request of its own. Only the observer integrates and pushes.
 
+### Decision record
+
+A decision of the ledger has the ID `<package>-D<n>`, counted in the order it was recorded. One about a
+local-only finding gets none and is not counted, and S-INC and S-PRC decide about the run's own records
+and get none either. The archived plan is the lasting source of all decisions with an ID, so `build`,
+`fix`, `refactor` and `docs` make this call at the place their source names, after the last scored
+decision with an ID and before the formatter, the digest checks and the archive move:
+
+```sh
+node <skill-root>/scripts/concept-decisions.mjs record <<< '{"runtimeRoot":"<RUNTIME_STATE_ROOT>","cwd":"<EXECUTION_ROOT>","runId":"<run-id>","planPath":"<plan path relative to EXECUTION_ROOT>"}'
+```
+
+- **One section.** It puts the record into the plan's `## Build completion` (`## Workflow-Abschluss`)
+  section and creates that section when it is missing. A workflow's own completion report goes into the
+  same section, never into a second one. A repeated call replaces the record; never edit it by hand.
+- **Order.** The decisions of the plan's machine block come first in the ledger. `PLAN_DECISIONS_MISSING`
+  says that some are not there yet: persist them with `decision-record`, in order, then call once more.
+- **Late decision.** After a decision scored later, call again, with the archived plan as `planPath` once
+  it moved. Behind the handback commit, commit exactly that file, formatted like the project's other
+  plans, as one more commit, which then is the verified head. After the pre-delivery gate no decision
+  with an ID is scored any more: its question is a `site-blocker` at its site.
+- **Failure.** `DECISIONS_NOT_RECORDED` of `package-result-record` means that the archived plan at the
+  verified head does not hold exactly the ledger's decisions. It is a `post-branch-failure` blocker, like
+  every other error of `record`.
+
+### Changed decisions
+
+A person can change a decision of a delivered package on the run's pull request
+(`iterate-concept-decisions`); no thread of the run ever does. For planning and implementation:
+
+- `changedDecisions` and the plans under `followUpPlans` of `package-context` take precedence over notes,
+  older approval views and the plans of finished packages. An entry of `unreadablePlans` may hold further
+  changes: read that plan and say in the notes that its record is damaged.
+- A plan that is already approved is not planned again for them. When it contradicts a changed decision,
+  never undo the change: that is a material change.
+- Every plan and note names the ID of each earlier decision it builds on, such as `3-D5`. The report
+  shows only these uses.
+- A recorded requirement changes only as the deltas of the package's own approved plan say. Any other
+  change of one is a material change.
+
 ### Blocked package
 
 `concept-boundary` is a gate stop (`autopilot-blockers`): it writes nothing to the forge, needs no
