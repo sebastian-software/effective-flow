@@ -42,6 +42,8 @@ import {
   errorEnvelope,
   executeOperation,
   exitCodeFor,
+  citedMatcher,
+  compileCitedPattern,
   extractCitedTokens,
   hasClosingKeyword,
   normalizeCitedToken,
@@ -2689,6 +2691,64 @@ test('extractCitedTokens splits table and prose tokens, counts every token in a 
   );
   assert.equal(cited.table[1].path, 'src/b.mjs');
   assert.equal(cited.table[2].kind, 'pattern');
+});
+
+// Invariant: only a caller that asks for them sees the File-cell code spans that name no path form.
+test('extractCitedTokens keeps an ignored File-cell token on request only', () => {
+  const text = [
+    ...['## Affected files', '', '| File | Description |', '|---|---|'],
+    ...['| `Makefile` `src/a.mjs` | runs `build` |', ''],
+  ].join('\n');
+  const kinds = (options) =>
+    extractCitedTokens(text, options).table.map(({ raw, kind }) => [raw, kind]);
+  assert.deepEqual(kinds(), [['src/a.mjs', 'literal']]);
+  assert.deepEqual(kinds({ keepIgnored: true }), [
+    ['Makefile', 'ignored'],
+    ['src/a.mjs', 'literal'],
+  ]);
+  assert.deepEqual(
+    extractCitedTokens(text, { keepIgnored: true }).prose,
+    extractCitedTokens(text).prose,
+  );
+});
+
+// Invariant: a short name, a directory and a pattern of a plan match the tracked paths they stand for.
+test('citedMatcher and compileCitedPattern match the paths a plan stands for', () => {
+  const literal = (path, directory = false) => ({ kind: 'literal', path, directory });
+  const matches = citedMatcher(
+    [literal('autopilot.mjs'), literal('docs', true)],
+    [compileCitedPattern('src/api/*.mjs', false, (value) => value)],
+    [],
+    new Set(['src/scripts/autopilot.mjs']),
+    'docs/plan',
+    {},
+  );
+  for (const [file, expected] of [
+    ['src/scripts/autopilot.mjs', true],
+    ['src/scripts/other-autopilot.mjs', false],
+    ['docs/new.md', true],
+    ['src/api/client.mjs', true],
+    ['src/api/deep/client.mjs', false],
+  ]) {
+    assert.equal(matches(file), expected, file);
+  }
+});
+
+// Invariant: a base move ignores Markdown of the plan directory that no plan names exactly; only the
+// comparison of two packages asks for it.
+test('citedMatcher covers plan directory Markdown by a directory only when asked', () => {
+  const matcher = (options) =>
+    citedMatcher(
+      [{ kind: 'literal', path: 'docs', directory: true }],
+      [],
+      [],
+      new Set(['docs/plan/index.md']),
+      'docs/plan',
+      {},
+      options,
+    );
+  assert.equal(matcher()('docs/plan/index.md'), false);
+  assert.equal(matcher({ planMarkdown: true })('docs/plan/index.md'), true);
 });
 
 test('extractCitedTokens reads the German heading, a named File column and ignores tables elsewhere', () => {

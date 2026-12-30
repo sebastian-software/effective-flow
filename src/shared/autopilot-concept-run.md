@@ -2,8 +2,8 @@
 
 `{{SKILL:autopilot}} <concept-file>` makes this thread the **observer**: it leads one concept run until its
 draft pull request holds every package that could be finished. It launches one thread per package and
-stage, one after another, approves plans, integrates, pushes and reports. This fragment replaces Phases 1
-and 3 to 6 of `{{SKILL:autopilot}}`; no `run-init` and no ledger of its own.
+stage, several at a time, approves plans, integrates one package at a time, pushes and reports. This fragment
+replaces Phases 1 and 3 to 6 of `{{SKILL:autopilot}}`; no `run-init` and no ledger of its own.
 
 The observer reads no diff, writes no product code and never answers a question of a package thread.
 Integration checks and conflict resolution go to workers, and its own writes are only those named here. The
@@ -79,12 +79,15 @@ has to be merged by hand.
 4. With entries in `publishedPlans`, integration `remove-plans`.
 5. integration `commit-concept` with `{file}`, then "Push", unless neither call committed anything and `open` returned
    `pushedHead` equal to `headOid`. The first dispatch needs the remote branch.
-6. Create the session's wisdom file; it carries only task handles, the liveness of a gate and the
-   `Capacity wait:` line.
+
+**Wisdom file.** Create the session's own before its first waiter or push, on a restart so before "Open
+dispatches". It carries only the task handle of each waiter with its dispatch ID, that of every worker that can outlive a
+compaction, a step whose worker was lost, the liveness of a gate, the `Capacity wait:` line and the dispatch ID of each question asked and not
+yet answered.
 
 ```lazy-include
 wisdom-accumulation
-when: the integration branch was pushed for the first time in this session
+when: the first waiter or push of this session is due
 ```
 
 ```lazy-include
@@ -96,14 +99,17 @@ when: the first push of this session is due, an operation answered `COMMIT_REFUS
 
 After the start, every wake, every compaction and every finished step call run `run-next` and carry out the
 one action it returns. Only its answer counts: never this conversation, a message of a thread or a T3
-status. One exception: while `command-run list` shows an `active` gate of this session,
-`top-level-gate-run` "Wake disambiguation" comes first.
+status. While threads work, end the turn only at `wait`; several launches directly after one another are
+normal.
 
 | `action`               | What the observer does                                                                  |
 | ---------------------- | --------------------------------------------------------------------------------------- |
+| `collect`              | `package-collect` of the named dispatch, as "Wait" says                                 |
 | `plan`                 | integration `sync`, then "Launch" with stage `plan` and its `remoteOid` as `baseCommit` |
 | `wait`                 | "Wait"                                                                                  |
 | `approve`              | "Approve a plan"                                                                        |
+| `check-independence`   | `autopilot-concept-parallel` "Check independence"                                       |
+| `recheck-plan`         | `autopilot-concept-parallel` "Check a plan again"                                       |
 | `implement`            | "Implement a plan"                                                                      |
 | `integrate`            | `autopilot-concept-integration` "Integrate a package"                                   |
 | `pull-request`         | "Pull request"                                                                          |
@@ -111,6 +117,25 @@ status. One exception: while `command-run list` shows an `active` gate of this s
 | `paused`               | `autopilot-concept-end` "Pause"                                                         |
 | `end`                  | `autopilot-concept-end` "End"                                                           |
 | `finish-security-stop` | `autopilot-concept-security-stop`                                                       |
+
+**While a worker or gate of the observer has not returned** (a validator, reviewer or other leaf, or an `active`
+gate of this session in `command-run list`), a wake or compaction only collects: `package-collect`, the reads its
+result asks for, and new waiters are allowed, with no `run-next` and no second worker. Everything else needs the
+integration checkout, builds on a state that may still be rolled back, or repeats the running step. `security`
+goes to `autopilot-concept-security-stop` at once, which stops both. Otherwise await the worker as `waiting` "Child
+result" says, and end the turn only where its completion wakes this thread; for a gate `top-level-gate-run`
+"Wake disambiguation" applies. The suspended step goes on with the result.
+
+**A lost worker,** one the host no longer runs and whose result never came, gave no result, never a red or failed
+one. A validator, resolver or reviewer of a merge: `rollback`, then `run-next`, without `package-rework` or
+`base-record`; during "Open", its steps 4 and 5 instead of `run-next`. Any other is repeated once, a plan reviewer as its "Malformed" says; a second loss there is its failed
+answer. Note the step in the wisdom file until it has a result or the user starts anew: a second loss at the
+same merge is "Stop the pass".
+
+```lazy-include
+autopilot-concept-parallel
+when: `run-next` returned `check-independence` or `recheck-plan`
+```
 
 ```lazy-include
 autopilot-concept-end
@@ -122,45 +147,54 @@ autopilot-concept-security-stop
 when: `run-next` returned `finish-security-stop`, `package-collect` returned `security`, or a worker of the observer reports a finding that is security-relevant or unclear
 ```
 
-A failure no step here names, such as an unreachable forge, remote or T3, ends the pass: "Stop the pass".
-The run stays open at its last recorded step.
+A failure no step here names, such as an unreachable forge, remote or T3 or `RUN_STALLED` of `run-next`, ends
+the pass: "Stop the pass". The run stays open at its last recorded step.
 
 ### Launch
 
-1. run `package-dispatch` with `{package, stage, baseCommit}`. It records the intent and returns `dispatchId` and
-   `message`. `BASE_NOT_CURRENT`: `sync` and dispatch once more.
-2. `t3_thread_launch` with the observer's project, `clientRequestId: <dispatchId>`, title
+1. For `plan` integration `plan-start-branch` with `{package, baseCommit}`: its `branch` is a local branch at exactly
+   that commit, whatever is pushed meanwhile. The helper deletes it.
+2. run `package-dispatch` with `{package, stage, baseCommit}`. It records the intent and returns `dispatchId` and
+   `message`. `BASE_NOT_CURRENT`: `sync`, then step 1 once more. `THREAD_LIMIT`, `PACKAGE_LIMIT`,
+   `PACKAGE_MUST_WAIT`, `INDEPENDENCE_UNKNOWN` or `RECHECK_REQUIRED`: launch nothing; `run-next`.
+3. `t3_thread_launch` with the observer's project, `clientRequestId: <dispatchId>`, title
    `<concept> #<N> <stage>`, `interactionMode: "default"`, no model and no runtime mode, so that the thread
-   inherits both, and `workspaceStrategy`
-   - for `plan`: `{"type":"worktree","baseRef":"origin/<branch>","startFromOrigin":true}`;
-   - for `implement`: `{"type":"worktree","baseRef":"<package branch>","startFromOrigin":false}`.
+   inherits both, and `workspaceStrategy` `{"type":"worktree","baseRef":"<start branch>","startFromOrigin":false}`,
+   with the branch of step 1 for `plan` and the package branch for `implement`.
 
    The thread's message is `{{SKILL:autopilot}}`, one space and the returned `message`, whose two lines stay unchanged.
    Add nothing else.
 
-3. run `dispatch-launched` with `{dispatchId, launchedThreadId}`.
-4. Start the waiter of `concept-run-thread-wait` through `waiting` and end the turn.
+4. run `dispatch-launched` with `{dispatchId, launchedThreadId}`.
+5. Start this thread's waiter of `concept-run-thread-wait` through `waiting`, then call `run-next`.
 
 ```lazy-include
 waiting
-when: a launched package thread needs its waiter, or a gate of the observer is about to start
+when: a launched package thread needs its waiter, a gate of the observer is about to start, or a worker of the observer has not returned
 ```
 
-A lost answer or a launch error changes nothing in the record: `run-next` then returns `wait` with
+A lost answer or a launch error changes nothing in the record: `wait` then lists the dispatch with
 `threadId: null`.
 
 ### Wait
 
-`concept-run-thread-wait` owns collecting, reading and tidying a thread. By the action's `threadId`:
+`concept-run-thread-wait` owns collecting, reading and tidying a thread. Go through every entry of
+`openDispatches` on its own; one that cannot be judged keeps no other from being collected. By its `threadId`:
 
 - **`null`:** first `package-collect`. `pending`, or `DISPATCH_INVALID` with `receipt-invalid`, goes through
-  "Finding a thread without an ID" there. Found: continue with step 3 of "Launch". No match and the reason
-  `not-started`: repeat step 2 with the action's `message` and the same `clientRequestId`, never with a new
-  one. No match and any other reason: never launch; "Stop the pass" with the question of that
-  section as its cause. The user's answer in this thread counts as a new start: "Restart" with that answer. For `implement` the package branch is the one
+  "Finding a thread without an ID" there. Found: continue with step 4 of "Launch". No match and the reason
+  `not-started`: repeat step 3 with the entry's `message` and the same `clientRequestId`, never with a new
+  one. No match and any other reason: never launch; ask the question of that section, unless the wisdom file shows it was asked. While another
+  thread works, wait for that one; otherwise "Stop the pass" with the question as its cause. The user's
+  answer in this thread counts as a new start: "Restart" with that answer.
+  The start branch comes from the entry's `baseCommit`: for `plan` the same `plan-start-branch` call, for
+  `implement` the one
   `git for-each-ref --points-at <baseCommit> --format='%(refname:short)' 'refs/heads/<branch>-package-<N>-*'` prints.
-- **Set:** while its waiter still runs, end the turn. Otherwise call `package-collect`; `pending` without a
-  running waiter goes through "Reading the thread" and gets a new waiter when the thread still works.
+- **Set:** while its waiter still runs, go on to the next entry. Otherwise call `package-collect`; `pending`
+  without a running waiter goes through "Reading the thread" and gets a new waiter when the thread still works.
+
+End the turn when nothing was collected and every entry, except one that waits for the user's answer, has a
+running waiter.
 
 After a collected result call `run-next`; the helper decides repeats. A thread without a closed ledger whose
 end "Reading the thread" proves is collected with `threadEnded: true`, whatever ended it; add `reason`
@@ -168,6 +202,13 @@ only when its last message **declines the task**. One exception: the thread decl
 `ledger-open`; then first "A recorded thread that declined" in "Finding a thread without an ID". A
 collected package is dispatched anew, at most three dispatches per package and stage. Never argue with a
 thread or send it a message.
+
+**Refused for a thread.** A push and every step of "Pull request" can be refused because of a thread:
+
+- `SECURITY_STOP`, `FINDING_UNCOLLECTED`: `run-next`, which returns the step that settles it.
+- `THREAD_STATE_UNREADABLE` names the `package` and `dispatchId` of a started thread whose state cannot be read:
+  "Reading the thread". A proven end is collected with `threadEnded: true`, then `run-next`; otherwise "Stop the
+  pass".
 
 ### Approve a plan
 
@@ -183,7 +224,9 @@ From the action's `plan` (`checkout`, `path`, `sha256`, `verdict`, `reason`):
    `delta-target-unreadable`: "Stop the pass". The thread already ran the check against the concept; never
    repeat it.
 
-`package-reject` takes `{package, reason, kind}`, `reason` at most 300 characters.
+`package-reject` takes `{package, reason, kind}`, `reason` at most 300 characters. The helper decides by the code
+whether the package is blocked (`rejected`) or tried again because another one was delivered meanwhile
+(`revise`, `rework`); then `run-next`.
 
 ### Implement a plan
 
@@ -203,7 +246,8 @@ existing pull request up to date.
 
 The body holds two blocks that never depend on each other: the report between its markers, which only the
 observer writes, and above it the block of changed decisions, which only `{{SKILL:iterate}}` writes. `report-apply`
-keeps that block and every other text outside the report, and the report leaves room for it.
+keeps that block and every other text outside the report, and the report leaves room for it. When
+`report-render` or `pull-request-intent` is "Refused for a thread", nothing is written.
 
 1. **Find.** The recorded number, else `remote-tracker.mjs pr-list` with `{cwd, state: "open", head: "<branch>"}`
    and an exact match of head, base and `sameRepository`. Read its body with `pr-read`. A failed lookup is

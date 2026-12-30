@@ -334,10 +334,11 @@ once you have checked it for a late save.
 ## Concept runs
 
 `/effective-flow autopilot <concept-file>` (in T3 Code with Codex, write `$effective-flow`)
-implements the work packages of one approved concept file, one after another, into **one draft pull
-request**. The thread you start it in is the **observer**: it opens one planning and one
-implementation thread per package, approves each plan, integrates the result, pushes and reports.
-It never asks you anything.
+implements the work packages of one approved concept file into **one draft pull request**. The
+thread you start it in is the **observer**: it opens one planning and one implementation thread per
+package, approves each plan, integrates the results one at a time, pushes and reports. Independent
+packages can run at the same time; see [Packages at the same time](#packages-at-the-same-time). It
+never asks you anything.
 
 > A concept run works for hours with the full access of your T3 Code thread and **publishes code no
 > person has read** as a draft pull request. Start one only for a concept whose every package you
@@ -373,7 +374,8 @@ at a time.
 
 ### What happens
 
-The run takes the packages in dependency order, lowest number first, never two at once:
+The run takes the packages in dependency order, lowest number first. Each package goes through
+these steps:
 
 1. **Plan.** A new thread plans the package and reviews the plan. The observer checks the plan
    against the concept and approves it under its own name. This is an **observer approval**, not
@@ -399,10 +401,36 @@ change is preferred, and a step that would need your agreement takes the best op
 under **Needs your decision**. A plan that must go beyond the concept is accepted only when no way
 inside it works, and the report says so.
 
+### Packages at the same time
+
+- **Limit.** At most three package threads run at once, and a new package is planned only while
+  fewer than three are between the start of their planning and their delivery. Blocked and paused
+  packages, and finished ones that wait for test capacity, do not count. The limit is fixed; there
+  is no setting.
+- **Independence check.** Before a package is implemented, its plan is compared with the packages it
+  could collide with: those being implemented, finished or delivered beside its plan, and other
+  approved plans. A shared file, requirement or capability means "affected". For the rest, a
+  read-only reviewer judges interfaces, data and behavior. Anything unclear counts as affected.
+- **Affected packages** are implemented one after another, the lower number first. A package whose
+  implementation has already started is finished first, whatever its number, and nobody waits for a
+  plan that is still being written. Before the waiting package is implemented, its plan is checked
+  against the delivered work and planned again when needed. A requirement change that a delivery
+  made outdated also leads to a new plan. Planning again for these reasons does not use up the one
+  repetition a package has.
+- **Missed overlap.** When integrating a finished package fails, by a merge conflict, a failed
+  validation or an outdated requirement change, and another package was delivered since that
+  implementation started, the package goes back once. Its plan is checked against the delivered work
+  and it is implemented again with no other package beside it. A second failure blocks it.
+
+Integration stays one package at a time. The check reduces the risk of a collision but cannot exclude
+it: two plans can affect each other in a way that neither the check nor the tests notice. Projects
+whose packages all change the same file run them one after another.
+
 ### What a run never does
 
 - It never marks the pull request ready and never merges it.
-- It never works on two packages in parallel.
+- It never implements two packages at the same time that the independence check found affected or
+  unclear, and never integrates two at once.
 - It never rebases or force-pushes, and never asks you a question.
 - It never **starts** code that transfers data, causes costs or deletes data, unless the concept
   names that effect. Such code may be written, and the decision is marked for you.
@@ -418,9 +446,10 @@ inside it works, and the report says so.
 - **Skipped:** it depends on a blocked package.
 - **Paused:** the test environment refused to start a check for lack of
   [capacity](configuration.md#block-validation). This is no blocker. A finished implementation is
-  kept and only its integration is repeated.
+  kept and only its integration is repeated. While other threads of the run are working, the observer
+  repeats it by itself after one of them has ended; otherwise your next start does.
 - **Not started:** the base branch conflicted with the run's branch, so no further package is
-  planned or implemented in this run.
+  planned or implemented in this run. Threads that already work are awaited first.
 
 The draft pull request and the final message list each one with its reason. Start the same command
 again to run them. When no package could be finished but plans were approved, the draft holds the
@@ -429,13 +458,15 @@ is no pull request, only the reasons.
 
 ### Security stop
 
-A private security finding ends the whole run. Nothing further is pushed, and the finding appears in
-no commit, pull request, report or comment. A push already under way may still complete, and the
-draft pull request is left as it is. The final message names only the local report file with its
-finding ID, whether the branch behind the draft already contains the affected code (`yes`, `no` or
-`unclear`), and any thread that may still be working. Read the report, decide what to do about the
+A private security finding ends the whole run, whether a package thread, a planning thread or a
+reviewer of the observer reports it. All running threads are stopped. Nothing further is pushed, also
+while a thread's finding has not been collected yet, and the finding appears in no commit, pull
+request, report or comment. A push already under way may still complete, and the draft pull request
+is left as it is. The final message names only the local report files with their finding IDs, for
+each whether the branch behind the draft already contains the affected code (`yes`, `no` or
+`unclear`), and any thread that may still be working. Read the reports, decide what to do about the
 branch and the draft, and then start the same command again. Only your start continues the run; the
-package behind the finding runs again like a blocked one.
+packages behind the findings run again like blocked ones.
 
 Outside a concept run, Issue Buddy and `autopilot` on an issue stop
 [only the affected issue](tools-understand.md#security-stop-for-an-issue).
@@ -452,7 +483,8 @@ finished packages and commits you added stay.
   title: find and end that thread in T3 Code, then reply in the same chat with its ID, or reply that the
   thread no longer exists. The ID is never an argument of the command.
 - **From a new thread:** the new thread takes the run over. It is refused while the old observer
-  still works, a running waiter included, so stop the old thread first.
+  still works, a running waiter included, so stop the old thread first. Package threads that still
+  work do not prevent the takeover; the new observer waits for each of them.
 - **Changed concept:** approve the new file for an unattended run, then start again. Finished
   packages stay as they are and are not repeated; the report names those whose text changed. All
   unfinished packages start over under the new text. A change that removes or renumbers a finished
@@ -460,7 +492,9 @@ finished packages and commits you added stay.
 - **Your own commits on the integration branch:** push them to the pull request's branch. The run
   takes them over (by fast-forward or merge) before it plans or integrates the next package. A
   rewritten or deleted remote branch stops the run; it overwrites nothing and repeats no package.
-- **Merged or closed pull request:** the run is not continued. Further work needs a new concept or
+- **Merged or closed pull request:** the run is not continued. A run that is still open is ended, also
+  by a new start: its package threads are stopped, its checkout is released and it is closed. From a
+  new thread it takes the run over first, under the rule above. Further work needs a new concept or
   plan.
 
 A later package of the run gets the decisions you changed (see below) and follows them, even where an
@@ -476,6 +510,13 @@ alternative, followed by extensions, deviations, notes and any blocker. Every de
 as `3-D5`: package 3, decision 5. The same ID stands in the package's archived plan, which holds the
 full question, reason and options. Decisions about the run's own bookkeeping are only counted and have
 no ID.
+
+A package that was implemented beside others has a line **Implemented at the same time as**, with
+each other package's number and why the two counted as independent. When a later check found them no
+longer independent, the line says so and keeps the reason the parallel work relied on. A package whose
+implementation did not pass together with work delivered meanwhile (a missed overlap) has a line
+naming the packages concerned. The reasons are dropped with the notes when the report is shortened;
+the numbers stay.
 
 **Used by** names the later packages whose plan or notes mention the ID. It is not complete: a package
 can build on a decision without saying so.

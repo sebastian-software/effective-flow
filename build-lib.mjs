@@ -4347,6 +4347,8 @@ export function assertAutopilotSpawnRoutes(sources, workflowEdges) {
   const workerSites = new Set([
     'autopilot-concept-end/done-when',
     'autopilot-concept-integration/validation',
+    'autopilot-concept-parallel/independence',
+    'autopilot-concept-parallel/recheck',
     'autopilot-concept-security-stop/exposure',
     'autopilot-delivery-conflict/resolver',
     'autopilot-delivery-conflict/review',

@@ -286,6 +286,7 @@ const RUNTIME_SCRIPT_FILES = [
   'concept-delivery-core.mjs',
   'concept-facts.mjs',
   'concept-facts-core.mjs',
+  'concept-independence-core.mjs',
   'concept-integration.mjs',
   'concept-integration-core.mjs',
   'concept-run-approval.mjs',

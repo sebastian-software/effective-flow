@@ -159,6 +159,7 @@ const EXPECTED_RUNTIME_SCRIPTS = [
   'concept-delivery.mjs',
   'concept-facts-core.mjs',
   'concept-facts.mjs',
+  'concept-independence-core.mjs',
   'concept-integration-core.mjs',
   'concept-integration.mjs',
   'concept-run-approval-core.mjs',

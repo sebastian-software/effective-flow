@@ -67,7 +67,8 @@ when: the gate enumerates or judges a system-state surface
 
 `system-state` owns the layout, forms and the `check` call. A surface absent at the base and at
 the head is not enumerated. One present at the base and absent at the head, all three after the
-entry's deletion included, is `blocked` unless the plan states its removal.
+entry's deletion included, is `blocked` unless the plan states its removal. In a concept run the target
+base OID of every read below is the one of `concept-run-rules` "Base of the comparisons".
 
 - **Trigger:** the changed set touches domain terms, module boundaries, ADRs or the system-state
   files themselves. Without a trigger each enumerated surface is `no impact`.

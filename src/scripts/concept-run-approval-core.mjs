@@ -512,7 +512,8 @@ function approvalWellFormed(approval) {
 // The state of a stored approval against the run and the plan as read. `stored` is null for a
 // missing file and undefined for an unreadable one. `fileSha256` is null where only the view counts,
 // `viewDigest` where the file hash stands for it, and `conceptDigest` where a changed concept no longer
-// matters.
+// matters. `plannedAt` is the start of the package's last planning, or null; an approval before it judged
+// an earlier plan, also when the new one has the same bytes.
 export function decideObserverApproval(stored, expected) {
   if (stored === null) return { state: 'absent' };
   if (!approvalWellFormed(stored)) return { state: 'invalid', blocker: 'approval-malformed' };
@@ -530,11 +531,23 @@ export function decideObserverApproval(stored, expected) {
   if (
     (expected.conceptDigest !== null && stored.conceptDigest !== expected.conceptDigest) ||
     (expected.viewDigest !== null && stored.viewDigest !== expected.viewDigest) ||
-    (expected.fileSha256 !== null && stored.fileSha256 !== expected.fileSha256)
+    (expected.fileSha256 !== null && stored.fileSha256 !== expected.fileSha256) ||
+    (expected.plannedAt !== null &&
+      (!canonicalTime(expected.plannedAt) || stored.time < expected.plannedAt))
   ) {
     return { state: 'stale' };
   }
   return { state: 'approved', verdict: stored.verdict };
+}
+
+// The time of a package's last planning dispatch, or null for a run without one. A dispatch without a
+// usable time gives none that `decideObserverApproval` accepts.
+function lastPlannedAt({ record }, packageNumber) {
+  const entries = Array.isArray(record.packages) ? record.packages : [];
+  const dispatches = entries.find((item) => item?.number === packageNumber)?.dispatches;
+  if (!Array.isArray(dispatches)) return null;
+  const last = dispatches.findLast((item) => item?.stage === 'plan');
+  return last === undefined ? null : (last.time ?? '');
 }
 
 // The approval stored for one package: null for a missing file and undefined for an unreadable one.
@@ -557,6 +570,7 @@ export async function collectedPlanApproval(run, packageNumber, plan, deps) {
     planId: path.posix.basename(plan.path, '.md'),
     viewDigest: null,
     fileSha256: plan.sha256,
+    plannedAt: lastPlannedAt(run, packageNumber),
   });
 }
 
@@ -609,6 +623,7 @@ async function verifyOperation(input, deps) {
     planId: artifact.artifactId,
     viewDigest: digest,
     fileSha256: atCommit ? null : artifact.bytesHash,
+    plannedAt: lastPlannedAt(run, input.package),
   });
   return result(decision, digest, artifact.artifactId);
 }

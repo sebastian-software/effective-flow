@@ -1832,7 +1832,7 @@ function segmentMatches(items, characters) {
 // directory on the path. Null when no matcher can be built (see `compileSegment`, or an empty, `.`
 // or `..` segment). Matching runs segment by segment over the reachable end positions, so its cost
 // is bounded by the product of the token and path lengths, never exponential.
-function compileCitedPattern(body, directory, fold = (value) => value) {
+export function compileCitedPattern(body, directory, fold = (value) => value) {
   const segments = [];
   for (const segment of fold(body).split('/')) {
     if (segment === '' || segment === '.' || segment === '..') return null;
@@ -2016,7 +2016,8 @@ const FENCE_OPENER = /^ {0,3}(`{3,}|~{3,})/;
 // token, or when its text outside code spans names a file (`namesFileOutsideSpans`), so a file named
 // without a code span (`` `src/a.mjs` and src/b.mjs ``) fails closed instead of being skipped, while
 // a note such as `(new)` or an arrow does not. `tableFound` says whether such a table exists.
-export function extractCitedTokens(text, { planPath, folding } = {}) {
+// `keepIgnored` also keeps an ignored code span of a File cell, as a `table` entry of kind `ignored`.
+export function extractCitedTokens(text, { planPath, folding, keepIgnored = false } = {}) {
   const fold = pathFold(folding);
   const ownPath = typeof planPath === 'string' ? fold(planPath) : null;
   const table = [];
@@ -2061,7 +2062,11 @@ export function extractCitedTokens(text, { planPath, folding } = {}) {
             return;
           }
           const { spans, rest } = splitCodeSpans(cell);
-          const candidates = spans.filter((span) => add(table, span));
+          const candidates = spans.filter((span) => {
+            if (add(table, span)) return true;
+            if (keepIgnored) table.push({ raw: span, kind: 'ignored' });
+            return keepIgnored;
+          });
           if (cell.trim() !== '' && (candidates.length === 0 || namesFileOutsideSpans(rest))) {
             table.push({ raw: cell.trim(), kind: 'unusable' });
           }
@@ -2187,8 +2192,17 @@ export function assessBaseMove({
 // table patterns arrive compiled with the active fold. A literal counts as tracked only when its
 // exact spelling is present; any other spelling, such as a differently cased one on a folding
 // checkout, is shorthand, which compares folded. A file shorthand also matches as a directory
-// shorthand, since an untracked token without a trailing `/` may name a directory.
-function citedMatcher(usable, patterns, proseFiles, tracked, planDir, folding) {
+// shorthand, since an untracked token without a trailing `/` may name a directory. Markdown directly
+// under the plan directory or its archive needs an exact-file citation, unless `planMarkdown` is set.
+export function citedMatcher(
+  usable,
+  patterns,
+  proseFiles,
+  tracked,
+  planDir,
+  folding,
+  { planMarkdown = false } = {},
+) {
   const fold = pathFold(folding);
   const foldedPlanDir = fold(planDir);
   const literals = usable.filter((entry) => entry.kind === 'literal');
@@ -2221,7 +2235,9 @@ function citedMatcher(usable, patterns, proseFiles, tracked, planDir, folding) {
   };
   return (changedPath) => {
     const folded = fold(changedPath);
-    if (planDirectoryMarkdown(folded, foldedPlanDir)) return exactFiles.has(folded);
+    if (!planMarkdown && planDirectoryMarkdown(folded, foldedPlanDir)) {
+      return exactFiles.has(folded);
+    }
     return (
       exactFiles.has(folded) ||
       (trackedPaths.length > 0 &&

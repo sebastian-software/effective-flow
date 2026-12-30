@@ -18,8 +18,8 @@ counted:
    title), sessions (`● running · 4m ago · implementing · via title`, its link and digest phrase),
    and associated branches or worktrees (ahead/behind and dirty counts). A concept run
    (`markers.conceptRuns`) takes one row per concept, its open run or else the newest: its status, each
-   package with its state, a skipped one with the package that blocks it, `next` in words, pull request
-   and age. Show an `invalid` run as "not readable" with its run ID. Summarize the rest in one count.
+   package with its state, every `running` one with its stage, a skipped one with the package that blocks it, a
+   `queued` one with those it waits for, `next` in words, pull request and age. Show an `invalid` run as "not readable" with its run ID. Summarize the rest in one count.
 4. **Blockers:** a list; omit the section without blockers.
 5. **Next step:** the `next-step` primary as an invocation in inline code, then one evidence line
    with its triggering fact, then the alternative with its fact, if any. Render exactly the returned

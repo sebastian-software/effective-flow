@@ -28,13 +28,23 @@ package and carries the run's report. The run never marks it ready and never mer
   it alone on top of the pushed integration head, unpushed, and the implementation thread starts
   there. Archival is then the ordinary move. The integration branch receives the plan with the
   finished package.
+- **A planning thread starts from a local branch at the recorded commit.** Starting it from the remote
+  branch was rejected once several packages run: the observer can push between dispatch and start, and
+  the dispatch check would refuse the newer checkout. The branch is local, is named apart from the
+  package branches and is deleted once the planning has a result.
+- **Packages can run beside each other, but join one at a time.** The observer merges, validates and
+  pushes each result by itself. When joining fails by a conflict, a red validation or an outdated
+  requirement change and another package was delivered since the implementation started, this is a
+  missed overlap: the package goes back once and is implemented alone. See
+  [concept run record](concept-run-record.md#amendment-2026-12-30-packages-beside-each-other).
 - **A package is `implemented`, then `done`.** `implemented` means that the thread's ledger is closed
   with a verified branch and head. `done` needs proof that the pushed integration branch contains that
   head. A crash between them is repaired by repeating the integration, not the implementation.
 - **The delivery base is merged once, at the end.** Each publication check uses the current base, so a
   base that moved without a conflict causes no merge. A base that conflicts with the pushed branch
   brings the end forward: no further package starts, and the run makes its one conflict attempt. A
-  conflict that stays is named, and the branch stays without the base.
+  conflict that stays is named, and the branch stays without the base. Threads that already run are
+  awaited first.
 - **A closed run is continued by a new run.** `close` stays final. The new run takes over the finished
   packages, their notes, the branch and the pull request number, and names the run before it. Observer
   approvals are bound to a run ID, so every unfinished package is planned again. A merged or closed
@@ -73,8 +83,9 @@ operations in the [build system guide](../developer-guide/build-system.md).
 
 ## Review triggers
 
-Review this decision when packages run in parallel, when a concept is delivered in more than one pull
-request, or when a forge can carry a stack of dependent pull requests without a person.
+Review this decision when several integrations should run at once, when the observer needs a second
+integration checkout, when a concept is delivered in more than one pull request, or when a forge can
+carry a stack of dependent pull requests without a person.
 
 ## References
 

@@ -560,7 +560,27 @@ every check passed. The refusal names the reason:
   blocked and paused packages.
 - **"The run is open and stopped".** A forge, remote or T3 could not be reached, or a step failed.
   Nothing is lost and no package is blocked by that. Fix the cause named in the message and run the
-  same command again.
+  same command again. Package threads that still work are left alone and named; the next start
+  collects them.
+- **A package is planned but not implemented.** It may wait for another package that the
+  [independence check](tools-automation.md#packages-at-the-same-time) found affected or unclear, or
+  for one that is implemented alone after a missed overlap. `overview` shows what it waits for. No
+  action is needed.
+- **A package is planned or implemented a second time.** Another package was delivered meanwhile: its
+  plan no longer fitted, or its integration failed beside that delivery (a missed overlap, named in
+  the report). A second failed integration blocks the package.
+- **`RUN_STALLED`.** Planned packages wait although nothing they wait for can go on. The run stops
+  rather than ending with them; start the same command again, and report it if it repeats.
+- **A push or pull-request step is refused.** A thread holds a security finding that was not
+  collected yet (`FINDING_UNCOLLECTED`) or a started thread's state cannot be read
+  (`THREAD_STATE_UNREADABLE`). The observer settles the first by itself; for the second it stops
+  the run when it cannot prove that the thread ended. End that thread in T3 Code, then start again.
+- **Local branches `<integration branch>-plan-<N>-<12 hex>`.** Each planning thread starts from one,
+  at the commit its plan is written on. Once that planning has a result, the run deletes the branch at
+  its next planning start or plan commit, or when it opens or releases the integration worktree. A
+  branch that is checked out or was moved is kept, so delete it yourself if it stays.
+- **`START_BRANCH_CONFLICT`.** A branch of that name already exists at another commit. Check its
+  content, delete or rename it, and start again.
 - **A takeover is refused.** The old observer thread still works or has a waiter running. Stop that
   thread, then start again.
 - **A start names a thread that works, or removed or renumbered packages.** Wait for that thread to

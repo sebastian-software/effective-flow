@@ -112,6 +112,17 @@ export function planText({
   ].join('\n');
 }
 
+// The `extra` lines of a plan with a table of its affected files. Without them two packages compare as
+// `unclear`.
+export const affectedFiles = (...files) => [
+  '## Affected files',
+  '',
+  '| File | Change |',
+  '| --- | --- |',
+  ...files.map((file) => `| \`${file}\` | Change it. |`),
+  '',
+];
+
 export function git(cwd, ...args) {
   const result = spawnSync('git', ['-C', cwd, ...args], { env: GIT_ENV, encoding: 'utf8' });
   assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
@@ -391,6 +402,17 @@ export async function createWorld(
     await world.ok(world.collect(thread));
     await world.ok(world.approvePlan(number));
     return thread;
+  };
+  // The independence check of a planned package, with one answer of the reviewer for every open pair.
+  world.judge = async (number, result = 'independent', reason = 'They share no interface.') => {
+    const input = { package: number };
+    const compared = await world.ok(world.observe('independence-compare', input));
+    const answers = compared.open.map((pair) => ({ package: pair.package, result, reason }));
+    if (answers.length > 0) {
+      const recorded = { ...input, answers, finding: null };
+      await world.ok(world.observe('independence-record', recorded));
+    }
+    return compared;
   };
   // A dispatched implementation thread with its open ledger and its claim, on its own branch.
   world.startImplementation = async (number = 1, overrides = {}) => {

@@ -279,8 +279,8 @@ on a subsequent verified reopen or merge.
 
 ### Sync gate
 
-On the capability spec surface, run `verify` with `base` the target base OID and, in a plan-backed
-run, the run's plan with the archival `approvalDigest`, in a concept run the observer approval's. A
+On the capability spec surface, run `verify` with `base` the target base OID (in a concept run the one of
+`concept-run-rules` "Base of the comparisons") and, in a plan-backed run, the run's plan with the archival `approvalDigest`, in a concept run the observer approval's. A
 `covered` change is `updated`; `blocked` names each uncovered or diverged ID with its code and repair. An `unrealized` delta is no gate
 failure before archival. A run without a plan file passes none, so every spec hash change is
 `blocked`. In hidden mode the surface keeps its hidden-mode verdict and the report adds

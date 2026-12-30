@@ -65,9 +65,10 @@ request, only the reasons. Phase 6 of `{{SKILL:autopilot}}` stays replaced, but 
 
 The run stays open, and only a new `{{SKILL:autopilot}} <concept-file>` by the user goes on:
 
-1. integration `rollback`, then `release`, as far as they succeed, so that the branch can be checked out elsewhere.
-2. Say that the run is open and stopped, the exact cause, a follow-up plan by its path and decision ID with the
+1. Leave every package thread that still works alone, but stop its waiter, so that no wake continues the stopped
+   run. The next start collects the thread.
+2. integration `rollback`, then `release`, as far as they succeed, so that the branch can be checked out elsewhere.
+3. Say that the run is open and stopped, the exact cause, a follow-up plan by its path and decision ID with the
    `repair` when its approval stopped the push, the last recorded step, the pull request and
-   pushed branch, and that command. A forge or remote that was unreachable blocked no package.
-
-Leave a thread that still works alone and name it.
+   pushed branch, every thread that still works, and that command. A forge or remote that was unreachable
+   blocked no package.

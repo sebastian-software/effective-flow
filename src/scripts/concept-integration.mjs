@@ -9,6 +9,7 @@
 //   validation-record    { headOid }
 //   sync                 { language? }
 //   commit-concept       { file, language? }
+//   plan-start-branch    { package, baseCommit }   (local; a planning thread starts from it)
 //   commit-plan          { package, language? }
 //   commit-order         { artifactDir, language? }
 //   integrate            { package, language? }
@@ -26,7 +27,8 @@
 // `language` (en, de) sets the commit message or the report. A conflict is a `result` with its `paths`,
 // not an error, and leaves the checkout as it was. Any thread but the recorded observer fails with
 // `NOT_OBSERVER` (exit 3). After a security stop everything but `mark-done`, `rollback` and `release`
-// fails with `SECURITY_STOP`. `branch-check`, `report-render` and `report-apply` change nothing.
+// fails with `SECURITY_STOP`. `push` refuses while a thread holds a finding nobody collected
+// (`FINDING_UNCOLLECTED`) or its state cannot be read (`THREAD_STATE_UNREADABLE`). `branch-check`, `report-render` and `report-apply` change nothing.
 // Writes exactly one JSON envelope line to stdout and exits non-zero on failure. Input never
 // travels as command-line arguments; only the operation name does.
 

@@ -193,7 +193,9 @@ async function pinnedBlob(context, commit, file) {
   return text;
 }
 
-function footprint(text, index, reasons) {
+// The changed requirements of one plan with the capability of each, null where the spec index does not
+// know it. `reasons` is a set that takes what limits the answer.
+export function footprint(text, index, reasons) {
   const parsed = normativePayloadFromText(text);
   if (parsed.failures.length > 0) {
     reasons.add('malformed-deltas');
@@ -215,7 +217,8 @@ function footprint(text, index, reasons) {
   return { status: 'compared', keys };
 }
 
-function intersection(subject, other) {
+// The requirement IDs two footprints share, and the capabilities in which they change different ones.
+export function intersection(subject, other) {
   const requirementIds = [...other.keys()].filter((id) => subject.has(id)).sort();
   const capabilities = new Set();
   const byCapability = new Map();

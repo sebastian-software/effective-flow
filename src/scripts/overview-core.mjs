@@ -501,12 +501,17 @@ const ACTIVITY_SCHEMA = S.object(
     partial: S.bool,
     // Only for a concept run, whose age is `minutesSinceActivity`.
     packages: S.nullable(
-      S.object({
-        done: S.int(0, 1000),
-        blocked: S.int(0, 1000),
-        paused: S.int(0, 1000),
-        total: S.int(0, 1000),
-      }),
+      S.object(
+        {
+          done: S.int(0, 1000),
+          // The packages whose thread is under way now.
+          running: S.int(0, 1000),
+          blocked: S.int(0, 1000),
+          paused: S.int(0, 1000),
+          total: S.int(0, 1000),
+        },
+        { running: 0 },
+      ),
     ),
     runStep: S.nullable(S.enumOf(CONCEPT_RUN_STEPS)),
   },
@@ -1326,16 +1331,26 @@ async function listedConceptRuns(runtimeRoot, conceptFiles, deps, now) {
       continuedBy: run.continuedBy ?? null,
       securityStop: run.securityStop ?? false,
       packages: run.packages ?? [],
+      // From the open dispatches, so it holds beside every `next`; several packages can run at once.
+      running:
+        run.status === 'open'
+          ? (run.openDispatches ?? []).map(({ package: number, stage }) => ({
+              package: number,
+              stage,
+            }))
+          : [],
       skipped: [],
+      queued: [],
       next: null,
     };
     if (state === 'valid' && run.status === 'open') {
       const step = await conceptRunOperation('run-next', { ...roots, conceptRunId }, runDeps);
       if (step.ok) {
-        const { action, package: number = null, reason = null, skipped } = step.data;
+        const { action, package: number = null, reason = null, skipped, queued } = step.data;
         const stopped = action === 'finish-security-stop';
         facts.next = { action, package: stopped ? null : number, reason: stopped ? null : reason };
         facts.skipped = skipped;
+        facts.queued = queued;
       }
     }
     runs.push(facts);
@@ -2362,6 +2377,7 @@ const LABELS = Object.freeze({
     partial: 'partial',
     conceptRun: 'Concept run',
     packagesDone: 'packages done',
+    running: 'running',
     paused: 'paused',
     started: 'started {time} ago',
     next: 'next',
@@ -2407,6 +2423,7 @@ const LABELS = Object.freeze({
     partial: 'teilweise',
     conceptRun: 'Konzeptlauf',
     packagesDone: 'Pakete fertig',
+    running: 'laufen',
     paused: 'pausiert',
     started: 'gestartet vor {time}',
     next: 'als Nächstes',
@@ -2422,9 +2439,14 @@ const LABELS = Object.freeze({
 });
 
 // Display terms for the enum values the card shows (host thread and PR statuses, review states,
-// session phases, association keys, source states); English shows each value as is.
+// session phases, association keys, source states, steps of a concept run); English shows each value as
+// is unless it is named here.
 const TERMS = Object.freeze({
-  en: {},
+  en: {
+    collect: 'collect a thread',
+    'check-independence': 'check independence',
+    'recheck-plan': 'check a waiting plan again',
+  },
   de: {
     idle: 'inaktiv',
     preparing: 'in Vorbereitung',
@@ -2463,7 +2485,10 @@ const TERMS = Object.freeze({
     'identity-unknown': 'eigener Thread unbekannt',
     wait: 'warten',
     'pull-request': 'Pull-Request',
+    collect: 'Thread einsammeln',
     integrate: 'integrieren',
+    'check-independence': 'Unabhängigkeit prüfen',
+    'recheck-plan': 'wartenden Plan erneut prüfen',
     approve: 'freigeben',
     implement: 'umsetzen',
     plan: 'planen',
@@ -2705,8 +2730,9 @@ function activityText(row, labels, language) {
     const parts = [`${labels.conceptRun} ${row.path ?? '?'}`];
     if (row.status) parts.push(t(row.status));
     if (row.packages) {
-      const { done, blocked, paused, total } = row.packages;
+      const { done, running, blocked, paused, total } = row.packages;
       parts.push(`${done}/${total} ${labels.packagesDone}`);
+      if (running > 0) parts.push(`${running} ${labels.running}`);
       if (blocked > 0) parts.push(`${blocked} ${labels.blocked}`);
       if (paused > 0) parts.push(`${paused} ${labels.paused}`);
     }

@@ -125,8 +125,54 @@ concerns the record, not the branch. A pull request with a delivery order still 
 this machine before `iterate` changes anything. `iterate` keeps a private list of its own unpushed
 commits below `.effective-flow/concept-run-commits/`, so a crash leaves no commit of unknown origin.
 
+### Amendment 2026-12-30: packages beside each other
+
+A run works on up to three packages at once, so the decisions above hold for several open dispatches.
+The limit is fixed: three threads, and three packages between the start of their planning and `done`.
+
+**The next step is still one action.** It now returns the next thing the observer can do and `wait`
+only when nothing else is left. A list of actions was rejected: it would move the order back into
+prose, and the integration checkout serves one step at a time. Collecting comes first, and the helper
+reads the ledgers of open dispatches itself, so a missed wake only delays.
+
+**The helper enforces the independence check, not the text.** A dispatch is refused while an answer
+for a package it has to be compared with is missing or outdated. After a compacted conversation the
+observer could otherwise skip it. A helper compares files, requirements and capabilities; a read-only
+reviewer judges the rest, and unclear counts as affected. An answer belongs to two exact plans and two
+implementation states: a new plan needs a new answer, and a finished implementation a new comparison,
+because it can have changed files its plan does not name. The reason that parallel work relied on is
+kept when a later check finds otherwise, and the report shows both.
+
+**A replanned plan needs a new observer approval,** also with identical bytes: an approval older than
+the package's last planning dispatch is stale.
+
+**Git decides what a plan already knew.** A delivered package needs no comparison when its commit is
+contained in the commit the plan was written on; everything else was built beside the plan. A plan that
+waited for an affected package is checked again against the delivered state, and a plan that such a
+delivery outdated is written again without using up the one repetition.
+
+**Starting early is allowed.** A package does not wait for the plan of a lower one still being written.
+Of two affected packages the one already being built goes first, otherwise the lower number. After a
+failed integration beside a delivered package, a missed overlap, the package is implemented alone.
+
+**A package thread compares with its own start commit.** Documentation and requirement gates that
+compare with the target base use the dispatch's `baseCommit`, so another package's delivery does not
+look like an unplanned change. The observer checks the joined state before the push.
+
+**A security finding of any thread stops all of them.** The push and every pull-request change read the
+ledgers of all open dispatches and refuse on an uncollected finding or an unreadable ledger. Further
+findings are kept beside the first.
+
+**Capacity the run holds itself is no pause.** An integration without capacity is offered again once
+another thread of the run has a result; without one it waits for a new start.
+
+No capability requirement changes: no capability spec describes concept runs, and `EF-VAL-002` keeps
+holding.
+
 ## Consequences
 
+- Two plans can affect each other in a way that neither the check nor the tests notice. A project whose
+  packages change the same file gains nothing, and every merge costs one more complete validation.
 - A vanished observer blocks its concept until the user starts the run again from a thread; the takeover
   is refused while the old one may still work.
 - On a host that loses the observer's background waiter, nothing wakes the observer. A new start or a
@@ -139,8 +185,9 @@ commits below `.effective-flow/concept-run-commits/`, so a crash leaves no commi
 
 ## Review triggers
 
-Review this living decision when a run spans machines, when packages run in parallel, when a host
-offers a verifiable thread identity, or when `coordinate` is built.
+Review this living decision when a run spans machines, when the limit of three threads needs to
+differ, when a host without threads should run a concept, when a host offers a verifiable thread
+identity, or when `coordinate` is built.
 
 ## References
 

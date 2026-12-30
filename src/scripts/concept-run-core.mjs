@@ -20,6 +20,9 @@
 // - `package-dispatch`, `dispatch-launched`, `package-collect`, `package-reject`, `package-rework`,
 //   `package-wait`, `security-stop`, `pull-request-intent`, `pull-request-record`, `final-check-record`,
 //   `close`: the observer's writes. Any other thread is NOT_OBSERVER.
+// - `independence-compare`, `independence-record`: whether a planned package may be implemented beside the
+//   others, see "Independence"; `recheck-prepare`, `recheck-record`: whether its plan still fits after a
+//   package that affects it was delivered. The observer's writes too.
 // - `dispatch-check`, `package-context`, `run-read`, `run-list` (read only).
 // - `run-prune`: removes the state of one run that nothing needs any more.
 // - `thread-wait` (read only): the observer's background waiter for one launched thread. The end marker
@@ -27,7 +30,7 @@
 // Module half for `autopilot-core.mjs`: `checkDispatchFor`, `consumeDispatch`, `acceptingConceptRun`
 // and `conceptRunRetainsLedger`. Module half for the helper of the integration branch
 // (`concept-integration-core.mjs`): `readObservedRun`, `conceptRunRecords`, `readCollectedPlan`,
-// `changeConceptRun` and the state changes named there.
+// `changeConceptRun`, the state changes named there and `refuseUncollectedFinding`.
 //
 // Claim: `concept-run-claims/<SHA-256 of repository identity and concept name>.json`, one create-only
 // file per concept. It is written before the run directory, and the record last and create-only, so a
@@ -50,13 +53,16 @@ import nodeFs from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { canonicalCapabilitySpecs } from './capability-specs-core.mjs';
 // Used only inside functions: that module reaches this one back.
 import {
   ConceptDecisionsError,
   listArchivedConceptPlans,
   renderDecisionChanges,
 } from './concept-decisions-core.mjs';
+import { ORDER_FILE_SUFFIX } from './concept-delivery-core.mjs';
 import { MAX_CONCEPT_BYTES, conceptFacts } from './concept-facts-core.mjs';
+import { compareIndependence } from './concept-independence-core.mjs';
 import {
   CONCEPT_RUNS_DIR,
   CONCEPT_RUN_FILE,
@@ -80,11 +86,14 @@ import {
   sessionOwner,
   withClaimGuard,
 } from './effective-flow-state-planning-claim-core.mjs';
+import { pathFoldingConfig } from './delivery-selection-core.mjs';
 import {
+  PRE_OFFER_CHECKS,
   PlanApprovalError,
   approvalDigest,
   decideReceipt,
   executeOperation as planApproval,
+  normativePayloadFromText,
   readArtifact,
   readGuardedState,
   readReceipt as readApprovalReceipt,
@@ -100,6 +109,7 @@ import {
 } from './plan-lint-core.mjs';
 import { archivePathFor } from './pr-delivery-git-core.mjs';
 import { isSafeBaseRef } from './config-resolve-core.mjs';
+import { specIndex } from './requirement-deltas-parse-core.mjs';
 import { isObject, readBoundedFile } from './runtime-file-primitives.mjs';
 import {
   RUNTIME_STATE_DIR,
@@ -132,6 +142,10 @@ export const CONCEPT_RUN_OPERATIONS = Object.freeze([
   'package-rework',
   'package-wait',
   'package-collect',
+  'independence-compare',
+  'independence-record',
+  'recheck-prepare',
+  'recheck-record',
   'security-stop',
   'pull-request-intent',
   'pull-request-record',
@@ -168,12 +182,15 @@ export const PACKAGE_STATES = Object.freeze([
 // What `run-next` may return. Everything a step needs beside its name is in the same answer.
 export const NEXT_ACTIONS = Object.freeze([
   'finish-security-stop',
-  'wait',
+  'collect',
   'pull-request',
   'integrate',
   'approve',
+  'check-independence',
+  'recheck-plan',
   'implement',
   'plan',
+  'wait',
   'final-check',
   'paused',
   'end',
@@ -183,6 +200,25 @@ export const MAX_STAGE_DISPATCHES = 3;
 // New plans after a material change, and implementations after a failed integration, per package.
 export const MAX_REWORKS = 1;
 export const MAX_REWORK_REASON = 500;
+// Threads that run at the same time, and packages between the start of their planning and `done`.
+export const MAX_PARALLEL_THREADS = 3;
+export const MAX_PARALLEL_PACKAGES = 3;
+export const INDEPENDENCE_RESULTS = Object.freeze(['independent', 'affected', 'unclear']);
+// Who found an answer: the comparison of files or requirements, a reviewer, or a failed integration.
+export const INDEPENDENCE_SOURCES = Object.freeze([
+  'files',
+  'requirements',
+  'reviewer',
+  'integration',
+]);
+export const RECHECK_RESULTS = Object.freeze(['valid', 'revise']);
+// Refusals of a requirement change that a package delivered meanwhile can cause.
+export const OUTDATED_REQUIREMENT_CODES = Object.freeze([
+  'delta-base-stale',
+  'delta-id-used',
+  'delta-id-retired',
+  'delta-unknown-id',
+]);
 export const PULL_REQUEST_STATES = Object.freeze(['open', 'closed', 'merged', 'unavailable']);
 // `current`: the branch contains the delivery base; `clean`: both combine without a conflict.
 export const BASE_CHECK_RESULTS = Object.freeze(['current', 'clean', 'conflict']);
@@ -218,6 +254,15 @@ const MAX_TAKEOVERS = 20;
 const MAX_PUBLISHED_PLANS = 500;
 const MAX_GAPS = 50;
 const MAX_REPORT_INTENTS = 20;
+const MAX_INDEPENDENCE_ANSWERS = 1000;
+const MAX_SECURITY_FINDINGS = 100;
+const MAX_CHANGED_PATHS = 200;
+// The states in which an implementation exists that the integration branch does not hold yet.
+const BUILDING_STATES = Object.freeze(['implementing', 'implemented']);
+const PLAN_CHANGED = Object.freeze({
+  kind: 'plan-changed',
+  summary: 'The plan changed after it was recorded.',
+});
 const SECURITY_BLOCKER = Object.freeze({
   kind: 'security',
   summary: 'The package stopped at a private security finding.',
@@ -349,6 +394,15 @@ const SCHEMAS = Object.freeze({
     required: [...RUN_INPUT, 'threadId', 'package', 'dispatchId'],
     optional: ['threadEnded', 'threadGone', 'reason'],
   },
+  'independence-compare': { required: [...RUN_INPUT, 'threadId', 'package'] },
+  'independence-record': {
+    required: [...RUN_INPUT, 'threadId', 'package', 'answers', 'finding'],
+  },
+  'recheck-prepare': { required: [...RUN_INPUT, 'threadId', 'package', 'headOid'] },
+  'recheck-record': {
+    required: [...RUN_INPUT, 'threadId', 'package', 'headOid', 'result', 'reason'],
+    optional: ['existingWeakness', 'finding'],
+  },
   'security-stop': {
     required: [...RUN_INPUT, 'threadId'],
     optional: ['package', 'localOnly'],
@@ -427,6 +481,21 @@ const inputFields = () => ({
     `at most ${MAX_GAPS} texts of at most ${MAX_REWORK_REASON} characters`,
   ],
   localOnly: [localReference, 'an object with reportPath and findingId only'],
+  answers: [
+    (value) =>
+      Array.isArray(value) &&
+      value.length > 0 &&
+      value.every(
+        (item) =>
+          hasExactKeys(item, ['package', 'result', 'reason']) &&
+          INDEPENDENCE_RESULTS.includes(item.result) &&
+          boundedText(MAX_REASON_LENGTH)(item.reason),
+      ) &&
+      packageNumbers(value.map((item) => item.package)),
+    `one object per package with package, a result of ${INDEPENDENCE_RESULTS.join(', ')} and a reason of at most ${MAX_REASON_LENGTH} characters only`,
+  ],
+  result: [(value) => RECHECK_RESULTS.includes(value), `one of ${RECHECK_RESULTS.join(', ')}`],
+  existingWeakness: [(value) => ['none', 'found'].includes(value), 'one of none, found'],
   threadEnded: [(value) => typeof value === 'boolean', 'a boolean'],
   threadGone: [(value) => value === true, 'true'],
   limitMinutes: [
@@ -527,6 +596,12 @@ function packageValid(value) {
       implementation: implementationValid,
       // Since when a finished implementation waits for the test capacity of its integration.
       waiting: canonicalTime,
+      // The dispatches that held the capacity then; once one of them has a result, it is tried again.
+      waitingOn: (ids) => listOf(dispatchId, 100)(ids) && ids.length > 0,
+      // The later commit the collected plan was checked against again; see `knownCommitOf`.
+      knownCommit: commitId,
+      // Its integration failed beside a delivered package, so it is implemented without any other.
+      alone: (alone) => alone === true,
       // Why the package is planned (`plan`) or implemented (`implement`) once more.
       rework: (rework) =>
         hasExactKeys(rework, ['stage', 'reason']) &&
@@ -568,6 +643,42 @@ const baseStateValid = (value) =>
     waiting: canonicalTime,
   });
 
+const pairOf = (check) => (value) =>
+  Array.isArray(value) && value.length === 2 && value.every(check);
+
+// Whether two packages affect each other: for exactly these two plans and finished implementations, each
+// pair in the order of the package numbers. `parallel` says that both were implemented at the same time;
+// `missed` names the package a failed integration returned although both ran beside each other.
+// `parallelReason` keeps the reason of the `independent` answer that parallel work relied on, once another
+// result replaced it.
+const independenceValid = (value) =>
+  hasExactKeys(value, [
+    ...['packages', 'plans', 'heads', 'result', 'source', 'reason'],
+    ...['parallel', 'missed', 'time'],
+    ...(value?.parallelReason === undefined ? [] : ['parallelReason']),
+  ]) &&
+  optional(boundedText(MAX_REASON_LENGTH))(value.parallelReason) &&
+  pairOf(packageNumber)(value.packages) &&
+  value.packages[0] < value.packages[1] &&
+  pairOf(matches(DIGEST))(value.plans) &&
+  pairOf((head) => head === null || commitId(head))(value.heads) &&
+  INDEPENDENCE_RESULTS.includes(value.result) &&
+  INDEPENDENCE_SOURCES.includes(value.source) &&
+  boundedText(MAX_REASON_LENGTH)(value.reason) &&
+  typeof value.parallel === 'boolean' &&
+  (value.missed === null || value.packages.includes(value.missed)) &&
+  canonicalTime(value.time);
+
+// `announced: false` marks a finding that settling an ended thread brought up and nobody was told about.
+const findingValid = (finding) =>
+  hasExactKeys(finding, [
+    ...['package', 'localOnly', 'time'],
+    ...(finding?.announced === false ? ['announced'] : []),
+  ]) &&
+  (finding.package === null || packageNumber(finding.package)) &&
+  (finding.localOnly === null || localReference(finding.localOnly)) &&
+  canonicalTime(finding.time);
+
 // The facts a run gains while it works.
 const RUN_FACTS = Object.freeze({
   deliveryBase: baseBranchValueValid,
@@ -580,15 +691,15 @@ const RUN_FACTS = Object.freeze({
       canonicalTime(entry.time),
     MAX_TAKEOVERS,
   ),
-  // `announced: false` marks a stop that settling an ended thread found and nobody was told about yet.
-  securityStop: (stop) =>
-    hasExactKeys(stop, [
-      ...['package', 'localOnly', 'time'],
-      ...(stop?.announced === false ? ['announced'] : []),
-    ]) &&
-    (stop.package === null || packageNumber(stop.package)) &&
-    (stop.localOnly === null || localReference(stop.localOnly)) &&
-    canonicalTime(stop.time),
+  // The first private finding, which stops the run, and every further one.
+  securityStop: findingValid,
+  securityFindings: listOf(findingValid, MAX_SECURITY_FINDINGS),
+  independence: listOf(independenceValid, MAX_INDEPENDENCE_ANSWERS),
+  // The package whose integration was started last and the dispatches that were open then.
+  integrating: (value) =>
+    hasExactKeys(value, ['package', 'dispatches']) &&
+    packageNumber(value.package) &&
+    listOf(dispatchId, 100)(value.dispatches),
   // The last pushed head of the integration branch, and the exact head that passed the complete
   // validation.
   pushedHead: commitId,
@@ -853,13 +964,20 @@ function toOpen(entry) {
   entry.state = 'open';
   entry.plan = null;
   delete entry.implementation;
-  delete entry.waiting;
+  delete entry.knownCommit;
+  notWaiting(entry);
 }
 
 function toBlocked(entry, blocker) {
   entry.state = 'blocked';
   entry.blocker = blocker;
+  delete entry.alone;
+  notWaiting(entry);
+}
+
+function notWaiting(entry) {
   delete entry.waiting;
+  delete entry.waitingOn;
 }
 
 // After the remote integration branch was read back and contains `headOid`.
@@ -874,19 +992,45 @@ export function markPackageDone(run, number, headOid) {
   if (entry.state === 'done') return entry;
   entry.state = 'done';
   entry.blocker = null;
-  delete entry.waiting;
+  notWaiting(entry);
   delete entry.rework;
+  delete entry.alone;
+  delete run.record.integrating;
   delete run.record.finalCheck;
   return entry;
 }
 
-// A finished implementation whose integration found no test capacity; `run-next` skips it.
+// The start of an integration, before its merge: keeps which dispatches are open now, so that one that
+// ends during the validation counts as freed capacity, and takes an earlier waiting mark back.
+export function recordIntegrationStart(run, number) {
+  const entry = packageOf(run, number);
+  requireState(entry, ['implemented'], 'integrated');
+  const dispatches = openDispatches(run.record).map(({ dispatch }) => dispatch.dispatchId);
+  run.record.integrating = { package: number, dispatches };
+  notWaiting(entry);
+  return entry;
+}
+
+// A finished implementation whose integration found no test capacity; `run-next` skips it until one of
+// the run's own threads that ran meanwhile has a result, and without such a thread until the next start.
 export function markPackageWaiting(run, number, time) {
   const entry = packageOf(run, number);
   requireState(entry, ['implemented'], 'set waiting');
-  entry.waiting ??= time;
+  const { integrating } = run.record;
+  if (entry.waiting !== undefined && integrating?.package !== number) return entry;
+  entry.waiting = time;
+  const open = openDispatches(run.record).map(({ dispatch }) => dispatch.dispatchId);
+  const started = integrating?.package === number ? integrating.dispatches : [];
+  const ids = [...new Set([...started, ...open])];
+  if (ids.length > 0) entry.waitingOn = ids;
+  delete run.record.integrating;
   return entry;
 }
+
+// Whether a finished implementation still waits for capacity: none of the threads it waits for ended.
+const lacksCapacity = ({ record }, { waiting, waitingOn = [] }) =>
+  waiting !== undefined &&
+  !waitingOn.some((id) => (findDispatch(record, id)?.dispatch.result ?? null) !== null);
 
 export function blockPackage(run, number, { kind, summary }) {
   const entry = packageOf(run, number);
@@ -912,22 +1056,116 @@ function rework(entry, stage, reason) {
   else {
     entry.state = 'planned';
     delete entry.implementation;
-    delete entry.waiting;
+    notWaiting(entry);
   }
   entry.rework = { stage, reason };
   return entry;
 }
 
+// Whether an earlier call already returned the package for this reason.
+const alreadyReturned = (entry, reason) =>
+  (['open', 'planned'].includes(entry.state) && entry.rework?.reason === reason) ||
+  (entry.state === 'blocked' &&
+    entry.blocker.kind === 'rework-limit' &&
+    entry.blocker.summary === reason);
+
 export function returnPackage(run, number, reason) {
   const entry = packageOf(run, number);
-  const repeated =
-    (['open', 'planned'].includes(entry.state) && entry.rework?.reason === reason) ||
-    (entry.state === 'blocked' &&
-      entry.blocker.kind === 'rework-limit' &&
-      entry.blocker.summary === reason);
-  if (repeated) return entry;
+  if (alreadyReturned(entry, reason)) return entry;
   requireState(entry, ['planned', 'implemented'], 'returned');
   return rework(entry, entry.state === 'implemented' ? 'implement' : 'plan', reason);
+}
+
+// A new plan because a package delivered since then changed what the plan builds on. It uses up no
+// repetition: each one needs a package delivered since the last plan.
+function revise(entry, reason) {
+  toOpen(entry);
+  entry.rework = { stage: 'plan', reason };
+  return entry;
+}
+
+const outdatedLead = (code) =>
+  `The requirement changes no longer fit (${code}); delivered meanwhile: package `;
+const outdatedReason = (code, packages) =>
+  `${outdatedLead(code)}${packages.map(({ number }) => number).join(', ')}.`.slice(
+    0,
+    MAX_REWORK_REASON,
+  );
+
+// A plan that a check on the integration branch refused with `code`. With one of
+// `OUTDATED_REQUIREMENT_CODES` and a package delivered since the state the plan knows, it is planned
+// again without using up the one repetition; otherwise `returnPackage` decides. Async: it asks Git.
+export async function returnRefusedPlan(run, number, { code, reason }) {
+  const entry = packageOf(run, number);
+  if (OUTDATED_REQUIREMENT_CODES.includes(code) && !alreadyReturned(entry, reason)) {
+    if (reviseRepeated(entry, code)) return entry;
+    requireState(entry, ['planned'], 'returned');
+    const delivered = await deliveredSince(run, entry, knownCommitOf(entry));
+    if (delivered.length > 0) return revise(entry, outdatedReason(code, delivered));
+  }
+  return returnPackage(run, number, reason);
+}
+
+const reviseRepeated = (entry, code) =>
+  entry.state === 'open' && entry.rework?.reason.startsWith(outdatedLead(code)) === true;
+
+const deliveredSinceImplementation = (run, entry) =>
+  deliveredSince(run, entry, lastDispatch(entry, 'implement')?.baseCommit ?? null);
+
+// The reason with which an earlier call returned or blocked this implementation for `code`, or null. A
+// plan that was checked against the new state since then is refused anew.
+async function failedByOutdated(run, entry, code) {
+  if (entry.state === 'blocked') {
+    const { kind, summary } = entry.blocker;
+    const failed = entry.implementation !== undefined && kind === 'rework-limit';
+    return failed && summary.startsWith(outdatedLead(code)) ? summary : null;
+  }
+  if (entry.state !== 'planned' || entry.rework?.stage !== 'implement') return null;
+  const reason = outdatedReason(code, await deliveredSinceImplementation(run, entry));
+  if (entry.rework.reason !== reason) return null;
+  return (await deliveredSince(run, entry, knownCommitOf(entry))).length > 0 ? reason : null;
+}
+
+// A finished implementation whose integration failed. A package delivered since the commit it started
+// from makes this a missed overlap: the answers for it no longer count, and the package is implemented
+// alone, or blocked when it was repeated already. Without one it is the ordinary repetition. Returns
+// `{ entry, missedOverlap }` with the numbers of the delivered packages, also for a repeated call.
+export async function returnFailedIntegration(run, number, reason, time) {
+  const entry = packageOf(run, number);
+  if (entry.state !== 'implemented') {
+    const repeated =
+      alreadyReturned(entry, reason) &&
+      (entry.state === 'planned'
+        ? entry.rework.stage === 'implement'
+        : entry.implementation !== undefined);
+    const delivered = repeated ? await deliveredSinceImplementation(run, entry) : [];
+    return {
+      entry: returnPackage(run, number, reason),
+      missedOverlap: delivered.map((item) => item.number),
+    };
+  }
+  requireState(entry, ['implemented'], 'returned');
+  const delivered = await deliveredSinceImplementation(run, entry);
+  rework(entry, 'implement', reason);
+  if (delivered.length > 0) {
+    if (entry.state !== 'blocked') entry.alone = true;
+    for (const other of delivered) {
+      const answer =
+        answerFor(run, entry, other) ??
+        storeAnswer(
+          run,
+          [entry, other],
+          {
+            result: 'affected',
+            source: 'integration',
+            reason: 'Their joined state failed although no answer about them was recorded.',
+          },
+          time,
+        );
+      answer.missed = number;
+    }
+  }
+  return { entry, missedOverlap: delivered.map((item) => item.number) };
 }
 
 export function recordPushedHead({ record }, headOid) {
@@ -978,24 +1216,526 @@ export function recordBaseAttempt({ record }, result, time) {
   record.base = base;
 }
 
-// Records the stop once; the first finding keeps its reference, and one recorded without a reference
-// gets it later. Returns whether the record changed.
+// Every recorded private finding of the run, the one that stopped it first.
+const findingsOf = ({ securityStop, securityFindings = [] }) =>
+  securityStop === undefined ? [] : [securityStop, ...securityFindings];
+const furtherFindings = ({ securityFindings = [] }) =>
+  securityFindings.map(({ package: number, localOnly }) => ({ package: number, localOnly }));
+
+// Records a finding once: the first one stops the run and keeps its reference, a further one is kept in
+// `securityFindings`, and one recorded without a reference gets it later. Only findings of exactly this
+// package count, null being a value of its own. A call without a reference is a new finding unless one
+// still waits for its reference. Returns null when nothing changed, else `{ added }` with the new finding
+// or null.
 function stopForSecurity({ record }, number, localOnly, time) {
-  const { securityStop: stop } = record;
-  if (stop !== undefined) {
-    const same = number === null || number === stop.package;
-    if (!same || stop.localOnly !== null || localOnly === null) return false;
-    stop.localOnly = localOnly;
-    return true;
+  const about = findingsOf(record).filter((item) => item.package === number);
+  if (localOnly === null && about.some((item) => item.localOnly === null)) return null;
+  const same = (item) =>
+    item?.reportPath === localOnly?.reportPath && item?.findingId === localOnly?.findingId;
+  if (localOnly !== null && about.some((item) => item.localOnly !== null && same(item.localOnly))) {
+    return null;
   }
-  record.securityStop = { package: number, localOnly, time };
-  return true;
+  const incomplete = about.find((item) => item.localOnly === null);
+  if (localOnly !== null && incomplete !== undefined) {
+    incomplete.localOnly = localOnly;
+    return { added: null };
+  }
+  const added = { package: number, localOnly, time };
+  if (record.securityStop === undefined) record.securityStop = added;
+  else record.securityFindings = [...(record.securityFindings ?? []), added];
+  return { added };
+}
+
+// The finding of a thread's ledger, which is read again on every collection: without a reference it is no
+// further finding beside a recorded one of its package.
+function stopForLedger(run, number, localOnly, time) {
+  const known = findingsOf(run.record).some((item) => item.package === number);
+  return localOnly === null && known ? null : stopForSecurity(run, number, localOnly, time);
 }
 
 function refuseAfterStop({ record }) {
   if (record.securityStop === undefined) return;
   fail('SECURITY_STOP', 'the run stopped at a private security finding', {
     package: record.securityStop.package,
+  });
+}
+
+// Before a push and before a change of the pull request: refuses while the ledger of any open dispatch
+// holds a private finding nobody collected yet, or cannot be read. A dispatch without a receipt has not
+// started, and a revoked one was given up; neither refuses. Reads only.
+export async function refuseUncollectedFinding(run, rawDeps) {
+  const deps = withDefaults(rawDeps);
+  for (const { entry, dispatch } of openDispatches(run.record)) {
+    const { dispatchId: id } = dispatch;
+    const details = { package: entry.number, dispatchId: id };
+    const receipt = await readable(() => readReceipt(run, id, deps));
+    if (['missing', 'revoked'].includes(receipt?.state)) continue;
+    const named = { ...details, conceptRunId: run.record.conceptRunId };
+    const ledger =
+      receipt?.state === 'used'
+        ? await readable(() => dispatchLedger(run, named, receipt.autopilotRunId, deps))
+        : null;
+    if (ledger?.securityStop) {
+      fail('FINDING_UNCOLLECTED', 'a thread of the run has to be collected first', details);
+    }
+    if (!['open', 'closed'].includes(ledger?.state)) {
+      fail('THREAD_STATE_UNREADABLE', 'the state of a started thread cannot be read', details);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Independence
+//
+// Two packages are implemented at the same time only with an answer that their plans do not affect each
+// other. One rule, `implementationStanding`, serves `run-next` and `package-dispatch`. An answer holds
+// for exactly two plans and two finished implementations; see `independenceValid`.
+
+const lastDispatch = ({ dispatches }, stage) => dispatches.findLast((item) => item.stage === stage);
+const headOf = ({ implementation }) => implementation?.headOid ?? null;
+
+// The state of the integration branch a collected plan was written on or checked against last. A record
+// of an older version holds only the plan's dispatch.
+const knownCommitOf = (entry) =>
+  entry.knownCommit ?? lastDispatch(entry, 'plan')?.baseCommit ?? null;
+
+async function includes({ context }, commit, ancestor) {
+  if (commit === null) return false;
+  const args = ['merge-base', '--is-ancestor', ancestor, commit];
+  const read = await runGit(context, context.cwd, args);
+  return read?.status === 0 && !read.error;
+}
+
+// The finished packages, without `entry`, whose implementation `commit` does not contain.
+async function deliveredSince(run, entry, commit) {
+  const found = [];
+  for (const item of run.record.packages) {
+    if (item === entry || item.state !== 'done' || headOf(item) === null) continue;
+    if (!(await includes(run, commit, headOf(item)))) found.push(item);
+  }
+  return found.sort((left, right) => left.number - right.number);
+}
+
+const inOrder = (pair) => [...pair].sort((left, right) => left.number - right.number);
+const samePair = (left, right) => left.every((value, index) => value === right[index]);
+
+// The answer for exactly these packages and plans, or undefined.
+function answerFor({ record }, ...pair) {
+  const ordered = inOrder(pair);
+  return record.independence?.find(
+    ({ packages, plans }) =>
+      samePair(
+        packages,
+        ordered.map(({ number }) => number),
+      ) &&
+      samePair(
+        plans,
+        ordered.map(({ plan }) => plan?.sha256),
+      ),
+  );
+}
+
+const answerCurrent = (answer, ...pair) =>
+  answer !== undefined && samePair(answer.heads, inOrder(pair).map(headOf));
+const saysIndependent = ({ result, missed }) => result === 'independent' && missed === null;
+
+// Stores one answer in place of an earlier one for the same plans. Answers for other plans of a package
+// go, except those the report still needs.
+function storeAnswer({ record }, pair, { result, source, reason }, time) {
+  const ordered = inOrder(pair);
+  const known = answerFor({ record }, ...pair);
+  const reliedOn = known?.parallel && known.result === 'independent' && result !== 'independent';
+  const parallelReason = known?.parallelReason ?? (reliedOn ? known.reason : undefined);
+  const answer = {
+    packages: ordered.map(({ number }) => number),
+    plans: ordered.map(({ plan }) => plan.sha256),
+    heads: ordered.map(headOf),
+    ...{ result, source, reason },
+    parallel: known?.parallel ?? false,
+    missed: known?.missed ?? null,
+    time,
+    ...(parallelReason === undefined ? {} : { parallelReason }),
+  };
+  const planOf = (number) => record.packages.find((item) => item.number === number)?.plan?.sha256;
+  const kept = (record.independence ?? []).filter(
+    (item) =>
+      item !== known &&
+      (item.parallel ||
+        item.missed !== null ||
+        item.packages.every((number, index) => item.plans[index] === planOf(number))),
+  );
+  record.independence = [...kept, answer].slice(-MAX_INDEPENDENCE_ANSWERS);
+  return answer;
+}
+
+// The state of the observer approval of every planned package by its number.
+async function plannedApprovals(run, deps) {
+  const approvals = new Map();
+  for (const { number, state, plan } of run.record.packages) {
+    if (state !== 'planned') continue;
+    approvals.set(number, (await collectedPlanApproval(run, number, plan, deps)).state);
+  }
+  return approvals;
+}
+
+// Whether a planned package may be implemented now, `state` one of
+// - `wait`: `waitsFor` names the packages that go first;
+// - `check`: `check` holds the packages it has no current answer for;
+// - `recheck`: its plan has to be checked against the delivered packages in `recheck`;
+// - `ready`.
+// It is compared with every implementation its plan does not know yet, running, finished or delivered, and
+// with every other planned and approved package. An affected one goes first when it is being built, or is
+// planned with a lower number. A package marked `alone` runs without any other: the lowest one waits only
+// for what is being built, and everything else waits for it.
+async function implementationStanding(run, entry, approvals) {
+  const others = run.record.packages
+    .filter((item) => item !== entry)
+    .sort((left, right) => left.number - right.number);
+  const building = others.filter(({ state }) => BUILDING_STATES.includes(state));
+  const approved = (item) => approvals.get(item.number) === 'approved';
+  const marked = [entry, ...others]
+    .filter(({ alone }) => alone === true)
+    .sort((left, right) => left.number - right.number);
+  const first = marked.find((item) => building.includes(item)) ?? marked.find(approved);
+  const standing = { waitsFor: [], check: [], recheck: [] };
+  if (first === entry) standing.waitsFor = building;
+  else if (first !== undefined) standing.waitsFor = [first];
+  if (standing.waitsFor.length > 0) return { ...standing, state: 'wait' };
+  const delivered = await deliveredSince(run, entry, knownCommitOf(entry));
+  for (const item of others) {
+    const beside = first !== entry && (building.includes(item) || approved(item));
+    if (!beside && !delivered.includes(item)) continue;
+    const answer = answerFor(run, entry, item);
+    if (!answerCurrent(answer, entry, item)) standing.check.push(item);
+    else if (saysIndependent(answer)) continue;
+    else if (item.state === 'done') standing.recheck.push(item);
+    else if (building.includes(item) || item.number < entry.number) standing.waitsFor.push(item);
+  }
+  const state = ['waitsFor', 'check', 'recheck'].find((key) => standing[key].length > 0) ?? 'ready';
+  return { ...standing, state: state === 'waitsFor' ? 'wait' : state };
+}
+
+const decodeUtf8 = (content) => {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(content);
+  } catch {
+    return null;
+  }
+};
+
+// Reads what `compareIndependence` needs of a package, each package and commit once. What cannot be read
+// is null, which the comparison answers with `unclear`.
+function comparisonReader({ context }, deps) {
+  const read = async (args) => {
+    const result = await runGit(context, context.cwd, args);
+    return result?.status === 0 && !result.error ? asBuffer(result.stdout) : null;
+  };
+  const paths = async (args) =>
+    (await read(args))?.toString('utf8').split('\0').filter(Boolean) ?? null;
+  const once = (load) => {
+    const known = new Map();
+    return (key) => {
+      if (!known.has(key)) known.set(key, load(key));
+      return known.get(key);
+    };
+  };
+  const trackedAt = once((commit) => paths(['ls-tree', '-r', '-z', '--name-only', commit]));
+  const specsAt = once(async (commit) => {
+    const specs = await readable(() =>
+      canonicalCapabilitySpecs({ cwd: context.cwd, tool: 'autopilot', oid: commit }, deps),
+    );
+    return specs?.status === 'ok' ? specIndex(specs) : null;
+  });
+  return once(async (entry) => {
+    const commit = knownCommitOf(entry);
+    const started = lastDispatch(entry, 'implement')?.baseCommit ?? null;
+    // A started implementation has its plan in Git; the planning checkout may be gone.
+    const stored =
+      started === null || entry.state === 'planned'
+        ? null
+        : await read(['cat-file', 'blob', `${started}:${entry.plan.path}`]);
+    const content =
+      stored !== null && sha256(stored) === entry.plan.sha256
+        ? stored
+        : await readCollectedPlan(entry.plan, deps);
+    const text = content === null ? null : decodeUtf8(content);
+    const head = headOf(entry);
+    let changedPaths;
+    if (head !== null) {
+      const diff = ['diff-tree', '-r', '-z', '--name-only', '--no-renames', started, head];
+      changedPaths = started === null ? null : await paths(diff);
+    }
+    const deltas = text === null ? null : normativePayloadFromText(text).deltas;
+    return {
+      number: entry.number,
+      planPath: entry.plan.path,
+      text,
+      tracked: commit === null ? null : await trackedAt(commit),
+      specs: commit === null || !deltas?.length ? null : await specsAt(commit),
+      changedPaths,
+    };
+  });
+}
+
+// Compares two packages and stores an answer that needs no reviewer. Without a match an earlier answer
+// for the same plans stays and now counts for the present implementations; without one the pair is open.
+function pairComparison(run, reader, deps, time) {
+  let folding = null;
+  return async (entry, other) => {
+    folding ??= await pathFoldingConfig(run.context.cwd, deps.runner);
+    const directory = path.posix.dirname(archivePathFor(entry.plan.path));
+    const ignored = [`${directory}/${run.record.concept.artifactId}${ORDER_FILE_SUFFIX}`];
+    const pair = [entry, other];
+    const found = compareIndependence(await reader(entry), await reader(other), {
+      folding,
+      ignored,
+    });
+    const known = answerFor(run, ...pair);
+    if (found.result !== 'open') return storeAnswer(run, pair, found, time);
+    return known === undefined ? null : storeAnswer(run, pair, known, time);
+  };
+}
+
+const answerData = (entry, { packages, result, source, reason }) => ({
+  package: packages.find((number) => number !== entry.number),
+  ...{ result, source, reason },
+});
+
+// Where a reviewer finds a collected plan: the file, or null when it is gone, and once its
+// implementation started the commit that holds it.
+async function planSource(entry, deps) {
+  const { checkout, path: file, sha256: digest } = entry.plan;
+  const present = (await readCollectedPlan(entry.plan, deps)) !== null;
+  const started = entry.state === 'planned' ? undefined : lastDispatch(entry, 'implement');
+  return {
+    file: present ? path.join(checkout, ...file.split('/')) : null,
+    path: file,
+    sha256: digest,
+    commit: started?.baseCommit ?? null,
+  };
+}
+
+// Compares a planned package with every one it has no current answer for. `affected` and `unclear` are
+// stored at once; `open` names the pairs a reviewer has to judge, with what it needs.
+function independenceCompareOperation(input, deps) {
+  return changeRun(input, deps, async (run) => {
+    refuseAfterStop(run);
+    const entry = packageOf(run, input.package);
+    requireState(entry, ['planned'], 'compared');
+    const { check } = await implementationStanding(run, entry, await plannedApprovals(run, deps));
+    const reader = comparisonReader(run, deps);
+    const compare = pairComparison(run, reader, deps, timestamp(deps));
+    const answers = [];
+    const open = [];
+    for (const other of check) {
+      const answer = await compare(entry, other);
+      if (answer !== null) {
+        answers.push(answerData(entry, answer));
+        continue;
+      }
+      const { changedPaths = null } = await reader(other);
+      open.push({
+        package: other.number,
+        state: other.state,
+        plan: await planSource(other, deps),
+        branch: other.implementation?.branch ?? null,
+        headOid: headOf(other),
+        changedPaths: changedPaths?.slice(0, MAX_CHANGED_PATHS) ?? null,
+        changedPathCount: changedPaths?.length ?? null,
+      });
+    }
+    return {
+      data: {
+        conceptRunId: input.conceptRunId,
+        package: entry.number,
+        plan: await planSource(entry, deps),
+        answers,
+        open,
+      },
+      write: answers.length > 0,
+    };
+  });
+}
+
+// A reviewer's finding stops the run before anything of its answer counts, so none of it is stored.
+function refuseFinding({ existingWeakness, finding = null }) {
+  if (finding === null && existingWeakness !== 'found') return;
+  fail('FINDING_REPORTED', 'record the finding with security-stop first; nothing was stored');
+}
+
+// The reviewer's answers for the open pairs. The comparison runs again for each, so a match it finds is
+// never overruled, and an answer that already holds stays.
+function independenceRecordOperation(input, deps) {
+  refuseFinding(input);
+  return changeRun(input, deps, async (run) => {
+    refuseAfterStop(run);
+    const entry = packageOf(run, input.package);
+    requireState(entry, ['planned'], 'compared');
+    const approvals = await plannedApprovals(run, deps);
+    const { check } = await implementationStanding(run, entry, approvals);
+    const time = timestamp(deps);
+    const compare = pairComparison(run, comparisonReader(run, deps), deps, time);
+    const answers = [];
+    let write = false;
+    for (const { package: number, result, reason } of input.answers) {
+      const other = packageOf(run, number);
+      const known = other === entry ? undefined : answerFor(run, entry, other);
+      if (check.includes(other)) {
+        const answer =
+          (await compare(entry, other)) ??
+          storeAnswer(run, [entry, other], { result, source: 'reviewer', reason }, time);
+        answers.push(answerData(entry, answer));
+        write = true;
+      } else if (answerCurrent(known, entry, other)) answers.push(answerData(entry, known));
+      else {
+        fail('INVALID_INPUT', 'the package needs no answer about this one', {
+          field: 'answers',
+          package: number,
+        });
+      }
+    }
+    const left = check.filter(
+      (other) => !answerCurrent(answerFor(run, entry, other), entry, other),
+    );
+    return {
+      data: {
+        conceptRunId: input.conceptRunId,
+        package: entry.number,
+        answers,
+        open: left.map(({ number }) => number),
+      },
+      write,
+    };
+  });
+}
+
+function requireRecheck({ state, waitsFor }) {
+  if (state === 'recheck') return;
+  fail('RECHECK_NOT_DUE', 'no delivered package asks for a new check of this plan', {
+    state,
+    waitsFor: waitsFor.map(({ number }) => number),
+  });
+}
+
+// The first half of the check of a plan against the new state: its requirement changes, with the precheck
+// of an approval. An outdated one is `revise` at once; otherwise the answer holds what the reviewer needs.
+// A repeated call returns a recorded `revise` or `blocked` again.
+function recheckPrepareOperation(input, deps) {
+  return changeRun(input, deps, async (run) => {
+    refuseAfterStop(run);
+    const entry = packageOf(run, input.package);
+    const { conceptRunId } = input;
+    const { plan, number } = entry;
+    const answer = (data) => ({ conceptRunId, package: number, ...data });
+    const revised = OUTDATED_REQUIREMENT_CODES.find((code) => reviseRepeated(entry, code));
+    if (revised !== undefined) {
+      const { state, rework: recorded } = entry;
+      const data = { result: 'revise', state, code: revised, reason: recorded.reason };
+      return { data: answer({ ...data, repeated: true }), write: false };
+    }
+    if (entry.state === 'blocked' && plan === null && entry.blocker.kind === PLAN_CHANGED.kind) {
+      const { state, blocker } = entry;
+      return {
+        data: answer({ result: 'blocked', state, blocker, repeated: true }),
+        write: false,
+      };
+    }
+    requireState(entry, ['planned'], 'checked again');
+    const standing = await implementationStanding(run, entry, await plannedApprovals(run, deps));
+    requireRecheck(standing);
+    await requireBase(run, input.headOid);
+    const content = await readCollectedPlan(plan, deps);
+    const text = content === null ? null : decodeUtf8(content);
+    if (text === null) {
+      entry.plan = null;
+      toBlocked(entry, { ...PLAN_CHANGED });
+      return { data: answer({ result: 'blocked', state: entry.state, blocker: entry.blocker }) };
+    }
+    const { payload } = normativePayloadFromText(text);
+    for (const check of payload === null ? [] : PRE_OFFER_CHECKS) {
+      const result = await check({
+        kind: 'plan',
+        payload,
+        text,
+        cwd: plan.checkout,
+        runner: deps.runner,
+        precheck: deps.precheckDeltas,
+      });
+      if (result === null || result.passed) continue;
+      const codes = [result.blocker, ...result.failures.map(({ code }) => code)];
+      if (codes.includes('delta-target-unreadable')) {
+        fail('TARGET_UNREADABLE', 'the requirements on the integration branch cannot be read');
+      }
+      const code = codes.find((item) => OUTDATED_REQUIREMENT_CODES.includes(item));
+      if (code === undefined) continue;
+      const { state, rework: recorded } = revise(
+        entry,
+        outdatedReason(code, await deliveredSince(run, entry, knownCommitOf(entry))),
+      );
+      return { data: answer({ result: 'revise', state, code, reason: recorded.reason }) };
+    }
+    const delivered = standing.recheck.map((item) => {
+      const { result, source, reason } = answerFor(run, entry, item);
+      return {
+        package: item.number,
+        planPath: planPathOf(item),
+        headOid: headOf(item),
+        notes: item.notes,
+        ...{ result, source, reason },
+      };
+    });
+    return {
+      data: answer({
+        result: 'open',
+        plan: await planSource(entry, deps),
+        knownCommit: knownCommitOf(entry),
+        headOid: input.headOid,
+        delivered,
+        // Notes and reasons are text of other threads.
+        notesNotice: THREAD_DATA_NOTICE,
+      }),
+      write: false,
+    };
+  });
+}
+
+// The reviewer's verdict. `valid` needs the answer that the reviewer found no existing weakness; the plan
+// then counts as written on `headOid`. `revise` plans the package again and uses up no repetition.
+function recheckRecordOperation(input, deps) {
+  refuseFinding(input);
+  const { conceptRunId, headOid, result, reason, existingWeakness, finding } = input;
+  if (result === 'valid' && (existingWeakness !== 'none' || finding === undefined)) {
+    fail('INVALID_INPUT', 'valid needs existingWeakness: none and finding: null', {
+      field: existingWeakness === 'none' ? 'finding' : 'existingWeakness',
+    });
+  }
+  return changeRun(input, deps, async (run) => {
+    refuseAfterStop(run);
+    const entry = packageOf(run, input.package);
+    const answer = (repeated = false) => ({
+      data: {
+        conceptRunId,
+        package: entry.number,
+        result,
+        state: entry.state,
+        ...(repeated ? { repeated } : {}),
+      },
+      write: !repeated,
+    });
+    if (result === 'revise' && entry.state === 'open' && alreadyReturned(entry, reason)) {
+      return answer(true);
+    }
+    requireState(entry, ['planned'], 'checked again');
+    const approvals = await plannedApprovals(run, deps);
+    const standing = await implementationStanding(run, entry, approvals);
+    if (result === 'valid' && entry.knownCommit === headOid && standing.state !== 'recheck') {
+      return answer(true);
+    }
+    requireRecheck(standing);
+    await requireBase(run, headOid);
+    if (result === 'valid') entry.knownCommit = headOid;
+    else revise(entry, reason);
+    return answer();
   });
 }
 
@@ -1519,8 +2259,16 @@ async function continueOperation(input, deps) {
       fail('SECURITY_STOP_FOUND', 'the earlier run stopped at a private security finding', {
         previousRunId: input.previousRunId,
         localOnly,
+        furtherFindings: furtherFindings(record),
       });
     }
+    // The report still names what was implemented beside a finished package.
+    const numbers = concept.packages.map(({ number }) => number);
+    const answers = (record.independence ?? []).filter(
+      ({ packages }) =>
+        packages.some((number) => finished.has(number)) &&
+        packages.every((number) => numbers.includes(number)),
+    );
     const carried = Object.fromEntries(
       [
         'deliveryBase',
@@ -1536,6 +2284,7 @@ async function continueOperation(input, deps) {
     const inherited = {
       ...carried,
       ...(input.deliveryBase === undefined ? {} : { deliveryBase: input.deliveryBase }),
+      ...(answers.length === 0 ? {} : { independence: answers }),
       previousRun: input.previousRunId,
     };
     const opened = await writeNewRun(
@@ -1548,6 +2297,7 @@ async function continueOperation(input, deps) {
       ...opened,
       previousRunId: input.previousRunId,
       previousSecurityStop: record.securityStop ?? null,
+      previousFurtherFindings: furtherFindings(record),
     };
   });
 }
@@ -1751,6 +2501,50 @@ function requireDispatchable({ record }, entry, stage) {
   }
 }
 
+// The packages between the start of their planning and `done`. One that waits for test capacity does not
+// count, and neither does a paused or blocked one.
+const packagesInProgress = (run) =>
+  run.record.packages.filter(
+    (entry) =>
+      ['planning', 'planned', 'implementing'].includes(entry.state) ||
+      (entry.state === 'implemented' && !lacksCapacity(run, entry)),
+  );
+
+const threadsLeft = ({ record }) => openDispatches(record).length < MAX_PARALLEL_THREADS;
+const packagesLeft = (run) => packagesInProgress(run).length < MAX_PARALLEL_PACKAGES;
+
+// Both limits and, for an implementation, the independence check, so that no caller can skip them.
+async function requireParallel(run, entry, stage, deps) {
+  if (!threadsLeft(run)) {
+    fail('THREAD_LIMIT', `at most ${MAX_PARALLEL_THREADS} threads of a run work at the same time`, {
+      packages: openDispatches(run.record).map((item) => item.entry.number),
+    });
+  }
+  if (stage === 'plan') {
+    if (packagesLeft(run)) return;
+    fail('PACKAGE_LIMIT', `at most ${MAX_PARALLEL_PACKAGES} packages are in progress`, {
+      packages: packagesInProgress(run).map(({ number }) => number),
+    });
+  }
+  const standing = await implementationStanding(run, entry, await plannedApprovals(run, deps));
+  const numbers = (items) => items.map(({ number }) => number);
+  if (standing.state === 'wait') {
+    fail('PACKAGE_MUST_WAIT', 'another package goes first', {
+      waitsFor: numbers(standing.waitsFor),
+    });
+  }
+  if (standing.state === 'check') {
+    fail('INDEPENDENCE_UNKNOWN', 'the package has no current answer about other packages', {
+      packages: numbers(standing.check),
+    });
+  }
+  if (standing.state === 'recheck') {
+    fail('RECHECK_REQUIRED', 'the plan has to be checked against delivered packages', {
+      packages: numbers(standing.recheck),
+    });
+  }
+}
+
 const controlLine = (run, number, id) => `Concept run package: ${run}#${number} ${id}`;
 // What the observer sends a package thread after its invocation. `autopilot-concept-package` "Observer
 // sentence" defines the second line, with the waiter's limit of the stage.
@@ -1787,8 +2581,14 @@ function packageDispatchOperation(input, deps) {
       return { data: { ...answer(pending.dispatchId), repeated: true }, write: false };
     }
     requireDispatchable(run, entry, stage);
+    await requireParallel(run, entry, stage, deps);
     if (stage === 'plan') await requireBase(run, baseCommit);
-    else await requirePlanCommit(run, entry, baseCommit);
+    else {
+      await requirePlanCommit(run, entry, baseCommit);
+      for (const other of run.record.packages.filter(({ state }) => state === 'implementing')) {
+        answerFor(run, entry, other).parallel = true;
+      }
+    }
     const id = `pd-${deps.randomHex(8)}`;
     entry.dispatches.push({
       dispatchId: id,
@@ -2006,9 +2806,18 @@ async function planFile({ checkout, path: relative }, deps) {
   return read.state === 'ok' ? read : null;
 }
 
-// What a closed planning ledger means for its package: `{ plan }` or `{ blocker }`.
-async function planResult({ record }, entry, ledger, deps) {
+// What a closed planning ledger means for its package: `{ plan }`, `{ blocker }`, `{ rework }` with the
+// reason of a repeated plan, or `{ revise }` with that of one a delivered package outdated.
+async function planResult(run, entry, dispatch, ledger, deps) {
+  const { record } = run;
   if (ledger.outcome !== 'package-planned' || !packagePlanValid(ledger.plan)) {
+    // The thread's own precheck failed: its blocker names the code.
+    const words = `${ledger.blocker?.kind} ${ledger.blocker?.summary}`.split(/[^a-z0-9-]+/);
+    const code = OUTDATED_REQUIREMENT_CODES.find((item) => words.includes(item));
+    if (code !== undefined) {
+      const delivered = await deliveredSince(run, entry, dispatch.baseCommit);
+      if (delivered.length > 0) return { revise: outdatedReason(code, delivered) };
+    }
     return {
       blocker: ledger.blocker ?? {
         kind: 'no-plan-recorded',
@@ -2027,11 +2836,9 @@ async function planResult({ record }, entry, ledger, deps) {
     (item) => item !== entry && item.plan !== null && path.posix.basename(item.plan.path) === name,
   );
   if (other !== undefined) {
+    // Two plans written at the same time can take one name.
     return {
-      blocker: {
-        kind: 'plan-name-used',
-        summary: `The plan name is already used by package ${other.number}.`,
-      },
+      rework: `The plan name ${name} is already used by package ${other.number}; take another one.`,
     };
   }
   return { plan };
@@ -2195,7 +3002,8 @@ function collected({ record }, entry, dispatch) {
   const { result } = dispatch;
   const { state, plan, blocker, implementation } = entry;
   if (result === 'blocked' && blocker?.kind === 'security') {
-    const localOnly = record.securityStop?.localOnly ?? null;
+    const found = findingsOf(record).find((item) => item.package === entry.number);
+    const localOnly = found?.localOnly ?? null;
     return { result: 'security', state, blocker, localOnly };
   }
   return {
@@ -2248,7 +3056,7 @@ function packageCollectOperation(input, deps) {
     };
     // Before every other result, and recorded before anything else is touched.
     const secure = async (stop) => {
-      if (stopForSecurity(run, entry.number, stop.localOnly, timestamp(deps)))
+      if (stopForLedger(run, entry.number, stop.localOnly, timestamp(deps)) !== null)
         await writeRecord(run);
       if (['running', 'waiting'].includes(end.state)) {
         const { reason } = end;
@@ -2279,12 +3087,18 @@ function packageCollectOperation(input, deps) {
       return done('lost');
     }
     if (stage === 'plan') {
-      const { plan, blocker } = await planResult(run, entry, end.ledger, deps);
-      if (plan === undefined) {
-        toBlocked(entry, blocker);
+      const planned = await planResult(run, entry, dispatch, end.ledger, deps);
+      if (planned.blocker !== undefined) {
+        toBlocked(entry, planned.blocker);
         return done('blocked');
       }
-      entry.plan = plan;
+      if (planned.plan === undefined) {
+        if (planned.revise !== undefined) revise(entry, planned.revise);
+        else rework(entry, 'plan', planned.rework.slice(0, MAX_REWORK_REASON));
+        return done('rework');
+      }
+      entry.plan = planned.plan;
+      entry.knownCommit = dispatch.baseCommit;
       entry.state = 'planned';
       entry.blocker = null;
       delete entry.rework;
@@ -2387,12 +3201,12 @@ async function settleOldDispatches(run, ended, deps) {
   if (started.length > 0) refuseOpen(started);
   for (const { entry, dispatch, proof, end } of ends) {
     const stop = async (found) => {
-      const known = run.record.securityStop !== undefined;
-      if (found && stopForSecurity(run, entry.number, found.localOnly, timestamp(deps))) {
-        // Stored with the stop itself, so that a failure further on does not swallow it.
-        if (!known) run.record.securityStop.announced = false;
-        await writeRecord(run);
-      }
+      if (!found) return;
+      const change = stopForLedger(run, entry.number, found.localOnly, timestamp(deps));
+      if (change === null) return;
+      // Stored with the finding itself, so that a failure further on does not swallow it.
+      if (change.added !== null) change.added.announced = false;
+      await writeRecord(run);
     };
     await stop(end.ledger?.securityStop);
     const settled = await settleLedger(run, entry, dispatch, end.runId, deps);
@@ -2416,41 +3230,76 @@ async function settleOldDispatches(run, ended, deps) {
   }
 }
 
-// Whether this call has to tell the user about a stop that settling found. It is told once.
+// Whether this call has to tell the user about a finding that settling brought up. It is told once.
 async function announceStop(run) {
-  const { securityStop: stop } = run.record;
-  if (stop?.announced !== false) return false;
-  delete stop.announced;
+  const untold = findingsOf(run.record).filter(({ announced }) => announced === false);
+  if (untold.length === 0) return false;
+  for (const finding of untold) delete finding.announced;
   await writeRecord(run);
   return true;
 }
 
 // A collected plan or a finished implementation that cannot be used. `kind` is the refusing check.
+// `result` is `rejected`, or, when `kind` or `reason` is one of `OUTDATED_REQUIREMENT_CODES` and a package
+// delivered meanwhile can be its cause, `revise` for a plan and `rework` for an implementation.
 function packageRejectOperation(input, deps) {
   return changeRun(input, deps, async (run) => {
     const { conceptRunId, reason, kind = 'plan-rejected' } = input;
     const entry = packageOf(run, input.package);
-    const answer = () => {
+    const answer = (result, extra = {}) => {
       const { number, state, blocker } = entry;
-      return { conceptRunId, package: number, state, blocker };
+      return { conceptRunId, package: number, result, state, blocker, ...extra };
     };
     const { state, blocker } = entry;
     if (state === 'blocked' && blocker.kind === kind && blocker.summary === reason) {
-      return { data: answer(), write: false };
+      return { data: answer('rejected'), write: false };
+    }
+    const code = [kind, reason].find((item) => OUTDATED_REQUIREMENT_CODES.includes(item));
+    if (code !== undefined) {
+      if (reviseRepeated(entry, code)) return { data: answer('revise'), write: false };
+      const earlier = await failedByOutdated(run, entry, code);
+      if (earlier === null) requireState(entry, ['planned', 'implemented'], 'rejected');
+      const delivered =
+        state === 'planned'
+          ? await deliveredSince(run, entry, knownCommitOf(entry))
+          : await deliveredSinceImplementation(run, entry);
+      if (earlier !== null || (state === 'implemented' && delivered.length > 0)) {
+        const { missedOverlap } = await returnFailedIntegration(
+          run,
+          entry.number,
+          earlier ?? outdatedReason(code, delivered),
+          timestamp(deps),
+        );
+        return { data: answer('rework', { missedOverlap }), write: earlier === null };
+      }
+      if (delivered.length > 0) {
+        revise(entry, outdatedReason(code, delivered));
+        return { data: answer('revise') };
+      }
     }
     requireState(entry, ['planned', 'implemented'], 'rejected');
     if (state === 'planned') entry.plan = null;
     toBlocked(entry, { kind, summary: reason });
-    return { data: answer() };
+    return { data: answer('rejected') };
   });
 }
 
+// `missedOverlap` names the packages delivered since a failed implementation started.
 function packageReworkOperation(input, deps) {
   return changeRun(input, deps, async (run) => {
-    const { number, state, blocker } = returnPackage(run, input.package, input.reason);
+    const { entry, missedOverlap } = await returnFailedIntegration(
+      run,
+      input.package,
+      input.reason,
+      timestamp(deps),
+    );
+    const { number, state, blocker } = entry;
     const { conceptRunId } = input;
     return {
-      data: { conceptRunId, package: number, state, ...(state === 'blocked' ? { blocker } : {}) },
+      data: {
+        ...{ conceptRunId, package: number, state, missedOverlap },
+        ...(state === 'blocked' ? { blocker } : {}),
+      },
     };
   });
 }
@@ -2459,9 +3308,12 @@ function packageReworkOperation(input, deps) {
 function packageWaitOperation(input, deps) {
   return changeRun(input, deps, async (run) => {
     const { conceptRunId, package: number } = input;
-    const known = packageOf(run, number).waiting !== undefined;
+    const before = JSON.stringify(run.record);
     const { state, waiting } = markPackageWaiting(run, number, timestamp(deps));
-    return { data: { conceptRunId, package: number, state, waiting }, write: !known };
+    return {
+      data: { conceptRunId, package: number, state, waiting },
+      write: JSON.stringify(run.record) !== before,
+    };
   });
 }
 
@@ -2469,8 +3321,16 @@ function securityStopOperation(input, deps) {
   return changeRun(input, deps, async (run) => {
     const { conceptRunId, package: number = null, localOnly = null } = input;
     if (number !== null) packageOf(run, number);
-    const write = stopForSecurity(run, number, localOnly, timestamp(deps));
-    return { data: { conceptRunId, securityStop: run.record.securityStop }, write };
+    const write = stopForSecurity(run, number, localOnly, timestamp(deps)) !== null;
+    const { record } = run;
+    return {
+      data: {
+        conceptRunId,
+        securityStop: record.securityStop,
+        furtherFindings: furtherFindings(record),
+      },
+      write,
+    };
   });
 }
 
@@ -2478,11 +3338,11 @@ function securityStopOperation(input, deps) {
 // Next step, resume and what the pull request shows
 
 // The open packages that cannot start, each with the lowest package on its way that is blocked
-// (`skipped`) or that waits for a new start (`waiting`), and the ready ones.
+// (`skipped`) or that is paused or lacks test capacity (`waiting`), and the ready ones.
 function openPackages(run) {
   const { packages } = run.record;
-  const held = ({ state, waiting }) =>
-    state === 'paused' || (state === 'implemented' && waiting !== undefined);
+  const held = (entry) =>
+    entry.state === 'paused' || (entry.state === 'implemented' && lacksCapacity(run, entry));
   const skipped = [];
   const waiting = [];
   const ready = [];
@@ -2510,12 +3370,54 @@ async function approvedPlans(run, deps) {
   return found;
 }
 
-// The one next step, from the record, the approvals and nothing else. In this order: finish a security
-// stop; wait for an open dispatch; bring a finished package into the pull request; integrate; approve,
-// implement or plan the lowest package that can go on; then the steps of the end. A delivery base that
-// conflicts with the pushed branch (`base.conflict`) skips planning and implementation: `open` leads
+// The lowest open dispatch whose thread closed its ledger or recorded a private finding, or undefined.
+async function endedDispatch(run, open, deps) {
+  for (const item of open) {
+    const { entry, dispatch } = findDispatch(run.record, item.dispatchId);
+    const end = await readable(() => dispatchEnd(run, entry, dispatch, false, deps));
+    if (end?.state === 'closed' || end?.ledger?.securityStop) return item;
+  }
+  return undefined;
+}
+
+// Every planned package the observer approved as `{ entry, standing }`, the lowest first.
+async function plannedStandings(run, approvals) {
+  const planned = run.record.packages
+    .filter(({ number }) => approvals.get(number) === 'approved')
+    .sort((left, right) => left.number - right.number);
+  const found = [];
+  for (const entry of planned) {
+    found.push({ entry, standing: await implementationStanding(run, entry, approvals) });
+  }
+  return found;
+}
+
+// What the lowest approved package that waits for no other one needs next, or null.
+function implementationStep(standings) {
+  const next = standings.find(({ standing }) => standing.state !== 'wait');
+  if (next === undefined) return null;
+  const { entry, standing } = next;
+  const about = { package: entry.number, plan: entry.plan };
+  if (standing.state === 'check') {
+    const pairs = standing.check.map(({ number, state }) => ({ package: number, state }));
+    return { action: 'check-independence', ...about, pairs };
+  }
+  if (standing.state === 'recheck') {
+    const packages = standing.recheck.map(({ number }) => number);
+    return { action: 'recheck-plan', ...about, knownCommit: knownCommitOf(entry), packages };
+  }
+  return { action: 'implement', ...about };
+}
+
+// The one next step, from the record, the approvals, the ledgers of open dispatches and Git. In this
+// order: finish a security stop; collect an ended thread; bring a finished package into the pull request;
+// integrate; approve a plan; check or implement the lowest planned package that does not wait for another
+// one; plan the lowest ready package; wait for the running threads; then the steps of the end. No more
+// than `MAX_PARALLEL_THREADS` threads and `MAX_PARALLEL_PACKAGES` packages are under way. `collect` does
+// not say that a private finding is its reason. A delivery base that conflicts with the pushed branch
+// (`base.conflict`) starts no planning and no implementation: once the threads ended, `open` leads
 // straight to the final check with the one conflict attempt, `resolved` integrates what is finished.
-async function nextAction(run, { ready, held }, deps) {
+async function nextAction(run, { ready, held, approvals, standings }, deps) {
   const { record } = run;
   const { packages, securityStop, base, finalCheck, pullRequestReport: report } = record;
   const byNumber = [...packages].sort((left, right) => left.number - right.number);
@@ -2531,9 +3433,14 @@ async function nextAction(run, { ready, held }, deps) {
   }));
   if (securityStop !== undefined) {
     const { package: number, localOnly } = securityStop;
-    return { action: 'finish-security-stop', package: number, localOnly, openDispatches: open };
+    return {
+      ...{ action: 'finish-security-stop', package: number, localOnly },
+      furtherFindings: furtherFindings(record),
+      openDispatches: open,
+    };
   }
-  if (open.length > 0) return { action: 'wait', ...open[0], openDispatches: open };
+  const ended = await endedDispatch(run, open, deps);
+  if (ended !== undefined) return { action: 'collect', ...ended, openDispatches: open };
   const done = byNumber.filter(({ state }) => state === 'done').map(({ number }) => number);
   const missing = done.filter((number) => !report?.packages.includes(number));
   if (missing.length > 0) {
@@ -2541,7 +3448,7 @@ async function nextAction(run, { ready, held }, deps) {
   }
   const conflict = base?.conflict;
   const integrable = byNumber.find(
-    ({ state, waiting }) => state === 'implemented' && waiting === undefined,
+    (entry) => entry.state === 'implemented' && !lacksCapacity(run, entry),
   );
   if (integrable !== undefined && [undefined, 'resolved'].includes(conflict)) {
     return {
@@ -2552,24 +3459,36 @@ async function nextAction(run, { ready, held }, deps) {
     };
   }
   if (conflict === undefined) {
-    const entry = byNumber.find((item) => item.state === 'planned' || ready.includes(item));
-    if (entry !== undefined && entry.state === 'open') {
-      return { action: 'plan', package: entry.number };
+    const unapproved = byNumber.find(
+      ({ number, state }) => state === 'planned' && approvals.get(number) !== 'approved',
+    );
+    if (unapproved !== undefined) {
+      const { number, plan } = unapproved;
+      return { action: 'approve', package: number, plan, approval: approvals.get(number) };
     }
-    if (entry !== undefined) {
-      const { state } = await collectedPlanApproval(run, entry.number, entry.plan, deps);
-      const { number, plan } = entry;
-      return state === 'approved'
-        ? { action: 'implement', package: number, plan }
-        : { action: 'approve', package: number, plan, approval: state };
+    if (threadsLeft(run)) {
+      const step = implementationStep(standings);
+      if (step !== null) return step;
+      const entry = byNumber.find((item) => ready.includes(item));
+      if (entry !== undefined && packagesLeft(run)) {
+        return { action: 'plan', package: entry.number };
+      }
     }
   }
+  if (open.length > 0) return { action: 'wait', ...open[0], openDispatches: open };
   const paused = (reason) => ({
     action: 'paused',
     reason,
     packages: held.map(({ number }) => number),
     pullRequest,
   });
+  if (conflict === undefined && standings.length > 0) {
+    // Every planned package waits. Only a finished one without test capacity can cause that now.
+    if (held.some(({ state }) => state === 'implemented')) return paused('capacity');
+    fail('RUN_STALLED', 'planned packages wait although nothing they wait for can go on', {
+      packages: standings.map(({ entry }) => entry.number),
+    });
+  }
   if (base?.waiting !== undefined) return paused('final-check');
   if (conflict === 'open') return { action: 'final-check', conflictAttempt: true, pullRequest };
   if (held.length > 0) return paused('capacity');
@@ -2598,19 +3517,36 @@ async function nextAction(run, { ready, held }, deps) {
 
 async function runNextOperation(input, deps) {
   const run = requireRun(await readRun(input, deps));
-  const standing = openPackages(run);
-  const { skipped, waiting, ready } = standing;
-  const next = await nextAction(run, standing, deps);
+  const openOnes = openPackages(run);
+  const { skipped, waiting, ready } = openOnes;
+  const approvals = await plannedApprovals(run, deps);
+  const standings = await plannedStandings(run, approvals);
+  const next = await nextAction(run, { ...openOnes, approvals, standings }, deps);
+  const queued = standings
+    .filter(({ standing }) => standing.state === 'wait')
+    .map(({ entry, standing }) => ({
+      package: entry.number,
+      waitsFor: standing.waitsFor.map(({ number }) => number),
+    }));
   const numbers = (state) =>
     run.record.packages.filter((entry) => entry.state === state).map(({ number }) => number);
+  const queuedNumbers = queued.map((item) => item.package);
+  const startable = [
+    ...ready.map(({ number }) => number),
+    ...numbers('planned').filter((number) => !queuedNumbers.includes(number)),
+  ];
   return {
     conceptRunId: input.conceptRunId,
     ...next,
     skipped,
     waiting,
+    // Planned packages that wait for another one, which was or is implemented first.
+    queued,
     blocked: numbers('blocked'),
-    // Ready packages a conflict of the delivery base leaves for the next start.
-    notStarted: run.record.base?.conflict === undefined ? [] : ready.map(({ number }) => number),
+    // Ready and planned packages a conflict of the delivery base leaves for the next start. `queued` names
+    // the planned ones that wait for another one anyway.
+    notStarted:
+      run.record.base?.conflict === undefined ? [] : startable.sort((left, right) => left - right),
   };
 }
 
@@ -2626,7 +3562,7 @@ function runResumeOperation(input, deps) {
       if (from === 'paused') entry.state = 'planned';
       if (from === 'blocked') toOpen(entry);
       if (from !== entry.state) resumed.push({ package: entry.number, from, to: entry.state });
-      delete entry.waiting;
+      notWaiting(entry);
       delete entry.lost;
       delete entry.reworks;
     }
@@ -2650,10 +3586,11 @@ function runResumeOperation(input, deps) {
 }
 
 // Before every write of a report to the forge, so that after a crash the text found there is known to
-// be the run's own.
+// be the run's own. Refused while a thread holds a finding nobody collected yet.
 function pullRequestIntentOperation(input, deps) {
   return changeRun(input, deps, async (run) => {
     refuseAfterStop(run);
+    await refuseUncollectedFinding(run, deps);
     const { conceptRunId, reportSha256 } = input;
     const intents = run.record.reportIntents ?? [];
     const write = !intents.includes(reportSha256);
@@ -3200,7 +4137,11 @@ async function runPruneOperation(input, deps) {
       await settleOldDispatches(run, endedDispatches, deps);
     };
     const stopped = (extra) =>
-      retained('security-stop', { ...extra, localOnly: run.record.securityStop.localOnly });
+      retained('security-stop', {
+        ...extra,
+        localOnly: run.record.securityStop.localOnly,
+        furtherFindings: furtherFindings(run.record),
+      });
     if (abandoned && run.record !== null) {
       await settle();
       run.record.status = 'closed';
@@ -3254,6 +4195,10 @@ const HANDLERS = Object.freeze({
   'package-reject': packageRejectOperation,
   'package-rework': packageReworkOperation,
   'package-wait': packageWaitOperation,
+  'independence-compare': independenceCompareOperation,
+  'independence-record': independenceRecordOperation,
+  'recheck-prepare': recheckPrepareOperation,
+  'recheck-record': recheckRecordOperation,
   'security-stop': securityStopOperation,
   'pull-request-intent': pullRequestIntentOperation,
   'pull-request-record': pullRequestRecordOperation,

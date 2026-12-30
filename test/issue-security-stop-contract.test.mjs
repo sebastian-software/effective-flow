@@ -68,9 +68,11 @@ const PLANNING_CHECK = flat(
   BUDDY.slice(BUDDY.indexOf('**Planning check.**'), BUDDY.indexOf('**Format.**')),
 );
 
-// Invariant: a concept package and a single issue are asked the same question, from one text.
-test('the question for a weakness in existing code has one source and two checks include it', () => {
+// Invariant: a concept package, a waiting plan of a concept run and a single issue are asked the same
+// question, from one text.
+test('the question for a weakness in existing code has one source and three checks include it', () => {
   assert.deepEqual(includers('existing-weakness-question', 'include'), [
+    join('shared', 'autopilot-concept-parallel.md'),
     join('shared', 'concept-plan-check.md'),
     join('shared', 'issue-weakness-check.md'),
   ]);
