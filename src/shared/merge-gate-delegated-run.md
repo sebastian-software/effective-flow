@@ -1760,7 +1760,8 @@ when: Phase 6 step 1 is about to remove this run's temporary files on a final ex
    - condition 13's checked OID pair, affected status and System-State classification, failure
      and repair, or its local evidence outcome. For a qualified squash report the durable verdict
      and facts under "Qualified forge squash", including a known merge even when delivery is
-     blocked. Name a forge policy refusal as policy, and a route refusal as `unqualified-merge-route`;
+     blocked. Name a forge policy refusal as policy, and a route refusal as `unqualified-merge-route`,
+     except where "Gitea delta report" in `requirement-deltas` sets the reason and repairs;
      a Gitea delta block states that no verified merge route exists for approved deltas.
    - after a confirmed merge, the lifecycle receipt result — absent (with the outcome of
      `merge-gate-issue-references` where it ran), invalid, unavailable (with its reason), changed

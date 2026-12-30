@@ -302,9 +302,10 @@ accepts an exact approval receipt as well as verified forge evidence. For `tool:
 `mode: pr` or `mode: local` from the run, independently of `route`. Require `ok: true`,
 `data.passed: true`, an explicit boolean `data.affected` and the matching `data.base`,
 `data.candidate` and `data.route`. Any failure or missing field stops the action. Report the
-supplied code, failures and repair, with both OIDs, and keep the committed branch. The helper
-is read-only. PR body status lines and evidence from earlier evaluations do not authorize a
-later action. Hidden mode uses "Hidden delivery" and does not call `merge-check`.
+supplied code, failures and repair, with both OIDs, and keep the committed branch; a `merge-gate`
+report follows "Gitea delta report" where that applies. The helper is read-only. PR body status
+lines and evidence from earlier evaluations do not authorize a later action. Hidden mode uses
+"Hidden delivery" and does not call `merge-check`.
 
 #### Forge merge gate
 
@@ -334,7 +335,8 @@ a possible forward target cannot expose a delta plan hidden by a later edit or r
 A missing or unrecognized classification cannot establish absence. On the remaining routes,
 an affected pass, `present` or `unproven` hands back with `unqualified-merge-route` before any
 merge preview or mutation, even under strict up-to-date protection. Include any blocking check's
-own code and repair. An atomic route would need to atomically compare the exact head and target
+own code and repair. Where "Gitea delta report" applies, it replaces that reason and limits the
+reported repairs. An atomic route would need to atomically compare the exact head and target
 OIDs and preserve the checked tree. A status read or branch-policy check does not supply the atomic guarantee.
 
 ##### Qualified forge squash
@@ -367,7 +369,8 @@ independently eligible existing route or genuine-conflict repair. A policy block
 affected route before repair or ready actions. The ordinary route may repair a strict behind
 branch only with evidence that its range is unaffected and System-State is absent: if needed,
 use "Publication recheck" on the pinned tips to prove both. A failed affected-delta check
-requires its stated repair before any merge. Overlap or missing approval requires that repair
+requires its stated repair before any merge, except that "Gitea delta report" decides which repairs
+a `merge-gate` report names for the merge. Overlap or missing approval requires that repair
 before a base sync can authorize delivery. On GitHub, Hidden Mode uses this route for qualified pending deltas and keeps
 `pending-check` / `pending-merge` for the established no-delta route.
 
@@ -393,6 +396,24 @@ the uncertainty. All these outcomes, or an unreadable or unknown
 verdict, stop replay, issue-state mirroring and verified closeout. Keep Hidden Mode details local.
 Retain the original attempt and reconcile it on re-entry. No outcome authorizes a duplicate
 request, a fallback merge, a branch-repair retry after dispatch, or an automatic revert.
+
+###### Gitea delta report
+
+This rule governs every `merge-gate` report on provider `forgejo`, from Phase 2 repair and loop exit
+as well as from condition 13, when the precheck answers `affected-deltas-unqualified-provider` or
+the merge-time check returns non-empty `plans`. `affected: true` alone never triggers it, because
+every failure sets that field; with empty or missing `plans`, report code, failures and repair as
+supplied. It changes only the report, not which pushes and base syncs are allowed.
+
+- Report `affected-deltas-unqualified-provider` as the reason the merge is blocked, instead of
+  `unqualified-merge-route`.
+- Leave every `delta-approval-mismatch` failure and its repair out of that reason, whatever its
+  `blocker` (`plan-approval-missing` included), also when it is the top-level `code` and `repair`.
+- Where a missing or mismatched approval stopped a push or base sync of this run, a delegated
+  `iterate` round included, keep that failure and its repair as the reason for that stop, and say
+  that the approval unblocks only the branch update, not the merge.
+- Report content failures, such as an unrealized or stale delta, with the helper's repair text
+  verbatim, even where that text mentions renewing an approval.
 
 #### Publication recheck
 

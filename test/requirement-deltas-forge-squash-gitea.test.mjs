@@ -113,7 +113,10 @@ function giteaFixture(t, options = {}) {
   });
   git(root, 'remote', 'add', 'origin', options.origin ?? ORIGIN);
   git(root, 'checkout', '-q', '-b', 'feature', base);
-  const head = commit(root, 'source subject', { 'feature.txt': 'approved\n' });
+  const head = commit(root, 'source subject', {
+    'feature.txt': 'approved\n',
+    ...options.headFiles,
+  });
   git(root, 'checkout', '-q', 'main');
   const target = commit(root, 'unrelated advance', {
     'target.txt': 'unrelated\n',
@@ -961,6 +964,207 @@ test('a failed version read or unproven System-State fails the eligibility call'
     (error) => error.details?.reason === 'system-state-unproven',
   );
   assertNoWrites(unproven);
+});
+
+// Phase 0 eligibility reads real delta plans of the head. An `add` delta needs a capability and a
+// fenced requirement; without the capability the archived plan is malformed.
+const deltaPlan = ({ intent = 'Change billing.', capability = 'Capability: export' } = {}) =>
+  [
+    '# Demo plan',
+    '',
+    '**Plan status:** Not implemented',
+    '**Base branch:** origin/main',
+    '',
+    '## Approval view',
+    '',
+    `**Intent:** ${intent}`,
+    '',
+    '## Requirement deltas',
+    '',
+    '### add EXP-001',
+    '',
+    capability,
+    '',
+    '```markdown',
+    '## EXP-001: Exports are UTF-8',
+    '',
+    'Every export file is encoded as UTF-8.',
+    '',
+    '### Scenario: CSV export',
+    '',
+    '- WHEN a CSV export is written',
+    '- THEN its bytes are valid UTF-8',
+    '```',
+    '',
+    '## Requirement',
+    '',
+    'Ship it.',
+    '',
+  ].join('\n');
+
+const ACTIVE_PLAN = 'docs/plan/2026-12-25-plan.md';
+const ARCHIVED_PLAN = 'docs/plan/archive/2026-12-25-plan.md';
+const MALFORMED_PLAN = 'docs/plan/archive/2026-12-26-malformed.md';
+const DELTA_HEAD = { [ARCHIVED_PLAN]: deltaPlan() };
+const PROVIDER_BLOCK = { status: 'unsupported', reason: 'affected-deltas-unqualified-provider' };
+const QUALIFIED_GITEA = {
+  status: 'qualified',
+  provider: 'forgejo',
+  flavor: 'gitea',
+  version: '28.1.0',
+};
+
+const unreadableVersion = (f) =>
+  (f.state.versionAnswer = () => answer(500, null, 'HTTP/2.0 500 Internal Server Error'));
+
+test('eligibility answers the Gitea provider block for a head that brings an archived delta plan', async (t) => {
+  for (const [name, options, prepare = () => {}] of [
+    ['System-State present', { targetFiles: SYSTEM }],
+    ['System-State absent', {}],
+    [
+      'merge method squash',
+      { targetFiles: SYSTEM, baseFiles: setup([['delivery.mergeMethod', 'squash']]) },
+    ],
+    [
+      'merge method merge',
+      { targetFiles: SYSTEM, baseFiles: setup([['delivery.mergeMethod', 'merge']]) },
+    ],
+    [
+      'a second, malformed delta plan',
+      {
+        targetFiles: SYSTEM,
+        headFiles: { ...DELTA_HEAD, [MALFORMED_PLAN]: deltaPlan({ capability: '' }) },
+      },
+    ],
+    [
+      'a configured plan.dir',
+      {
+        targetFiles: SYSTEM,
+        baseFiles: setup([['plan.dir', 'docs/other']]),
+        headFiles: { 'docs/other/archive/2026-12-25-plan.md': deltaPlan() },
+      },
+    ],
+    ['Gitea below 1.16', { targetFiles: SYSTEM }, (f) => (f.state.version = '1.15.11')],
+    ['an unreadable version', { targetFiles: SYSTEM }, unreadableVersion],
+  ]) {
+    await t.test(name, async (t) => {
+      const f = eligible(t, { headFiles: DELTA_HEAD, ...options });
+      prepare(f);
+      assert.deepEqual(await f.eligibility(), PROVIDER_BLOCK);
+      assert.equal(f.state.calls, 0);
+      assertNoWrites(f);
+    });
+  }
+});
+
+test('the Gitea precheck with the real shared checker gives the same reason as eligibility', async (t) => {
+  const f = eligible(t, { targetFiles: SYSTEM, headFiles: DELTA_HEAD });
+  delete f.deps.checkForgeSquashIntegration;
+  assert.deepEqual(await f.eligibility(), PROVIDER_BLOCK);
+  assertNoWrites(f);
+  assert.deepEqual(await f.check(), { status: 'blocked', reason: PROVIDER_BLOCK.reason });
+  assert.equal(f.state.calls, 0);
+  assertNoWrites(f);
+});
+
+test('an inconclusive or inapplicable delta check leaves the eligibility answer unchanged', async (t) => {
+  // Without the check the answer is `qualified` where System-State is present, else `not-needed`.
+  const planAtTarget = (intent) => ({
+    ...SYSTEM,
+    [ARCHIVED_PLAN]: deltaPlan({ intent }),
+  });
+  const mismatchedHead = { ...DELTA_HEAD, ...setup([['plan.dir', 'docs/other']]) };
+  for (const [name, options, expected = QUALIFIED_GITEA] of [
+    ['a plan.dir mismatch at the head', { headFiles: mismatchedHead }],
+    [
+      'a plan.dir mismatch at the head without System-State',
+      { targetFiles: {}, headFiles: mismatchedHead },
+      { status: 'not-needed' },
+    ],
+    [
+      'a hidden layout',
+      { realLayout: false, hidden: true, targetFiles: {} },
+      { status: 'not-needed' },
+    ],
+    [
+      'only a malformed delta plan',
+      { headFiles: { [MALFORMED_PLAN]: deltaPlan({ capability: '' }) } },
+    ],
+    ['only an unarchived delta plan', { headFiles: { [ACTIVE_PLAN]: deltaPlan() } }],
+    ['a plan the target already holds', { targetFiles: planAtTarget('Change billing.') }],
+    [
+      'a plan the target holds with other content',
+      { targetFiles: planAtTarget('Change billing again.') },
+    ],
+  ]) {
+    await t.test(name, async (t) => {
+      const f = eligible(t, { targetFiles: SYSTEM, headFiles: DELTA_HEAD, ...options });
+      assert.deepEqual(await f.eligibility(), expected);
+      assert.equal(f.state.calls, 0);
+      assertNoWrites(f);
+    });
+  }
+});
+
+// The fixture's own "no fetch" assertion would be swallowed by the check, so these cases record the
+// fetch themselves and fail it.
+function recordFetches(f) {
+  const fetches = [];
+  const { runner } = f.deps;
+  f.deps.runner = async (call) => {
+    if (call.executable === 'git' && call.args.includes('fetch')) {
+      fetches.push(call.args);
+      return { status: 128, stdout: '', stderr: 'fatal: could not read from remote\n' };
+    }
+    return runner(call);
+  };
+  return fetches;
+}
+
+test('a failed head fetch leaves the eligibility answer unchanged', async (t) => {
+  const f = eligible(t, { targetFiles: SYSTEM, headFiles: DELTA_HEAD });
+  const missing = 'f'.repeat(40);
+  f.pr.head.sha = missing;
+  const fetches = recordFetches(f);
+  assert.deepEqual(await f.eligibility(), QUALIFIED_GITEA);
+  assert.equal(fetches.length, 1, 'the head fetch was attempted');
+  assert.equal(fetches[0].at(-1), missing);
+  assertNoWrites(f);
+});
+
+test('a head that is no full object ID starts no fetch and leaves the eligibility answer unchanged', async (t) => {
+  for (const [name, headOf] of [
+    // Git would resolve the abbreviation locally, so it must not count as the pull request head.
+    ['an abbreviated object ID', (f) => f.head.slice(0, 12)],
+    ['an option-like value', () => '--upload-pack=false'],
+    ['no head', () => undefined],
+  ]) {
+    await t.test(name, async (t) => {
+      const f = eligible(t, { targetFiles: SYSTEM, headFiles: DELTA_HEAD });
+      f.pr.head.sha = headOf(f);
+      const fetches = recordFetches(f);
+      assert.deepEqual(await f.eligibility(), QUALIFIED_GITEA);
+      assert.deepEqual(fetches, []);
+      assertNoWrites(f);
+    });
+  }
+});
+
+test('GitHub eligibility stays qualified for a head with a delta plan and never reads that head', async (t) => {
+  const f = eligible(t, { github: true, targetFiles: SYSTEM, headFiles: DELTA_HEAD });
+  const gitArgs = [];
+  const { runner } = f.deps;
+  f.deps.runner = async (call) => {
+    if (call.executable === 'git') gitArgs.push(call.args.join(' '));
+    return runner(call);
+  };
+  assert.deepEqual(await f.eligibility(), { status: 'qualified', provider: 'github' });
+  assert.ok(gitArgs.length > 0, 'the target was read through the recording runner');
+  assert.deepEqual(
+    gitArgs.filter((args) => args.includes(f.head) || args.startsWith('fetch')),
+    [],
+  );
+  assertNoWrites(f);
 });
 
 // The fixtures and their scrub list: every scrubbed field holds only a fixed placeholder, every

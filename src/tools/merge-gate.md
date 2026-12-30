@@ -1,7 +1,7 @@
 ---
 description: "Shepherds an existing pull request from open to merged, then observes receipted tracker issues through their post-merge lifecycle; an already-merged pull request may re-enter in observer-only mode. The ordered gate waits for and repairs checks, evaluates configured automatic-reviewer notes through {{SKILL:iterate}}, enforces the human-comment guard, and merges with the configured method. Every code change is delegated; the tool itself commits and pushes nothing except a guarded base-into-head merge."
 catalogHint: "Drives an open pull request through checks, bot notes, and – if allowed – the merge."
-contextBudget: 1132
+contextBudget: 1133
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -287,10 +287,12 @@ when: Phase 0 verifies a forge squash attempt or inventories hidden deliveries a
    - for an open pull request under a configured `merge`, `ask` or an unset key, first call
      `node <skill-root>/scripts/requirement-deltas.mjs forge-squash-eligibility <<< '{"cwd":"<RUNTIME_STATE_ROOT>","tool":"merge-gate","number":<PR number>}'`.
      With `ok: true` and `data.status: unsupported` the run degrades to `report` and poses no
-     entry gate: report one line with `data.reason`, name a manual merge (for
-     `merge-method-unsupported` also `delivery.mergeMethod: squash`) and name route eligibility as
-     the mode source; a non-interactive or relayed run carries that line in its result. On
-     `not-needed`, `qualified` or a failed call nothing changes and condition 13 decides;
+     entry gate: report one line with `data.reason`, name a manual merge (only for
+     `merge-method-unsupported` also `delivery.mergeMethod: squash`; for
+     `affected-deltas-unqualified-provider` also that this forge has no verified merge route for
+     requirement deltas and that their delivery stays unverified after the manual merge) and name
+     route eligibility as the mode source; a non-interactive or relayed run carries that line in its
+     result. On `not-needed`, `qualified` or a failed call nothing changes and condition 13 decides;
    - **squash title:** a title is **valid** when it reads `<type>[(scope)][!]: <description>` on one
      line, with any type of lowercase letters, digits and hyphens that starts with a letter, and one
      space after the colon. Only the caller or an inline run checks it, once per gate run and never

@@ -1,6 +1,6 @@
 # Report the Gitea block for requirement deltas before the merge question
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Issue:** #1134
@@ -296,3 +296,53 @@ Result at that time: Approved
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Requirement:** On Gitea, `merge-gate` learns in Phase 0 that a pull request carries requirement
+deltas, runs as `report` and names the manual merge.
+
+**Architecture decisions:** Implemented as planned. `affectedHeadPlans` reads the archived delta
+plans with the precheck's own code; `forge-squash-eligibility` answers `unsupported` with
+`affected-deltas-unqualified-provider` only on positive proof. GitHub, condition 13 and the merge
+itself are unchanged.
+
+**Affected files:** the ten files of the plan's table. The `contextBudget` of `merge-gate` rose from
+1132 to 1133, because the built file grew by one line.
+
+**Implementation details:**
+
+- The check runs only for the adapter without historical target proof, outside Hidden Mode and with
+  `sha1` objects. Every error leaves the earlier answer in place.
+- The reporting rule stands once, in "Gitea delta report" in `src/shared/requirement-deltas.md`. The
+  other places refer to it.
+
+**Test results:**
+
+- `pnpm agent:check`, `node build.mjs` and `pnpm test:distribution` pass on the final state. The
+  format check ran with one thread, because the container stopped it for memory otherwise.
+- The full suite ran once, before the review corrections, as three shards at the same time in one
+  container. 15 test files outside this change failed because the container could start no further
+  processes. The same 15 files and all requirement-delta tests then passed on the final state at the
+  suite's normal concurrency: 1494 passed, none failed.
+- The contract tests of the three changed workflow files pass: 2133 passed, 13 skipped.
+- No single full-suite run passed locally. Pull request CI supplies that evidence.
+- `pnpm eval all verify` reports no integrity error. Stale scenarios: `merge-gate` 19, `iterate` 8,
+  `next-steps` 21, `focus` 15. Without evidence: `merge-gate` 5, `build-context` 10. How many of
+  them this change made stale was not measured.
+
+**Pending post-merge criteria:** none.
+
+**Review result:** no open findings and no external review report.
+
+## Review findings
+
+**Date:** 2026-12-30
+**Reviewer:** nodejs-reviewer
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |     3 |
+| Open / Not implemented |     0 |
