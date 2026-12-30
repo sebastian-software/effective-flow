@@ -875,6 +875,7 @@ test('the envelope lists every control and fail-closed abort, and rejects misord
     'Language context: source=<de|en>; documentation.user=<de|en>; documentation.technical=<de|en>; workflow=<de|en>; forge=<de|en>; git=<de|en>',
     'Issue: #<N>',
     'Issue text: <absolute path>',
+    'Issue Buddy pass: <passId>',
     '--- end of control lines ---',
     'ABORT: duplicated control line',
     'ABORT: incomplete unattended envelope',
@@ -884,6 +885,7 @@ test('the envelope lists every control and fail-closed abort, and rejects misord
     'ABORT: unparseable language-context switch',
     'ABORT: unparseable issue switch',
     'ABORT: unparseable issue-text switch',
+    'ABORT: unparseable pass switch',
     'ABORT: issue text mismatch',
     'ABORT: unexpected text below delimiter',
     'ABORT: unattended planning unavailable in hidden mode',
@@ -911,8 +913,8 @@ test('the envelope lists every control and fail-closed abort, and rejects misord
   );
   assert.match(
     entry,
-    /five required control lines exactly once.*exactly one delimiter/,
-    'optional progress metadata does not replace any of the five required controls or the single delimiter',
+    /six required control lines exactly once.*exactly one delimiter/,
+    'optional progress metadata does not replace any of the six required controls or the single delimiter',
   );
   assert.match(
     entry,
@@ -926,8 +928,8 @@ test('the envelope lists every control and fail-closed abort, and rejects misord
   );
   assert.match(
     entry,
-    /Absence preserves the five-line legacy entry with progress disabled/,
-    'legacy unattended callers remain valid without progress metadata',
+    /Absence keeps the six-line entry with progress disabled/,
+    'callers remain valid without progress metadata',
   );
   assert.match(
     entry,
@@ -941,8 +943,8 @@ test('the envelope lists every control and fail-closed abort, and rejects misord
   );
 });
 
-// Invariant: the issue form keeps its five lines; a concept package is the only other form, and
-// both forms share the recognition, the delimiter and the checks this fragment owns.
+// Invariant: the issue form has its six lines; a concept package is the only other form and takes
+// no pass line, and both forms share the recognition, the delimiter and the checks this fragment owns.
 test('the envelope has exactly two forms, the issue form and the concept package form', () => {
   const entry = contractSection(
     shared('unattended-planning'),
@@ -954,6 +956,10 @@ test('the envelope has exactly two forms, the issue form and the concept package
     'A control block with a `Concept package:` line is the second form, for a work package of a concept run',
   );
   includesLiteral(entry, 'Exactly one form is valid.');
+  includesLiteral(
+    entry,
+    '`Issue Buddy pass:` belongs to the issue form alone: the second form neither requires nor admits it.',
+  );
   const second = shared('unattended-planning-package').replace(/\s+/g, ' ');
   includesLiteral(
     second,
@@ -993,9 +999,10 @@ test('planning and file review keep distinct entry controls and the exact artifa
     includesLiteral(review, control);
   assert.match(
     review,
-    /\*\*not\*\* the five-line planning envelope: require neither `Issue:` nor `Issue text:` nor the delimiter/,
+    /\*\*not\*\* the six-line planning envelope: require neither `Issue:` nor `Issue Buddy pass:` nor the delimiter/,
   );
-  assert.match(review, /never re-read issue text or re-run the planning gateway/);
+  assert.match(review, /never re-run the planning gateway/);
+  assert.match(review, /it is the one reason to read issue text here/);
   assert.match(
     review,
     /Use only that exact file adapter; no newest-file heuristic, legacy migration, archive move or status reset/,

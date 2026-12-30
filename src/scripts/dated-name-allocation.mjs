@@ -2,8 +2,9 @@
 // needs no other core: the error class and codes, the local date, the name slug, the containment
 // walk of a cwd-relative directory and the first-free-name search. `effective-flow-mechanics-core.mjs`
 // builds every family on it, and the runtime-state helper's `review open-report` allocates the
-// `review-report-local` name through it, so both compute the same name for the same clock and
-// time zone without the state helper loading the mechanics core's imports. `backlog-audit-core.mjs`
+// `review-report-local` name through it (its internal security writer `review-report-security`), so
+// both compute the same name for the same clock and time zone without the state helper loading the
+// mechanics core's imports. `backlog-audit-core.mjs`
 // takes its goal slug from here for the same reason. It imports `node:` built-ins only and reads
 // the filesystem through the injected synchronous `fs`.
 
@@ -30,6 +31,13 @@ export const REVIEW_REPORT_LOCAL_FAMILY = Object.freeze({
   inputs: Object.freeze([]),
   start: 1,
   stem: (v) => `review-report-${v.date}`,
+});
+
+// The local security report: `review-report-<date>-security.md`, `-1`, `-2`, … on a collision.
+export const REVIEW_REPORT_SECURITY_FAMILY = Object.freeze({
+  inputs: Object.freeze([]),
+  start: 1,
+  stem: (v) => `review-report-${v.date}-security`,
 });
 
 // The local calendar date in the given time zone (the process zone by default), as `date +%F`.
@@ -201,17 +209,18 @@ export function firstFreeName(fs, { directories, dir, stem, start, check }) {
   fail('INTERNAL', 'no free name below the suffix bound');
 }
 
-// The `review-report-local` allocation of `name-allocate` for the canonical root `cwdReal` and
-// the cwd-relative report directory `dir`: `{ name, path, date, suffix }`, the date taken from
-// `now` (a Date) in `timeZone` (the process zone when undefined).
-export function allocateReviewReportLocal(fs, { cwdReal, dir, now, timeZone }) {
+// The allocation of `name-allocate` for one of the two input-free report `family` rows above, the
+// canonical root `cwdReal` and the cwd-relative report directory `dir`:
+// `{ name, path, date, suffix }`, the date taken from `now` (a Date) in `timeZone` (the process
+// zone when undefined).
+export function allocateReviewReport(fs, { family, cwdReal, dir, now, timeZone }) {
   const date = localDate(now, timeZone);
   const { real } = containedDirectory(fs, cwdReal, dir, 'dir');
   const allocated = firstFreeName(fs, {
     directories: real ? [real] : [],
     dir,
-    stem: REVIEW_REPORT_LOCAL_FAMILY.stem({ date }),
-    start: REVIEW_REPORT_LOCAL_FAMILY.start,
+    stem: family.stem({ date }),
+    start: family.start,
   });
   return { name: allocated.name, path: allocated.path, date, suffix: allocated.suffix };
 }

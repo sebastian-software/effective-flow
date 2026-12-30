@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   mkdirSync,
@@ -29,6 +30,11 @@ import {
   executeOperation as trackerOperation,
   inspectPlanPrMarker,
 } from '../src/scripts/remote-tracker-core.mjs';
+import {
+  gitBlobOid,
+  passedPlanningCheck,
+  seedPlanningCheck,
+} from './support/planning-check-fixtures.mjs';
 
 // ---------------------------------------------------------------------------------------------
 // Fixture: a bare remote, three clones, a fake GitHub behind the process runner
@@ -411,7 +417,7 @@ function createWorld(t, { identity = 'config', remoteUrls = {} } = {}) {
 }
 
 function publishInput(world, overrides = {}) {
-  return {
+  const input = {
     cwd: world.local,
     runState: 'unattended',
     visibility: 'standard',
@@ -425,10 +431,24 @@ function publishInput(world, overrides = {}) {
     languageForge: 'en',
     ...overrides,
   };
+  if (input.passId !== undefined) return input;
+  const exclude = join(world.local, '.git/info/exclude');
+  if (!readFileSync(exclude, 'utf8').includes('.effective-flow/')) {
+    appendFileSync(exclude, '.effective-flow/\n');
+  }
+  return { ...input, ...passedPlanningCheck(world.local, input) };
 }
 
 function completeInput(world, overrides = {}) {
-  const { planFile: _planFile, ...rest } = publishInput(world);
+  const {
+    planFile: _planFile,
+    runtimeRoot: _runtimeRoot,
+    passId: _passId,
+    checkedBlobOid: _checkedBlobOid,
+    formatted: _formatted,
+    expectedBlobOid: _expectedBlobOid,
+    ...rest
+  } = publishInput(world);
   return { ...rest, branch: BRANCH, ...overrides };
 }
 
@@ -3742,4 +3762,109 @@ test('publish binds a plan with requirement deltas without reading the capabilit
     (call.args ?? []).some((arg) => /docs\/system|specs/.test(String(arg))),
   );
   assert.deepEqual(specReads, []);
+});
+
+// ---------------------------------------------------------------------------------------------
+// The planning check of the pass
+
+const CHECKED_OID = gitBlobOid(Buffer.from(PLAN_TEXT));
+const PASSED_CHECK = {
+  outcome: 'none',
+  planFile: PLAN_FILE,
+  blobOid: CHECKED_OID,
+  recordedAt: '2026-10-19T12:00:00.000Z',
+};
+const STOP = {
+  outcome: 'found',
+  recordedAt: '2026-10-19T12:00:00.000Z',
+  reportPath: null,
+  findingId: null,
+};
+
+// Invariant: without a passed check of the open pass for exactly this issue, plan path and checked
+// blob, `publish` refuses before any Git write and any forge call, on GitHub and Gitea alike and
+// in a dry run too, and names no finding.
+test('publish refuses without the passed planning check of its pass', async (t) => {
+  const world = createWorld(t);
+  const foreign = createWorld(t);
+  const linked = join(world.container, 'linked');
+  world.git('worktree', 'add', '-q', '--detach', linked);
+  const seed = (passId, entry, issue = ISSUE) =>
+    seedPlanningCheck(world.local, passId, issue, entry);
+  seed('passed', PASSED_CHECK);
+  seed('stopped', STOP);
+  seed('unchecked', PASSED_CHECK, ISSUE + 1);
+  seed('other-path', { ...PASSED_CHECK, planFile: `${PLAN_DIR}/2026-10-17-issue-12-other.md` });
+  seed('malformed', { outcome: 'none' });
+  seedPlanningCheck(foreign.local, 'passed', ISSUE, PASSED_CHECK);
+  const proof = {
+    runtimeRoot: world.local,
+    passId: 'passed',
+    checkedBlobOid: CHECKED_OID,
+    expectedBlobOid: CHECKED_OID,
+    formatted: false,
+  };
+  const missing = 'PLANNING_CHECK_MISSING';
+  const refusals = [
+    ['a pass that does not exist', { passId: 'absent' }, missing, 'pass-record'],
+    ['a malformed record', { passId: 'malformed' }, missing, 'pass-record'],
+    ['a stop', { passId: 'stopped' }, 'PLANNING_STOPPED'],
+    ['a stop and formatted bytes', { passId: 'stopped', formatted: true }, 'PLANNING_STOPPED'],
+    ['another plan path', { passId: 'other-path' }, missing, 'other-plan'],
+    ['another repository', { runtimeRoot: foreign.local }, missing, 'runtime-root'],
+    ['a linked worktree as root', { runtimeRoot: linked }, missing, 'runtime-root'],
+    ['a missing root', { runtimeRoot: join(world.container, 'none') }, missing, 'runtime-root'],
+    ['another checked blob', { checkedBlobOid: 'a'.repeat(40) }, missing, 'other-blob'],
+    ['two blobs, unformatted', { expectedBlobOid: 'a'.repeat(40) }, missing, 'other-blob'],
+    ['a pass that checked another issue', { passId: 'unchecked' }, missing, 'not-eligible'],
+    [
+      'an unchecked blob, formatted',
+      { checkedBlobOid: 'a'.repeat(40), formatted: true },
+      missing,
+      'other-blob',
+    ],
+  ];
+  for (const url of [ACME_URL, 'https://code.example.test/acme/widgets.git']) {
+    world.remoteUrls.origin = url;
+    for (const [label, overrides, code, reason] of refusals) {
+      for (const apply of [true, false]) {
+        world.calls.length = 0;
+        const envelope = await publish(world, { ...proof, ...overrides }, { apply });
+        assert.equal(envelope.error?.code, code, `${label}: ${JSON.stringify(envelope)}`);
+        assert.deepEqual(
+          envelope.error.details,
+          { state: 'nothing-pushed', ...(reason ? { reason } : {}) },
+          label,
+        );
+        assertNothingWritten(world);
+        assert.ok(
+          world.calls.every((call) => call.executable === 'git' && call.args[0] === 'rev-parse'),
+          `${label}: only local reads`,
+        );
+      }
+    }
+  }
+  world.remoteUrls.origin = ACME_URL;
+  assert.equal(remoteRef(world, BRANCH), null);
+
+  // The same input with the passed check publishes.
+  const published = await publish(world, proof);
+  assert.equal(published.ok, true, JSON.stringify(published.error));
+});
+
+// Invariant: a plan formatted since its check publishes under its new blob while the check binds
+// the bytes before formatting.
+test('publish accepts a formatted plan whose earlier bytes passed the check', async (t) => {
+  const world = createWorld(t);
+  seedPlanningCheck(world.local, 'passed', ISSUE, PASSED_CHECK);
+  const formatted = `${PLAN_TEXT}\n`;
+  writeFileSync(world.planAbsolute, formatted);
+  const envelope = await publish(world, {
+    runtimeRoot: world.local,
+    passId: 'passed',
+    checkedBlobOid: CHECKED_OID,
+    expectedBlobOid: gitBlobOid(Buffer.from(formatted)),
+    formatted: true,
+  });
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
 });

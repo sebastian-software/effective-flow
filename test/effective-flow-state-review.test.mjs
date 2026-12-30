@@ -34,7 +34,11 @@ import {
   MAX_STDIN_BYTES,
   executeOperation,
 } from '../src/scripts/effective-flow-state-core.mjs';
-import { MAX_REPORT_REALLOCATIONS } from '../src/scripts/effective-flow-state-review-core.mjs';
+import {
+  MAX_REPORT_REALLOCATIONS,
+  openFindingWithSignature,
+  writeSecurityReport,
+} from '../src/scripts/effective-flow-state-review-core.mjs';
 import { main } from '../src/scripts/effective-flow-state.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
 import {
@@ -829,4 +833,101 @@ test('CLI: write-report succeeds with exit 0 and reports REPORT_WRITE_FAILED as 
     stderr,
     /^REPORT_WRITE_FAILED: the report could not be written at step create; R-0000003 to R-0000004 stay reserved and unused, and no report of this call was left\n$/,
   );
+});
+
+// ---------------------------------------------------------------------------------------------
+// The internal security writer
+
+function writeSecurity(root, input = {}) {
+  return writeSecurityReport(
+    reportInput(root, {
+      owner: { workflow: 'issue-buddy' },
+      findings: [finding({ title: 'Invented weakness', security: 'external' })],
+      ...input,
+    }),
+    deps({ timeZone: 'UTC' }),
+  );
+}
+
+// Invariant: the internal writer names its report by the family `review-report-security`, returns
+// an open finding of any local report with the same signature instead of writing again, in either
+// report language, and writes anew when that finding is closed or its signature differs.
+test('the security writer reuses an open finding of the same signature only', async (t) => {
+  const root = repository(t);
+  const first = await writeSecurity(root, { language: 'de' });
+  assert.equal(first.reused, false);
+  assert.equal(first.reportName, 'review-report-2026-10-29-security.md');
+  assert.deepEqual(first.ids, ['R-0000001']);
+  assert.ok(readFileSync(first.reportPath, 'utf8').includes(LABELS.de.banner));
+
+  const again = await writeSecurity(root);
+  assert.deepEqual(again, {
+    reportPath: first.reportPath,
+    reportName: first.reportName,
+    ids: ['R-0000001'],
+    reused: true,
+  });
+  assert.equal(lastFindingNumber(root), 1, 'a reused finding reserves no ID');
+
+  const other = await writeSecurity(root, {
+    findings: [finding({ rootCauseSignature: 'parse-null-deref | other' })],
+  });
+  assert.equal(other.reused, false);
+
+  let previous = first.reportPath;
+  for (const note of ['✅ Implemented in abc1234', '> 🔓 Published as #7']) {
+    appendFileSync(previous, `\n${note}\n`);
+    const fresh = await writeSecurity(root);
+    assert.equal(fresh.reused, false, note);
+    previous = fresh.reportPath;
+  }
+  assert.equal(reviewEntries(root).length, 4);
+  await assert.rejects(writeSecurity(root, { findings: [finding(), finding()] }), {
+    code: 'INVALID_INPUT',
+  });
+});
+
+// Invariant: finding text cannot pass for a signature or a closing note of the report, and a
+// closing note counts for its own finding block only.
+test('openFindingWithSignature reads the block structure, not the finding text', () => {
+  const block = (id, signature, extra = '') =>
+    `### [${id}] Invented\n\n- **Root-cause signature**: ${signature}\n${extra}\n`;
+  const find = (text) => openFindingWithSignature(text, 'sig');
+  assert.equal(find(block('R-0000001', 'sig')), 'R-0000001');
+  assert.equal(find(block('R-0000001', 'sig-longer')), null);
+  assert.equal(find(block('R-0000001', 'sig', '- ✅ **Implemented**')), null);
+  assert.equal(
+    find(`${block('R-0000001', 'sig', '✅ done')}${block('R-0000002', 'sig')}`),
+    'R-0000002',
+  );
+  assert.equal(
+    find(`${block('R-0000001', 'sig')}${block('R-0000002', 'x', '✅ done')}`),
+    'R-0000001',
+  );
+  assert.equal(find(`\`\`\`\n${block('R-0000001', 'sig')}\`\`\`\n`), null);
+  assert.equal(find(block('R-0000001', 'sig', '  \\✅ quoted finding text')), 'R-0000001');
+  // A field value whose fence opens with two spaces and closes without, as the renderer writes it.
+  const report = renderReport(
+    normaliseReportInput({
+      language: 'en',
+      invocationPrefix: '/effective-flow',
+      scope: 'Invented',
+      projectType: 'CLI',
+      findings: [
+        finding({ rootCauseSignature: 'sig', problem: 'Invented code:\n  ```\n  ✅ code\n```' }),
+      ],
+    }),
+    { ids: ['R-0000001'], date: '2026-10-29' },
+  );
+  assert.ok(report.includes('\n    ```\n    ✅ code\n  ```\n'));
+  assert.equal(find(report), 'R-0000001');
+  assert.equal(find(`${report}\n✅ Implemented\n`), null);
+});
+
+// Invariant: the security family stays internal; the operation keeps its owner rule.
+test('write-report still refuses every owner but review', async (t) => {
+  const root = repository(t);
+  const envelope = await writeReport(root, {}, { owner: { workflow: 'issue-buddy' } });
+  assert.equal(envelope.error?.code, 'INVALID_INPUT', JSON.stringify(envelope));
+  assert.deepEqual(reviewEntries(root), []);
 });

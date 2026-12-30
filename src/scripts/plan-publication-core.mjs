@@ -22,6 +22,13 @@
 //   ("Unresolved base move") between the derived prose and the marker. With `allowNewerBase`, a
 //   tip that moved past `expectedBaseOid` publishes on that assessed base after the further-range
 //   stops, extends or adds the flag, and reports `furtherBaseMove` (null on an unmoved tip).
+//   `publish` also takes the proof of the planning check: `runtimeRoot` (the main checkout of the
+//   same repository), `passId`, `checkedBlobOid` (the plan blob the check passed) and `formatted`
+//   (whether the plan was formatted since, which alone allows another blob in the required
+//   `expectedBlobOid`). Before
+//   any forge call and any Git write, the dry run included, it refuses without a passed check of
+//   that open pass (`PLANNING_CHECK_MISSING`) and after a planning stop (`PLANNING_STOPPED`), both
+//   with `details.state: "nothing-pushed"` (`planning-check-core.mjs`).
 //   An opened publication also reports `approvalDigest`, the intent-approval digest of the
 //   committed plan bytes (`plan-approval-core.mjs`), so a confirmation can name it with `commitOid`.
 //
@@ -63,6 +70,7 @@ import {
   readIssueHeader,
   refPathProblem,
 } from './plan-lint-core.mjs';
+import { PlanningCheckError, requirePassedPlanningCheck } from './planning-check-core.mjs';
 import {
   SENSITIVE_CHILD_ASSIGNMENT,
   isLegitimateCredentialProse,
@@ -160,8 +168,13 @@ const SCHEMAS = Object.freeze({
       'baseBranch',
       'languageGit',
       'languageForge',
+      'runtimeRoot',
+      'passId',
+      'checkedBlobOid',
+      'formatted',
+      'expectedBlobOid',
     ],
-    optional: ['expectedBaseOid', 'expectedBlobOid', 'baseMove', 'allowNewerBase'],
+    optional: ['expectedBaseOid', 'baseMove', 'allowNewerBase'],
   },
   'complete-branch': {
     required: [
@@ -1244,6 +1257,78 @@ async function verifyRepositoryRoot(git, cwdReal, fs) {
     topReal = top;
   }
   if (topReal !== cwdReal) fail('INVALID_INPUT', 'cwd must be the repository root');
+}
+
+// The proof fields of the planning check, validated without any call.
+function planningCheckProof(input) {
+  requireText(input.runtimeRoot, 'runtimeRoot');
+  if (!path.isAbsolute(input.runtimeRoot)) {
+    fail('INVALID_INPUT', 'runtimeRoot must be an absolute path', { field: 'runtimeRoot' });
+  }
+  if (
+    typeof input.passId !== 'string' ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(input.passId)
+  ) {
+    fail('INVALID_INPUT', 'passId is not a valid pass id', { field: 'passId' });
+  }
+  requireOid(input.checkedBlobOid, 'checkedBlobOid');
+  if (typeof input.formatted !== 'boolean') {
+    fail('INVALID_INPUT', 'formatted must be a boolean', { field: 'formatted' });
+  }
+  return {
+    runtimeRoot: input.runtimeRoot,
+    passId: input.passId,
+    checkedBlobOid: input.checkedBlobOid,
+  };
+}
+
+function planningCheckMissing(reason) {
+  fail('PLANNING_CHECK_MISSING', 'the pass has no passed planning check for this plan', {
+    state: 'nothing-pushed',
+    reason,
+  });
+}
+
+// The real path of `runtimeRoot` when it is the main checkout of the repository `git` runs in.
+async function requireRuntimeRepository(git, context, runtimeRoot) {
+  const lines = async (repository, args) => {
+    const result = await repository.run(['rev-parse', '--path-format=absolute', ...args]);
+    if (result?.error || result?.status !== 0) planningCheckMissing('runtime-root');
+    return String(result.stdout)
+      .trim()
+      .split('\n')
+      .map((line) => context.fs.realpathSync(line));
+  };
+  try {
+    const root = context.fs.realpathSync(runtimeRoot);
+    const main = createGit({ ...context, cwd: root });
+    const [top, common, own] = await lines(main, [
+      '--show-toplevel',
+      '--git-common-dir',
+      '--git-dir',
+    ]);
+    const [expected] = await lines(git, ['--git-common-dir']);
+    if (top !== root || common !== own || common !== expected) planningCheckMissing('runtime-root');
+    return root;
+  } catch (error) {
+    if (error instanceof PlanPublicationError) throw error;
+    return planningCheckMissing('runtime-root');
+  }
+}
+
+// Refuses a publication the open pass has not checked. A plan formatted since its check may differ
+// from the checked blob; that it differs by formatting alone is the caller's proof.
+async function requirePlanningCheck(git, context, proof, { issue, planFile, input }) {
+  const runtimeRoot = await requireRuntimeRepository(git, context, proof.runtimeRoot);
+  try {
+    await requirePassedPlanningCheck({ ...proof, runtimeRoot, issue, planFile });
+  } catch (error) {
+    if (!(error instanceof PlanningCheckError)) throw error;
+    fail(error.code, error.message, error.details);
+  }
+  if (!input.formatted && input.expectedBlobOid !== proof.checkedBlobOid) {
+    planningCheckMissing('other-blob');
+  }
 }
 
 async function requireGitVersion(git) {
@@ -2682,6 +2767,7 @@ async function publishOperation(input, context) {
   if (allowNewerBase && input.expectedBaseOid === undefined) {
     fail('INVALID_INPUT', 'allowNewerBase needs expectedBaseOid', { field: 'allowNewerBase' });
   }
+  const proof = planningCheckProof(input);
   const cwdReal = resolveCwd(input.cwd, context.fs);
   const planPath = requirePlanFilePath(input.planFile);
   // A plan path the marker grammar refuses is refused before any Git call.
@@ -2690,6 +2776,11 @@ async function publishOperation(input, context) {
 
   const git = createGit({ ...context, cwd: cwdReal });
   await verifyRepositoryRoot(git, cwdReal, context.fs);
+  await requirePlanningCheck(git, context, proof, {
+    issue: base.issue,
+    planFile: planPath,
+    input,
+  });
   const { forge, repository } = await prepareRemote({ ...context, cwd: cwdReal }, git, base.remote);
 
   const gitVersion = await requireGitVersion(git);

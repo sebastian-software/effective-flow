@@ -115,6 +115,7 @@ const RUNTIME_SCRIPT_FILES = [
   'plan-overlap-core.mjs',
   'plan-lint.mjs',
   'plan-lint-core.mjs',
+  'planning-check-core.mjs',
   'plan-publication.mjs',
   'plan-publication-core.mjs',
   'pr-delivery-git-core.mjs',
@@ -911,6 +912,7 @@ export function assertBuiltLayout(distRoot = join(ROOT_DIR, 'dist')) {
     analysis: 'deep',
     score: 'deep',
     'tie-rescore': 'deep',
+    'weakness-check': 'deep',
   };
   const flatSites = modelContract.sites.filter(({ id }) => id.startsWith(`${flatOwner}/`));
   assertSameMembers(

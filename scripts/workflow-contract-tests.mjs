@@ -288,6 +288,7 @@ const MAPPING = {
     'issue-buddy-contract',
     'issue-buddy-git',
     'issue-buddy-pass',
+    'planning-check-core',
   ],
   'src/scripts/overview-core.mjs': [...SCRIPT_SCANS, 'overview-core'],
   'src/scripts/pilot-measurement-core.mjs': [
@@ -343,6 +344,13 @@ const MAPPING = {
     'concept-integration-core',
     'issue-buddy-pass',
     'plan-publication-git',
+    'planning-check-core',
+  ],
+  'src/scripts/planning-check-core.mjs': [
+    ...SCRIPT_SCANS,
+    'issue-buddy-pass',
+    'plan-publication-git',
+    'planning-check-core',
   ],
   'src/scripts/remote-tracker-core.mjs': [
     ...SCRIPT_SCANS,
@@ -418,6 +426,7 @@ const MAPPING = {
     'approved-plan-implementation-contract',
     'autopilot-hidden-mode',
     'concept-package-planning-contract',
+    'issue-security-stop-contract',
     'scored-decisions-contract',
   ],
   'src/shared/autopilot-concept-end.md': [...SHARED_SCANS, 'concept-run-observer-contract'],
@@ -480,7 +489,11 @@ const MAPPING = {
   ],
   'src/shared/cleanup-concept-runs.md': [...SHARED_SCANS, 'cleanup-concept-runs-contract'],
   'src/shared/concept-delivery.md': [...SHARED_SCANS],
-  'src/shared/concept-plan-check.md': [...SHARED_SCANS, 'concept-package-planning-contract'],
+  'src/shared/concept-plan-check.md': [
+    ...SHARED_SCANS,
+    'concept-package-planning-contract',
+    'issue-security-stop-contract',
+  ],
   'src/shared/concept-run-rules.md': [
     ...SHARED_SCANS,
     'capacity-refusal-retry-contract',
@@ -516,7 +529,19 @@ const MAPPING = {
   ],
   'src/shared/harness-branch-reuse.md': [...SHARED_SCANS],
   'src/shared/host-pr-watch.md': [...SHARED_SCANS, 'capture-contract'],
+  'src/shared/existing-weakness-question.md': [
+    ...SHARED_SCANS,
+    'concept-package-planning-contract',
+    'issue-security-stop-contract',
+  ],
+  'src/shared/issue-weakness-reach.md': [
+    ...SHARED_SCANS,
+    'concept-package-planning-contract',
+    'issue-security-stop-contract',
+  ],
+  'src/shared/issue-buddy-security-stop.md': [...SHARED_SCANS, 'issue-security-stop-contract'],
   'src/shared/issue-tracker.md': [...SHARED_SCANS],
+  'src/shared/issue-weakness-check.md': [...SHARED_SCANS, 'issue-security-stop-contract'],
   'src/shared/material-change-gate.md': [
     ...SHARED_SCANS,
     'approved-plan-implementation-contract',
@@ -579,6 +604,7 @@ const MAPPING = {
   'src/shared/unattended-planning.md': [
     ...SHARED_SCANS,
     'concept-package-planning-contract',
+    'issue-security-stop-contract',
     'new-required-dependency-contract',
     'plan-formatting-contract',
     'scored-decisions-contract',

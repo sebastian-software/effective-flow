@@ -602,6 +602,15 @@ Unpushed commits of an earlier `iterate` call, for example after a refused push,
 next call: it checks them again and pushes them. A call that `merge-gate` made with a restricted scope
 does not do this; call `iterate` yourself.
 
+## Planning an issue ended without a publishable plan
+
+Issue Buddy, or `autopilot` on an issue, records the issue as `failed` with `PLANNING_FAILED`. When
+the final message names a security report and finding ID, this was a
+[security stop](tools-understand.md#security-stop-for-an-issue): fix the weakness first, for example
+with `/effective-flow apply <report path>`, then plan the issue again. An unchanged issue is eligible
+once more after its first `failed`; after the second, change its text. A
+[concept run](tools-automation.md#security-stop) handles a security stop differently.
+
 ## DALO reports an ambiguous `effective-flow` slot
 
 Current releases publish exactly one portable candidate at `effective-flow/SKILL.md`. If an

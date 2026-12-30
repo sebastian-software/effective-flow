@@ -25,7 +25,8 @@ builds the plan commit on the assessed tip itself.
    projection stops with `BLOB_CHANGED`, a failed re-run with its own code, both under item 5 and
    without publication.
    Then call `publish --apply` once, with the unchanged input plus `expectedBaseOid: <toBaseOid>`
-   and `allowNewerBase: true`; an `overlap` or `undecidable` verdict also passes
+   and `allowNewerBase: true`. `passId`, `checkedBlobOid` and `formatted` stay as first sent, because the
+   planning check is not repeated. An `overlap` or `undecidable` verdict also passes
    `baseMove: {fromBaseOid, toBaseOid, verdict, reason, commitCount, overlappingPaths}` from the
    envelope, rendered as the fixed "Unresolved base move" flag. A base that moved again still
    publishes on `toBaseOid`, the newer move flagged unassessed as `furtherBaseMove`. Map the result

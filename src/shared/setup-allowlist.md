@@ -95,6 +95,9 @@ the shipped record. `lock break`, `harness allow-rules`
 and the destructive `worktree remove` and `cleanup apply` never get a rule, nor do `presence prune`, `merge-gate run-record prune`,
 `merge-gate prune-temporary`, `planning-claim prune`, `command-run prune` and `pr-wake prune`, which
 remove other runs' markers, claims, records, temporary files and wake results.
+No `issue-buddy.mjs` operation gets a rule either, `planning-check-record`, `planning-check-read` and
+`planning-check-discard` included: the first writes the pass record and a local security report, the last
+deletes the plan of a stopped issue.
 Only the helper writes the settings file; never edit it in prose.
 
 ### `setup allowlist`

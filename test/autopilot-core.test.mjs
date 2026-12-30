@@ -1527,6 +1527,35 @@ test('a security blocker on a public or unknown repository withholds the appendi
   }
 });
 
+// Invariant: the stop of an issue plan reaches the adopted run's ledger as Issue Buddy passes it,
+// with the absolute report path, or the review directory and `R-0000000` when no report could be
+// written, and the run closes without a pull request on every visibility.
+test('a security stop of an issue plan closes the run with no-pull-request', async (t) => {
+  for (const visibility of ['public', 'private', 'unknown']) {
+    const root = repository(t);
+    const review = join(root, '.effective-flow', 'review');
+    for (const localOnly of [
+      {
+        reportPath: join(review, 'review-report-2026-10-29-security.md'),
+        findingId: 'R-0000001',
+      },
+      { reportPath: `${review}/`, findingId: 'R-0000000' },
+    ]) {
+      const runId = await init(root, { visibility });
+      const blocked = await op('blocker-record', {
+        cwd: root,
+        runId,
+        kind: 'security',
+        localOnly,
+      });
+      assert.equal(blocked.ok, true, JSON.stringify(blocked));
+      const closed = await op('run-close', { cwd: root, runId, outcome: 'no-pull-request' });
+      assert.equal(closed.ok, true, JSON.stringify(closed));
+      assert.deepEqual(ledger(root, runId).blockers[0].localOnly, localOnly, visibility);
+    }
+  }
+});
+
 // Invariant: `pr`'s `Appendix:` input replaces an existing appendix block in place and never
 // stacks a second one; without a block it appends one after the prose, leaving the prose intact.
 test('appendix-merge appends once and replaces an existing block instead of stacking', () => {

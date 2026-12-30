@@ -366,6 +366,7 @@ const expectedPaths = {
     'issue-buddy-contract',
     'issue-buddy-git',
     'issue-buddy-pass',
+    'planning-check-core',
   ],
   'src/scripts/overview-core.mjs': [...scriptScans, 'overview-core'],
   'src/scripts/pilot-measurement-core.mjs': [
@@ -421,6 +422,13 @@ const expectedPaths = {
     'concept-integration-core',
     'issue-buddy-pass',
     'plan-publication-git',
+    'planning-check-core',
+  ],
+  'src/scripts/planning-check-core.mjs': [
+    ...scriptScans,
+    'issue-buddy-pass',
+    'plan-publication-git',
+    'planning-check-core',
   ],
   'src/scripts/remote-tracker-core.mjs': [
     ...scriptScans,
@@ -485,6 +493,7 @@ const expectedPaths = {
     'approved-plan-implementation-contract',
     'autopilot-hidden-mode',
     'concept-package-planning-contract',
+    'issue-security-stop-contract',
     'scored-decisions-contract',
   ],
   'src/shared/autopilot-concept-end.md': [...sharedScans, 'concept-run-observer-contract'],
@@ -541,7 +550,11 @@ const expectedPaths = {
   ],
   'src/shared/cleanup-concept-runs.md': [...sharedScans, 'cleanup-concept-runs-contract'],
   'src/shared/concept-delivery.md': [...sharedScans],
-  'src/shared/concept-plan-check.md': [...sharedScans, 'concept-package-planning-contract'],
+  'src/shared/concept-plan-check.md': [
+    ...sharedScans,
+    'concept-package-planning-contract',
+    'issue-security-stop-contract',
+  ],
   'src/shared/concept-run-rules.md': [
     ...sharedScans,
     'capacity-refusal-retry-contract',
@@ -577,7 +590,14 @@ const expectedPaths = {
   ],
   'src/shared/harness-branch-reuse.md': [...sharedScans],
   'src/shared/host-pr-watch.md': [...sharedScans, 'capture-contract'],
+  'src/shared/existing-weakness-question.md': [
+    ...sharedScans,
+    'concept-package-planning-contract',
+    'issue-security-stop-contract',
+  ],
+  'src/shared/issue-buddy-security-stop.md': [...sharedScans, 'issue-security-stop-contract'],
   'src/shared/issue-tracker.md': [...sharedScans],
+  'src/shared/issue-weakness-check.md': [...sharedScans, 'issue-security-stop-contract'],
   'src/shared/material-change-gate.md': [
     ...sharedScans,
     'approved-plan-implementation-contract',
@@ -640,6 +660,7 @@ const expectedPaths = {
   'src/shared/unattended-planning.md': [
     ...sharedScans,
     'concept-package-planning-contract',
+    'issue-security-stop-contract',
     'new-required-dependency-contract',
     'plan-formatting-contract',
     'scored-decisions-contract',

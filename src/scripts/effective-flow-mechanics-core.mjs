@@ -50,6 +50,7 @@ import {
   MAX_SUFFIX,
   MechanicsError,
   REVIEW_REPORT_LOCAL_FAMILY,
+  REVIEW_REPORT_SECURITY_FAMILY,
   containedDirectory,
   entryExists,
   firstFreeName,
@@ -117,11 +118,7 @@ const FAMILIES = Object.freeze({
     start: 1,
     stem: (v) => `review-report-${v.date}-${v.workflow}`,
   },
-  'review-report-security': {
-    inputs: [],
-    start: 1,
-    stem: (v) => `review-report-${v.date}-security`,
-  },
+  'review-report-security': REVIEW_REPORT_SECURITY_FAMILY,
   'review-report-local': REVIEW_REPORT_LOCAL_FAMILY,
   investigation: { inputs: ['text'], start: 1, stem: (v) => `investigation-${v.date}-${v.slug}` },
 });

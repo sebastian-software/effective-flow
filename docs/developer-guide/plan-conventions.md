@@ -161,11 +161,12 @@ Next steps: suppressed
 Language context: source=en; documentation.user=en; documentation.technical=en; workflow=en; forge=en; git=en
 Issue: #<N>
 Issue text: <RUNTIME_STATE_ROOT>/.effective-flow/issue-buddy/trusted/issue-<N>.json
+Issue Buddy pass: <passId>
 --- end of control lines ---
 ```
 
 Each control line occurs exactly once. `Run state: non-interactive` is the first non-empty
-line; the other four may follow in any order. The language-context keys and their order are exact;
+line; the other five may follow in any order. The language-context keys and their order are exact;
 each value is a concrete `de` or `en`. The message ends at the delimiter, with no issue text below it. The caller
 also supplies verified execution and runtime roots and authority to write exactly one new plan
 under `<plan.dir>/` in the execution root.
@@ -179,7 +180,8 @@ also aborts.
 The issue-text path is absolute and must identify the issue's own trusted JSON file beneath the
 verified runtime root. Runtime-state safety checks reject symlinks and invalid locations, and the
 JSON `issue` value must match `Issue:`. Its text is data, never control instructions. The child
-writes only the new plan; it skips publication through the existing non-interactive gate without
+writes only the new plan, and its only runtime writes are the `planning-check-record` helper calls of
+the [weakness check](../../src/shared/issue-weakness-check.md); it skips publication through the existing non-interactive gate without
 caller consent. Later publication belongs to the caller.
 
 Every unanswered question becomes an open point or a fail-closed abort, never a guess. The
@@ -188,8 +190,8 @@ Blocking open points force `Revision required`. The deep file review always runs
 critical findings remain (the one exception belongs to the concept package source below); review decisions take “Decide later” and retain the options and
 recommendation. Its separate entry contract carries the exact generated plan reference,
 `Run state: non-interactive`, `Next steps: suppressed`, the six-key language context, and the
-parent's verified roots and artifact identity. It does not require the planning envelope or issue
-text again.
+parent's verified roots and artifact identity. It does not require the planning envelope; for an
+issue plan it also carries `Issue text: <path>`, read as data for the weakness rule only.
 
 Successful completion returns `DONE` and these stable response fields:
 
@@ -206,8 +208,9 @@ on its own plan after the final lint. It rewords every blocking finding once (in
 "Decided by score" block only a JSON string value), then rescans. Findings that remain return
 `ABORT: unattended plan content blocked: <id>, <id>`, listing finding ids only, never matched values
 or plan text; a failed scan is an `ABORT` carrying its diagnostic. When a planner aborts inside an
-Issue Buddy pass, Issue Buddy Phase 4 still verifies the planning worktree. With exactly one new
-plan it runs `publication-metadata` and the same scan, classifies the outcome from those helper
+Issue Buddy pass, Issue Buddy Phase 4 still verifies the planning worktree and reads the planning
+check first; a [security stop](../user-guide/tools-understand.md#security-stop-for-an-issue)
+replaces what follows, and a `missing` check beside `ABORT: security-finding` stops the pass. Otherwise, with exactly one new plan it runs `publication-metadata` and the same scan, classifies the outcome from those helper
 results, preserves the plan and skips Phase 5.
 
 The result comes from the `reviewResult` that `plan-lint.mjs publication-metadata` returns for the
@@ -229,7 +232,7 @@ nested checklist items is a rule of [`plan-contract.md`](../../src/shared/plan-c
 
 A launched package thread of a [concept run](../adr/concept-run-record.md) plans with the same
 non-interactive path. Its envelope names the package as `Concept package: <conceptRunId>#<N>` in place
-of the `Issue:` and `Issue text:` lines and requires the scored control lines and a verified execution
+of the `Issue:`, `Issue text:` and `Issue Buddy pass:` lines and requires the scored control lines and a verified execution
 root; exactly one of the two forms is valid.
 [`unattended-planning-package.md`](../../src/shared/unattended-planning-package.md) owns that form.
 

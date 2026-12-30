@@ -243,6 +243,7 @@ const RUNTIME_SCRIPT_FILES = [
   'issue-state-sync-session-core.mjs',
   'plan-lint.mjs',
   'plan-lint-core.mjs',
+  'planning-check-core.mjs',
   'plan-publication.mjs',
   'plan-publication-core.mjs',
   'pr-delivery-git-core.mjs',
