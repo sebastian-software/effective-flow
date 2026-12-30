@@ -2164,8 +2164,9 @@ function trackerFailure(envelope, operation) {
 
 // The capabilities unattended plan publication needs on every supported forge: the draft create,
 // and the title edit and ready marking the later `pr` plan draft finish and the merge gate's ready
-// step rely on. On Forgejo the last two hold only on a gt that states the WIP draft convention, so
-// an installation that lacks one stops here, before any write, instead of at runtime.
+// step rely on. On Forgejo the title edit needs a gt with `gt pr edit --title`, and the ready marking
+// also its `--ready` flag and the stated WIP draft convention, so an installation that lacks one
+// stops here, before any write, instead of at runtime.
 const DRAFT_PUBLICATION_CAPABILITIES = Object.freeze([
   'pullRequestDraftCreate',
   'pullRequestTitleUpdate',

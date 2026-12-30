@@ -3701,10 +3701,12 @@ export async function probeProvider(repository, runner, requestedCapabilities) {
       pullRequestUpdate: pullEdit('--body') && gtApiTransport,
       pullRequestTitleUpdate: pullEditTitle,
       // Forgejo has no draft flag of its own: a pull request is a draft while its title carries a
-      // work-in-progress prefix. Marking it ready is therefore one title edit, and it is offered only
-      // where the installed gt both edits titles and states in `gt pr ready --help` that its drafts are
-      // that prefix. The edit is confirmed by one raw `pr-read`, so the transport is required too.
-      pullRequestMarkReady: pullEditTitle && pullReady('WIP') && gtApiTransport,
+      // work-in-progress prefix, which gt keeps on a title edit unless `--ready` is given. Marking it
+      // ready is therefore one edit with both flags, and it is offered only where the installed gt has
+      // both and states in `gt pr ready --help` that its drafts are that prefix. The edit is confirmed
+      // by one raw `pr-read`, so the transport is required too.
+      pullRequestMarkReady:
+        pullEditTitle && pullEdit('--ready') && pullReady('WIP') && gtApiTransport,
       prComment: gtApiTransport,
       comments: gtApiTransport,
       labels: labelCreateSupported && issueLabelAdd && issueLabelRemove,
@@ -5427,10 +5429,11 @@ function normalizeProviderData(operation, raw, repository, input = {}, metadata 
     }
     // Both providers report the transition as prose, so the record states what was asked and what
     // the CLI said. On GitHub `ready: true` is `gh pr ready`'s success, which is GraphQL's own
-    // transition. On Forgejo it is what the read-back after the title edit states (`metadata.ready`,
-    // see the Forgejo `pr-mark-ready` branch of `executeOperation`), and the title is the redacted
-    // final title that edit set. `output` is what the CLI wrote to stdout; `gh pr ready` writes its
-    // confirmation to stderr, so an empty `output` is the normal success there.
+    // transition. On Forgejo it is what the read-back after the `--ready` edit states
+    // (`metadata.ready`, see the Forgejo `pr-mark-ready` branch of `executeOperation`), and the title
+    // is the redacted final title that edit set. `output` is what the CLI wrote to stdout;
+    // `gh pr ready` writes its confirmation to stderr, so an empty `output` is the normal success
+    // there.
     case 'pr-mark-ready': {
       const payload = input.payload ?? input;
       return {
@@ -13188,13 +13191,14 @@ async function executeProbedOperation(
         dryRun: false,
       };
     }
-    // Forgejo's `pr-mark-ready` is a title edit (see the adapter), and a title edit is not proof of
-    // the transition: an instance whose `WORK_IN_PROGRESS_PREFIXES` an operator extended keeps a
-    // pull request a draft under a title this adapter cannot recognize. So the edit is followed by
-    // exactly one `pr-read`, and `ready` is what that read states — the raw object's boolean
-    // `draft`, which the forge computes from the stored title. A read that does not state a boolean
-    // is no confirmation. Both failures are structured and name the step: the edit has been applied
-    // by then, so a caller reports the pull request as still a draft rather than retrying blind.
+    // Forgejo's `pr-mark-ready` is one title edit with `--ready` (see the adapter), and that edit is
+    // not proof of the transition: an instance whose `WORK_IN_PROGRESS_PREFIXES` an operator
+    // extended keeps a pull request a draft under a title this adapter cannot recognize. So the edit
+    // is followed by exactly one `pr-read`, and `ready` is what that read states — the raw object's
+    // boolean `draft`, which the forge computes from the stored title. A read that does not state a
+    // boolean is no confirmation. Both failures are structured and name the step: the edit has been
+    // applied by then, so a caller reports the pull request as still a draft rather than retrying
+    // blind.
     if (operation === 'pr-mark-ready' && activeRepository.provider === 'forgejo') {
       // A failed edit keeps its own code and retryability, and states which step failed and that
       // nothing was edited, so a caller can tell it from a failed confirmation below.

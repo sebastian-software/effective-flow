@@ -16910,7 +16910,7 @@ test('the forge preflight probes issueClose, degrades without it, and never call
   // list names it only together with the helper's report.
   assert.match(
     phase0,
-    /`pullRequestMarkReady` only where the helper reports it, which needs a `gt` that edits titles, documents its drafts as a work-in-progress title, and has that API transport/,
+    /`pullRequestMarkReady` only where the helper reports it, which needs a `gt` that edits titles, offers `--ready` on that edit, documents its drafts as a work-in-progress title, and has that API transport/,
   );
   // The comment read is a raw read like the pull-request reads, so it is available exactly where
   // they are; naming another footing would promise a read the probe does not attest.
@@ -28672,8 +28672,8 @@ test('pr finishes a plan draft only on its number or as recovery, with evidence,
   );
   assert.match(finish, /otherwise `pr-update-title` runs on its own/);
 
-  // Invariant: under `Keep draft: requested` the Forgejo title edit must not take the plan pull
-  // request out of draft, so it carries `keepDraft` and the adapter confirms the draft read-back;
+  // Invariant: under `Keep draft: requested` the plan pull request provably stays a draft on Forgejo,
+  // so the title edit carries `keepDraft` and the adapter confirms the draft read-back;
   // `pr-automation-lines` keeps only a pointer to this step.
   assert.match(
     finish,
