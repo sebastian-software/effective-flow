@@ -168,6 +168,36 @@ test('rule: only the accepted dispatch base may lie ahead of the base branch', (
   }
 });
 
+// Invariant: a requirement, glossary or architecture change another package lands meanwhile never looks like
+// this package's own; every read of the documentation gate and every reviewer's diff uses its start commit.
+test('rule: a package compares its work with the commit it started from', () => {
+  states(
+    'Base of the comparisons',
+    'that base is the same `baseCommit`, never the branch',
+    '`system-state check` (`baseOid`)',
+    '`capability-specs canonical` (`oid`)',
+    '`requirement-deltas verify` (`base`)',
+    'every diff handed to a reviewer',
+    'The observer checks the joined state before its push',
+  );
+  const pointer = '`concept-run-rules` "Base of the comparisons"';
+  const sync = flat(read('shared/documentation-sync-contract.md'));
+  assert.ok(sync.includes(`the target base OID of every read below is the one of ${pointer}`));
+  // The pointer stands before the three reads it binds.
+  const parts = [pointer, 'with `baseOid` set to the target base OID'];
+  parts.push('with `oid` set to the target base OID', 'verdict of `requirement-deltas verify`');
+  const places = parts.map((part) => sync.indexOf(part));
+  assert.ok(!places.includes(-1), 'every read is found');
+  assert.deepEqual(
+    places,
+    [...places].sort((left, right) => left - right),
+  );
+  const deltas = flat(read('shared/requirement-deltas.md'));
+  assert.ok(deltas.includes(`the target base OID (in a concept run the one of ${pointer})`));
+  const thread = flat(read('shared/autopilot-concept-package.md'));
+  assert.ok(thread.includes('"Base of the comparisons" and "Completion as a branch" bind it'));
+});
+
 test('rule: a launched thread acts only through its one-time dispatch', () => {
   states(
     'Consent by starting',

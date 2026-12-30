@@ -449,8 +449,9 @@ A plan that a running `autopilot` run on this machine is implementing is shown a
 the card suggests checking again later instead of starting it a second time.
 
 A [concept run](tools-automation.md#concept-runs) takes one activity row per concept, the open run
-or else the newest: its status, each package with its state (a skipped one with the package that
-blocks it), the next step, the pull request and its age. A run that stopped at a private security
+or else the newest: its status, each package with its state (every running one with its stage, a
+skipped one with the package that blocks it, a waiting one with the packages it waits for), the next
+step, the pull request and its age. A run that stopped at a private security
 finding is only marked as stopped, with a new start as the way on.
 
 **Read-only guarantee:** It writes no file, runtime state, tracker state, branch, worktree,

@@ -1623,6 +1623,30 @@ test('the check against the concept is one deep site that never moves down', () 
   );
 });
 
+// Invariant: what lets two packages run beside each other, or a waiting plan go on, is judged by one fresh
+// deep reviewer per check that never moves down.
+test('both reviewers of parallel packages are deep and never move down', () => {
+  const fragment = readSource('shared/autopilot-concept-parallel.md');
+  assert.match(fragment, /Each reviewer is a new one, never resumed/);
+  for (const id of [
+    'autopilot-concept-parallel/independence',
+    'autopilot-concept-parallel/recheck',
+  ]) {
+    const site = spawnSites().find((entry) => entry.id === id);
+    assert.ok(site, `missing spawn site ${id}`);
+    assert.deepEqual(
+      site.clauses.map(({ tier }) => tier),
+      ['deep'],
+    );
+    assert.equal(site.downAllowed, false);
+    assert.equal(fragment.split(`<!-- spawn-site:${id} -->`).length, 2);
+    assert.match(
+      fragment,
+      new RegExp(`Start one new read-only sub-agent[\\s\\S]{0,700}<!-- spawn-site:${id} -->`),
+    );
+  }
+});
+
 // Invariant: the weakness check of an issue plan is as deep on the flat route as on the native one,
 // and neither site moves down.
 test('both sites of the weakness check of an issue plan are deep and never move down', () => {

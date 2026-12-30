@@ -23,98 +23,17 @@ import {
 } from '../src/scripts/concept-integration-core.mjs';
 import { main } from '../src/scripts/concept-integration.mjs';
 import { executeOperation as deltas } from '../src/scripts/requirement-deltas-core.mjs';
+import { DELIVERY_BASE, NAME, integrationWorld } from './support/concept-integration-fixtures.mjs';
 import {
-  BRANCH,
   CONCEPT,
   CONCEPT_FILE,
   GIT_ENV,
   OBSERVER,
   PLAN_DIR,
-  createWorld,
   git,
   planText,
   sha256,
 } from './support/concept-run-fixtures.mjs';
-
-const NAME = BRANCH.slice('origin/'.length);
-const DELIVERY_BASE = 'origin/main';
-
-// An open run whose integration branch is not created yet, with a person's clone of the remote.
-async function integrationWorld(t, options = {}) {
-  const world = await createWorld(t, { remote: true, ...options });
-  world.integrate = (operation, input = {}, deps = {}) =>
-    executeOperation(
-      operation,
-      {
-        runtimeRoot: world.repo,
-        cwd: world.repo,
-        conceptRunId: world.conceptRunId,
-        threadId: OBSERVER,
-        ...input,
-      },
-      world.deps({
-        precheckDeltas: async () => ({ passed: true, oid: null, failures: [], inherited: [] }),
-        ...deps,
-      }),
-    );
-  world.done = (operation, input, deps) => world.ok(world.integrate(operation, input, deps));
-  world.refused = async (operation, input, deps) => {
-    const envelope = await world.integrate(operation, input, deps);
-    assert.equal(envelope.ok, false, JSON.stringify(envelope.data));
-    return envelope.error;
-  };
-  world.startRun = async (overrides = {}) => {
-    const data = await world.ok(world.open({ deliveryBase: DELIVERY_BASE, ...overrides }));
-    world.conceptRunId = data.conceptRunId;
-    return data;
-  };
-  world.checkout = () => world.record().integration.checkout;
-  world.local = () => world.git('rev-parse', `refs/heads/${NAME}`);
-  world.remoteHead = (branch = NAME) => git(world.bare, 'rev-parse', `refs/heads/${branch}`);
-  // Commits of a person, pushed from a clone of their own.
-  world.person = (files, { branch = NAME, flags = [], reset } = {}) => {
-    const clone = join(world.container, 'person');
-    if (!existsSync(clone)) git(world.container, 'clone', '-q', world.bare, clone);
-    git(clone, 'fetch', '-q', 'origin');
-    git(clone, 'checkout', '-q', '-B', branch, reset ?? `origin/${branch}`);
-    for (const [file, content] of Object.entries(files)) writeFileSync(join(clone, file), content);
-    git(clone, 'add', '.');
-    git(clone, 'commit', '-q', '-m', 'work of a person');
-    git(clone, 'push', '-q', ...flags, 'origin', `HEAD:refs/heads/${branch}`);
-    return git(clone, 'rev-parse', 'HEAD');
-  };
-  // What the publication check of `requirement-deltas merge-check` answers for one candidate.
-  world.evidence = async (change = {}) => {
-    const { baseOid, candidate } = await world.done('base-check');
-    return { base: baseOid, candidate, route: 'forge', passed: true, failures: [], ...change };
-  };
-  // The branch with the concept on the remote, as the start of a run leaves it.
-  world.publish = async () => {
-    const opened = await world.done('open');
-    await world.done('setup-record', { result: 'skipped' });
-    await world.done('commit-concept', { file: CONCEPT_FILE });
-    await world.done('push');
-    return opened;
-  };
-  // A package from its plan to its collected implementation.
-  world.implement = async (number, { plan = {}, ...options } = {}) => {
-    await world.plannedPackage(number, plan);
-    const { commit } = await world.done('commit-plan', { package: number });
-    const thread = await world.implementThread(number, { baseCommit: commit, ...options });
-    await world.ok(world.collect(thread));
-    return thread;
-  };
-  world.deliver = async (number, options) => {
-    const thread = await world.implement(number, options);
-    const { headOid, validationRequired } = await world.done('integrate', { package: number });
-    if (validationRequired) await world.done('validation-record', { headOid });
-    await world.done('push', { evidence: await world.evidence() });
-    await world.done('mark-done', { package: number });
-    return thread;
-  };
-  if (options.start !== false) await world.startRun();
-  return world;
-}
 
 const paths = (world, commit) =>
   world.git('ls-tree', '-r', '--name-only', commit).split('\n').sort();
@@ -252,7 +171,7 @@ test('a conflict is a result, changes nothing and leaves the other packages free
   const world = await integrationWorld(t);
   await world.publish();
   const shared = (content) => (checkout) => writeFileSync(join(checkout, 'shared.txt'), content);
-  await world.implement(1, { edit: shared('package\n') });
+  await world.implement(1, { files: ['package-1.txt'], edit: shared('package\n') });
   world.person({ 'shared.txt': 'person\n' });
   await world.done('sync');
   const before = world.local();
@@ -263,7 +182,7 @@ test('a conflict is a result, changes nothing and leaves the other packages free
   assert.equal((await world.done('integrate', { package: 1 })).result, 'conflict');
 
   // A person's commit that conflicts with an unpushed integration stops `sync` the same way.
-  await world.implement(3, { edit: shared('person\nthree\n') });
+  await world.implement(3, { files: ['package-3.txt'], edit: shared('person\nthree\n') });
   await world.done('integrate', { package: 3 });
   const held = world.local();
   const theirs = world.person({ 'shared.txt': 'other\n' });
@@ -329,6 +248,7 @@ test('after a security stop nothing is pushed or prepared, and no answer names t
     'setup-record': { result: 'skipped' },
     'validation-record': { headOid: pushed },
     'commit-concept': { file: CONCEPT_FILE },
+    'plan-start-branch': { package: 3, baseCommit: pushed },
     'commit-plan': { package: 1 },
     'commit-order': { artifactDir: PLAN_DIR },
     integrate: { package: 1 },
@@ -1677,6 +1597,146 @@ test('the last stage names the marked decisions first, with state, blocker kind 
   const german = rendered(LARGE, { drops: REPORT_DROPS, language: 'de' }).report;
   assert.match(german, /- Arbeitspaket 1, markierte Entscheidungen: 1-D1\. Plan: `p1\.md`/);
   assert.match(german, /- Arbeitspaket 2: blockiert \(`review`\)\. Weitere Entscheidungen: 2-D2/);
+});
+
+// Invariant: the numbers of packages implemented at the same time and a missed overlap stand in every
+// stage; the reasons go with the notes, and one with a finding costs only itself.
+test('work at the same time keeps its numbers in every stage and its reasons until the notes go', () => {
+  const beside = (number, independent, reason) => ({
+    ...{ package: number, result: independent ? 'independent' : 'unclear' },
+    ...{ source: 'reviewer', reason },
+  });
+  const packages = [
+    reported(1, {
+      parallel: [beside(2, true, 'Closes #12 for @someone.'), beside(3, false, 'WHY-NOT.')],
+    }),
+    reported(2, {
+      parallel: [beside(1, true, `Uses ${`ghp_${'a'.repeat(36)}`}.`)],
+      missedOverlap: [1, 3],
+    }),
+    // Together the two reasons read like a credential, each one alone does not.
+    reported(4, { parallel: [beside(5, true, 'It names a password:'), beside(6, true, 'x')] }),
+  ];
+  const render = (count, language = 'en') =>
+    rendered(packages, { language, drops: REPORT_DROPS.slice(0, count) });
+  const lines = (report) => report.split('\n').filter((line) => /at the same time as/.test(line));
+  const { report, omitted } = render(3);
+  assert.match(
+    lines(report)[0],
+    /Work package 2 \(independent: .*\), Work package 3 \(no longer independent after a later check: WHY-NOT\.\)$/,
+  );
+  assert.doesNotMatch(report, /ghp_|closes #12|@someone/i);
+  assert.equal(lines(report)[1], '- **Implemented at the same time as:** Work package 1');
+  assert.deepEqual(omitted, [
+    { package: 2, text: 'Reason for the work beside package 1', classes: ['provider-token'] },
+    { package: 4, text: 'Reasons for work at the same time', classes: ['credential-assignment'] },
+  ]);
+  assert.match(lines(report)[2], /as:\*\* Work package 5, Work package 6$/);
+  for (const count of [4, 5, REPORT_DROPS.length]) {
+    const shortened = render(count).report;
+    assert.deepEqual(
+      lines(shortened).map((line) => line.trim()),
+      [
+        '- **Implemented at the same time as:** Work package 2, Work package 3',
+        '- **Implemented at the same time as:** Work package 1',
+        '- **Implemented at the same time as:** Work package 5, Work package 6',
+      ],
+      String(count),
+    );
+    assert.match(shortened, /work of Work package 1, Work package 3 \(missed overlap\)/);
+    assert.match(
+      render(count, 'de').report,
+      /Arbeit von Arbeitspaket 1, Arbeitspaket 3 \(übersehene Überschneidung\)/,
+    );
+  }
+  assert.match(render(4).report, /the reasons for work at the same time were left out/);
+  assert.match(
+    render(0, 'de').report,
+    /mit:\*\* Arbeitspaket 2 \(unabhängig: .*\(nach einer späteren Prüfung nicht mehr unabhängig: WHY/,
+  );
+});
+
+// Invariant: the report says why work at the same time counted as safe, also after a later check found
+// otherwise, and what the helper found itself is said in the language of the report.
+test('work at the same time shows the reason it relied on and a later finding in the report language', () => {
+  const secret = `ghp_${'a'.repeat(36)}`;
+  const line = (item, language, drops = []) => {
+    const packages = [reported(1, { parallel: [{ package: 2, parallelReason: null, ...item }] })];
+    const { report, omitted } = rendered(packages, { language, drops });
+    const found = report
+      .split('\n')
+      .find((text) => /at the same time as|Gleichzeitig um/.test(text));
+    return { text: found.slice(found.indexOf('2') + 1), omitted, report };
+  };
+  const helper = 'Both packages change: a.txt.';
+  const relied = 'They share no interface.';
+  const rows = [
+    ['files', 'affected', 'both packages change the same files', 'beide Pakete ändern dieselben'],
+    ['files', 'unclear', 'their affected files cannot be compared', 'ihre betroffenen Dateien'],
+    ['requirements', 'affected', 'both packages change the same req', 'dieselben Anforderungen'],
+    ['requirements', 'unclear', 'their requirement changes cannot', 'ihre Anforderungsänderungen'],
+    ['integration', 'affected', 'their joined state failed', 'ihr gemeinsamer Stand ist'],
+    // The words of a reviewer stay as they are.
+    ['reviewer', 'affected', helper, helper],
+  ];
+  const later = {
+    en: 'no longer independent after a later check',
+    de: 'nach einer späteren Prüfung nicht mehr unabhängig',
+  };
+  const safe = { en: `independent: ${relied}`, de: `unabhängig: ${relied}` };
+  for (const [source, result, en, de] of rows) {
+    for (const [language, words] of Object.entries({ en, de })) {
+      const answer = { source, result, reason: helper };
+      const { text } = line({ ...answer, parallelReason: relied }, language);
+      assert.ok(text.startsWith(` (${safe[language]}; ${later[language]}: `), text);
+      assert.ok(text.includes(words), text);
+      assert.equal(text.includes(helper), source === 'reviewer', text);
+      const plain = line(answer, language).text;
+      assert.ok(plain.startsWith(` (${later[language]}: `) && plain.includes(words), plain);
+    }
+  }
+  const reviewed = { source: 'reviewer', result: 'independent', reason: 'Judged again.' };
+  for (const language of ['en', 'de']) {
+    assert.equal(
+      line({ ...reviewed, parallelReason: relied }, language).text,
+      ` (${safe[language]})`,
+    );
+    const hidden = line({ ...reviewed, parallelReason: secret }, language);
+    assert.equal(hidden.text, '');
+    assert.equal(hidden.omitted.length, 1);
+    assert.equal(hidden.report.includes(secret), false);
+    // One withheld text never hides that a later check found otherwise.
+    const overruled = { source: 'reviewer', result: 'unclear' };
+    const one = line({ ...overruled, reason: secret, parallelReason: relied }, language);
+    assert.equal(one.text, ` (${safe[language]}; ${later[language]})`);
+    const other = line({ ...overruled, reason: 'WHY.', parallelReason: secret }, language);
+    assert.equal(other.text, ` (${later[language]}: WHY.)`);
+    for (const drops of [REPORT_DROPS.slice(0, 4), REPORT_DROPS]) {
+      const { text } = line(
+        { ...overruled, reason: 'WHY.', parallelReason: relied },
+        language,
+        drops,
+      );
+      assert.equal(text, '');
+    }
+  }
+});
+
+// Invariant: the sentence about a missed overlap is true with and without a further attempt.
+test('a missed overlap reads the same in every state of its package', () => {
+  const expected = {
+    en: '- One implementation did not pass together with the delivered work of Work package 1 (missed overlap).\n',
+    de: '- Eine Umsetzung bestand nicht zusammen mit der gelieferten Arbeit von Arbeitspaket 1 (übersehene Überschneidung).\n',
+  };
+  for (const state of ['planned', 'implementing', 'done', 'blocked']) {
+    for (const [language, sentence] of Object.entries(expected)) {
+      const packages = [reported(2, { state, missedOverlap: [1] })];
+      for (const drops of [[], REPORT_DROPS]) {
+        const { report } = rendered(packages, { language, drops });
+        assert.ok(report.includes(sentence), report);
+      }
+    }
+  }
 });
 
 // Invariant: the last stage has room for far more packages than a concept has, each with the most

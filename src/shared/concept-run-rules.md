@@ -106,6 +106,14 @@ than the resolved local base branch. Then that branch is the delivery branch, an
 3 of `worktree-integration` and S-LOC have nothing to point out. Any other commit ahead, any further
 reason and a detached HEAD are an S-LOC blocker; never judge a commit by its content.
 
+### Base of the comparisons
+
+Other packages land on the integration branch while this one is implemented. Wherever an implementing
+workflow compares its work with the target base, that base is the same `baseCommit`, never the branch: in
+the documentation sync gate for `system-state check` (`baseOid`), `capability-specs canonical` (`oid`) and
+`requirement-deltas verify` (`base`), and in every diff handed to a reviewer. The observer checks the joined
+state before its push. The `precheck` of a plan's requirement changes still reads the branch itself.
+
 ### Completion as a branch
 
 The completion of `build`, `fix`, `refactor` and `docs` is `branch`, the answer to S-CMP and S-DCH. The

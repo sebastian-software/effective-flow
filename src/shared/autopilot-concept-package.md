@@ -92,7 +92,9 @@ when: planning returned `ABORT: security-finding` or the final check found an ex
 ```
 
 Any other `ABORT`, `Revision required` or a blocking open point is a blocker: `concept-boundary` when the
-`ABORT` or an open point names it, otherwise `plan-not-approved`.
+`ABORT` or an open point names it, otherwise `plan-not-approved`. When the `precheck` of the plan's requirement
+changes refused, here or in "Finished plan", the blocker's `summary` names its code verbatim, such as
+`delta-base-stale`: the observer tells by it whether another package outdated the plan.
 
 ### Finished plan
 
@@ -132,8 +134,8 @@ In this order:
    the plan's recommendation to; an unroutable one is a `plan-not-approved` blocker.
 2. **Workflow.** Make the call of Phase 4 for the routed workflow, `{{SKILL:build}}`, `{{SKILL:fix}}`,
    `{{SKILL:refactor}}` or `{{SKILL:docs}}` alike, with the one line `Completion: branch` in place of
-   `Completion: pr` and `Draft: requested`. `concept-run-rules` "Implementation checkout" and
-   "Completion as a branch" bind it.
+   `Completion: pr` and `Draft: requested`. `concept-run-rules` "Implementation checkout",
+   "Base of the comparisons" and "Completion as a branch" bind it.
 
    Before the call read what a person changed since the plan was approved, with
    `concept-run.mjs package-context` and

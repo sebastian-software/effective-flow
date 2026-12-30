@@ -1,7 +1,9 @@
 ## Thread waiter of a concept run
 
 The observer starts one waiter per launched package thread, right after `dispatch-launched`, in the
-top-level long-command form of `waiting`. It only reads, and every end is one envelope with exit 0:
+top-level long-command form of `waiting`; several run at once. A lost handle gets a new waiter: two of one thread are harmless. Where the host registers a
+wait, the registration names every waiter that still runs. A waiter only reads, and every end is one
+envelope with exit 0:
 
 ```sh
 node <skill-root>/scripts/concept-run.mjs thread-wait <<< '{"runtimeRoot":"<RUNTIME_STATE_ROOT>","cwd":"<checkout>","conceptRunId":"<conceptRunId>","dispatchId":"<dispatchId>","limitMinutes":<60|110>}'
@@ -10,8 +12,9 @@ node <skill-root>/scripts/concept-run.mjs thread-wait <<< '{"runtimeRoot":"<RUNT
 `limitMinutes` is 60 for a planning thread and 110 for an implementation thread. State a background
 timeout five minutes above it, 65 or 115 minutes.
 
-Every wake is only a hint. While the waiter still runs, keep waiting. Read a result only from the
-waiter's envelope and the helpers, never from the thread's message.
+Every wake is only a hint. While a waiter still runs, keep waiting for its thread. Read a result only from the
+waiter's envelope and the helpers, never from the thread's message. A thread that waits for test capacity
+keeps its place: it has not ended, and nothing is launched in its stead.
 
 | `result`      | Meaning                                                             | Next step                                                                   |
 | ------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------- |
@@ -32,7 +35,8 @@ never after `resolved` or `run-closed` or once this dispatch was collected. Its 
   `pending` beside it the thread has not ended; collect it again once it has.
 - `pending`: keep waiting while the waiter runs and follow the table once it ended. The reason
   `claim-recent` instead means that the ended thread's claim is under a minute old: repeat the same
-  call after one foreground `sleep 60`, also when a waiter says `resolved` meanwhile. The reason
+  call after one foreground `sleep 60` (`waiting` "Foreground waits"), also when a waiter says `resolved`
+  meanwhile, and always before the next `run-next`, which would only name the same dispatch again. The reason
   `thread-unknown` means that a thread nobody named used the dispatch: "Finding a thread without an ID", never
   the same call again and no waiter.
 - `paused`: the thread ran out of test capacity (`waitingFor: "capacity"`), which is no blocker.
@@ -103,3 +107,15 @@ A closed run and cleanup have no `package-collect`: there steps 1 and 2 decide, 
 Stop a waiter that is no longer needed by its own task handle, never by a label, and
 clear its T3 wait registration (`waiting: false`). Tidy a thread only
 when its ledger is closed and its last turn has ended.
+
+**Ending all threads.** A security stop, and a pull request that was merged or closed, end every thread of
+`openDispatches`:
+
+1. Interrupt all of them first: `t3_thread_interrupt` with `stop: true` and the neutral reason `The run ended.` An
+   entry without a `threadId` first goes through "Finding a thread without an ID" for its thread, after those
+   whose ID is known. Stop their waiters.
+2. Then, one after another, prove the end by "Reading the thread" and collect the thread as ended, as that
+   section says. That frees ledger and claim.
+
+A thread whose end cannot be proven or that is not found stays open in the record: name it and ask nothing. The next start
+does, or `{{SKILL:cleanup}}` when the pull request was merged or closed, since no start continues that run. Keep every worktree.

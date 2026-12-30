@@ -58,6 +58,7 @@ import {
   OBSERVER,
   PLAN_DIR,
   REPOSITORY,
+  affectedFiles,
   conceptText,
   createWorld,
   deadPid,
@@ -632,6 +633,24 @@ test('an observer approval renewed during its verification stays approved', asyn
 // ---------------------------------------------------------------------------------------------
 // Observer guard and `pullRequest`
 
+// Packages 1 and 3 with approved plans that name one file each.
+async function twoPlanned(world, file = 'package-1.txt') {
+  for (const number of [1, 3]) {
+    const extra = affectedFiles(number === 1 ? file : 'package-3.txt');
+    await world.plannedPackage(number, { text: planText({ number, extra }) });
+  }
+}
+// Package 1 is delivered after both plans were written, and its plan names `file`; package 3 was compared
+// with it. Returns the head of the integration branch.
+async function deliveredBeside(world, file) {
+  await twoPlanned(world, file);
+  await world.judge(1);
+  const { thread } = await collectImplementation(world);
+  await integrate(world, thread);
+  await world.judge(3);
+  return thread.headOid;
+}
+
 // Every writing operation with the state in which it succeeds, and its input.
 const WRITES = [
   ['package-dispatch', async (world) => ({ package: 3, stage: 'plan', baseCommit: world.head })],
@@ -674,6 +693,36 @@ const WRITES = [
       });
       return { package: 3 };
     },
+  ],
+  [
+    'independence-compare',
+    async (world) => {
+      await twoPlanned(world);
+      return { package: 3 };
+    },
+  ],
+  [
+    'independence-record',
+    async (world) => {
+      await twoPlanned(world);
+      const answers = [{ package: 1, result: 'independent', reason: 'They share nothing.' }];
+      return { package: 3, answers, finding: null };
+    },
+  ],
+  [
+    'recheck-prepare',
+    async (world) => ({ package: 3, headOid: await deliveredBeside(world, 'package-3.txt') }),
+  ],
+  [
+    'recheck-record',
+    async (world) => ({
+      package: 3,
+      headOid: await deliveredBeside(world, 'package-3.txt'),
+      result: 'valid',
+      reason: 'It still fits.',
+      existingWeakness: 'none',
+      finding: null,
+    }),
   ],
   ['run-resume', async () => ({})],
   ['pull-request-intent', async () => ({ reportSha256: '0'.repeat(64) })],
@@ -1007,13 +1056,21 @@ describe('state table', () => {
     }
   });
 
-  test('a plan name used by another package blocks the package', async (t) => {
+  // Invariant: two plans written at the same time can take one name; the later one is planned once more.
+  test('a plan name used by another package asks for one new plan, then blocks', async (t) => {
     const world = await opened(t);
     const name = '2026-12-28-shared-name.md';
     await world.ok(world.collect(await world.planThread(1, { name })));
-    const third = await world.planThread(3, { name });
-    assert.equal((await world.ok(world.collect(third))).result, 'blocked');
-    assert.equal(world.package(3).state, 'blocked');
+    const collectAgain = async () => {
+      const data = await world.ok(world.collect(await world.planThread(3, { name })));
+      return [data.result, data.state];
+    };
+    assert.deepEqual(await collectAgain(), ['rework', 'open']);
+    const { stage, reason } = world.package(3).rework;
+    assert.equal(stage, 'plan');
+    assert.ok(reason.includes(name) && reason.includes('package 1'), reason);
+    assert.deepEqual(await collectAgain(), ['rework', 'blocked']);
+    assert.equal(world.package(3).blocker.kind, 'rework-limit');
     assert.equal(world.package(1).state, 'planned');
   });
 
@@ -2373,7 +2430,10 @@ test('run-next leads one package from its plan to the pull request, and writes n
     for (const [key, value] of Object.entries(expected)) assert.deepEqual(data[key], value, key);
     return data;
   };
-  await next({ action: 'plan', package: 1, skipped: [], waiting: [], blocked: [], notStarted: [] });
+  const empty = { skipped: [], waiting: [], queued: [], blocked: [], notStarted: [] };
+  await next({ action: 'plan', package: 1, ...empty });
+  // Only the line of package 1 is under way here; `concept-run-parallel` covers several packages.
+  await change(world, (run) => blockPackage(run, 3, { kind: 'floor', summary: 'No.' }));
   const planning = await world.startThread(1);
   const launched = { dispatchId: planning.dispatchId, launchedThreadId: 'thread-package' };
   await next({ action: 'wait', stage: 'plan', threadId: null, dispatchId: planning.dispatchId });
@@ -2465,7 +2525,12 @@ test('run-next over branches, blocked, paused and waiting packages', async (t) =
     { package: 4, ...by },
   ];
   for (const [label, states, facts, expected] of [
-    ['the lower package goes first', { 3: 'planned' }, {}, { action: 'plan', package: 1 }],
+    [
+      'a written plan is approved before the next one is written',
+      { 3: 'planned' },
+      {},
+      { action: 'approve', package: 3 },
+    ],
     [
       'a plan waits behind an integration',
       { 3: 'implemented' },

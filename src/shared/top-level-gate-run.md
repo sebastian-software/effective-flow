@@ -221,7 +221,8 @@ checks"; otherwise the site's capacity rule decides. At a site without one (`fix
   checkout: after a package integration and after the merge of the delivery base, a conflict resolution
   included. It states `sessionMode: interactive`, sends no `autopilotRun`, registers `workflow: "autopilot"`
   and keeps no wait record. From the first pull request on, `forPr` is `true`. Its capacity rule is
-  `autopilot-concept-integration` "Validate". After a hard interrupt `release` the record, roll the integration
+  `autopilot-concept-integration` "Validate". A thread waiter that ends during a gate is no completion of the
+  record: `autopilot-concept-run` "Loop" says what is allowed meanwhile. After a hard interrupt `release` the record, roll the integration
   back and start that integration again.
 
 ### Release

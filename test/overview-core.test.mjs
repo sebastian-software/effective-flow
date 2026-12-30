@@ -2538,7 +2538,9 @@ test('collect maps a real concept run with its packages, next step, pull request
           { package: 3, state: 'blocked' },
           { package: 4, state: 'open' },
         ],
+        running: [],
         skipped: [],
+        queued: [],
         next: { action: 'implement', package: 1, reason: null },
       },
     ],
@@ -2565,6 +2567,44 @@ test('collect maps a real concept run with its packages, next step, pull request
   }
   const foreign = await view({ kind: 'ref', refKind: 'pr', number: 8 });
   assert.equal(foreign.nextStepSeed.items[0].conceptRun, undefined);
+});
+
+// Invariant: the running packages come from the open dispatches, so all of them show beside every next
+// step, and `next` is always the step `run-next` returns.
+test('collect names every running package beside each next step', async (t) => {
+  const world = await createWorld(t);
+  const view = async () => {
+    const data = await collectOk(world.repo, { kind: 'none' }, CONCEPT_RUN_INPUT);
+    const [{ running, queued, next }] = data.markers.conceptRuns.runs;
+    const { action, package: number = null } = await world.next();
+    assert.deepEqual([next.action, next.package], [action, number]);
+    const [item] = data.nextStepSeed.items;
+    assert.equal(item.conceptRun.action, action);
+    const result = await executeOperation('next-step', data.nextStepSeed);
+    assert.equal(result.ok, true, JSON.stringify(result.error));
+    return { running, queued, action };
+  };
+  await world.openRun();
+  await world.plannedPackage(1);
+  await world.plannedPackage(3);
+  assert.deepEqual(await view(), { running: [], queued: [], action: 'check-independence' });
+  await world.judge(1);
+  await world.startImplementation(1);
+  const implementing = { package: 1, stage: 'implement' };
+  const queued = [{ package: 3, waitsFor: [1] }];
+  assert.deepEqual(await view(), { running: [implementing], queued, action: 'wait' });
+  world.editRecord((record) => {
+    record.packages[3].dependencies = [];
+  });
+  assert.deepEqual(await view(), { running: [implementing], queued, action: 'plan' });
+  const thread = await world.planThread(4);
+  const running = [implementing, { package: 4, stage: 'plan' }];
+  assert.deepEqual(await view(), { running, queued, action: 'collect' });
+  await world.ok(world.collect(thread));
+  assert.deepEqual((await view()).action, 'approve');
+  await world.ok(world.observe('close'));
+  const closed = await collectOk(world.repo, { kind: 'none' }, CONCEPT_RUN_INPUT);
+  assert.deepEqual(closed.markers.conceptRuns.runs[0].running, []);
 });
 
 // Invariant: a security stop is shown as a flag only. Neither the package, the report reference nor the
@@ -2691,8 +2731,9 @@ test('render-html shows a concept run with its packages, next step, pull request
       },
     },
   };
-  const render = async (language) => {
-    const model = cardModel(root, { ...overrides, language, surface: 'dollar' });
+  const render = async (language, row = {}) => {
+    const activity = [{ ...overrides.activity[0], ...row }];
+    const model = cardModel(root, { ...overrides, activity, language, surface: 'dollar' });
     const rendered = await executeOperation('render-html', model);
     assert.equal(rendered.ok, true, JSON.stringify(rendered.error));
     return rendered.data.html;
@@ -2706,4 +2747,14 @@ test('render-html shows a concept run with its packages, next step, pull request
   );
   assert.ok(english.includes(`$effective-flow autopilot ${CONCEPT_PATH}`));
   assert.match(await render('de'), /als Nächstes: umsetzen · #7 · gestartet vor 1h/);
+  const packages = { done: 1, running: 2, blocked: 0, paused: 0, total: 4 };
+  for (const [runStep, en, de] of [
+    ['collect', 'collect a thread', 'Thread einsammeln'],
+    ['check-independence', 'check independence', 'Unabhängigkeit prüfen'],
+    ['recheck-plan', 'check a waiting plan again', 'wartenden Plan erneut prüfen'],
+  ]) {
+    const row = { packages, runStep };
+    assert.ok((await render('en', row)).includes(`1/4 packages done · 2 running · next: ${en} ·`));
+    assert.ok((await render('de', row)).includes(`· 2 laufen · als Nächstes: ${de} ·`));
+  }
 });

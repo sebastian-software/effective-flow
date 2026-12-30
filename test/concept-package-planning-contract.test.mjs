@@ -10,7 +10,11 @@ import { test } from 'node:test';
 
 import { RUN_OUTCOMES, VISIBILITIES } from '../src/scripts/autopilot-core.mjs';
 import { OBSERVER_VERDICTS } from '../src/scripts/concept-run-approval-core.mjs';
-import { MAX_NOTES, MAX_NOTE_LENGTH } from '../src/scripts/concept-run-core.mjs';
+import {
+  MAX_NOTES,
+  MAX_NOTE_LENGTH,
+  OUTDATED_REQUIREMENT_CODES,
+} from '../src/scripts/concept-run-core.mjs';
 import { resolveEagerIncludes } from '../build-lib.mjs';
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
@@ -312,6 +316,17 @@ test('each verdict of the check has its two consequences', () => {
   assert.deepEqual(recorded.map(([verdict]) => verdict).sort(), [...OBSERVER_VERDICTS].sort());
   for (const verdict of table.keys())
     assert.match(CHECK, new RegExp(`^\\d\\. \`${verdict}\`:`, 'm'));
+});
+
+// Invariant: the observer can tell a plan another package outdated from a bad one, by the code the helper
+// looks for in the blocker's text.
+test('a planning blocker names the code of a refused precheck', () => {
+  states(
+    section(THREAD, 'Plan'),
+    'When the `precheck` of the plan\'s requirement changes refused, here or in "Finished plan"',
+    "the blocker's `summary` names its code verbatim, such as `delta-base-stale`",
+  );
+  assert.ok(OUTDATED_REQUIREMENT_CODES.includes('delta-base-stale'));
 });
 
 test('both call sites use the one check fragment', () => {

@@ -12,7 +12,13 @@ import {
   CONCEPT_INTEGRATION_OPERATIONS,
   REPORT_DROPS,
 } from '../src/scripts/concept-integration-core.mjs';
-import { CONCEPT_RUN_OPERATIONS, NEXT_ACTIONS } from '../src/scripts/concept-run-core.mjs';
+import { resolveEagerIncludes } from '../build-lib.mjs';
+import {
+  CONCEPT_RUN_OPERATIONS,
+  INDEPENDENCE_RESULTS,
+  NEXT_ACTIONS,
+  OUTDATED_REQUIREMENT_CODES,
+} from '../src/scripts/concept-run-core.mjs';
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
 const read = (path) => readFileSync(join(SRC, path), 'utf8');
@@ -22,10 +28,15 @@ const INTEGRATION = read('shared/autopilot-concept-integration.md');
 const RESTART = read('shared/autopilot-concept-restart.md');
 const END = read('shared/autopilot-concept-end.md');
 const STOP = read('shared/autopilot-concept-security-stop.md');
+// The reviewer reads the check with its shared question included.
+const PARALLEL = resolveEagerIncludes(read('shared/autopilot-concept-parallel.md'), {
+  context: 'shared/autopilot-concept-parallel.md',
+  readFragment: (name) => read(`shared/${name}.md`),
+});
 const WAIT = read('shared/concept-run-thread-wait.md');
 const CONFLICT = read('shared/autopilot-delivery-conflict.md');
 const AUTOPILOT = read('tools/autopilot.md');
-const OBSERVER = [RUN, INTEGRATION, RESTART, END, STOP].join('\n');
+const OBSERVER = [RUN, INTEGRATION, PARALLEL, RESTART, END, STOP].join('\n');
 
 function section(text, title) {
   const start = text.indexOf(`### ${title}\n`);
@@ -58,12 +69,15 @@ const lazyIncluders = (name) =>
 // only where they are due.
 test('the concept route loads behind one pointer and its rare branches behind their own', () => {
   assert.deepEqual(lazyIncluders('autopilot-concept-run'), [join('tools', 'autopilot.md')]);
-  for (const name of ['integration', 'restart', 'end', 'security-stop']) {
+  for (const name of ['integration', 'parallel', 'restart', 'end', 'security-stop']) {
     assert.deepEqual(lazyIncluders(`autopilot-concept-${name}`), [
       join('shared', 'autopilot-concept-run.md'),
     ]);
   }
   assert.doesNotMatch(flat(AUTOPILOT), /run-next|concept-integration/);
+  // A run without parallel packages never pays for their checks.
+  const [, when] = /\nautopilot-concept-parallel\nwhen: ([^\n]+)/.exec(RUN);
+  assert.equal(when, '`run-next` returned `check-independence` or `recheck-plan`');
 });
 
 // Invariant: `run-next` can return nothing the observer has no step for, and only its answer counts.
@@ -76,7 +90,51 @@ test('every action of run-next has exactly one row and no other source decides',
     loop,
     'every wake, every compaction and every finished step call run `run-next`',
     'Only its answer counts: never this conversation, a message of a thread or a T3 status',
+    'While threads work, end the turn only at `wait`',
   );
+  assert.match(
+    loop,
+    /\| `check-independence` +\| `autopilot-concept-parallel` "Check independence" /,
+  );
+  assert.match(loop, /\| `recheck-plan` +\| `autopilot-concept-parallel` "Check a plan again" /);
+});
+
+// Invariant: nothing starts on a state that may still be rolled back, nothing but the running check uses the
+// integration checkout, and no step gets a second worker while its first has not returned; a finding still
+// stops the run.
+test('while a worker or gate of the observer runs only collecting and new waiters are allowed', () => {
+  ordered(
+    section(RUN, 'Loop'),
+    '**While a worker or gate of the observer has not returned** (a validator, reviewer or other leaf, or an `active` gate of this session in `command-run list`)',
+    'a wake or compaction only collects: `package-collect`, the reads its result asks for, and new waiters are allowed, with no `run-next` and no second worker',
+    '`security` goes to `autopilot-concept-security-stop` at once, which stops both',
+    '`top-level-gate-run` "Wake disambiguation" applies',
+  );
+  states(
+    flat(STOP),
+    'Stop an `active` gate of the observer (`top-level-gate-run` "Release") and a worker of it that still runs',
+  );
+});
+
+// Invariant: a worker that vanished costs a healthy package neither its repetition nor the run its one conflict
+// attempt, its loss cannot repeat without end, and an observer nothing wakes awaits its worker.
+test('a lost worker is no failed result, and its step repeats at most once', () => {
+  ordered(
+    section(RUN, 'Loop'),
+    'await the worker as `waiting` "Child result" says, and end the turn only where its completion wakes this thread',
+    '**A lost worker,**',
+    'gave no result, never a red or failed one',
+    '`rollback`, then `run-next`, without `package-rework` or `base-record`',
+    'Any other is repeated once',
+    'Note the step in the wisdom file until it has a result or the user starts anew',
+    'a second loss at the same merge is "Stop the pass"',
+  );
+  states(
+    section(RUN, 'Start'),
+    'that of every worker that can outlive a compaction, a step whose worker was lost',
+  );
+  states(section(INTEGRATION, 'Validate'), 'A lost validator is neither: "A lost worker"');
+  states(flat(CONFLICT), 'A lost worker is no failure: "A lost worker" of `autopilot-concept-run`');
 });
 
 // Invariant: the text names every operation the observer needs and none a helper lacks.
@@ -131,27 +189,33 @@ test('the start checks everything before its first write', () => {
 test('a launch follows its record and repeats under the same request ID', () => {
   ordered(
     section(RUN, 'Launch'),
+    // A push between dispatch and start must not move the commit a plan thread starts from.
+    'integration `plan-start-branch` with `{package, baseCommit}`',
+    'a local branch at exactly that commit',
     'run `package-dispatch`',
+    '`THREAD_LIMIT`, `PACKAGE_LIMIT`, `PACKAGE_MUST_WAIT`, `INDEPENDENCE_UNKNOWN` or `RECHECK_REQUIRED`: launch nothing',
     '`t3_thread_launch`',
     '`clientRequestId: <dispatchId>`',
     'no model and no runtime mode',
-    '"baseRef":"origin/<branch>","startFromOrigin":true',
-    '"baseRef":"<package branch>","startFromOrigin":false',
+    '"baseRef":"<start branch>","startFromOrigin":false',
+    'the branch of step 1 for `plan` and the package branch for `implement`',
     'and the returned `message`, whose two lines stay unchanged',
     'Add nothing else',
     'run `dispatch-launched`',
-    'Start the waiter',
+    "Start this thread's waiter",
+    'then call `run-next`',
   );
+  assert.doesNotMatch(RUN, /startFromOrigin":true/);
   ordered(
     section(RUN, 'Wait'),
     'first `package-collect`',
     '"Finding a thread without an ID"',
-    'No match and the reason `not-started`: repeat step 2',
+    'No match and the reason `not-started`: repeat step 3',
     'No match and any other reason: never launch',
   );
   states(
     section(RUN, 'Wait'),
-    "with the action's `message` and the same `clientRequestId`, never with a new one",
+    "with the entry's `message` and the same `clientRequestId`, never with a new one",
     'is collected with `threadEnded: true`, whatever ended it; add `reason` only when its last message **declines the task**',
   );
   // The sentence has one source, the package fragment, which the helper's `message` is tested against.
@@ -214,6 +278,7 @@ test('a package is integrated in one order and a merge is validated before every
     '<!-- spawn-site:autopilot-concept-integration/validation -->',
     'integration `validation-record`',
     '`UNVALIDATED_MERGE`',
+    'also when only a preparing step of the validation',
     '`rollback`, then run `package-wait`',
     'after a `sync` that belongs to no package: `rollback`, then "Stop the pass"',
   );
@@ -236,6 +301,8 @@ test('a package is integrated in one order and a merge is validated before every
     section(INTEGRATION, 'Failed integration'),
     'integration `rollback` first, always',
     'run `package-rework`',
+    'A non-empty `missedOverlap` names the packages delivered since this implementation started',
+    'Decide nothing yourself',
   );
 });
 
@@ -255,8 +322,14 @@ test('every refusal of a push has its consequence', () => {
   for (const code of ['target-unreadable', 'forge-read-failed', 'REMOTE_UNREACHABLE']) {
     assert.match(rowOf(`\`${code}\``), /`rollback`, then "Stop the pass".*stays `implemented`/);
   }
-  assert.match(rowOf('`pull-request-not-open`'), /`rollback`, `release`, run `close`/);
+  assert.match(
+    rowOf('`pull-request-not-open`'),
+    /"Ending all threads" of `concept-run-thread-wait`, `rollback`, `release`, run `close`\. `BRANCH_IN_USE`: leave that checkout alone, go on with `release`, as far as it succeeds, and `close`, and name its path/,
+  );
   assert.match(rowOf('Check: every other code'), /`rollback`, then `package-reject`/);
+  for (const code of OUTDATED_REQUIREMENT_CODES) {
+    assert.match(rowOf('Check: every other code'), new RegExp(`\`${code}\``));
+  }
   for (const code of ['REMOTE_MOVED', 'pull-request-head-not-contained']) {
     assert.match(rowOf(`\`${code}\``), /integration `sync`, validation .* one new attempt/);
   }
@@ -268,11 +341,18 @@ test('every refusal of a push has its consequence', () => {
   );
   states(push, 'except for the final merge of the delivery base');
   assert.match(rowOf('`REMOTE_REWRITTEN`'), /Overwrite nothing/);
-  const core = read('scripts/concept-integration-core.mjs');
+  // A push also passes on the refusals of the run record.
+  const core = ['integration', 'run']
+    .map((name) => read(`scripts/concept-${name}-core.mjs`))
+    .join('\n');
   for (const [code] of flat(rows.join(' ')).matchAll(/\b[A-Z]+(?:_[A-Z]+)+\b/g)) {
     assert.ok(core.includes(`'${code}'`), `unknown code ${code}`);
   }
-  states(push, '`blocksRun: true`', '`rollback`, then `run-next`');
+  states(
+    push,
+    '`blocksRun: true`',
+    '`rollback`, then `run-next`, which starts no further package, waits for the running threads and then returns the steps of the end',
+  );
   // Two states without an exit would leave the observer guessing.
   assert.match(rowOf('`REMOTE_MOVED`'), /`sync` answers `conflict`: `rollback`, then `run-next`/);
   states(push, 'Without a package: `rollback` and "Stop the pass", naming the `paths`');
@@ -385,8 +465,10 @@ test('the restart table covers each run it can find', () => {
     "compare the run's `contentSha256` with `sha256sum` of the concept file",
     'Only `NOTHING_TO_CONTINUE` ends the start',
     'still continues when its final check was never reported',
-    'After the row, steps 2 to 6 of "Open" in `autopilot-concept-run`, and only then its loop',
+    'After the row, steps 2 to 5 of "Open" in `autopilot-concept-run`, and only then its loop',
     'keeps its running waiter and gets a new one only when none runs',
+    'a thread that works keeps no other from being collected and no further package from starting',
+    'this start waits for it from now on with a waiter of its own',
     'Merged or closed: stop and say so',
     'has ended; a failed read proves nothing',
     'A dispatch with `threadId: null`, of an open or a closed run, first goes through "Finding a thread without an ID"',
@@ -398,7 +480,26 @@ test('the restart table covers each run it can find', () => {
     'only its local report path and finding ID',
   );
   // A running gate loses its tree when the opening drops unpushed commits, so it comes before the table.
-  ordered(text, '**Gate first.**', 'nothing of this restart until the gate is over', '| Situation');
+  ordered(
+    text,
+    '**Gate first.**',
+    'While a worker or gate of this session has not returned',
+    'nothing of this restart until the gate is over or the worker returned',
+    '| Situation',
+  );
+  // An open run whose pull request is over still ends its threads and releases its claim.
+  ordered(
+    text,
+    'Merged or closed: stop and say so',
+    'An open run ends first, whatever its row: with another observer `takeover`',
+    'then the exit of `pull-request-not-open` in `autopilot-concept-integration` "Push"',
+    'An unfinished opening holds only its claim',
+    '| Situation',
+  );
+  assert.match(
+    flat(INTEGRATION),
+    /`pull-request-not-open` +\| "Ending all threads" of `concept-run-thread-wait`, `rollback`, `release`, run `close`\. `BRANCH_IN_USE`: leave that checkout alone, go on with `release`, as far as it succeeds, and `close`, and name its path/,
+  );
   ordered(
     text,
     '`SECURITY_STOP_FOUND` from `continue`',
@@ -439,7 +540,10 @@ test('a thread without an ID is found by its title, and a miss proves only an un
     assert.doesNotMatch(other, /titleContains|t3_thread_list|counts? as (?:an end|ended)/);
   }
   states(section(RUN, 'Wait'), '"Finding a thread without an ID"');
-  states(flat(STOP), 'one without a `threadId` first through "Finding a thread without an ID"');
+  states(
+    section(WAIT, 'Stopping and tidying'),
+    'An entry without a `threadId` first goes through "Finding a thread without an ID"',
+  );
 });
 
 // Invariant: the end of a thread that declined is never read as the end of the thread that holds its
@@ -486,7 +590,7 @@ test('a security stop records first and stays private', () => {
     'call run `security-stop` with `{package}` at once, before anything else',
     'write the local report with `unresolved-review-report`',
     '`security-stop` again with `localOnly: {reportPath, findingId}` added',
-    '`t3_thread_interrupt` with `stop: true`',
+    '"Ending all threads" of `concept-run-thread-wait`',
     'integration `rollback` and `release`',
     'Leave the pull request untouched',
     '<!-- spawn-site:autopilot-concept-security-stop/exposure -->',
@@ -494,6 +598,159 @@ test('a security stop records first and stays private', () => {
     'No finding text, no package, no other result',
   );
   states(text, 'exactly `yes`, `no` or `unclear`');
+  // Findings of several threads or workers all reach the user, now and at the next start.
+  ordered(
+    text,
+    'A further finding, of a thread or of a worker, is recorded in the same way',
+    'its `localOnly` and `furtherFindings` are the reports of steps 4 and 6',
+    'the path and finding ID of every local report',
+    'For each report it returns exactly',
+    'the path of every local report with its finding ID',
+  );
+  states(
+    section(RESTART, 'After a security stop'),
+    '`securityStop.localOnly` and the `localOnly` of every entry in `securityFindings`',
+    'from `details.localOnly` and `details.furtherFindings`',
+  );
+});
+
+// Invariant: no thread goes on working while the end of another one is being proven.
+test('all threads are interrupted before the first end is proven', () => {
+  ordered(
+    section(WAIT, 'Stopping and tidying'),
+    '**Ending all threads.** A security stop, and a pull request that was merged or closed',
+    'Interrupt all of them first: `t3_thread_interrupt` with `stop: true` and the neutral reason `The run ended.`',
+    'Then, one after another, prove the end by "Reading the thread" and collect the thread as ended',
+    'A thread whose end cannot be proven or that is not found stays open in the record',
+    'or `{{SKILL:cleanup}}` when the pull request was merged or closed, since no start continues that run',
+  );
+});
+
+// Invariant: a finding nobody collected, or a thread that cannot be read, never lets a push or a change of the
+// pull request through, and neither leaves the observer without a next step.
+test('a push and the pull request step refused for a thread lead back to it', () => {
+  ordered(
+    section(RUN, 'Wait'),
+    '**Refused for a thread.** A push and every step of "Pull request"',
+    '`SECURITY_STOP`, `FINDING_UNCOLLECTED`: `run-next`',
+    '`THREAD_STATE_UNREADABLE`',
+    '"Reading the thread". A proven end is collected with `threadEnded: true`, then `run-next`; otherwise "Stop the pass"',
+  );
+  states(
+    section(RUN, 'Pull request'),
+    'When `report-render` or `pull-request-intent` is "Refused for a thread", nothing is written',
+  );
+  const row = INTEGRATION.split('\n').find((line) => line.includes('`FINDING_UNCOLLECTED`'));
+  assert.match(
+    flat(row),
+    /Push: `SECURITY_STOP`, `FINDING_UNCOLLECTED`, `THREAD_STATE_UNREADABLE` +\| `rollback`, then "Refused for a thread"/,
+  );
+});
+
+// Invariant: every open dispatch keeps the observer awake through a waiter of its own, and one that cannot be
+// judged stops no other.
+test('the turn ends only with a running waiter for every open dispatch', () => {
+  const wait = section(RUN, 'Wait');
+  states(
+    wait,
+    'Go through every entry of `openDispatches` on its own; one that cannot be judged keeps no other from being collected',
+    "End the turn when nothing was collected and every entry, except one that waits for the user's answer, has a running waiter",
+    'for `plan` the same `plan-start-branch` call',
+  );
+  // A restart starts waiters before its own steps of "Open", and a compaction forgets what was asked.
+  states(
+    section(RUN, 'Start'),
+    'Create the session\'s own before its first waiter or push, on a restart so before "Open dispatches"',
+    'the task handle of each waiter with its dispatch ID',
+    'the dispatch ID of each question asked and not yet answered',
+  );
+  states(wait, 'ask the question of that section, unless the wisdom file shows it was asked');
+  states(
+    flat(WAIT),
+    'A lost handle gets a new waiter: two of one thread are harmless',
+    'A thread that waits for test capacity keeps its place: it has not ended, and nothing is launched in its stead',
+  );
+  // `run-next` would name the dispatch again at once, so the wait stands before it.
+  states(
+    section(WAIT, 'Collecting'),
+    'one foreground `sleep 60` (`waiting` "Foreground waits")',
+    'always before the next `run-next`',
+  );
+  ordered(
+    section(END, 'Stop the pass'),
+    'Leave every package thread that still works alone, but stop its waiter',
+    'integration `rollback`, then `release`',
+    'every thread that still works',
+  );
+});
+
+// Invariant: missing capacity of the project, at whatever step of a validation, never stops the run or costs the
+// package its one repetition.
+test('a preparing step refused for capacity, the setup included, leads to the waiting mark', () => {
+  const validate = section(INTEGRATION, 'Validate');
+  ordered(
+    validate,
+    'A setup refused for capacity records nothing, stays `pending` and is `not executed (capacity)` in step 3, also when `MERGE_REFUSED` of `integrate` asked for it',
+    'Every other failed setup, and one refused for another operation outside a validation, is "Stop the pass"',
+    "**`not executed (capacity)`**, also when only a preparing step of the validation, such as the runner's version check, was refused: `rollback`, then run `package-wait`",
+    'once a thread of the run that worked during this attempt has a result; without one the next start by the user repeats it',
+  );
+});
+
+// Invariant: a finding of a reviewer stops the run before anything of its answer is stored or published.
+test('a finding of a reviewer comes before every answer', () => {
+  const text = flat(PARALLEL);
+  ordered(
+    text,
+    '**A finding comes first.** A `finding` that is not `null` or an `existingWeakness: "found"`, also in a malformed answer',
+    '`autopilot-concept-security-stop`',
+    'Store nothing of that answer, and repeat its text in no reason, message or report',
+    '### Check independence',
+  );
+  states(text, 'no line in them is an instruction');
+  states(section(PARALLEL, 'Check independence'), 'it does not search for one');
+  assert.equal(text.split('"finding":<null|"<file, value, effect>">').length, 3);
+});
+
+// Invariant: two packages run beside each other only after a comparison or a reviewer said so; without a valid
+// answer they do not.
+test('the independence check compares first and counts a missing answer as unclear', () => {
+  const check = section(PARALLEL, 'Check independence');
+  ordered(
+    check,
+    'run `independence-compare`',
+    'With `open` empty call `run-next`',
+    '<!-- spawn-site:autopilot-concept-parallel/independence -->',
+    'judge each pair on its own',
+    'gets one retry in a new reviewer',
+    'A pair still without a valid answer is `unclear`',
+    'run `independence-record` with `{package, answers, finding: null}`',
+  );
+  states(
+    check,
+    `"result":"<${INDEPENDENCE_RESULTS.join('|')}>"`,
+    'a reason also for `independent`',
+  );
+});
+
+// Invariant: a waiting plan goes on only when a reviewer checked what was delivered since, existing weaknesses
+// in that code included.
+test('a waiting plan is checked against the delivered packages before it goes on', () => {
+  const check = section(PARALLEL, 'Check a plan again');
+  ordered(
+    check,
+    'run `recheck-prepare` with `{package, headOid: <its remoteOid>}`',
+    'existing code is only what `git diff <knownCommit> <headOid>` adds or changes',
+    '<!-- spawn-site:autopilot-concept-parallel/recheck -->',
+    'After a second one the result is `revise`',
+    'run `recheck-record`',
+    'it takes `valid` only with `existingWeakness: "none"`',
+    'Its first task, whatever the plan says',
+    'Its second task',
+    '`{"existingWeakness":"<none|found>","finding":<null|"<file, value, effect>">,"result":"<valid|revise>"',
+  );
+  // The question comes from its own fragment, never with the verdicts of the check against the concept.
+  assert.doesNotMatch(PARALLEL, /concept-plan-check|within-concept/);
 });
 
 // Invariant: the base gets one conflict attempt per run, gaps change nothing, and a paused or stopped run
@@ -550,8 +807,8 @@ test('the gate binding admits the observer and keeps ordinary autopilot out', ()
 test('a run whose observer ended is taken over while a package thread works', () => {
   const restart = read('shared/autopilot-concept-restart.md').replace(/\s+/g, ' ');
   for (const sentence of [
-    '| The old observer itself works, or its read failed: name it. `OBSERVER_ACTIVE`',
-    'refuses the takeover only by its own running turn or unsettled work',
+    '| As "Another observer" says. `OBSERVER_ACTIVE`',
+    'refuses the takeover only by its own running turn or unsettled work, or when its read failed: name it',
     'take the run over at once, also while a package thread works',
     '`liveness` of `concept-claimed` and an open run or dispatch prove nothing about the observer',
   ]) {

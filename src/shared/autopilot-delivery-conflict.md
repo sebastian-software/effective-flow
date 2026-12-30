@@ -163,7 +163,7 @@ the withdrawal do not.
   merge never reached the remote, so `rollback` and start "Final check" step 1 again; the attempt is unused.
 - **Failure,** a failed review, a push refused for its content ("Check: every other code") and a merge that never
   started included: integration `rollback`, then `base-record` with `{result: "unresolved"}`. The branch stays
-  without the base; pull request and final message name the conflict. Every other refusal of the push follows
-  the table of "Push", without a `base-record`.
+  without the base; pull request and final message name the conflict. Every other refusal of the push follows the table of "Push", without a `base-record`. A lost worker
+  is no failure: "A lost worker" of `autopilot-concept-run`.
 - **Capacity** after the run's retries: integration `rollback`, then `base-record` with `{result: "capacity"}`. The
   attempt stays unused, no merge is kept, and the run pauses.

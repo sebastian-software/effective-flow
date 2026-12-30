@@ -972,6 +972,17 @@ test('only a proven concept run sends autopilotRun', () => {
   );
 });
 
+// Invariant: a package thread that ends during a gate of the observer neither ends that gate nor touches the
+// checkout it validates.
+test('a thread waiter that ends during a gate of the observer leaves the gate alone', () => {
+  const observer = gateRun.slice(gateRun.indexOf('**Observer of a concept run:**'));
+  assert.match(
+    observer,
+    /A thread waiter that ends during a gate is no completion of the record: `autopilot-concept-run` "Loop" says what is allowed meanwhile/,
+  );
+  assert.match(gateRun, /\*\*Wake disambiguation\.\*\*[^.]*touches nothing in the execution root/);
+});
+
 // Invariant: the top-level thread retries the proven refusal of an entry it registered, on the
 // unchanged tree and with a new record; a handed-up entry keeps the site's handling.
 test('a refused start is retried by the thread that registered the entry', () => {

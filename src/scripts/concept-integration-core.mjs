@@ -15,6 +15,9 @@
 // - `sync`: takes over the commits of the remote branch, by fast-forward or merge.
 // - `commit-concept`, `commit-order`, `commit-plans`, `remove-plans`: one commit each of exactly those
 //   files on the integration branch.
+// - `plan-start-branch`: the local branch a planning thread starts from, at the commit of its dispatch.
+//   The remote branch can move between dispatch and start. Every later `plan-start-branch`,
+//   `commit-plan`, `open` and `release` deletes the start branches without an open plan dispatch.
 // - `commit-plan`: the approved plan alone on the remote head, on a local package branch.
 // - `integrate`, `push`, `mark-done`, `rollback`: one package, from its branch to the proven remote.
 // - `base-check`, `base-merge`, `base-record`: the comparison with the delivery base, its merge, and the
@@ -86,9 +89,11 @@ import {
   recordBaseAttempt,
   recordBaseMerge,
   recordBaseCheck,
+  recordIntegrationStart,
   recordPushedHead,
   recordValidatedHead,
-  returnPackage,
+  refuseUncollectedFinding,
+  returnRefusedPlan,
 } from './concept-run-core.mjs';
 import { isSafeBaseRef } from './config-resolve-core.mjs';
 import { diagnosticText, nonInteractiveFetchEnv } from './delivery-selection-core.mjs';
@@ -127,6 +132,7 @@ export const CONCEPT_INTEGRATION_OPERATIONS = Object.freeze([
   'validation-record',
   'sync',
   'commit-concept',
+  'plan-start-branch',
   'commit-plan',
   'commit-order',
   'integrate',
@@ -246,6 +252,7 @@ const SCHEMAS = Object.freeze({
   'validation-record': { required: [...RUN_INPUT, 'headOid'] },
   sync: { required: RUN_INPUT, optional: ['language'] },
   'commit-concept': { required: [...RUN_INPUT, 'file'], optional: ['language'] },
+  'plan-start-branch': { required: [...RUN_INPUT, 'package', 'baseCommit'] },
   'commit-plan': { required: [...RUN_INPUT, 'package'], optional: ['language'] },
   'commit-order': { required: [...RUN_INPUT, 'artifactDir'], optional: ['language'] },
   integrate: { required: [...RUN_INPUT, 'package'], optional: ['language'] },
@@ -282,6 +289,7 @@ const inputFields = (operation) => ({
   file: [containedPath, 'a repository-relative path'],
   artifactDir: [(value) => value === '.' || containedPath(value), 'a repository-relative path'],
   headOid: [oid, 'a full lower-case object ID'],
+  baseCommit: [oid, 'a full lower-case object ID'],
   evidence: [isObject, 'the result of `requirement-deltas merge-check`'],
   result: oneOf(RESULTS[operation] ?? []),
   language: oneOf(Object.keys(MESSAGES)),
@@ -911,6 +919,7 @@ async function openOperation(input, deps) {
   }
   await initRecord(session, directory, conceptRunId);
   if (remoteOid !== null) await recordRemote(session, remoteOid);
+  const startBranches = await dropStartBranches(session);
   return {
     conceptRunId,
     checkout: directory,
@@ -922,6 +931,7 @@ async function openOperation(input, deps) {
     dropped,
     setup: session.record.integration.setup,
     released,
+    startBranches,
     publishedPlans: await publishedPlansAt(session, target),
   };
 }
@@ -1200,9 +1210,9 @@ async function approveAgain(session, entry) {
   return details.blocker ?? 'approval-refused';
 }
 
-// The commit of the plan alone on `parent` that an earlier call made and no dispatch used yet, or null.
-async function plannedCommit(session, prefix, { dispatches, plan }, parent) {
-  const refs = (
+// The local branches whose name is `prefix` and a rest of this form, as `[commit, name]`.
+const localBranches = async (session, prefix, rest) =>
+  (
     await gitText(session, session.root, [
       'for-each-ref',
       '--format=%(objectname) %(refname:lstrip=2)',
@@ -1211,7 +1221,86 @@ async function plannedCommit(session, prefix, { dispatches, plan }, parent) {
   )
     .split('\n')
     .map((line) => [line.slice(0, line.indexOf(' ')), line.slice(line.indexOf(' ') + 1)])
-    .filter(([, name]) => name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length)));
+    .filter(([, name]) => name.startsWith(prefix) && rest.test(name.slice(prefix.length)));
+
+const START_COMMIT_LENGTH = 12;
+const startBranchPrefix = ({ branch }) => `${branch}-plan-`;
+// Never the form of a package branch, which `commit-plan` finds by its package number.
+const startBranchOf = (session, number, commit) =>
+  `${startBranchPrefix(session)}${number}-${commit.slice(0, START_COMMIT_LENGTH)}`;
+
+// Deletes the start branches no open plan dispatch needs, except `keep`, and returns the names as
+// `{ deleted, kept }`. One that is checked out or holds another commit than its name says is somebody's
+// work: it stays, and the next call tries again. No failed deletion stops the caller.
+async function dropStartBranches(session, keep = null) {
+  const needed = new Set([keep]);
+  for (const { number, dispatches } of session.record.packages) {
+    for (const { stage, result, baseCommit } of dispatches) {
+      if (stage === 'plan' && result === null) {
+        needed.add(startBranchOf(session, number, baseCommit));
+      }
+    }
+  }
+  const answer = { deleted: [], kept: [] };
+  const unneeded = (
+    await localBranches(session, startBranchPrefix(session), /^\d+-[0-9a-f]{12}$/)
+  ).filter(([, name]) => !needed.has(name));
+  if (unneeded.length === 0) return answer;
+  const inUse = (await worktrees(session)).filter(({ prunable }) => !prunable);
+  for (const [commit, name] of unneeded) {
+    const ref = `refs/heads/${name}`;
+    const free =
+      name.endsWith(`-${commit.slice(0, START_COMMIT_LENGTH)}`) &&
+      !inUse.some(({ branch }) => branch === ref);
+    const deleted =
+      free && succeeded(await raw(session, session.root, ['update-ref', '-d', ref, commit]));
+    answer[deleted ? 'deleted' : 'kept'].push(name);
+  }
+  return answer;
+}
+
+// Works without the remote and answers the same for the same package and commit, so that a launch whose
+// answer was lost starts from the commit its dispatch records, wherever the remote branch is by now.
+async function planStartBranchOperation(input, deps) {
+  const session = await openSession('plan-start-branch', input, deps);
+  const { conceptRunId, package: number, baseCommit } = input;
+  const { state, dispatches } = packageOf(session, number);
+  const open = dispatches.find(({ result }) => result === null);
+  if (open === undefined ? state !== 'open' : open.stage !== 'plan') {
+    fail('PACKAGE_NOT_READY', 'the package starts no planning thread now', { state });
+  }
+  if (open !== undefined && open.baseCommit !== baseCommit) {
+    fail('DISPATCH_UNRESOLVED', 'the open dispatch of the package has another base commit', {
+      dispatchId: open.dispatchId,
+      baseCommit: open.baseCommit,
+    });
+  }
+  const published = await commitOf(session, session.remoteRef);
+  if (
+    (await commitOf(session, baseCommit)) !== baseCommit ||
+    (open === undefined &&
+      (published === null || !(await contains(session, published, baseCommit))))
+  ) {
+    fail('COMMIT_NOT_PUBLISHED', 'baseCommit is no commit of the integration branch');
+  }
+  const branch = startBranchOf(session, number, baseCommit);
+  const ref = `refs/heads/${branch}`;
+  const existing = await commitOf(session, ref);
+  if (existing !== null && existing !== baseCommit) {
+    fail('START_BRANCH_CONFLICT', 'the start branch exists at another commit', {
+      branch,
+      commit: existing,
+    });
+  }
+  // The empty old value creates only.
+  if (existing === null) await git(session, session.root, ['update-ref', ref, baseCommit, '']);
+  await dropStartBranches(session, branch);
+  return { conceptRunId, package: number, branch, baseCommit, created: existing === null };
+}
+
+// The commit of the plan alone on `parent` that an earlier call made and no dispatch used yet, or null.
+async function plannedCommit(session, prefix, { dispatches, plan }, parent) {
+  const refs = await localBranches(session, prefix, /^\d+$/);
   for (const [commit, branch] of refs) {
     if (dispatches.some(({ baseCommit }) => baseCommit === commit)) continue;
     if ((await parentsOf(session, commit)).join(' ') !== parent) continue;
@@ -1245,6 +1334,7 @@ async function commitPlanOperation(input, deps) {
   if (approval.state !== 'approved') {
     fail('APPROVAL_REQUIRED', 'the observer has not approved this plan', { state: approval.state });
   }
+  await dropStartBranches(session);
   const parent = await readRemote(session);
   if (parent === null) fail('NOT_PUBLISHED', 'the integration branch was never pushed');
   const directory = await checkout(session);
@@ -1257,8 +1347,9 @@ async function commitPlanOperation(input, deps) {
   const refusal = await approveAgain(session, entry);
   if (refusal !== null) {
     const reason = `The plan no longer passes the approval on the integration branch: ${refusal}`;
-    const { state, blocker } = await change(session, (run) => ({
-      data: { ...returnPackage(run, number, reason) },
+    // A requirement change that a package delivered meanwhile outdated uses up no repetition.
+    const { state, blocker } = await change(session, async (run) => ({
+      data: { ...(await returnRefusedPlan(run, number, { code: refusal, reason })) },
     }));
     return state === 'blocked'
       ? answer({ result: 'blocked', blocker, refusal })
@@ -1365,6 +1456,9 @@ async function integrateOperation(input, deps) {
       remoteOid,
     });
   }
+  await change(session, (run) => {
+    recordIntegrationStart(run, number);
+  });
   if (await contains(session, localOid, packageOid)) return answer({ result: 'contained' });
   return answer(await merge(session, directory, packageOid, session.message.package(number)));
 }
@@ -1485,6 +1579,7 @@ async function pushOperation(input, deps) {
     }
   };
   await requireForward();
+  // This only records a push that already landed, so a finding nobody collected does not refuse it.
   if (head === remoteOid) {
     await recordRemote(session, head);
     return { conceptRunId, result: 'current', pushedHead: head };
@@ -1514,8 +1609,10 @@ async function pushOperation(input, deps) {
     });
   }
   await requirePushUrl(session);
-  // The last read of the stop, of the observer and of the run's state; the intent is written with it.
-  await change(session, (run) => {
+  // The last read of the stop, of the observer, of every open thread's ledger and of the run's state; the
+  // intent is written with it.
+  await change(session, async (run) => {
+    await refuseUncollectedFinding(run, deps);
     if (run.record.integration === undefined) {
       fail('WORKTREE_MISSING', 'the run has no integration worktree; call open first');
     }
@@ -1863,6 +1960,7 @@ async function releaseOperation(input, deps) {
     }
   }
   const removal = await removeWorktree(session, conceptRunId);
+  const startBranches = await dropStartBranches(session);
   // A branch that never left the delivery base holds nothing, and without a push nothing would prove it
   // to be the run's own any more.
   const { pushedHead, pushing, integration } = session.record;
@@ -1877,7 +1975,7 @@ async function releaseOperation(input, deps) {
       delete run.record.integration;
     });
   }
-  return { conceptRunId, ...removal, branch: session.branch };
+  return { conceptRunId, ...removal, branch: session.branch, startBranches };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1934,6 +2032,24 @@ const WORDS = Object.freeze({
     openPlan: 'Open plan',
     commits: 'Commits',
     more: (count) => `and ${count} more`,
+    parallel: 'Implemented at the same time as',
+    independent: (reason) => `independent: ${reason}`,
+    noLongerIndependent: 'no longer independent after a later check',
+    foundBy: {
+      files: {
+        affected: 'both packages change the same files',
+        unclear: 'their affected files cannot be compared',
+      },
+      requirements: {
+        affected: 'both packages change the same requirements or capabilities',
+        unclear: 'their requirement changes cannot be compared',
+      },
+      integration: { affected: 'their joined state failed' },
+    },
+    parallelReason: (number) => `Reason for the work beside package ${number}`,
+    parallelReasons: 'Reasons for work at the same time',
+    missedOverlap: (others) =>
+      `One implementation did not pass together with the delivered work of ${others} (missed overlap).`,
     approval: 'Observer approval',
     originalApproval: 'Observer approval of the original plan',
     notApproved: (ids) => `The observer did not approve the later change of ${ids}.`,
@@ -1972,7 +2088,8 @@ const WORDS = Object.freeze({
         'Clear decisions show only ID, choice and score, because the report exceeds the limit.',
       'plan-summaries': 'The plan summaries were left out, because the report exceeds the limit.',
       commits: 'The commit lists were left out, because the report exceeds the limit.',
-      notes: 'Notes and deviations were left out, because the report exceeds the limit.',
+      notes:
+        'Notes, deviations and the reasons for work at the same time were left out, because the report exceeds the limit.',
       'close-decisions':
         'Close decisions show only ID, choice and score, because the report exceeds the limit.',
       details:
@@ -2027,6 +2144,24 @@ const WORDS = Object.freeze({
     openPlan: 'Offener Plan',
     commits: 'Commits',
     more: (count) => `und ${count} weitere`,
+    parallel: 'Gleichzeitig umgesetzt mit',
+    independent: (reason) => `unabhängig: ${reason}`,
+    noLongerIndependent: 'nach einer späteren Prüfung nicht mehr unabhängig',
+    foundBy: {
+      files: {
+        affected: 'beide Pakete ändern dieselben Dateien',
+        unclear: 'ihre betroffenen Dateien lassen sich nicht vergleichen',
+      },
+      requirements: {
+        affected: 'beide Pakete ändern dieselben Anforderungen oder Fähigkeiten',
+        unclear: 'ihre Anforderungsänderungen lassen sich nicht vergleichen',
+      },
+      integration: { affected: 'ihr gemeinsamer Stand ist gescheitert' },
+    },
+    parallelReason: (number) => `Grund für die Arbeit neben Paket ${number}`,
+    parallelReasons: 'Gründe für gleichzeitige Arbeit',
+    missedOverlap: (others) =>
+      `Eine Umsetzung bestand nicht zusammen mit der gelieferten Arbeit von ${others} (übersehene Überschneidung).`,
     approval: 'Freigabe des Beobachters',
     originalApproval: 'Freigabe des Beobachters für den ursprünglichen Plan',
     notApproved: (ids) => `Die spätere Änderung von ${ids} hat der Beobachter nicht freigegeben.`,
@@ -2066,7 +2201,8 @@ const WORDS = Object.freeze({
       'plan-summaries':
         'Die Kurzfassungen der Pläne fehlen, weil der Bericht die Längengrenze überschreitet.',
       commits: 'Die Commitlisten fehlen, weil der Bericht die Längengrenze überschreitet.',
-      notes: 'Hinweise und Abweichungen fehlen, weil der Bericht die Längengrenze überschreitet.',
+      notes:
+        'Hinweise, Abweichungen und die Gründe für gleichzeitige Arbeit fehlen, weil der Bericht die Längengrenze überschreitet.',
       'close-decisions':
         'Knappe Entscheidungen stehen nur mit ID, Wahl und Bewertung da, weil der Bericht die Längengrenze überschreitet.',
       details:
@@ -2123,7 +2259,14 @@ async function reportPackages(session, records) {
     };
     const approval =
       entry.plan === null ? null : ((await readApproval(approvalRun, entry.number, deps)) ?? null);
-    const approved = approval?.fileSha256 === entry.plan?.sha256 && canonicalTime(approval?.time);
+    // A finished package shows the approval it was delivered under; before that only one the gates accept,
+    // which excludes an approval from before the last planning of the same bytes.
+    const valid =
+      entry.state === 'done' ||
+      (entry.plan !== null &&
+        (await collectedPlanApproval(run, entry.number, entry.plan, deps)).state === 'approved');
+    const approved =
+      valid && approval?.fileSha256 === entry.plan?.sha256 && canonicalTime(approval?.time);
     found.push({
       ...entry,
       ...(await reportedDecisions(session, entry, {
@@ -2134,9 +2277,32 @@ async function reportPackages(session, records) {
       approval: approved ? approval : null,
       planText,
       commits: await packageCommits(session, origin, entry),
+      ...parallelWork(source, record, entry.number),
     });
   }
   return found;
+}
+
+// What the answers of a run say about one package, as `{ parallel, missedOverlap }`: every package it was
+// implemented beside, as `{ package, result, source, reason, parallelReason }` from the last answer about
+// both, and the packages whose delivered work its own did not pass with. `parallelReason` is why the work
+// counted as safe, or null in an answer without it. Only packages the concept still has count.
+function parallelWork({ independence = [] }, { packages }, number) {
+  const about = (answers) =>
+    new Map(
+      answers.flatMap(({ packages: pair, result, source, reason, parallelReason = null }) => {
+        const other = pair.find((item) => item !== number);
+        return pair.includes(number) && packages.some((item) => item.number === other)
+          ? [[other, { package: other, result, source, reason, parallelReason }]]
+          : [];
+      }),
+    );
+  const beside = about(independence.filter(({ parallel }) => parallel));
+  const missed = about(independence.filter((item) => item.missed === number));
+  return {
+    parallel: [...beside.values()].sort((left, right) => left.package - right.package),
+    missedOverlap: [...missed.keys()].sort((left, right) => left - right),
+  };
 }
 
 // The numbered decisions of a package ledger as `numberLedgerDecisions` returns them, or null when the
@@ -2407,6 +2573,29 @@ function decisionViews({ packages, planUrl }, { words, drops, safe, withhold }) 
 
 const isMarked = ({ needsUserDecision }) => needsUserDecision !== null;
 
+// The lines about work at the same time and about a missed overlap. `reasonOf` returns the text beside
+// one package number, or null without it. A finding that only the whole line gives costs the reasons,
+// never the numbers; `withhold` gets its classes.
+function parallelLines({ parallel = [], missedOverlap = [] }, words, reasonOf, withhold) {
+  const line = (textOf) =>
+    `- **${words.parallel}:** ${parallel
+      .map((item) => {
+        const text = textOf(item);
+        return `${words.package(item.package)}${text === null ? '' : ` (${text})`}`;
+      })
+      .join(', ')}`;
+  const lines = [];
+  if (parallel.length > 0) {
+    const full = line(reasonOf);
+    const classes = scanText(full, 'report').map((finding) => finding.class);
+    if (classes.length > 0) withhold(classes);
+    lines.push(classes.length > 0 ? line(() => null) : full);
+  }
+  const others = missedOverlap.map((number) => words.package(number)).join(', ');
+  if (others !== '') lines.push(`- ${words.missedOverlap(others)}`);
+  return lines;
+}
+
 // Renders the report as a text between its two markers. Pure: `facts` holds everything it shows, its
 // packages with what `reportedDecisions` returns. `drops` names what is left out for length. Every text
 // of another thread, of a plan or of a commit is one line without closing keywords, mentions and
@@ -2467,6 +2656,24 @@ export function renderReport(facts, { language = 'en', drops = [] } = {}) {
       lines.push(`- **${words.commits}:**`, ...listed);
       if (rest > 0) lines.push(`  - ${words.more(rest)}`);
     }
+    const reasonBeside = ({ package: other, result, source, reason, parallelReason = null }) => {
+      if (drops.includes('notes')) return null;
+      const show = (value) =>
+        safe(withoutRelativeLinks(value), number, words.parallelReason(other));
+      const relied = parallelReason === null ? null : show(parallelReason);
+      if (result === 'independent') {
+        const shown = parallelReason === null ? show(reason) : relied;
+        return shown === null ? null : words.independent(shown);
+      }
+      // What the helper found itself is a fixed English sentence; only a reviewer's words are shown.
+      const later = words.foundBy[source]?.[result] ?? show(reason);
+      const overruled =
+        later === null ? words.noLongerIndependent : `${words.noLongerIndependent}: ${later}`;
+      if (parallelReason === null) return later === null ? null : overruled;
+      return relied === null ? overruled : `${words.independent(relied)}; ${overruled}`;
+    };
+    const withholdReasons = (classes) => withhold(number, words.parallelReasons, classes);
+    lines.push(...parallelLines(entry, words, reasonBeside, withholdReasons));
     if (approval !== null) {
       const reason = safe(approval.reason, number, words.approval);
       const verdict = words.verdicts[approval.verdict];
@@ -2512,6 +2719,7 @@ export function renderReport(facts, { language = 'en', drops = [] } = {}) {
   const remaining = [
     ...standing.skipped.map((item) => words.skipped(item.package, item.blockedBy)),
     ...standing.waiting.map((item) => words.waiting(item.package, item.waitsFor)),
+    ...(standing.queued ?? []).map((item) => words.waiting(item.package, item.waitsFor.join(', '))),
     ...standing.notStarted.map((number) => words.notStarted(number)),
   ];
   const gaps = (finalCheck?.gaps ?? [])
@@ -2617,6 +2825,7 @@ function minimalReport({ packages, finalCheck, baseConflict, baseRefused }, word
       return [
         further === '' ? status : withPlan(`${status}. ${words.otherIds}: ${further}`, entry),
         ...(notice === null ? [] : [`  - ${notice}`]),
+        ...parallelLines(entry, words, () => null).map((line) => `  ${line}`),
       ];
     }),
     '',
@@ -2670,7 +2879,8 @@ async function reportRenderOperation(input, deps) {
     : ['open', 'unresolved'].includes(conflict);
   const facts = {
     packages: packages.sort((left, right) => left.number - right.number),
-    standing: next.data,
+    // Only a conflict of the delivery base keeps a planned package that waits for another from running.
+    standing: { ...next.data, queued: conflict === undefined ? [] : next.data.queued },
     finalCheck: record.finalCheck,
     baseConflict,
     baseRefused: unresolved && !baseConflict,
@@ -2802,6 +3012,7 @@ const HANDLERS = Object.freeze({
   'validation-record': validationRecordOperation,
   sync: syncOperation,
   'commit-concept': commitConceptOperation,
+  'plan-start-branch': planStartBranchOperation,
   'commit-plan': commitPlanOperation,
   'commit-order': commitOrderOperation,
   integrate: integrateOperation,

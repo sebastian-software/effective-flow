@@ -20,6 +20,10 @@
 //   package-rework       { threadId, package, reason }
 //   package-wait         { threadId, package }
 //   package-collect      { threadId, package, dispatchId, threadEnded?, threadGone?, reason? }
+//   independence-compare { threadId, package }
+//   independence-record  { threadId, package, answers: [{ package, result, reason }], finding }
+//   recheck-prepare      { threadId, package, headOid }
+//   recheck-record       { threadId, package, headOid, result, reason, existingWeakness?, finding? }
 //   security-stop        { threadId, package?, localOnly?: { reportPath, findingId } }
 //   pull-request-intent  { threadId, reportSha256 }
 //   pull-request-record  { threadId, pullRequest, packages, plans?, reportSha256 | reportEdited }
@@ -34,6 +38,15 @@
 // `threadEnded` answers `pending` with that reason. `threadGone: true` is the user's statement that the
 // thread no longer exists; a dispatch with a recorded thread refuses it. `declinedThreadId` takes a
 // recorded thread out again that declined because another one holds the dispatch.
+// `independence-compare` stores every answer the plans themselves give and returns the `open` pairs for a
+// reviewer, whose answers `independence-record` takes. `recheck-prepare` answers `revise` itself for an
+// outdated requirement change, also for a repeated call (`repeated`), and otherwise returns what a
+// reviewer needs; `recheck-record` takes the verdict `valid` or `revise`, `valid` only with
+// `existingWeakness: "none"` and `finding: null`. Both record operations refuse a reported finding with
+// `FINDING_REPORTED` and store nothing.
+// `package-dispatch` refuses with `THREAD_LIMIT`, `PACKAGE_LIMIT`, `PACKAGE_MUST_WAIT`,
+// `INDEPENDENCE_UNKNOWN` and `RECHECK_REQUIRED`; `pull-request-intent` with `FINDING_UNCOLLECTED` and
+// `THREAD_STATE_UNREADABLE`.
 // `package-context` returns beside the packages the `changedDecisions` of a person, the `followUpPlans`
 // that carry changed requirements and the `unreadablePlans` that may hold more of them.
 // `start-check`, `run-next`, `dispatch-check`, `package-context`, `thread-wait`, `run-read` and
@@ -60,6 +73,7 @@ import {
   executeOperation,
   exitCodeFor,
 } from './concept-run-core.mjs';
+import { precheckDeltas } from './requirement-deltas-core.mjs';
 
 const MAX_STDIN_BYTES = 64 * 1024;
 
@@ -104,6 +118,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
       runner: io.runner ?? createProcessRunner(),
       readPackageLedger,
       settlePackageLedger,
+      precheckDeltas,
       ...io.deps,
     });
   } catch (error) {

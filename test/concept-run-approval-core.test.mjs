@@ -434,6 +434,31 @@ test('collectedPlanApproval judges the recorded plan without its checkout', asyn
   assert.equal(await state(), 'approved');
   assert.equal(await state({ sha256: '0'.repeat(64) }), 'stale');
   assert.equal(await state({ path: `${PLAN_DIR}/2026-12-22-other.md` }), 'invalid');
+  // Only an approval since the package's last planning counts; without a usable time none does.
+  const { time } = JSON.parse(readFileSync(world.approvalFile(), 'utf8'));
+  const later = new Date(Date.parse(time) + 1).toISOString();
+  const dispatched = (...times) => [
+    {
+      number: 1,
+      dispatches: [
+        ...times.map((at) => ({ stage: 'plan', time: at })),
+        { stage: 'implement', time: later },
+      ],
+    },
+  ];
+  for (const [packages, expected] of [
+    [undefined, 'approved'],
+    [[{ number: 1, dispatches: [] }], 'approved'],
+    [dispatched(time), 'approved'],
+    [dispatched(later, time), 'approved'],
+    [dispatched(time, later), 'stale'],
+    [dispatched(undefined), 'stale'],
+    [dispatched('yesterday'), 'stale'],
+  ]) {
+    run.record = { ...record, packages };
+    assert.equal(await state(), expected, JSON.stringify(packages));
+  }
+  run.record = record;
   writeFileSync(world.approvalFile(), '{ broken');
   assert.equal(await state(), 'invalid');
 });
