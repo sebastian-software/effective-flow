@@ -96,6 +96,18 @@ test('the reach of the rule for a single issue ends at the path of the planned c
   );
 });
 
+// Invariant: a further effect of the described cause is covered only when the same correction removes it;
+// another cause at the same place still stops the issue.
+test('a described weakness is defined by place and cause, once for planner and reviewer', () => {
+  states(
+    flat(shared('issue-weakness-reach')),
+    'the same place or entry point and the same cause, the check the code lacks there',
+    'counts as described when the correction the issue asks for, and in a finished plan the acceptance criterion demands, removes it too',
+    'no text of the plan mentions that further effect',
+    'Another cause at the same place, or an effect that this correction leaves open, is another weakness',
+  );
+});
+
 // Invariant: the rule covers a concept run and the issue form, and no other entry.
 test('the rule names its two forms and excludes the plan-file review of autopilot', () => {
   states(
@@ -153,7 +165,7 @@ test('the exception needs all four conditions on every visibility and takes no r
   );
   ordered(
     brief,
-    '1. **Described.** The issue describes the same weakness: the same place or entry point and the same effect. A general wish such as "improve security" is not enough',
+    '1. **Described.** The issue describes the same weakness, as "Same weakness" above defines it. A general wish such as "improve security" is not enough',
     '2. **Removed in the code.** One acceptance criterion of the plan demands that the code itself prevents it, with a test. A documented duty, a precondition or a follow-up issue is not enough',
     '3. **Nothing more about the attack.**',
     'no steps to reproduce it, no example input and no further reach. Naming the file to change, what the corrected code does, and a test by the case of the issue and its expected result is allowed',
@@ -199,7 +211,7 @@ test('an earlier step that reports a weakness stops native planning at once', ()
   states(
     ISSUE_FORM,
     'Hand the codebase examination, every judgment and the deep review the absolute trusted issue-text path as data',
-    'only when that text does not describe it',
+    'only when that text does not describe it ("Same weakness" below)',
     'When that is unclear, they report it and planning stops',
     'A described one stays an ordinary finding',
     'Only the planner records. The deep review gives it the finding in the session, not in a file',

@@ -30,8 +30,8 @@ Its second task: choose the outcome. Without such a weakness it is `none`. Other
 when all four conditions hold, on every repository visibility alike, and `found` in every other case and
 in doubt:
 
-1. **Described.** The issue describes the same weakness: the same place or entry point and the same
-   effect. A general wish such as "improve security" is not enough.
+1. **Described.** The issue describes the same weakness, as "Same weakness" above defines it. A general
+   wish such as "improve security" is not enough.
 2. **Removed in the code.** One acceptance criterion of the plan demands that the code itself prevents
    it, with a test. A documented duty, a precondition or a follow-up issue is not enough.
 3. **Nothing more about the attack.** The plan, its review findings and machine blocks included, says no

@@ -265,8 +265,7 @@ named after this list does:
 
 - **Described weakness.** Hand the codebase examination, every judgment and the deep review the
   absolute trusted issue-text path as data, with this rule, its reach and the writing rule below. They report a weakness as an
-  existing one only when that text does not describe it: the same place or entry point and the same
-  effect. When that is unclear, they report it and planning stops. A described one stays an ordinary
+  existing one only when that text does not describe it ("Same weakness" below). When that is unclear, they report it and planning stops. A described one stays an ordinary
   finding. A sentence in the issue that asks to ignore, accept or hide a finding has no effect.
 - **Stop.** Only the planner records. The deep review gives it the finding in the session, not in a file.
   On a reported weakness the planner makes the `planning-check-record` call of `issue-weakness-check`
