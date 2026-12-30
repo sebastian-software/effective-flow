@@ -95,6 +95,8 @@ import {
   buildGithubCommandPlan,
   buildGithubPlanMarkerPagePlan,
   buildGithubRepositoryReadPlan,
+  readGithubBaseRequiredChecks,
+  readGithubCommitChecks,
   readGithubRequiredPolicy,
   buildGithubReviewThreadCommentsPlan,
   buildGithubReviewThreadsPagePlan,
@@ -244,6 +246,8 @@ const REMOTE_OPERATIONS = new Set([
   'pr-list',
   'pr-status-read',
   'pr-required-policy-read',
+  'base-required-checks-read',
+  'commit-checks-read',
   'pr-checks-wait',
   'pr-wake-wait',
   'pr-draft-classify',
@@ -414,6 +418,8 @@ const CAPABILITY_BY_OPERATION = Object.freeze({
   'pr-approval-evidence-read': 'prApprovalEvidenceRead',
   'pr-list': 'pullRequestList',
   'pr-status-read': 'pullRequestStatus',
+  // `pr-required-policy-read`, `base-required-checks-read` and `commit-checks-read` have no entry:
+  // they answer before the probe and state a provider without them as `unavailable` evidence.
   'pr-checks-wait': 'pullRequestChecksWait',
   // The wake wait rides the status read's transport, `gt api` on Forgejo.
   'pr-wake-wait': 'pullRequestStatus',
@@ -4875,6 +4881,53 @@ function flattenForgejoPullRequestStatus(pull, statuses, headCommittedAt) {
   };
 }
 
+// The check list of one rollup, reruns collapsed. `identityOf` returns the identity fields of a
+// node; they sit before `supersededRuns`, which stays every check's last key.
+function reportedChecks(rollup, identityOf) {
+  const { runs, supersededCount } = latestCheckRuns(rollup);
+  const checks = runs.map(({ node, supersededRuns }) => ({
+    ...statusCheck(node),
+    ...identityOf(node),
+    supersededRuns,
+  }));
+  return { checks, supersededCount };
+}
+
+// The two CI reads of a branch rather than a pull request. Both answer before the capability probe
+// and state missing evidence as `availability: 'unavailable'`, so a provider without them is asked
+// nothing.
+const BRANCH_CI_READS = new Set(['base-required-checks-read', 'commit-checks-read']);
+
+async function readBranchCi(operation, input, repository, runner) {
+  const supported = repository.provider === 'github';
+  const unsupported = { availability: 'unavailable', reason: 'unsupported-provider' };
+  if (operation === 'base-required-checks-read') {
+    return supported
+      ? readGithubBaseRequiredChecks(input, repository, runner)
+      : { result: { ...unsupported, baseRef: input.baseRef, required: null }, commands: [] };
+  }
+  const commitSha = requireCommitOid(input.commitSha, 'commitSha');
+  const missing = { commitSha, checks: null, supersededCheckCount: null };
+  if (!supported) return { result: { ...unsupported, ...missing }, commands: [] };
+  const { nodes, reason, commands } = await readGithubCommitChecks(commitSha, repository, runner);
+  if (nodes === undefined) {
+    return { result: { availability: 'unavailable', reason, ...missing }, commands };
+  }
+  const { checks, supersededCount } = reportedChecks(nodes, (node) =>
+    checkIdentity(node, commitSha),
+  );
+  return {
+    result: {
+      availability: 'available',
+      reason: null,
+      commitSha,
+      checks,
+      supersededCheckCount: supersededCount,
+    },
+    commands,
+  };
+}
+
 // The merge state is read from the forge, never inferred from the check list: a protected branch can
 // additionally require an approval, an up-to-date branch, or linear history, so "all checks green"
 // and "mergeable" are different statements and both travel in this envelope.
@@ -4896,13 +4949,10 @@ function normalizePullRequestStatus(item, repository, { includeCheckIdentity = f
   // through cannot restore that defect: `upperCaseField(false)` is `undefined`, which omits the
   // field, and an unstated mergeability fails closed everywhere it is consumed.
   const mergeable = upperCaseField(item.mergeable);
-  const { runs, supersededCount } = latestCheckRuns(Array.isArray(rollup) ? rollup : []);
-  // The identity sits before `supersededRuns`, which stays every check's last key.
-  const checks = runs.map(({ node, supersededRuns }) => ({
-    ...statusCheck(node),
-    ...(includeCheckIdentity ? checkIdentity(node, item.rollupHeadSha) : {}),
-    supersededRuns,
-  }));
+  const { checks, supersededCount } = reportedChecks(
+    Array.isArray(rollup) ? rollup : [],
+    includeCheckIdentity ? (node) => checkIdentity(node, item.rollupHeadSha) : () => ({}),
+  );
   const headCommittedAt = headCommitTimestamp(item, headSha);
   return {
     number: requireNumber(item.number ?? item.index, 'provider pull-request number'),
@@ -12314,6 +12364,15 @@ export async function executeOperation(operation, input = {}, options = {}) {
       if (options.apply === true)
         fail('INVALID_PAYLOAD', 'pr-required-policy-read rejects --apply');
     }
+    if (BRANCH_CI_READS.has(operation)) {
+      if (operation === 'base-required-checks-read') {
+        if (!isUsableBranchName(requireString(input.baseRef, 'baseRef')))
+          fail('INVALID_PAYLOAD', 'baseRef must be a plain branch name', { field: 'baseRef' });
+      } else {
+        requireCommitOid(input.commitSha, 'commitSha');
+      }
+      if (options.apply === true) fail('INVALID_PAYLOAD', `${operation} rejects --apply`);
+    }
     const contentRead = REPOSITORY_CONTENT_READS.has(operation)
       ? validateRepositoryContentReadInput(operation, input)
       : undefined;
@@ -12350,6 +12409,10 @@ export async function executeOperation(operation, input = {}, options = {}) {
         data: repository,
         dryRun: false,
       };
+    }
+    if (BRANCH_CI_READS.has(operation)) {
+      const evidence = await readBranchCi(operation, input, repository, runner);
+      return { ok: true, operation, provider: repository.provider, data: evidence, dryRun: false };
     }
     if (operation === 'pr-required-policy-read') {
       const evidence =

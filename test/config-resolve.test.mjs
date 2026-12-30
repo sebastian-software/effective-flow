@@ -3854,6 +3854,113 @@ test('review-fix-validation: a missing or unsafe baseRef or a caller-supplied ke
 });
 
 // ---------------------------------------------------------------------------------------------
+// candidate-validation: the same base-blob guard for `validation.candidateMode`
+
+const CANDIDATE_MODE = 'validation.candidateMode';
+
+async function candidateValidation(input, deps) {
+  const envelope = await executeOperation('candidate-validation', input, deps);
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+  assert.equal(envelope.operation, 'candidate-validation');
+  return envelope.data;
+}
+
+async function candidateCeiling(cwd, baseRef = 'main', deps) {
+  const { candidateValidation: policy } = await candidateValidation(
+    { cwd, tool: 'build', baseRef },
+    deps,
+  );
+  return policy;
+}
+
+// Invariant: a `quick` ceiling for a `build`, `fix` or `refactor` candidate needs the base branch to
+// carry the identical row.
+test('candidate-validation: a quick row the base carries identically is confirmed', async (t) => {
+  const { root } = policyRepository(t, { [CANDIDATE_MODE]: 'quick' });
+  const data = await candidateValidation({ cwd: root, tool: 'build', baseRef: 'main' });
+  assert.deepEqual(data.candidateValidation, {
+    configured: true,
+    value: 'quick',
+    invalid: [],
+    baseRef: 'main',
+    baseComparison: 'equal',
+    ceiling: 'quick',
+    reason: 'confirmed',
+  });
+  assert.equal(data.source.path, join(root, SETUP_ADR));
+});
+
+test('candidate-validation: without the row the default full applies and no base blob is read', async (t) => {
+  const { root } = policyRepository(t, { 'plan.dir': 'docs/plan' });
+  const calls = [];
+  const runner = fakeRunner((call) => {
+    calls.push(call.args);
+    return null;
+  });
+  const policy = await candidateCeiling(root, 'main', { runner });
+  assert.equal(policy.configured, false);
+  assert.equal(policy.value, null);
+  assert.equal(policy.reason, 'not-configured');
+  assert.equal(policy.ceiling, 'full');
+  assert.ok(!calls.some((args) => args.includes('cat-file')), 'no base blob is read');
+});
+
+test('candidate-validation: an invalid value is reported and the ceiling stays full', async (t) => {
+  const { root } = policyRepository(t, { [CANDIDATE_MODE]: 'fast' });
+  const policy = await candidateCeiling(root);
+  assert.equal(policy.value, null);
+  assert.deepEqual(policy.invalid, [CANDIDATE_MODE]);
+  assert.equal(policy.reason, 'invalid-value');
+  assert.equal(policy.ceiling, 'full');
+});
+
+// Invariant: a delivery branch cannot grant itself `quick`.
+test('candidate-validation: a base without the row or with another value keeps full', async (t) => {
+  const added = policyRepository(t, { 'plan.dir': 'docs/plan' });
+  const head = pullRequestHead(added.base, added.root, 'lowering', (checkout) =>
+    write(checkout, SETUP_ADR, setupDocument({ [CANDIDATE_MODE]: 'quick' })),
+  );
+  const different = await candidateCeiling(head);
+  assert.equal(different.baseComparison, 'mismatch');
+  assert.equal(different.reason, 'base-blob-mismatch');
+  assert.equal(different.ceiling, 'full');
+
+  const missing = await candidateCeiling(head, 'release');
+  assert.equal(missing.baseComparison, 'missing');
+  assert.equal(missing.reason, 'base-blob-missing');
+  assert.equal(missing.ceiling, 'full');
+});
+
+test('candidate-validation: hidden mode honours quick as hidden-self', async (t) => {
+  const { root } = repository(t);
+  write(root, LOCAL_SETUP, setupDocument({ visibility: 'hidden', [CANDIDATE_MODE]: 'quick' }));
+  const policy = await candidateCeiling(root);
+  assert.equal(policy.baseComparison, 'hidden-self');
+  assert.equal(policy.ceiling, 'quick');
+});
+
+// Invariant: the candidate opt-in and the two merge-gate opt-ins never widen each other.
+test('candidate-validation guards only its own key', async (t) => {
+  const others = policyRepository(t, {
+    [CONFLICT_VALIDATION]: 'quick',
+    [REVIEW_FIX_VALIDATION]: 'quick',
+  });
+  assert.equal((await candidateCeiling(others.root)).reason, 'not-configured');
+
+  const own = policyRepository(t, { [CANDIDATE_MODE]: 'quick', [CONFLICT_VALIDATION]: 'quick' });
+  const head = pullRequestHead(own.base, own.root, 'other-key', (checkout) =>
+    write(
+      checkout,
+      SETUP_ADR,
+      setupDocument({ [CANDIDATE_MODE]: 'quick', [CONFLICT_VALIDATION]: 'full' }),
+    ),
+  );
+  const data = await candidateValidation({ cwd: head, tool: 'build', baseRef: 'main' });
+  assert.equal(data.candidateValidation.ceiling, 'quick');
+  assert.equal(Object.hasOwn(data, 'conflictValidation'), false);
+});
+
+// ---------------------------------------------------------------------------------------------
 // CLI
 
 function runCli(args, input, env = process.env) {

@@ -83,6 +83,15 @@ dependency-version-policy
   otherwise through the targeted selector of the full-suite limits below. If no supported
   selector can run them, report the coverage gap. Never start or defer a whole-suite
   command or a combined gate containing one under that scope.
+- Under `Validation scope: candidate-affected`, run only the tests the handed paths affect and those
+  named by identity, by the same selector rule, and write none. Never start or defer a command of
+  `Excluded commands:`. Report unsupported paths as `not covered (targeted)`, and with no affected
+  test the test surface as `SKIPPED (no affected test; left to pull request CI)`, never as passed.
+- Under `Baseline attribution run: <identities>`, the checkout is the unchanged baseline. Run exactly
+  these tests once, by identity, install and write nothing, and defer nothing. Return per test
+  `pre-existing` when it executed and failed, `new` when it executed and passed or when its file or
+  identity does not exist there, and `unknown` when environment, setup or collection kept it from
+  executing. List every untracked, non-ignored path the run generated.
 - Return changed tests, the protected claim, exact commands and results, and remaining evidence
   gaps to the caller.
 

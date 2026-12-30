@@ -13,6 +13,7 @@ import {
 import path from 'node:path';
 import { test } from 'node:test';
 import {
+  CI_DEFERRAL_TEXT,
   contentDigest,
   encodeControl,
   limitationText,
@@ -1346,4 +1347,184 @@ test('ignore rules changed between two mutations refuse the second one', async (
   await assert.rejects(fx.call('create', fx.input), refusal('REPOSITORY_MISMATCH', GIT_REFUSED));
   assert.equal(changed, 1);
   assert.deepEqual(readdirSync(path.join(buildRuns(fx), 'fixture-run')), ['source.json']);
+});
+
+// ---------------------------------------------------------------------------------------------
+// `deferred-ci`: the full suite is left to pull request CI
+
+const DEFERRED = { outcome: 'deferred-ci' };
+const VALIDATION_GATES = ['validation', 'final-validation'];
+const PR_CONFIGURED = { lane: 'pr', authority: { kind: 'configuration' } };
+
+// `completed()` issues its receipts through `live.call`, so overriding receipt input there records
+// the given outcome on the named gates of a full run.
+function withOutcomes(fx, outcomes) {
+  const { call } = fx;
+  return {
+    ...fx,
+    call: (operation, input) =>
+      call(
+        operation,
+        operation === 'receipt' && outcomes[input.gate]
+          ? { ...input, ...outcomes[input.gate] }
+          : input,
+      ),
+  };
+}
+
+async function throughFinalValidation(live, extra) {
+  const evidence = [durable(live)];
+  const gates = [];
+  for (const gate of REQUIRED_GATES.slice(0, REQUIRED_GATES.indexOf('final-validation') + 1))
+    gates.push(
+      await issue(
+        { ...live, evidence },
+        gate,
+        evidence,
+        VALIDATION_GATES.includes(gate) ? extra : {},
+      ),
+    );
+  return { ...live, evidence, gates, acceptance: gates.slice(-2) };
+}
+
+const readRef = (ref) => JSON.parse(readFileSync(path.join(ref.root, ref.path)));
+
+test('deferred-ci is accepted on validation gates only and names no prerequisite', async (t) => {
+  const live = await setupDelivery(await start(fixture(t)));
+  const evidence = [durable(live)];
+  await assert.rejects(
+    issue(live, 'implementation', evidence, DEFERRED),
+    error('INCOMPLETE_GATES'),
+  );
+  await assert.rejects(
+    issue(live, 'validation', evidence, { ...DEFERRED, prerequisite: 'git-checkout' }),
+    error('INVALID_PAYLOAD'),
+  );
+  for (const gate of VALIDATION_GATES)
+    assert.equal(readRef(await issue(live, gate, evidence, DEFERRED)).outcome, 'deferred-ci');
+});
+
+test('a limited receipt may also leave its full suite to CI, and nothing else may', async (t) => {
+  const live = await setupDelivery(await start(fixture(t)));
+  const evidence = [durable(live)];
+  const receipt = await issue(live, 'validation', evidence, {
+    ...LIMITED,
+    fullSuite: 'deferred-ci',
+  });
+  assert.equal(readRef(receipt).fullSuite, 'deferred-ci');
+  for (const extra of [
+    { fullSuite: 'deferred-ci' },
+    { ...DEFERRED, fullSuite: 'deferred-ci' },
+    { ...LIMITED, fullSuite: 'passed' },
+    { ...LIMITED, fullSuite: true },
+  ])
+    await assert.rejects(
+      issue(live, 'final-validation', evidence, extra),
+      error('INVALID_PAYLOAD'),
+      JSON.stringify(extra),
+    );
+});
+
+// Invariant: a run that left the suite to CI reports DONE only with that fact stated verbatim.
+test('a deferred final validation completes on a configured pr lane and DONE must disclose it', async (t) => {
+  const fx = configured(fixture(t), [['delivery.completion', 'pr']]);
+  const live = await completed(
+    withOutcomes(fx, { validation: DEFERRED, 'final-validation': DEFERRED }),
+    { lane: PR_CONFIGURED },
+  );
+  await assert.rejects(live.call('terminal', terminalInput(live)), error('MISSING_EVIDENCE'));
+  const terminal = await live.call(
+    'terminal',
+    terminalInput(live, {
+      conclusion: 'Delivered; full suite not run locally; left to pull request CI.',
+    }),
+  );
+  assert.equal((await live.call('verify-terminal', { ...live.common, terminal })).status, 'DONE');
+});
+
+test('a limited validation with a deferred suite must disclose both facts', async (t) => {
+  const fx = configured(fixture(t), [['delivery.completion', 'pr']]);
+  const both = { ...LIMITED, fullSuite: 'deferred-ci' };
+  const live = await completed(withOutcomes(fx, { 'final-validation': both }), {
+    lane: PR_CONFIGURED,
+  });
+  for (const conclusion of [limitationText('git-checkout'), CI_DEFERRAL_TEXT])
+    await assert.rejects(
+      live.call('terminal', terminalInput(live, { conclusion })),
+      error('MISSING_EVIDENCE'),
+      conclusion,
+    );
+  await live.call(
+    'terminal',
+    terminalInput(live, {
+      conclusion: `${limitationText('git-checkout')}; ${CI_DEFERRAL_TEXT}.`,
+    }),
+  );
+});
+
+test('a passing final validation supersedes a deferred validation at the terminal', async (t) => {
+  const live = await completed(withOutcomes(fixture(t), { validation: DEFERRED }));
+  const terminal = await live.call('terminal', terminalInput(live));
+  assert.equal((await live.call('verify-terminal', { ...live.common, terminal })).status, 'DONE');
+});
+
+test('a verified plan continuation proves the pr lane for a deferred final validation', async (t) => {
+  const live = await publishedPlanFixture(t);
+  const authorization = await authorizePlan(live);
+  git(live.root, 'worktree', 'add', live.target, 'published-plan');
+  const ownership = lifecycleFixture(live, live.target, 'published-plan', live.fetchedHead);
+  await live.call('transition-execution', {
+    ...live.common,
+    agentHandle: 'original-child-handle',
+    authorization,
+    execution: {
+      executionRoot: live.target,
+      branch: 'published-plan',
+      head: live.head,
+      origin: 'effective-flow-created',
+      owner: 'build',
+    },
+    ownership,
+  });
+  const deferred = await throughFinalValidation(live, DEFERRED);
+  await assert.rejects(prepareLimited(deferred), error('INCOMPLETE_GATES'));
+  await recordLane(deferred, 'pr', { kind: 'plan-continuation' });
+  const prepared = await prepareLimited(deferred);
+  assert.deepEqual(readRef(prepared).gates, deferred.acceptance);
+});
+
+for (const variant of ['missing', 'merge', 'branch', 'in-place-no-delivery'])
+  test(`a deferred final validation is refused at prepare-completion with lane ${variant}`, async (t) => {
+    let fx = fixture(t);
+    if (variant === 'branch') fx = configured(fx, [['delivery.completion', 'branch']]);
+    if (variant === 'in-place-no-delivery') fx = configured(fx, [['worktree.enabled', 'false']]);
+    const live = await throughFinalValidation(
+      await setupDelivery(
+        await start(fx),
+        variant === 'in-place-no-delivery' ? 'in-place-no-delivery' : undefined,
+      ),
+      DEFERRED,
+    );
+    if (variant !== 'missing') await recordLane(live, variant, { kind: 'configuration' });
+    await assert.rejects(prepareLimited(live), error('INCOMPLETE_GATES'));
+  });
+
+// Invariant: `deferred-ci` needs its pr lane proven beforehand by configuration or plan
+// continuation; neither an instruction quote nor a later lane reply proves it.
+test('a deferred receipt is unlocked by no instruction quote and no lane reply', async (t) => {
+  const fx = fixture(t);
+  fx.input.source.instruction = 'Implement the plan and open a pull request.';
+  const live = await throughFinalValidation(await setupDelivery(await start(fx)), DEFERRED);
+  await assert.rejects(
+    recordLane(live, 'pr', {
+      kind: 'source',
+      source: 'instruction',
+      index: null,
+      quote: 'open a pull request',
+    }),
+    error('AUTHORITY_MISMATCH'),
+  );
+  const reply = await laneQuestion(live, 'pr', 'Pull request');
+  await assert.rejects(recordLane(live, 'pr', reply), error('AUTHORITY_MISMATCH'));
+  await assert.rejects(prepareLimited(live), error('INCOMPLETE_GATES'));
 });

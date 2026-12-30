@@ -155,7 +155,11 @@ test('invalid arguments fail with the CLI validation exit code', () => {
 test('package test runs the capability guard before the existing node test suite', () => {
   const packageJson = JSON.parse(readFileSync(PACKAGE_JSON, 'utf8'));
   assert.equal(packageJson.scripts['test:preflight'], 'node scripts/test-capabilities.mjs');
-  assert.match(packageJson.scripts.test, /^node scripts\/test-capabilities\.mjs && node --test$/);
+  // The bound keeps a local run within a container's process and memory limits on many-core hosts.
+  assert.match(
+    packageJson.scripts.test,
+    /^node scripts\/test-capabilities\.mjs && node --test --test-concurrency=4$/,
+  );
   assert.doesNotMatch(packageJson.scripts.test, /--test-name-pattern|skip/);
 });
 

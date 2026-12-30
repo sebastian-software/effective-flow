@@ -26,6 +26,7 @@ import {
   createProcessRunner,
 } from '../src/scripts/config-resolve-core.mjs';
 import {
+  CANDIDATE_VALIDATION_TEXT,
   CONFLICT_VALIDATION_TEXT,
   MAX_PROPOSAL_FIELD_CHARS,
   RELEASE_LATEST_URL,
@@ -1800,6 +1801,85 @@ test('review-fix validation: configuration, Git and unsafe-base failures match t
     assert.equal(reviewFixValidation.reason, reason, JSON.stringify(reviewFixValidation));
     assert.equal(reviewFixValidation.proposal, null, reason);
     assert.deepEqual(reviewFixValidation, conflictValidation, reason);
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Candidate validation proposal
+
+const SHARDED_CI_FILES = Object.fromEntries(
+  [
+    'package.json',
+    'scripts/shard-tests.mjs',
+    'scripts/shard-tests-core.mjs',
+    'scripts/shard-weights.json',
+    'scripts/test-capabilities.mjs',
+    '.github/workflows/ci.yml',
+  ].map((name) => [name, readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')]),
+);
+
+function shardedRepository(t, rows) {
+  return ciRepository(t, {
+    files: { ...SHARDED_CI_FILES, [SETUP_ADR]: setupDocument(rows) },
+  });
+}
+
+// Invariant (issue #1132): setup proposes `validation.candidateMode: quick` only where runs deliver
+// through a pull request, and always states the required-check condition.
+test('candidate validation: a detected test job and pr delivery get the quick proposal', async (t) => {
+  const { root } = ciRepository(t, { rows: { 'delivery.completion': 'pr' } });
+  const { candidateValidation: proposal } = await status(t, root);
+  assert.equal(proposal.state, 'proposed', JSON.stringify(proposal));
+  assert.equal(proposal.detection, 'detected');
+  assert.ok(proposal.proposal.startsWith('`validation.candidateMode` is `full` (the default)'));
+  assert.ok(proposal.proposal.includes(CANDIDATE_VALIDATION_TEXT.localOnly));
+  assert.ok(proposal.proposal.includes(CANDIDATE_VALIDATION_TEXT.requiredCheck));
+  assert.ok(proposal.proposal.includes(CANDIDATE_VALIDATION_TEXT.accept));
+});
+
+// Invariant: only the candidate proposal reads the sharded contract; the two merge-gate proposals
+// keep the unsharded one.
+test('candidate validation: sharded CI is proposed for the candidate only', async (t) => {
+  const { root } = shardedRepository(t, { 'delivery.completion': 'pr' });
+  const data = await status(t, root);
+  assert.equal(
+    data.candidateValidation.state,
+    'proposed',
+    JSON.stringify(data.candidateValidation),
+  );
+  assert.equal(data.candidateValidation.jobs.length > 0, true);
+  for (const field of ['conflictValidation', 'reviewFixValidation']) {
+    assert.equal(data[field].state, 'not-proposed', field);
+    assert.equal(data[field].reason, 'ci-undetected', field);
+  }
+});
+
+test('candidate validation: withheld as completion-not-pr while delivery does not end in a PR', async (t) => {
+  for (const rows of [
+    {},
+    { 'delivery.completion': 'merge' },
+    { 'delivery.completion': 'branch' },
+  ]) {
+    const { root } = ciRepository(t, { rows });
+    const data = await status(t, root);
+    assert.equal(data.candidateValidation.state, 'not-proposed', JSON.stringify(rows));
+    assert.equal(data.candidateValidation.reason, 'completion-not-pr', JSON.stringify(rows));
+    assert.equal(data.candidateValidation.proposal, null);
+    assert.equal(data.conflictValidation.state, 'proposed', 'other proposals are unaffected');
+  }
+});
+
+test('candidate validation: a configured quick or invalid value is not proposed again', async (t) => {
+  for (const [value, reason] of [
+    ['quick', 'quick-configured'],
+    ['off', 'invalid-value'],
+  ]) {
+    const { root } = ciRepository(t, {
+      rows: { 'delivery.completion': 'pr', 'validation.candidateMode': value },
+    });
+    const { candidateValidation: proposal } = await status(t, root);
+    assert.equal(proposal.state, 'not-proposed');
+    assert.equal(proposal.reason, reason);
   }
 });
 

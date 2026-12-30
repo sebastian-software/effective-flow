@@ -782,8 +782,8 @@ test('spawn-site markers and model-tiers table rows reconcile in both directions
 });
 
 // The plan's floor: the validator that verifies a merge-gate conflict resolution, every
-// validation of a Fast-pilot packet and build's base-attribution run, whose verdict decides whether
-// a failure is repaired, may not be moved below its default; `deep` never moves and `deep-fast`
+// validation of a Fast-pilot packet and the base-attribution runs of build and refactor, whose
+// verdict decides whether a failure is repaired, may not be moved below its default; `deep` never moves and `deep-fast`
 // moves only up to `deep`.
 test('conflict-resolution verification, Fast-packet validation and deep sites never move down', () => {
   const sites = new Map(spawnSites().map((site) => [site.id, site]));
@@ -798,6 +798,7 @@ test('conflict-resolution verification, Fast-packet validation and deep sites ne
     'build-delegated-run/base-attribution',
     'refactor/post-validation-checks',
     'refactor/post-validation-tests',
+    'refactor/base-attribution',
     'fix/regression-test',
     'fix/verification',
     'fix/routed-review',
@@ -814,6 +815,24 @@ test('conflict-resolution verification, Fast-packet validation and deep sites ne
       );
     }
   }
+});
+
+// Invariant: refactor's baseline run that decides `pre-existing` or `new` (issue #1132) is a
+// test-writer spawn of its own, marked at the attribution step, never a validator's.
+test('the refactor base-attribution site is a test-writer row marked in Phase 6', () => {
+  const site = spawnSites().find(({ id }) => id === 'refactor/base-attribution');
+  assert.ok(site, 'missing spawn site refactor/base-attribution');
+  assert.deepEqual(
+    site.clauses.map(({ role }) => role),
+    ['test-writer'],
+  );
+  assert.equal(site.downAllowed, false);
+  const refactor = readSource('tools/refactor.md');
+  const step = refactor.slice(
+    refactor.indexOf('### Phase 6'),
+    refactor.indexOf('<!-- spawn-site:refactor/base-attribution -->'),
+  );
+  assert.match(step, /attribute it first per "Base attribution"/);
 });
 
 // Maintainer decision 2026-11-09: orchestration runs at `standard`, and every code change the gate

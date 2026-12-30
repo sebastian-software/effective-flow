@@ -12,7 +12,8 @@ run uses it, by its declared invocation, over the changed paths, and records eac
 unsupported as `not covered (targeted)`, left to the full-suite point; with none declared, select
 the affected tests yourself. Neither falls back to a whole-suite command. A dependency workflow's
 per-group run over a closed-list manifest or lockfile change is that group's full-suite point and
-uses no rerun slot.
+uses no rerun slot. Under an effective `quick` of `candidate-validation` the point starts no local
+suite: the first slot stays unused until a switch to `full`, and that is not condition (a) below.
 
 **Rerun rule (orchestrator only).** A candidate gets at most one second full run. Only the owning
 orchestrator decides it, never a validator, and only while its second slot is unused, with no

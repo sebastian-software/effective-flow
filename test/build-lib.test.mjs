@@ -4174,6 +4174,15 @@ test('Autopilot spawn coverage follows tool edges and lazy includes and rejects 
   );
 });
 
+// Invariant: `autopilot` reaches refactor's base-attribution worker through apply-issues, so the
+// closed list of reachable spawn sites must classify it, or the build fails (issue #1132).
+test("the Autopilot closure classifies refactor's base-attribution site", () => {
+  const sources = [
+    { context: 'tools/autopilot.md', text: '<!-- spawn-site:refactor/base-attribution -->' },
+  ];
+  assert.doesNotThrow(() => assertAutopilotSpawnRoutes(sources, []));
+});
+
 test('renderBody adds the portable bootstrap for a profile-only worker reference', () => {
   const rendered = renderBody('{{AGENT_PROFILE:nodejs-implementer:fast}}\n', {
     ...profileRefConfig,

@@ -97,6 +97,17 @@ combined gate that contains the excluded command by its remaining established su
 those cannot run separately, run `full` and report why. Where the scope names several excluded test
 commands, as the caller's detection `data.testCommands` does, this holds for each.
 
+A **candidate scope** (`Validation scope: candidate-quick`) from the `build`, `fix` or `refactor`
+workflow is the third CI-backed quick scope, with its own fallback: never run `full` yourself. Skip
+each command of `Excluded commands:`, by normalized script identity, as
+`SKIPPED (left to pull request CI)`, and never list one in `Deferred commands:`. Run every other
+established check at repository-native breadth, a combined gate containing an excluded command
+through its other parts, plus the tests the handed paths affect and those named by identity; under
+`Affected tests: none` run neither of these. Report each path the targeted selector does not support
+as `not covered (targeted)`, and with no affected test the test surface as
+`SKIPPED (no affected test; left to pull request CI)`. Where the suite cannot be separated from other
+checks, run neither and return `SKIPPED (suite not separable: <command>)`; the caller decides.
+
 **On an environment signature, report the check and its diagnostic; no suite split, no base
 comparison, no rerun.** This rule applies only when the handoff hands it; report a signature in
 the owner's result states with its class.

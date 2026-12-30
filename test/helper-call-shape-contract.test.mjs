@@ -54,8 +54,8 @@ const includesLazily = (text, name) =>
 const fragment = readFileSync(join(SOURCE_DIR, 'shared', `${FRAGMENT}.md`), 'utf8');
 
 // The literal shape per helper, with exactly the argv the helper accepts: `config-resolve.mjs`
-// takes `resolve`, `no-ci-policy`, `conflict-validation` or `review-fix-validation`
-// (CONFIG_RESOLVE_OPERATIONS), and
+// takes `resolve`, `no-ci-policy`, `conflict-validation`, `review-fix-validation` or
+// `candidate-validation` (CONFIG_RESOLVE_OPERATIONS), and
 // `conflict-validation.mjs` one of CONFLICT_VALIDATION_OPERATIONS, `tool-name-suggest.mjs` only
 // `suggest`, `structure-gate.mjs` only `preflight`, and `merge-gate-handoff.mjs` `build` or
 // `validate` (MERGE_GATE_HANDOFF_OPERATIONS). A state-helper group may be hyphenated
@@ -64,7 +64,7 @@ const SHAPES = {
   'effective-flow-state':
     /^node <skill-root>\/scripts\/effective-flow-state\.mjs (?:<group> <operation>|[a-z]+(?:-[a-z]+)* [a-z-]+|merge-gate run-record (?:append|read|delete|prune)) <<< '.*'$/,
   'config-resolve':
-    /^node <skill-root>\/scripts\/config-resolve\.mjs (?:resolve|no-ci-policy|conflict-validation|review-fix-validation) <<< '.*'$/,
+    /^node <skill-root>\/scripts\/config-resolve\.mjs (?:resolve|no-ci-policy|conflict-validation|review-fix-validation|candidate-validation) <<< '.*'$/,
   'remote-tracker':
     /^node <skill-root>\/scripts\/remote-tracker\.mjs (?:<operation>|[a-z-]+)(?: --apply)? <<< '.*'$/,
   'conflict-validation':

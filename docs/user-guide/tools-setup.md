@@ -217,7 +217,7 @@ route to take and still offers the remaining changes:
 
 `/effective-flow setup status` diagnoses the setup of the current checkout and changes nothing. It
 asks no question, writes no file, changes neither Git state nor `.effective-flow/`, and offers no inline
-fix; a non-interactive run produces the same report. The report has seven sections:
+fix; a non-interactive run produces the same report. The report has eight sections:
 
 - **Configuration:** where the configuration comes from (the project-setup ADR or the hidden local
   file) and its visibility, or that the project is not set up yet; every problem the configuration
@@ -261,6 +261,13 @@ fix; a non-interactive run produces the same report. The report has seven sectio
   same CI detection and shown in the same form, with the extra condition that the detected jobs must be
   required checks of the base branch. Accepting it is the Targeted request
   `/effective-flow setup set iterate.reviewFixValidation to quick`.
+- **Candidate validation:** the same offer for
+  [`validation.candidateMode: quick`](configuration.md#candidate-validation-validationcandidatemode).
+  It is decided from its own CI detection, which also accepts sharded CI and needs a test job that
+  runs when a pull request is opened, and is made only while
+  `delivery.completion` is `pr`. The offer names the pull-request and required-check conditions and
+  the trade-off. Accepting it is the Targeted request
+  `/effective-flow setup set validation.candidateMode to quick`.
 
 Every problem comes with the setup form that would fix it, such as `/effective-flow setup` or
 `/effective-flow setup hidden`, or with the manual step when setup cannot fix it; a missing domain
@@ -285,7 +292,7 @@ for each non-destructive operation of the runtime-state helper (`lock acquire`, 
 `planning-claim key`, `planning-claim acquire`, `planning-claim release`, `planning-claim list`,
 `command-run eligibility`, `command-run register`, `command-run attach`, `command-run complete`,
 `command-run release`, `command-run show`, `command-run list`, `pr-wake list`, `pr-watch qualification`),
-one each for `config-resolve` (`resolve`, `no-ci-policy`, `conflict-validation` and `review-fix-validation`), one for each of the remote tracker's read-only operations:
+one each for `config-resolve` (`resolve`, `no-ci-policy`, `conflict-validation`, `review-fix-validation` and `candidate-validation`), one for each of the remote tracker's read-only operations:
 its forge reads, its pure local computations and `thread-ledger-lookup` (`pr-acceptance-sources` also
 writes its private review snapshot, two no-clobber files below `.effective-flow/`, never the forge; `pr-wake-wait` writes one digest-only wake result below `.effective-flow/pr-wake/`, which `pr-wake-result` removes once it matched its wait), and one each for
 `conflict-validation` (`ci-detect`, `ci-integrity`, `ci-evidence-match` and `quick-marker-scan`), which only read, one for the router's `tool-name-suggest.mjs suggest`, which only reads, one for `structure-gate.mjs preflight`, the read-only check every gated tool runs first, and one each for the read-only `overview.mjs` operations `collect`, `next-step` and `render-html`. `worktree resume-check`, `worktree path-resolve`, `worktree reuse-facts` and
@@ -301,7 +308,7 @@ alone without an existing configuration. The rules go into the untracked
 installation. Setup shows a preview of the change and writes it only after your explicit
 confirmation; if the file is not ignored, it asks whether to add it to `.gitignore` (in hidden
 mode or in a linked worktree, to `info/exclude`, so the main checkout's `.gitignore` stays untouched)
-and adds the line only after your yes. Destructive operations such as `lock break`, `worktree remove`, `cleanup apply`, `command-run prune`, `merge-gate prune-temporary` and `pr-wake prune` never get a rule. In all, the step writes 131 rules.
+and adds the line only after your yes. Destructive operations such as `lock break`, `worktree remove`, `cleanup apply`, `command-run prune`, `merge-gate prune-temporary` and `pr-wake prune` never get a rule. In all, the step writes 134 rules.
 
 A `merge-gate` run deletes its own temporary files (wisdom file, repair checkpoint, handoff and round delegation files) through the `merge-gate delete-temporary` helper operation, on every host. Claude Code gets an allow rule for it. An installation on Claude Code that was set up earlier lacks this rule: run `/effective-flow setup allowlist` once so that these deletions no longer prompt. Without the rule, Claude Code asks for each call.
 
@@ -567,6 +574,12 @@ Guided's advanced settings also ask **Block 11 (`validation`)**: `validation.cap
 is accepted; other input asks again or keeps the default. A Targeted request reaches it as well, for
 example `/effective-flow setup set validation.capacityWaitBudgetMinutes to 30`. Semantics:
 [Configuration](configuration.md#block-validation).
+
+The same block asks `validation.candidateMode` (`full`, the default, or `quick`) and names the
+trade-off, the base-branch rule and the required-check condition. A Targeted request sets it too,
+for example `/effective-flow setup set validation.candidateMode to quick`. The Guided summary shows
+a matching proposal as a hint. Semantics:
+[Candidate validation](configuration.md#candidate-validation-validationcandidatemode).
 
 ### Fast pilot block
 

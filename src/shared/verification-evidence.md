@@ -36,6 +36,10 @@ below, no other key:
   `not-run`, with the reason as `limitation`; a full suite `not executed (time)` under
   `full-suite-limits` is `unavailable`, with `not executed (time)` and its prerequisite id
   (`wall-clock` or `host-timeout`) as `limitation`;
+- under an effective `quick` of `candidate-validation`, for `build`, `fix` and `refactor`: the full
+  suite is `skipped`, provenance `not-run`, with
+  `full suite not run locally; left to pull request CI` as `limitation`, ahead of every full-suite
+  mapping below, and each affected-tests run is mapped by its own command, marked `(targeted)`;
 - a failure proven unchanged by a comparison this run executed against the diff-baseline
   `baselineTree` (refactor's Phase 2 baseline): `baseline-failure`, provenance `baseline-compared`,
   with `comparison` `{"base": "<diff-baseline baselineTree>", "unchanged": true}`; without such a

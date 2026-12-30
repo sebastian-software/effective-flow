@@ -2520,6 +2520,7 @@ test('the Targeted setup fragment loads each owning fragment only for the keys i
       'mergeGate.*',
       'executionProfiles.fast.enabled',
       'validation.capacityWaitBudgetMinutes',
+      'validation.candidateMode',
     ],
   );
   const owned = { core: [], block: [], pilot: [] };
@@ -35522,6 +35523,7 @@ test('a possibly applied PR comment write is re-read on its own target and never
 // the scan finds every source that names `path-resolve`, runs `git worktree add` or says it creates
 // a worktree, so a new creation site without the pointer fails unless it is a listed non-site.
 const WORKTREE_PATH_SITES = Object.freeze([
+  'src/shared/candidate-validation-refactor.md',
   'src/shared/worktree-integration.md',
   'src/shared/plan-publication.md',
   'src/shared/plan-pr-continuation.md',

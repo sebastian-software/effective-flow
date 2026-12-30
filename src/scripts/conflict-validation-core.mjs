@@ -1,18 +1,25 @@
-// Conflict validation: the deterministic evidence behind merge-gate's CI-backed `quick` validation of
-// a conflict-resolution commit.
+// Conflict validation: the deterministic evidence behind the CI-backed `quick` validation of a
+// merge-gate conflict-resolution commit, a review-fix round and a `build`, `fix` or `refactor`
+// candidate.
 //
 // - `ci-detect` reads `.github/workflows/` of the commit of `refs/remotes/origin/<baseRef>`, or of
 //   the pinned `commit` when one is given, and reports the test jobs that run the repository's
 //   manifest test command unconditionally on every pull request to the base, with the static set of
 //   job instances such a run produces, on the tree of the pull request's single default checkout:
 //   any earlier step outside a short allowlist of steps proven to leave that tree unchanged leaves
-//   the job undetected.
+//   the job undetected. With `conflict: true` or `sharded: true` it also accepts the reviewed sharded
+//   contract and then reports `sharded: true`. `sharded: true` asks for a candidate whose pull
+//   request does not exist yet, so an explicit `types` filter must then also list `opened`
+//   (`types-without-opened`), whether or not the workflow is sharded.
 // - `ci-integrity` compares the workflow directories (`.github/workflows/`, `.forgejo/workflows/`,
 //   `.gitea/workflows/`), every local reusable workflow or composite action they reference
 //   (`uses: ./…`) and the root manifests that define the test commands between that commit and a
-//   given tree: a commit or tree object id, or the staged index (`index`).
-// - `ci-evidence-match` is pure: it matches identity-carrying `pr-status-read` check entries against
-//   a `ci-detect` result for one verified head.
+//   given tree: a commit or tree object id, or the staged index (`index`). The tree may live in a
+//   private object directory such as the diff-baseline one (`objectDirectory`, with the real store
+//   as alternate).
+// - `ci-evidence-match` is pure: it matches identity-carrying `pr-status-read` or
+//   `commit-checks-read` check entries against a `ci-detect` result for one verified head and one
+//   workflow `event` (`pull_request` by default, or `push`).
 // - `quick-marker-scan` lists the commits between the merge base of that base commit and a given head
 //   whose message carries the `Effective-Flow-Conflict-Validation: quick` trailer.
 //
@@ -29,6 +36,7 @@
 // optional locks, lazy fetch and replace objects disabled. Nothing is fetched or written; no
 // `write-tree`.
 
+import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 import {
@@ -578,6 +586,7 @@ export const DETECTION_REASONS = Object.freeze([
   'base-not-in-branches',
   'base-in-branches-ignore',
   'types-without-synchronize',
+  'types-without-opened',
   'unknown-trigger-filter',
   'no-jobs',
   'invalid-defaults',
@@ -655,8 +664,9 @@ function listOfStrings(value) {
   return null;
 }
 
-// Whether the workflow runs on every `pull_request` push to `base`.
-export function evaluateTrigger(on, base) {
+// Whether the workflow runs on every `pull_request` push to `base`, and with `requireOpened` also
+// when the pull request is opened.
+export function evaluateTrigger(on, base, { requireOpened = false } = {}) {
   const reasons = [];
   let filters;
   if (typeof on === 'string') {
@@ -698,6 +708,7 @@ export function evaluateTrigger(on, base) {
     if (filters.has('types')) {
       const list = listOfStrings(filters.get('types'));
       if (!list || !list.includes('synchronize')) reasons.push('types-without-synchronize');
+      if (requireOpened && list && !list.includes('opened')) reasons.push('types-without-opened');
     }
   }
   return { event: 'pull_request', base, triggers: reasons.length === 0, reasons: unique(reasons) };
@@ -1349,8 +1360,13 @@ function detectShardJobs(jobs, commands, defaults) {
 }
 
 // Evaluates one parsed or unparsable workflow file. `text` is the blob text of `workflowPath`;
-// `commands` comes from `manifestTestCommands`; `base` is the pull request's base branch.
-export function evaluateWorkflow(workflowPath, text, { commands, base, sharded = false }) {
+// `commands` comes from `manifestTestCommands`; `base` is the pull request's base branch;
+// `sharded` allows the sharded contract; `requireOpened` as in `evaluateTrigger`.
+export function evaluateWorkflow(
+  workflowPath,
+  text,
+  { commands, base, sharded = false, requireOpened = false },
+) {
   const workflow = {
     path: workflowPath,
     status: 'undetected',
@@ -1368,7 +1384,7 @@ export function evaluateWorkflow(workflowPath, text, { commands, base, sharded =
     workflow.unparsable = { reason: error.reason, line: error.line };
     return workflow;
   }
-  workflow.trigger = evaluateTrigger(document.get('on'), base);
+  workflow.trigger = evaluateTrigger(document.get('on'), base, { requireOpened });
   workflow.reasons.push(...workflow.trigger.reasons);
   const shell = runDefault(document, 'shell');
   const directory = runDefault(document, 'working-directory');
@@ -1471,6 +1487,43 @@ async function gitOutput(context, cwd, args, absentStatus = null) {
 
 function gitFailed(message) {
   fail('GIT_FAILED', message);
+}
+
+async function canonicalDirectory(value) {
+  try {
+    const canonical = await realpath(value);
+    if ((await stat(canonical)).isDirectory()) return canonical;
+  } catch {
+    // Reported by the caller without the filesystem detail.
+  }
+  return null;
+}
+
+// The context whose Git calls read `objectDirectory` first and the repository's real object store
+// as its alternate. The calls stay read-only, so nothing is ever written to the private directory.
+async function withObjectDirectory(context, cwd, value) {
+  const objectDirectory = await canonicalDirectory(value);
+  if (objectDirectory === null) {
+    fail('INVALID_INPUT', 'objectDirectory is not an existing directory', {
+      field: 'objectDirectory',
+    });
+  }
+  const output = await gitOutput(context, cwd, [
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-path',
+    'objects',
+  ]);
+  const realStore = await canonicalDirectory(output.replace(/\n$/, ''));
+  if (realStore === null) gitFailed('cannot resolve the repository object directory');
+  return {
+    ...context,
+    env: {
+      ...context.env,
+      GIT_OBJECT_DIRECTORY: objectDirectory,
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: realStore,
+    },
+  };
 }
 
 // The commit of `refs/remotes/origin/<baseRef>`, or null when that exact ref does not exist;
@@ -1625,9 +1678,9 @@ function indexReader(context, cwd) {
 // Input validation
 
 const INPUT_KEYS = Object.freeze({
-  'ci-detect': Object.freeze(['cwd', 'baseRef', 'base', 'commit', 'conflict']),
-  'ci-integrity': Object.freeze(['cwd', 'baseRef', 'commit', 'tree', 'sharded']),
-  'ci-evidence-match': Object.freeze(['detection', 'checks', 'headSha']),
+  'ci-detect': Object.freeze(['cwd', 'baseRef', 'base', 'commit', 'conflict', 'sharded']),
+  'ci-integrity': Object.freeze(['cwd', 'baseRef', 'commit', 'tree', 'sharded', 'objectDirectory']),
+  'ci-evidence-match': Object.freeze(['detection', 'checks', 'headSha', 'event']),
   'quick-marker-scan': Object.freeze(['cwd', 'baseRef', 'headSha']),
 });
 
@@ -1642,10 +1695,19 @@ function validateKeys(operation, input) {
   }
 }
 
-function validateCwd(cwd) {
-  if (typeof cwd !== 'string' || cwd === '' || !path.isAbsolute(cwd) || cwd.includes('\0')) {
-    fail('INVALID_INPUT', 'cwd must be an absolute path', { field: 'cwd' });
+function validateAbsolutePath(value, field) {
+  if (
+    typeof value !== 'string' ||
+    value === '' ||
+    !path.isAbsolute(value) ||
+    value.includes('\0')
+  ) {
+    fail('INVALID_INPUT', `${field} must be an absolute path`, { field });
   }
+}
+
+function validateCwd(cwd) {
+  validateAbsolutePath(cwd, 'cwd');
 }
 
 function validateBranch(value, field) {
@@ -1684,6 +1746,12 @@ const SHARD_RUNNER_BLOBS = new Map([
   ['scripts/test-capabilities.mjs', 'eb347c682142bdf4a523a0841b66d7a069e28e83'],
 ]);
 const SHARD_INPUTS = [...SHARD_RUNNER_BLOBS.keys(), 'scripts/shard-weights.json', 'package.json'];
+// The root `test` scripts whose population the shards are proven to cover. The text without a
+// concurrency bound stays, because open pull requests may hold `quick` commits made under it.
+const SHARD_TEST_SCRIPTS = Object.freeze([
+  'node scripts/test-capabilities.mjs && node --test',
+  'node scripts/test-capabilities.mjs && node --test --test-concurrency=4',
+]);
 
 function shardCheckoutSupported(entries) {
   return (
@@ -1716,7 +1784,7 @@ async function shardCoverageSupported(reader, manifestText) {
     return false;
   }
   if (
-    manifest?.scripts?.test !== 'node scripts/test-capabilities.mjs && node --test' ||
+    !SHARD_TEST_SCRIPTS.includes(manifest?.scripts?.test) ||
     manifest.scripts['test:shard'] !==
       'node scripts/test-capabilities.mjs && node scripts/shard-tests.mjs' ||
     Object.hasOwn(manifest, 'workspaces')
@@ -1739,6 +1807,9 @@ export async function detectCi(input, deps = {}) {
   validateBranch(input.baseRef, 'baseRef');
   if (input.base !== undefined) validateBranch(input.base, 'base');
   validateCommit(input.commit);
+  if (input.sharded !== undefined && typeof input.sharded !== 'boolean') {
+    fail('INVALID_INPUT', 'sharded must be a boolean', { field: 'sharded' });
+  }
   const base = input.base ?? input.baseRef;
   const context = makeContext(deps);
   const result = {
@@ -1762,8 +1833,11 @@ export async function detectCi(input, deps = {}) {
   const reader = treeReader(context, input.cwd, commit);
   const manifests = await readRootManifests(reader);
   const commands = manifestTestCommands(manifests);
+  // Only a candidate asks with `sharded`; its workflow run starts with the opened pull request.
+  const requireOpened = input.sharded === true;
   const sharded =
-    input.conflict === true && (await shardCoverageSupported(reader, manifests['package.json']));
+    (input.conflict === true || input.sharded === true) &&
+    (await shardCoverageSupported(reader, manifests['package.json']));
   result.manifest.commands = commands.map(({ normalized, forms, source }) => ({
     normalized,
     forms,
@@ -1813,7 +1887,9 @@ export async function detectCi(input, deps = {}) {
         });
         continue;
       }
-      result.workflows.push(evaluateWorkflow(workflowPath, text, { commands, base, sharded }));
+      result.workflows.push(
+        evaluateWorkflow(workflowPath, text, { commands, base, sharded, requireOpened }),
+      );
     }
   }
 
@@ -1970,7 +2046,11 @@ export async function checkIntegrity(input, deps = {}) {
   if (tree !== INDEX_TREE && !(typeof tree === 'string' && OBJECT_ID.test(tree))) {
     fail('INVALID_INPUT', `tree must be a full object id or ${INDEX_TREE}`, { field: 'tree' });
   }
-  const context = makeContext(deps);
+  let context = makeContext(deps);
+  if (input.objectDirectory !== undefined) {
+    validateAbsolutePath(input.objectDirectory, 'objectDirectory');
+    context = await withObjectDirectory(context, input.cwd, input.objectDirectory);
+  }
   const result = {
     status: 'missing',
     reason: null,
@@ -2122,6 +2202,9 @@ export async function checkIntegrity(input, deps = {}) {
 
 export const EVIDENCE_APP_SLUG = 'github-actions';
 export const EVIDENCE_EVENT = 'pull_request';
+// The values of the optional `event` input; EVIDENCE_EVENT is the default. `push` proves the tree of
+// one base-branch commit and is never evidence for a pull request head.
+export const EVIDENCE_EVENTS = Object.freeze([EVIDENCE_EVENT, 'push']);
 export const EVIDENCE_TYPENAME = 'CheckRun';
 
 // Per-instance outcomes, in the order they are checked, then the job-level `no-instances`.
@@ -2147,19 +2230,20 @@ export const EVIDENCE_NOT_YET_REASONS = Object.freeze(['missing', 'pending']);
 const EVIDENCE_IDENTITY = Object.freeze([
   ['not-check-run', (entry) => entry.typename === EVIDENCE_TYPENAME],
   ['wrong-app', (entry) => entry.appSlug === EVIDENCE_APP_SLUG],
-  ['wrong-event', (entry) => entry.event === EVIDENCE_EVENT],
-  ['wrong-workflow', (entry, job) => entry.workflowPath === job.workflowPath],
-  ['wrong-head', (entry, job, headSha) => entry.headSha === headSha],
+  ['wrong-event', (entry, { event }) => entry.event === event],
+  ['wrong-workflow', (entry, { job }) => entry.workflowPath === job.workflowPath],
+  ['wrong-head', (entry, { headSha }) => entry.headSha === headSha],
 ]);
 
 // The values of a `missing` instance's `closestMismatch`: the first identity field the closest
-// same-named entry fails. It is detail only and never a reason: a same-named push run, status
-// context or other app's check is another check, and the job's own run may still appear.
+// same-named entry fails. It is detail only and never a reason: a same-named run of another event,
+// status context or other app's check is another check, and the job's own run may still appear.
 export const EVIDENCE_MISMATCHES = Object.freeze(EVIDENCE_IDENTITY.map(([mismatch]) => mismatch));
 
-// The index of the first identity field `entry` fails, or -1 when it is this job's check run.
-function identityMismatch(entry, job, headSha) {
-  return EVIDENCE_IDENTITY.findIndex(([, matches]) => !matches(entry, job, headSha));
+// The index of the first identity field `entry` fails, or -1 when it is the check run that
+// `expected` (`{ job, headSha, event }`) names.
+function identityMismatch(entry, expected) {
+  return EVIDENCE_IDENTITY.findIndex(([, matches]) => !matches(entry, expected));
 }
 
 function validateDetection(detection) {
@@ -2210,18 +2294,18 @@ function validateDetection(detection) {
 }
 
 // `group` holds every entry named like the instance. Only entries carrying the job's full identity
-// can be its check run; a same-named push run, status context or other app's check is another check
-// and only explains a miss. Without such an entry the instance is `missing`, a not-yet outcome: the
-// job's own `pull_request` run may still appear. `closestMismatch` names the first identity field
+// can be its check run; a same-named run of another event, status context or other app's check is
+// another check and only explains a miss. Without such an entry the instance is `missing`, a not-yet
+// outcome: the job's own run may still appear. `closestMismatch` names the first identity field
 // the closest same-named entry fails, or is null when no entry carries the name.
-function instanceOutcome(group, job, headSha) {
-  const matching = group.filter((entry) => identityMismatch(entry, job, headSha) === -1);
+function instanceOutcome(group, expected) {
+  const matching = group.filter((entry) => identityMismatch(entry, expected) === -1);
   // pr-status-read already collapsed superseded re-runs; two entries left with the job's full
   // identity are two distinct checks, and neither says which one this job is.
   if (matching.length > 1) return { outcome: 'ambiguous' };
   if (matching.length === 0) {
     if (group.length === 0) return { outcome: 'missing', closestMismatch: null };
-    const closest = Math.max(...group.map((entry) => identityMismatch(entry, job, headSha)));
+    const closest = Math.max(...group.map((entry) => identityMismatch(entry, expected)));
     return { outcome: 'missing', closestMismatch: EVIDENCE_IDENTITY[closest][0] };
   }
   const [entry] = matching;
@@ -2237,7 +2321,7 @@ function instanceOutcome(group, job, headSha) {
 
 // Evidence holds only when every detected job has its complete, non-empty expected instance set
 // among the entries, each one a completed `CheckRun` of the `github-actions` app for a
-// `pull_request` run of the detected workflow file on `headSha`, concluded exactly
+// run of the expected `event` of the detected workflow file on `headSha`, concluded exactly
 // `SUCCESS`. `SKIPPED`, `NEUTRAL`, a missing instance and an ambiguous name are no evidence; a
 // detection that expects one workflow path and instance name twice is invalid input.
 // `data.reason` is `missing` or `pending` (EVIDENCE_NOT_YET_REASONS) only while nothing failed
@@ -2248,8 +2332,11 @@ function instanceOutcome(group, job, headSha) {
 // `missing` (null otherwise).
 export function matchEvidence(input) {
   validateKeys('ci-evidence-match', input);
-  const { detection, checks, headSha } = input;
+  const { detection, checks, headSha, event = EVIDENCE_EVENT } = input;
   validateDetection(detection);
+  if (!EVIDENCE_EVENTS.includes(event)) {
+    fail('INVALID_INPUT', `event must be one of ${EVIDENCE_EVENTS.join(', ')}`, { field: 'event' });
+  }
   if (typeof headSha !== 'string' || !OBJECT_ID.test(headSha)) {
     fail('INVALID_INPUT', 'headSha must be a full lowercase object id', {
       field: 'headSha',
@@ -2286,8 +2373,7 @@ export function matchEvidence(input) {
     const instances = job.expectedInstances.map((name) => {
       const outcome = instanceOutcome(
         checks.filter((entry) => entry.name === name),
-        job,
-        headSha,
+        { job, headSha, event },
       );
       if (outcome.outcome !== 'complete') record(outcome.outcome);
       if (outcome.closestMismatch) firstMismatch ??= outcome.closestMismatch;
@@ -2302,7 +2388,9 @@ export function matchEvidence(input) {
   if (result.evidence && detection.sharded === true) {
     const current = detection.detectedJobs.flatMap((job) =>
       job.expectedInstances.map((name) =>
-        checks.find((entry) => entry.name === name && identityMismatch(entry, job, headSha) === -1),
+        checks.find(
+          (entry) => entry.name === name && identityMismatch(entry, { job, headSha, event }) === -1,
+        ),
       ),
     );
     const runId = current[0]?.workflowRunId;

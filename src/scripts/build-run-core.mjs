@@ -524,8 +524,10 @@ const RECEIPT_FIELDS = [
   'manifest',
 ];
 const ACCEPTANCE_GATES = ['independent-review', 'final-validation'];
-// An environment-limited validation is provisional evidence: only a recorded PR lane accepts it.
+// A validation without a full suite, limited by the environment or left to pull request CI, is
+// provisional evidence: only a recorded PR lane accepts it.
 const LIMITABLE_GATES = ['validation', 'final-validation'];
+const PR_LANE_OUTCOMES = ['limited', 'deferred-ci'];
 const LANES = ['pr', 'merge', 'branch', 'in-place-no-delivery'];
 // The fixed completion options of `worktree-integration` (label or encoded value) a lane reply maps from.
 const LANE_ANSWERS = Object.freeze({
@@ -546,6 +548,16 @@ const LANE_KEYWORDS = Object.freeze({
 const PREREQUISITE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export function limitationText(prerequisite) {
   return `no local full-suite evidence (environment: ${prerequisite})`;
+}
+export const CI_DEFERRAL_TEXT = 'full suite not run locally; left to pull request CI';
+// Every fact the terminal conclusion must state for a validation receipt; none for a full one.
+function validationDisclosures(receipt) {
+  return [
+    ...(receipt.outcome === 'limited' ? [limitationText(receipt.prerequisite)] : []),
+    ...(receipt.outcome === 'deferred-ci' || receipt.fullSuite === 'deferred-ci'
+      ? [CI_DEFERRAL_TEXT]
+      : []),
+  ];
 }
 const POST_HANDOFF_GATES = [
   'delivery',
@@ -1115,9 +1127,9 @@ async function dataRead(context, ref) {
 async function gateReceipt(context, ref) {
   const value = await readRecord(context, ref);
   refuseRemoteValidation(value);
-  exact(value, RECEIPT_FIELDS, ['retainedOwnership', 'prerequisite']);
+  exact(value, RECEIPT_FIELDS, ['retainedOwnership', 'prerequisite', 'fullSuite']);
   one(value.gate, REQUIRED_GATES);
-  gateOutcome(value.gate, value.outcome, value.prerequisite);
+  gateOutcome(value);
   text(value.reason);
   snapshotShape(value.snapshot);
   if (!Array.isArray(value.evidence) || value.evidence.length === 0)
@@ -1134,15 +1146,20 @@ async function gateReceipt(context, ref) {
   }
   return value;
 }
-function gateOutcome(gate, outcome, prerequisite) {
-  one(outcome, ['passed', 'not-applicable', 'limited']);
+function gateOutcome({ gate, outcome, prerequisite, fullSuite }) {
+  one(outcome, ['passed', 'not-applicable', 'limited', 'deferred-ci']);
   if (outcome === 'not-applicable' && !['delivery', 'pilot-finalization'].includes(gate))
     fail('INCOMPLETE_GATES', 'required gate cannot be waived');
+  if (outcome === 'deferred-ci' && !LIMITABLE_GATES.includes(gate))
+    fail('INCOMPLETE_GATES', 'only a validation gate can leave its full suite to CI');
   if (outcome !== 'limited') {
     if (prerequisite !== undefined)
       fail('INVALID_PAYLOAD', 'only a limited validation names a prerequisite');
+    if (fullSuite !== undefined)
+      fail('INVALID_PAYLOAD', 'only a limited validation states its full suite separately');
     return;
   }
+  if (fullSuite !== undefined) one(fullSuite, ['deferred-ci']);
   if (!LIMITABLE_GATES.includes(gate))
     fail('INCOMPLETE_GATES', 'only a validation gate can record limited evidence');
   if (typeof prerequisite !== 'string' || !PREREQUISITE.test(prerequisite))
@@ -1155,10 +1172,10 @@ async function laneRecord(context) {
   one(value.lane, LANES);
   return value;
 }
-// `passed` always counts; `limited` counts only once Phase 7 recorded the PR lane.
+// `passed` always counts; `limited` and `deferred-ci` count only once Phase 7 recorded the PR lane.
 async function acceptedOutcome(context, receipt) {
   if (receipt.outcome === 'passed') return true;
-  return receipt.outcome === 'limited' && (await laneRecord(context))?.lane === 'pr';
+  return PR_LANE_OUTCOMES.includes(receipt.outcome) && (await laneRecord(context))?.lane === 'pr';
 }
 async function assertCompleted(context, completed, refs, current, proof = context.completionProof) {
   const proven = new Set();
@@ -1435,6 +1452,7 @@ async function replyAuthority(context, value) {
 }
 // A lane reply answers the Phase 7 question: its checkpoint already held the limited
 // final-validation receipt for the same content, and its answer is the fixed option of this lane.
+// A `deferred-ci` receipt opens no such question: that mode needs its PR lane proven beforehand.
 async function laneReplyAuthority(context, value, lane) {
   await replyAuthority(context, value);
   const reply = await readRecord(context, value.reply);
@@ -2181,8 +2199,8 @@ async function prepareCompletion(context, input) {
   const seen = new Set();
   for (const ref of input.gates) {
     const gate = await gateReceipt(context, ref);
-    if (gate.outcome === 'limited' && !(await acceptedOutcome(context, gate)))
-      fail('INCOMPLETE_GATES', 'limited final validation needs a recorded pr lane');
+    if (PR_LANE_OUTCOMES.includes(gate.outcome) && !(await acceptedOutcome(context, gate)))
+      fail('INCOMPLETE_GATES', `${gate.outcome} final validation needs a recorded pr lane`);
     if (
       !ACCEPTANCE_GATES.includes(gate.gate) ||
       seen.has(gate.gate) ||
@@ -3727,7 +3745,7 @@ async function validateTerminalValue(context, value) {
   const seen = new Set();
   const receipts = [];
   for (const ref of value.gates) receipts.push(await gateReceipt(context, ref));
-  // A fully passing final validation supersedes a provisional Phase 5 limited validation.
+  // A passing final validation supersedes a provisional Phase 5 limited or CI-deferred validation.
   const finalPassed = receipts.some(
     (receipt) => receipt.gate === 'final-validation' && receipt.outcome === 'passed',
   );
@@ -3766,11 +3784,17 @@ async function validateTerminalValue(context, value) {
       (value.pilotStatus === 'not-applicable') !== (receipt.outcome === 'not-applicable')
     )
       fail('INCOMPLETE_GATES', 'pilot outcome contradicts finalization receipt');
-    if (receipt.outcome === 'limited' && !(receipt.gate === 'validation' && finalPassed)) {
+    if (
+      PR_LANE_OUTCOMES.includes(receipt.outcome) &&
+      !(receipt.gate === 'validation' && finalPassed)
+    ) {
       if (value.status === 'DONE' && !(await acceptedOutcome(context, receipt)))
-        fail('INCOMPLETE_GATES', 'limited validation completes only on a recorded pr lane');
-      if (!value.conclusion.includes(limitationText(receipt.prerequisite)))
-        fail('MISSING_EVIDENCE', 'the conclusion must disclose the limited validation');
+        fail(
+          'INCOMPLETE_GATES',
+          `${receipt.outcome} validation completes only on a recorded pr lane`,
+        );
+      if (!validationDisclosures(receipt).every((fact) => value.conclusion.includes(fact)))
+        fail('MISSING_EVIDENCE', `the conclusion must disclose the ${receipt.outcome} validation`);
     }
   }
   if (value.status === 'DONE' && REQUIRED_GATES.some((gate) => !seen.has(gate)))
@@ -4101,7 +4125,7 @@ async function operate(operation, input, context) {
     if (await outstanding(context))
       fail('OUTSTANDING_QUESTION', 'resume the trusted reply before completing gates');
     one(input.gate, REQUIRED_GATES);
-    gateOutcome(input.gate, input.outcome, input.prerequisite);
+    gateOutcome(input);
     text(input.reason);
     if (context.handoff && input.gate === 'pilot-finalization')
       await agent(context, input.agentHandle);
@@ -4154,6 +4178,7 @@ async function operate(operation, input, context) {
       gate: input.gate,
       outcome: input.outcome,
       ...(input.prerequisite === undefined ? {} : { prerequisite: input.prerequisite }),
+      ...(input.fullSuite === undefined ? {} : { fullSuite: input.fullSuite }),
       reason: retainedReason === undefined ? input.reason : `${input.reason} ${retainedReason}`,
       ...(retainedOwnership === undefined ? {} : { retainedOwnership }),
       snapshot: basis,
@@ -4175,7 +4200,7 @@ export async function executeOperation(operation, input, deps = {}) {
     input,
     [...COMMON, ...SCHEMAS[operation]],
     operation === 'receipt'
-      ? ['agentHandle', ...COMPLETION_PROOF_FIELDS, 'prerequisite']
+      ? ['agentHandle', ...COMPLETION_PROOF_FIELDS, 'prerequisite', 'fullSuite']
       : operation === 'seal-delivery'
         ? ['renewedGates', 'archivalRefusal', 'retainedFiles']
         : operation === 'authorize-execution'

@@ -1376,6 +1376,20 @@ as `host-timeout`. A check the environment refused to start for temporary lack o
 [`build-failure-attribution`](../../src/shared/build-failure-attribution.md) and
 [`environment-signature-classes`](../../src/shared/environment-signature-classes.md).
 
+With the opt-in `validation.candidateMode: quick`, the candidate of `build`, `fix` and `refactor` is
+validated by every check except the full suite, plus the affected tests, and the suite is left to
+pull-request CI. [`candidate-validation`](../../src/shared/candidate-validation.md) owns the
+conditions, one reason per `full` fallback, the integrity re-check on every later validation, the
+permanent switch back to `full` with the then still unused first full-suite slot, and the report
+wording; the workflows keep only their points of use. `refactor` takes its test baseline from a
+passed `push` run at the base commit and attributes a later affected-test failure at its own spawn
+site `refactor/base-attribution`
+([`candidate-validation-refactor`](../../src/shared/candidate-validation-refactor.md)). Issue runs
+of `apply` announce their pull request with `Delivery: pull-request <remote base ref>`, and a
+delegated build records `deferred-ci` receipts, accepted only on the PR lane. Such a candidate is
+never merged locally; the merge gate is unchanged, because the required check blocks the merge
+([ADR](../adr/merge-gate-conflict-validation.md)).
+
 Completion preserves the approved plan as the source text and applies a bounded status/archive/completion-section transformation only after the existing independent-review and final-validation receipts are bound by `prepare-completion`. `seal-delivery` proves the staged tree against that basis. A changed product byte requires the independent marked `code-validator` formatting-only proof with exact before/after digests, or renewed affected review and final-validation receipts; a plan-only completion transformation keeps the original gates. The explicit completion-transform marker is therefore a separate code-validator site, alongside the caller and nesting-probe sites.
 
 The same completion basis and exact current plan accompany user-gate continuation, preserving prepared product/index evidence without accepting stale validation results. The [snapshot contract](../../src/shared/build-run-contract.md#questions-and-same-agent-continuation) covers both unstaged file/directory replacements across the helper and build-context readers. A verified archival refusal can retain the plan at its original owning path, including an untracked original in a separately verified source checkout of the same repository. That source-only variant retains the actual bytes and origin in runtime state at handoff, without requiring plan publication or later access to the original source. The [build-run contract](../../src/shared/build-run-contract.md#preserve-acceptance-through-the-actual-completion-order) owns the refusal schema and its retained caller-observation route: retention binds the observation rather than authenticating a historical OS error, and DONE must disclose that the plan remains unarchived. Neither route grants new write or source-cleanup authority or replaces acceptance gates.
