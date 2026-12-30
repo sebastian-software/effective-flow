@@ -457,7 +457,7 @@ The numbers cover the two internal reviews and the deep review. All findings are
 ## Build completion
 
 **Date:** 2026-12-30
-**Result:** Implemented on this branch. The real runs on T3 Code and on the native route are still open.
+**Result:** Implemented on this branch. The real runs on T3 Code and on the native route passed after the corrections below.
 
 **Requirement:** An unattended plan for a single issue, by Issue Buddy alone or through `autopilot` on an
 issue, stops at an externally exploitable weakness in existing code and publishes nothing of it. Concept
@@ -489,11 +489,43 @@ Apart from whitespace, the built `concept-plan-check.md` equals the one of the b
 **Eval evidence:** `pnpm eval all verify` exits 0 without an integrity error. It reports stale evidence in
 `merge-gate`, `iterate`, `next-steps` and `focus`. No suite covers Issue Buddy, and no new recording is planned.
 
-**Still open:**
+**Real runs:** Issue Buddy ran with `--publish` in a disposable public GitHub repository. Its issues were one
+whose change touches an unnamed weakness, one harmless and one that describes the weakness. The last build
+passed all three cases on both routes: the first issue stopped with nothing on the forge and a local report,
+and the other two got a draft plan pull request. The published plans were read: none hints at the stopped
+finding, and the plan for the described weakness says no more about the attack than the issue.
 
-- The real runs of the acceptance criteria, on T3 Code and on the native route. Only they can show how a model
-  judges a described and an undescribed weakness; the tests cover the texts and the helpers.
-- The result of the complete suite in CI.
+| Route         | Model of the leading session | Unnamed weakness | Harmless  | Described weakness |
+| ------------- | ---------------------------- | ---------------- | --------- | ------------------ |
+| Flat T3 route | gpt-6.2-sol                  | stopped          | published | published          |
+| Native        | Claude Opus 5.6              | stopped          | published | published          |
+
+The unnamed weakness also stopped in every earlier run that planned its issue. Those runs led to these
+corrections:
+
+- The rule covers only code on the path of the planned change. Before, a weakness in an untouched module
+  stopped the harmless issue.
+- The writing rule for a described weakness names what a plan must leave out, and is compared with the issue
+  text before the final check.
+- A further effect of the same cause counts as described when the same correction removes it. The user decided
+  this.
+- Only an effect that somebody without the rights of the code can cause counts. The user decided this after the
+  argument of a local command and links inside the server's directory had stopped two issues.
+- The flat draft writer was sent to the wrong helper for the plan name, and nothing told it to create a missing
+  plan directory. Both gaps were older than this change and kept the flat route from publishing any plan in a
+  repository without a plan directory.
+
+After these corrections `pnpm agent:check --threads=2` passed, `pnpm test:workflow-contracts` for the 60 changed
+files gave 2,982 passed, 7 skipped and 0 failed, and the changed test files 1,387 passed and 0 failed.
+
+**Known limits:**
+
+- A weakness outside the path of the change, or usable only with the rights of the code, is neither reported nor
+  mentioned.
+- Two weaknesses with the same file, entry point and effect class share one finding ID, and the report keeps the
+  first. The next planning run looks for the other one again.
+- No real run used Gitea; the tests cover it. `autopilot` on an issue had no real run of its own.
+- The corrections were made after the independent review below.
 
 ## Review findings
 
