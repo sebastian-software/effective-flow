@@ -160,6 +160,12 @@ capacity under `capacity-refusal-retry`, not by cancellation, and `run-check` st
    result replaces the interrupted run's. The run keeps this line for its remaining checks. A further refusal starts the next hold.
 4. Drift, a failed call, a closed concept run or `HOLD_LIMIT` takes the capacity exit.
 
+**Refused before the gate.** A preparing step the gate needs, such as the runner's version check in a new
+checkout, can already be refused for capacity. That counts as the gate's own refusal: the same
+`Capacity wait:` window covers the step, and once it is spent the hold above follows at once. After a
+hold the one attempt starts with the refused step and goes on to the gate. Neither further retries nor
+a longer queue of the runner replaces the hold, whatever the runner's own instructions allow.
+
 The capacity exit is the workflow's own: the work is kept and nothing is published. `fix` and `docs`
 return `ABORT: waiting for capacity`, name the kept work and offer no automatic re-entry. The ledger
 closes with `no-pull-request` and `waitingFor: "capacity"`.
