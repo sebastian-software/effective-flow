@@ -13,6 +13,7 @@ import {
   FOLLOW_UP_SOURCE,
 } from '../src/scripts/concept-delivery-core.mjs';
 import { ADOPTIONS, ITERATE_ADOPTION } from '../src/scripts/effective-flow-state-worktree-core.mjs';
+import { planSectionsByMeaning } from '../src/scripts/plan-lint-core.mjs';
 
 // Contract tests of `iterate` on the pull request of a concept run: when its two fragments load, that no
 // decision changes without a person, which checks precede a commit and a push, and how a changed
@@ -41,6 +42,18 @@ function inOrder(text, parts, context) {
     assert.ok(next > at, `${context}: ${part} is missing or out of order`);
     at = next;
   }
+}
+
+// The numbered steps a changed requirement takes between the delegation's `DONE` and the review.
+function followUpSteps() {
+  const from = decisions.indexOf('**After `DONE`, before the review');
+  const to = decisions.indexOf('**A correction pass,**', from);
+  assert.ok(from !== -1 && to > from, 'missing the steps after `DONE`');
+  const [list] = decisions.slice(from, to).split('\n\nOne commit holds');
+  return list
+    .split(/^\d+\. /m)
+    .slice(1)
+    .map(prose);
 }
 
 const trigger = (name) =>
@@ -135,15 +148,24 @@ test('a changed requirement takes the follow-up plan in its fixed order', () => 
       '**Offer**',
       '`files-clean` deletes the new file',
       '`Plan file: <plan path>`',
-      '`plan-archival`',
-      'restore --staged',
-      '`decisions change` with `followUpPlan`',
-      '`delivery order-append-follow-up`',
-      'The scan of step 2 again',
+      '**After `DONE`, before the review,**',
       'One commit holds',
     ],
     'follow-up plan',
   );
+  const steps = followUpSteps();
+  const expected = [
+    /`## Build completion`/,
+    /^`plan-archival`/,
+    /restore --staged/,
+    /^`decisions change` with `followUpPlan`/,
+    /^`delivery order-append-follow-up`/,
+    /scan of \*\*Check\*\* again, on the archived plan/,
+  ];
+  assert.equal(steps.length, expected.length, 'six steps');
+  for (const [index, pattern] of expected.entries()) {
+    assert.match(steps[index], pattern, `step ${index + 1}`);
+  }
   assert.match(change, /Requirement deltas: blocked` .* means no commit/);
   assert.match(
     change,
@@ -169,19 +191,47 @@ test('a correction pass repeats neither the archival nor the entries', () => {
     pass,
     [
       'names the archived path as `Plan file:`',
-      'leave out steps 1 and 2',
-      'Steps 3 and 4 with the same input answer `unchanged`, which is a pass',
-      'repeat step 5',
+      'leave out steps 2 and 3',
       'the checks of "Every commit"',
       'it needs a new approval, so the item ends without a commit',
     ],
     'correction pass',
   );
+  assert.match(pass, /steps 4 and 5 [^.]*answer `unchanged`, which is a pass/i);
+  assert.match(pass, /repeat(s|ed)? step 6|step 6 [^.]*repeated/i);
   assert.match(
     prose(read('shared', 'caller-owned-commit.md')),
     /In a correction pass the path is that of the archived plan: its place and its completed status stop nothing/,
   );
   assert.match(section(decisions, 'Implement (Phase 3)'), /correction pass .* answers `unchanged`/);
+});
+
+// Invariant: the archived follow-up plan carries a record `merge-gate` accepts, and it claims no
+// result that does not exist yet.
+test('the follow-up plan gets its completion record before it is archived', () => {
+  const [record, archival] = followUpSteps();
+  assert.match(archival, /^`plan-archival`/, 'the record is written into the still open plan');
+  inOrder(record, ['files-begin', 'files-wrote'], 'the record step');
+  assert.match(record, /lint/i);
+  assert.match(record, /scan/i);
+  const headings = [...record.matchAll(/`(## [^`]+)`/g)]
+    .map(([, heading]) => heading)
+    .filter((heading) => !['## Test results', '## Testergebnisse'].includes(heading));
+  assert.deepEqual([...new Set(headings)].sort(), ['## Build completion', '## Workflow-Abschluss']);
+  for (const heading of headings) {
+    const found = planSectionsByMeaning(`${heading}\n\nx\n`, 'Build completion');
+    assert.equal(found.length, 1, `${heading} counts as a completion record`);
+  }
+  assert.match(record, /before the (last )?review and (the )?(last )?validation/i);
+  const testResults = record.split(/(?<=\.) /).filter((part) => part.includes('## Test results'));
+  assert.ok(testResults.length > 0, 'the step forbids a test results section');
+  for (const sentence of testResults) assert.match(sentence, /\b(never|no|not)\b/i);
+
+  const change = section(decisions, 'A recorded requirement changes');
+  const pass = change.slice(change.indexOf('**A correction pass,**'));
+  assert.match(pass, /replaces? [^.]*(record|section)/i);
+  assert.match(pass, /only the checks this pass's `DONE` reports/, 'no result of an earlier state');
+  assert.match(pass, /archived plan [^.]*(paths|commit)|(paths|commit)[^.]* archived plan/i);
 });
 
 // Invariant: no commit carries the helper files of an item that was not committed, and only the helper
