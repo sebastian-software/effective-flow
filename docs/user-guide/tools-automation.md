@@ -565,6 +565,9 @@ handles one such change; `iterate` names the others for the next call. The follo
 pull request's list of requirement changes, and your approval is what allows it to be pushed. The final
 confirmation at the merge is still needed and shows your approval with the decision ID.
 
+The archived follow-up plan holds a short completion record, so `merge-gate` treats it as closed out. The
+record is written before the last review and the full validation and does not contain their results.
+
 If you withdraw the approval (`withdraw-intent <digest>` on the pull request), nothing is pushed with
 it. While the commit is not pushed yet, `iterate` offers a further commit that takes the change back,
 including the follow-up plan. History is never rewritten. A follow-up plan that is already pushed cannot
