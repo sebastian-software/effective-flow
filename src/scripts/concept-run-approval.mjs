@@ -2,12 +2,14 @@
 
 // Thin JSON CLI over concept-run-approval-core.mjs:
 //   node concept-run-approval.mjs approve       (stdin: { role, runtimeRoot, cwd, conceptRunId, package,
-//                                                         artifactDir, file, verdict, reason })
+//                                                         artifactDir, file, verdict, reason,
+//                                                         threadId? })
 //   node concept-run-approval.mjs verify        (stdin: { runtimeRoot, cwd, conceptRunId, package,
 //                                                         artifactDir, file, gate, commit? })
 //   node concept-run-approval.mjs concept-read  (stdin: { runtimeRoot, cwd, conceptRunId })
 // `approve` records the observer's approval of one plan for one package of an open concept run and
-// fails with `OBSERVER_APPROVAL_FORBIDDEN` (exit 3) unless `role` is `observer`. `verify` returns the
+// fails with `OBSERVER_APPROVAL_FORBIDDEN` (exit 3) unless `role` is `observer`, and in a local run with
+// the identity refusals of `concept-run.mjs` for every session but the observer. `verify` returns the
 // decision, always `approver: observer`, and its `Observer approval:` line; `commit` belongs to
 // `gate: pre-delivery` and `gate: publication`, which require it. `concept-read` returns the
 // absolute path of the run's fixed concept copy, or fails with `CONCEPT_COPY_INVALID`.

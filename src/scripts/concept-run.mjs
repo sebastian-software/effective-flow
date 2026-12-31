@@ -8,10 +8,12 @@
 //                                                    host: { kind, threadId, runtimeMode } })
 //   continue also takes { previousRunId, pullRequestState?, endedDispatches? }
 //   run-list takes { runtimeRoot, cwd, concept? }
+//   session-identity takes { runtimeRoot, cwd, host: "claude-code" | "codex" }
 // Every other operation takes { runtimeRoot, cwd, conceptRunId } and:
-//   takeover             { threadId, oldObserver: { threadId, runningTurn, unsettledWork } }
-//   run-next             {}
-//   run-resume           { threadId }
+//   takeover             { threadId, oldObserver: { threadId, runningTurn, unsettledWork } }; in a local
+//                        run { threadId, oldObserver?: { threadId }, sessionGone?: true }
+//   run-next             { threadId? }
+//   run-resume           { threadId }; in a local run also { oldObserver?: { threadId }, sessionGone?: true }
 //   package-dispatch     { threadId, package, stage, baseCommit }
 //   dispatch-launched    { threadId, dispatchId, launchedThreadId | declinedThreadId }
 //   dispatch-check       { package, dispatchId }
@@ -30,8 +32,24 @@
 //   final-check-record   { threadId, headOid, gaps }
 //   thread-wait          { dispatchId, limitMinutes }
 //   run-read             {}
-//   run-prune            { pullRequest?, pullRequestState?, oldObserver?, endedDispatches? }
+//   run-prune            { pullRequest?, pullRequestState?, oldObserver?, sessionGone?, endedDispatches? }
 //   close                { threadId }
+// A local run is led by a native Claude Code or Codex session: `host.kind` is `claude-code` or `codex`,
+// `runtimeMode` is `full-access`, `restricted` or `unknown`, and `host.threadId` may be left out. This
+// helper reads the session ID from the environment, for every write of the observer and for `run-next`,
+// and refuses with `INSIDE_T3_CODE`, `SESSION_ID_MISSING` or, when another ID is given or recorded,
+// `NOT_OBSERVER`. At a start these are the blockers `inside-t3-code`, `session-id-missing` and
+// `session-id-mismatch`, beside `session-headless` and `runtime-mode-unsupported`; an unknown mode is the
+// notice `runtime-mode-unknown`. `takeover` refuses with `HOST_MISMATCH` from another host and with
+// `OBSERVER_UNPROVEN` (`liveness`, `process`) until the recorded process is provably gone or
+// `sessionGone: true` states what the user said about the session in `oldObserver`, which it always needs;
+// without that proof `run-prune` answers `retained` with `observer-unproven`. The observer's own calls,
+// `run-next` included, refuse with `OBSERVER_UNPROVEN` too while the recorded process provably lives and is
+// not the caller's: the conversation is open twice. `run-resume` with `sessionGone: true` and its own ID in
+// `oldObserver` then stores the caller's process (`takeover` for an opening without a record). `run-list`
+// names the `host` of a local run and, while it is open, `liveness` and `ownProcess`, whether the recorded
+// process is the caller's. `run-next` answers `continue-stage` for the open stage:
+// { package, stage, dispatchId, baseCommit, used, ledgerRunId, sessionId, checkout, notesPath }.
 // An `endedDispatches` entry is a dispatch ID, { dispatchId, threadId } or { dispatchId, threadGone: true }.
 // A dispatch recorded without a thread that a thread used and whose ledger is open needs one of the
 // objects; its ID alone is `DISPATCH_OPEN` with the reason `thread-unknown`, and `package-collect` with
@@ -49,8 +67,9 @@
 // `THREAD_STATE_UNREADABLE`.
 // `package-context` returns beside the packages the `changedDecisions` of a person, the `followUpPlans`
 // that carry changed requirements and the `unreadablePlans` that may hold more of them.
-// `start-check`, `run-next`, `dispatch-check`, `package-context`, `thread-wait`, `run-read` and
-// `run-list` only read.
+// `session-identity`, `start-check`, `dispatch-check`, `package-context`, `thread-wait`, `run-read` and
+// `run-list` only read. `run-next` never writes the record; in a local run it takes a recorded process that
+// is not the caller's out of the claim.
 // `thread-wait` runs until the dispatch's thread has ended or `limitMinutes` (1 to 110) have passed and
 // then exits 0 with that `result`; start it in the background. `start-check` returns
 // `result: ready` or `blocked` with every blocker; `open` fails with `START_BLOCKED` for the same

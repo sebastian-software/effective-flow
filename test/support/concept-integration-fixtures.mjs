@@ -9,6 +9,7 @@ import {
   BRANCH,
   CONCEPT_FILE,
   OBSERVER,
+  REPOSITORY,
   affectedFiles,
   createWorld,
   git,
@@ -28,7 +29,7 @@ export async function integrationWorld(t, options = {}) {
         runtimeRoot: world.repo,
         cwd: world.repo,
         conceptRunId: world.conceptRunId,
-        threadId: OBSERVER,
+        threadId: world.session?.id ?? OBSERVER,
         ...input,
       },
       world.deps({
@@ -95,5 +96,30 @@ export async function integrationWorld(t, options = {}) {
     return thread;
   };
   if (options.start !== false) await world.startRun();
+  return world;
+}
+
+// Lets the stages of a local world run as the prompt text of a local run says: dispatched, then in the
+// checkout of `stage-checkout`, launched in the observer's own session.
+export function localStages(world) {
+  world.stage = async (number = 1, stage = 'plan', overrides = {}) => {
+    const { dispatchId, baseCommit } = await world.ok(world.dispatch(number, stage, overrides));
+    const { checkout, branch } = await world.done('stage-checkout', { dispatchId });
+    await world.launched({ dispatchId });
+    return { number, stage, dispatchId, baseCommit, checkout, branch };
+  };
+  const used = async (stage, source) => {
+    const { runId } = await world.ok(
+      world.autopilot('run-init', world.initInput({ ...stage, source })),
+    );
+    return { ...stage, runId };
+  };
+  world.startThread = async (number = 1) => used(await world.stage(number));
+  world.startImplementation = async (number = 1, overrides = {}) => {
+    const { path: planPath, sha256: planSha256 } = world.package(number).plan;
+    const source = { kind: 'plan', planPath, planSha256, repository: REPOSITORY };
+    const started = await used(await world.stage(number, 'implement', overrides), source);
+    return { ...started, planPath, planSha256 };
+  };
   return world;
 }

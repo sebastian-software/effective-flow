@@ -7,6 +7,11 @@ A start that finds a run of this concept. Take the newest run of `run-list` that
 `autopilot-concept-run` says what is allowed, and nothing of this restart until the gate is over or the worker
 returned. Its reset would take the tree away from the running check.
 
+**Host.** `run-list` names the `host` of a local run and none for one of T3 Code. An open run stays on its host: on
+another one refuse, before any write, and name the host whose session continues it. A closed run continues on
+any host unless `continue` answers `HOST_MISMATCH`, which names the host its open dispatches need. For a local
+run on its own host `autopilot-concept-local` "Restart" says who proves an end and which stage goes on.
+
 **Pull request.** With a recorded number, for an unfinished opening that of its `previousRunId`, read it with
 `remote-tracker.mjs pr-read`. Merged or closed: stop and say so; the concept's further work needs a new concept
 or plan. An open run ends first, whatever its row: with another observer `takeover`, under "Another observer"
@@ -75,5 +80,5 @@ settling an old thread brought such a finding to light: name it in the same way,
 
 ```lazy-include
 concept-run-thread-wait
-when: an old observer or a thread of an open dispatch has to be judged
+when: an old observer or a thread of an open dispatch has to be judged on T3 Code
 ```

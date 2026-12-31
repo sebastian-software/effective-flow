@@ -24,6 +24,10 @@ A run is a candidate only when it has no pull request or its pull request is mer
   can tell whether it was used, so the run stays a candidate until `run-prune` decides. A failed read or
   search and another host than T3 Code prove nothing and keep the run. A continued run that stays open, and an
   unfinished opening with a `previousRunId`, keep the runs before them.
+- **Local run** (`host` is `claude-code` or `codex`): it has no threads, and this replaces the proof above on every
+  host. `liveness: "dead"` proves the end of the observer and of its stages. With any other value the open run is
+  a candidate only through the "End run" question, asked with the addition that its session `<observer>` may still
+  run and that "End and remove" states that it has ended. A stage of a closed one ended with its run.
 - **Worktrees:** for each path in `worktrees` that Git still registers, read the run with `run-read`
   (`runtimeRoot`, `cwd`, `conceptRunId`), the changes with
   `git -C <worktree> status --porcelain=v1 -z --untracked-files=all` and the local commits with
@@ -78,13 +82,15 @@ Omit both pull-request keys without a pull request. Read the threads that need a
 call and add `"endedDispatches":["<dispatchId>"]`, for a thread found by title or stated as gone by
 the user an object of "Finding a thread without an ID", and, for an abandoned run,
 `"oldObserver":{"threadId":"<observer>","runningTurn":false,"unsettledWork":false}`, only with what these reads
-proved.
+proved. For a local run the entries are the plain dispatch IDs, and an abandoned one takes
+`"oldObserver":{"threadId":"<observer>"}`, plus `"sessionGone":true` only after the user's answer to that addition.
 
 - `removed` or `missing`: prune exactly the run's `ledgers` with `ledger-prune` as
   `cleanup-autopilot-ledgers` defines, without pull-request keys. This confirmation covers them.
 - `retained`: the run stays with its `reason` (`run-open`, `observer-changed`, `continued-run-open`,
   `continuation-unfinished`, `other-run-unreadable`, `pull-request-open`, `pull-request-mismatch`, `forge-unavailable`,
-  `run-record-invalid`, `unexpected-entry`) and so do its ledgers. `closed: true` beside it: the run was
+  `run-record-invalid`, `unexpected-entry`, `observer-unproven` for a local run whose session has not provably
+  ended) and so do its ledgers. `closed: true` beside it: the run was
   ended all the same; say so.
 - `retained` with `security-stop`: settling a thread brought a private security finding to light. Name only
   the report path and finding ID of `localOnly`, here and never in public text, and do not repeat the call:
@@ -95,7 +101,9 @@ proved.
 
 **Worktrees stay.** Cleanup removes no package worktree: T3 Code created and manages it
 (`harness-managed`), so it goes with its thread there. Name each one in the report with its package and,
-when it holds work of its own, that this work exists nowhere else. The run's own integration worktree has
+when it holds work of its own, that this work exists nowhere else. A local run created its stage worktrees itself:
+name each one it kept with `git worktree remove <path>`, which the user runs after checking it; its `aborted`
+lifecycle record is expected. The run's own integration worktree has
 a lifecycle record with the run ID as session and follows the ordinary worktree rules; one that an
 abandoned run left `active` is kept, and the user removes it with `git worktree remove <path>` after
 checking it.

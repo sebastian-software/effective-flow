@@ -150,6 +150,28 @@ test('rule: starting a concept run is the consent to threads and publication', (
   );
 });
 
+// Invariant: on a host without threads the consent covers the stages in the starting session, which still
+// needs the separate reviewer's verdict for its own plan and never waits for capacity where nothing wakes it.
+test('rule: a local run is consented, approved and paused by its own sentences', () => {
+  states(
+    'Consent by starting',
+    "starting is the user's consent to run every stage in that session instead of launching threads",
+    'the same one-time dispatch from the run record, without a control line',
+  );
+  states(
+    'Implementation checkout',
+    'In a local run that is the checkout of its `Execution root:` line',
+  );
+  states(
+    'Observer approval',
+    'only the verdict of the separate reviewer, never its own judgment, permits that approval',
+  );
+  states(
+    'Long checks',
+    'nor does a stage of a local run on Codex, which has no wake: both take the capacity exit',
+  );
+});
+
 // Invariant: exactly the dispatch base may lie ahead of the base branch, proved by its commit id and
 // never judged; every fragment that treats a commit ahead as a stop sends a concept run here.
 test('rule: only the accepted dispatch base may lie ahead of the base branch', () => {

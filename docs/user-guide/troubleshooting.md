@@ -531,28 +531,47 @@ start is retried the same way. Where the tool has no waiting-for-capacity stop (
 `review`, `maintain`), the gate then counts as not run and is reported as `not executed (capacity)`.
 
 In a [concept run](tools-automation.md#concept-runs), the end of the window first starts a capacity hold: the
-thread keeps its run open and makes one attempt every 30 minutes, for at most 12 hours (no hold with a
-budget of `0`). If capacity is still missing, the work is kept, no pull request is opened and the
-report says that capacity was missing, which is not a blocker. `fix` and `docs` offer no automatic
-re-entry here; they name the kept work.
+thread or session keeps its run open and makes one attempt every 30 minutes, for at most 12 hours (no
+hold with a budget of `0`, and none in a local run on Codex, which pauses the package until your next
+start). If capacity is still missing, the work is kept, no pull request is opened and the report says
+that capacity was missing, which is not a blocker. `fix` and `docs` offer no automatic re-entry here;
+they name the kept work.
 
 ## A concept run does not start
 
 The start of [`autopilot <concept-file>`](tools-automation.md#concept-runs) writes nothing until
 every check passed. The refusal names the reason:
 
-| Refusal                                                      | Fix                                                                                                          |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `run-approval-missing` or `concept-changed`                  | Run `/effective-flow review <concept-file>` and answer **Approve for an unattended run**.                    |
-| Another concept or work-package problem                      | Fix what it names with `/effective-flow review <concept-file>`, then approve again.                          |
-| `hidden-mode`, `visibility-invalid`, `delivery-base-invalid` | Correct the named setting with `/effective-flow setup`.                                                      |
-| Another host or an unsupported runtime mode                  | Start it on T3 Code in a new thread with `full-access`.                                                      |
-| Thread not opened by a person, or another repository         | Open a thread yourself in this repository's T3 project and run the command there.                            |
-| A foreign branch                                             | Delete or rename `<delivery.branchPrefix>/concept/<name>`, locally and on `origin`. Check its content first. |
-| `concept-claimed`                                            | A run of this concept already exists. The command takes it over only when its old observer no longer works.  |
-| A content finding in the concept                             | Remove what the named finding points to, approve the new file and start again.                               |
+| Refusal                                                      | Fix                                                                                                            |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `run-approval-missing` or `concept-changed`                  | Run `/effective-flow review <concept-file>` and answer **Approve for an unattended run**.                      |
+| Another concept or work-package problem                      | Fix what it names with `/effective-flow review <concept-file>`, then approve again.                            |
+| `hidden-mode`, `visibility-invalid`, `delivery-base-invalid` | Correct the named setting with `/effective-flow setup`.                                                        |
+| Another host or an unsupported runtime mode                  | Start it on T3 Code in a new thread with `full-access`, or in Claude Code or Codex in the mode named below.    |
+| Thread not opened by a person, or another repository         | Open a thread yourself in this repository's T3 project and run the command there.                              |
+| `inside-t3-code`                                             | Start a new T3 Code thread with `full-access`, or a terminal outside T3 Code.                                  |
+| `session-headless`                                           | Start an interactive Claude Code or Codex session; `claude -p` cannot run a concept.                           |
+| `session-id-missing`                                         | Update Claude Code or Codex and start it again; it did not set its session ID.                                 |
+| `runtime-mode-unsupported` in a local session                | `claude --permission-mode bypassPermissions` or `codex --ask-for-approval never --sandbox danger-full-access`. |
+| A host mismatch on a restart                                 | Continue an open run on the host the message names.                                                            |
+| A foreign branch                                             | Delete or rename `<delivery.branchPrefix>/concept/<name>`, locally and on `origin`. Check its content first.   |
+| `concept-claimed`                                            | A run of this concept already exists. The command takes it over only when its old observer no longer works.    |
+| A content finding in the concept                             | Remove what the named finding points to, approve the new file and start again.                                 |
 
 ## A concept run stopped or does not move
+
+The points about threads and waiters apply to T3 Code. For a run in Claude Code or Codex without T3
+Code:
+
+- **It stands still.** The session may wait at a permission prompt; answer it. Otherwise send any
+  message, or run `/effective-flow autopilot <concept-file>` again.
+- **The start asks whether an old session has ended.** Confirm only if that session is closed; see
+  [Restarting a local run](tools-automation.md#restarting-a-local-run).
+- **A worktree stayed.** The final message names it with its reason, and after a security stop
+  [`/effective-flow cleanup`](tools-setup.md#effective-flow-cleanup) does; remove it with
+  `git worktree remove <path>` after checking it.
+
+The other points:
 
 - **Nothing happens, on Codex.** The observer waits for a background waiter. If that waiter is lost,
   for example through a host restart, nothing wakes the observer. Send any message to the observer

@@ -96,7 +96,8 @@
 //   CONCEPT_RUN_SITES exist only there. A ledger without `conceptRun` takes none of these branches.
 //   `run-init` sets the field itself from `conceptDispatch`, the observer's one-time dispatch
 //   (`concept-run-core.mjs`), after implementation claim and dispatch receipt. `run-check` is
-//   RUN_NOT_OPEN once the concept run is not open or its dispatch was closed as lost.
+//   RUN_NOT_OPEN once the concept run is not open or its dispatch was closed as lost. For a stage of a
+//   local run, and only for one, it adds `localStage: {checkout}`.
 // - Source `concept-package`: the planning run of one work package. `package-plan-record` checks the
 //   finished plan and stores its hash and the reviewer's verdict; the run closes with
 //   `package-planned` or `no-pull-request` and never touches the forge. `readPackageLedger` is what
@@ -162,6 +163,7 @@ import {
   checkDispatchFor,
   conceptRunRetainsLedger,
   consumeDispatch,
+  isLocalRun,
 } from './concept-run-core.mjs';
 import {
   BASE_MOVE_REASONS,
@@ -2858,7 +2860,8 @@ async function consentCheckOperation(input, deps) {
 // `Autopilot run:` line can fail closed.
 async function runCheckOperation(input, deps) {
   closed(input, ['cwd', 'runId'], [], 'input');
-  const { ledger } = await acceptedLedger(input, deps);
+  const { ledger, concept } = await acceptedLedger(input, deps);
+  const { checkout } = ledger.conceptDispatch ?? {};
   return {
     runId: ledger.runId,
     status: 'open',
@@ -2872,10 +2875,14 @@ async function runCheckOperation(input, deps) {
     ...(ledger.conceptRun === undefined
       ? {}
       : { conceptRun: ledger.conceptRun, observerApproval: storedObserverApproval(ledger) }),
+    // Only the stage of a local run names the checkout `run-init` proved: its session stands in another
+    // one, so the workflow must take this one.
+    ...(isLocalRun(concept) && checkout !== undefined ? { localStage: { checkout } } : {}),
   };
 }
 
-// The open ledger behind `run-check` and `wait-record`, with its context.
+// The open ledger behind `run-check` and `wait-record`, with its context and the record of its concept
+// run, null without one.
 async function acceptedLedger(input, deps) {
   if (typeof input.runId !== 'string' || !RUN_ID.test(input.runId)) {
     fail('RUN_NOT_OPEN', 'runId is not an autopilot run id');
@@ -2884,8 +2891,9 @@ async function acceptedLedger(input, deps) {
   const ledger = await readLedger(ctx, input.runId);
   if (ledger === null) fail('RUN_NOT_OPEN', `no ledger for run ${input.runId}`);
   if (ledger.status !== 'open') fail('RUN_NOT_OPEN', `run ${input.runId} is closed`);
-  if (ledger.conceptRun !== undefined) await requireConceptRun(ctx, ledger, deps);
-  return { ctx, ledger };
+  const concept =
+    ledger.conceptRun === undefined ? null : await requireConceptRun(ctx, ledger, deps);
+  return { ctx, ledger, concept };
 }
 
 // What the thread of a concept run waits for. Nothing the appendix renders changes, so its digest stays.

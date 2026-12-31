@@ -154,11 +154,66 @@ export function deadPid() {
   return spawnSync(process.execPath, ['-e', '']).pid;
 }
 
+// The environment without the variables of whichever session runs the tests.
+const PLAIN_ENV = Object.fromEntries(
+  Object.entries(GIT_ENV).filter(([key]) => !/^(?:T3CODE|CLAUDE|CODEX)/.test(key)),
+);
+const SESSION_ENV = {
+  'claude-code': ({ id, pid }) => ({ CLAUDE_CODE_SESSION_ID: id, CLAUDE_PID: String(pid) }),
+  codex: ({ id }) => ({ CODEX_THREAD_ID: id }),
+};
+
+// Native sessions on one simulated machine. `start` begins a session with its own process and shell,
+// `end` removes its processes, `resume` gives the same session a new one. `deps` is what a helper called
+// from a session sees; `isolated` hides every process but the helper's own shell.
+export function sessionMachine() {
+  const processes = new Map();
+  let lastPid = 4_000_000;
+  const spawn = (name, parent) => {
+    const pid = (lastPid += 1);
+    processes.set(pid, { name, parent, start: pid * 10 });
+    return pid;
+  };
+  const run = (session) => {
+    session.pid = spawn(session.host === 'codex' ? 'codex' : 'claude', 1);
+    session.shell = spawn('bash', session.pid);
+    return session;
+  };
+  const machine = {
+    processes,
+    start: (host, id) => run({ host, id }),
+    resume: (session) => run(session),
+    end({ pid, shell }) {
+      processes.delete(pid);
+      processes.delete(shell);
+    },
+    deps(session, { isolated = false, env = {} } = {}) {
+      const seen = (pid) => (isolated && pid !== session.shell ? undefined : processes.get(pid));
+      return {
+        env: { ...PLAIN_ENV, ...SESSION_ENV[session.host](session), ...env },
+        parentPid: session.shell,
+        hostname: () => 'box',
+        kill: (pid) => {
+          if (seen(pid) === undefined) throw Object.assign(new Error('gone'), { code: 'ESRCH' });
+        },
+        readProcStat: (pid) => {
+          const found = seen(pid);
+          if (found === undefined) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+          const between = Array.from({ length: 17 }, () => '0').join(' ');
+          return `${pid} (${found.name}) S ${found.parent} ${between} ${found.start} 0`;
+        },
+      };
+    },
+  };
+  return machine;
+}
+
 // `remote: true` adds a bare repository behind the GitHub URL of `origin`. Its `main` lacks the concept
-// file, and the integration branch does not exist yet.
+// file, and the integration branch does not exist yet. `host` is the host of the run: with `claude-code`
+// or `codex` every call comes from `world.session`, a native session of `world.machine`.
 export async function createWorld(
   t,
-  { concept = conceptText(), approve = true, remote = false } = {},
+  { concept = conceptText(), approve = true, remote = false, host = 't3-code' } = {},
 ) {
   const container = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-crun-')));
   t.after(() => rmSync(container, { recursive: true, force: true }));
@@ -192,9 +247,17 @@ export async function createWorld(
   if (!remote) git(repo, 'update-ref', `refs/remotes/${BRANCH}`, world.head);
   world.bare = remote ? bare : null;
   world.git = (...args) => git(repo, ...args);
+  world.localRun = host !== 't3-code';
+  if (world.localRun) {
+    world.machine = sessionMachine();
+    world.session = world.machine.start(host, 'session-one');
+    // Follows `world.session`, so that a test only changes the session it calls from.
+    Object.defineProperty(world, 'observerId', { get: () => world.session.id });
+  }
   world.deps = (extra = {}) => ({
     runner: createProcessRunner(),
     env: GIT_ENV,
+    ...(world.localRun ? world.machine.deps(world.session) : {}),
     now: () => world.clock,
     randomHex: (bytes = 4) => (++counter).toString(16).padStart(bytes * 2, '0'),
     readPackageLedger,
@@ -229,7 +292,11 @@ export async function createWorld(
     repository: REPOSITORY,
     provider: 'github',
     integrationBranch: BRANCH,
-    host: { kind: 't3-code', threadId: OBSERVER, runtimeMode: 'full-access' },
+    host: {
+      kind: host,
+      ...(world.localRun ? {} : { threadId: OBSERVER }),
+      runtimeMode: 'full-access',
+    },
     ...overrides,
   });
   world.startCheck = (overrides, deps) =>
@@ -244,10 +311,10 @@ export async function createWorld(
       world.deps(deps),
     );
   // An operation about all runs of this runtime root.
-  world.runRoots = (operation, extra = {}) =>
-    conceptRun(operation, { runtimeRoot: repo, cwd: repo, ...extra }, world.deps());
+  world.runRoots = (operation, extra = {}, deps) =>
+    conceptRun(operation, { runtimeRoot: repo, cwd: repo, ...extra }, world.deps(deps));
   world.observe = (operation, overrides = {}, deps) =>
-    world.run(operation, { threadId: OBSERVER, ...overrides }, deps);
+    world.run(operation, { threadId: world.session?.id ?? OBSERVER, ...overrides }, deps);
   world.ok = async (promise) => {
     const envelope = await promise;
     assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
@@ -339,8 +406,10 @@ export async function createWorld(
     );
     return { number, checkout, runId, dispatchId: dispatch.dispatchId };
   };
-  // Records the launch of a started thread, as the observer does right after it; returns the thread.
-  world.launched = async (thread, launchedThreadId = 'thread-package') => {
+  // Records the launch of a started thread, as the observer does right after it; returns the thread. A
+  // stage of a local run always runs in the observer's own session.
+  world.launched = async (thread, launchedId = 'thread-package') => {
+    const launchedThreadId = world.session?.id ?? launchedId;
     const { dispatchId } = thread;
     await world.ok(world.observe('dispatch-launched', { dispatchId, launchedThreadId }));
     return thread;

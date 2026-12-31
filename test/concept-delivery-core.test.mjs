@@ -56,6 +56,7 @@ import {
   executeForgeSquash,
   prospectiveSquashCheck,
 } from '../src/scripts/requirement-deltas-forge-squash-core.mjs';
+import { sessionMachine } from './support/concept-run-fixtures.mjs';
 
 const CONCEPT = '2026-12-20-demo-concept';
 const RUN_ID = 'cr-20261227T100000Z-0123abcd';
@@ -250,7 +251,7 @@ async function world(t, blocks = [add(), modify()], { origin = 'github' } = {}) 
   const f = { root, git, write, commit, base, openRun, runDir, tip: base, permission: 'write' };
   Object.assign(f, { number: NUMBER, comments: [], now: NOW });
   const run = { runtimeRoot: root, cwd: root, conceptRunId: RUN_ID, artifactDir: PLAN_DIR };
-  f.append = (number, commitId, overrides = {}) =>
+  f.append = (number, commitId, overrides = {}, deps = {}) =>
     delivery(
       'order-append',
       {
@@ -262,7 +263,7 @@ async function world(t, blocks = [add(), modify()], { origin = 'github' } = {}) 
         commit: commitId,
         ...overrides,
       },
-      { runner: realRunner },
+      { runner: realRunner, ...deps },
     );
   f.approve = async (number, text, conceptRunId = RUN_ID) => {
     const file = `${PLAN_DIR}/2026-12-22-package-${number}.md`;
@@ -972,6 +973,30 @@ test('order-append belongs to the observer, repeats its last step and keeps ever
   renameSync(join(f.root, ORDER_FILE), outside);
   symlinkSync(outside, join(f.root, ORDER_FILE));
   assert.equal((await f.append(1, f.head)).error.code, 'ORDER_FILE_INVALID');
+});
+
+test('order-append of a local run belongs to the session that observes it', async (t) => {
+  const f = await world(t);
+  for (const host of ['claude-code', 'codex']) {
+    const machine = sessionMachine();
+    const session = machine.start(host, 'session-one');
+    const other = machine.start(host, 'session-two');
+    f.openRun({ observer: { host, threadId: session.id } });
+    const append = (deps, threadId = session.id) => f.append(2, f.head, { threadId }, deps);
+    const done = await append(machine.deps(session));
+    assert.equal(done.data?.status, 'unchanged', JSON.stringify(done));
+    for (const [code, refused] of [
+      ['NOT_OBSERVER', await append(machine.deps(other))],
+      ['NOT_OBSERVER', await append(machine.deps(other), other.id)],
+      ['NOT_OBSERVER', await append(machine.deps(session), 'typed-by-hand')],
+      [
+        'INSIDE_T3_CODE',
+        await append(machine.deps(session, { env: { T3CODE_THREAD_ID: 'thread-t3' } })),
+      ],
+    ]) {
+      assert.equal(refused.error?.code, code);
+    }
+  }
 });
 
 test('the CLI writes one envelope and refuses bad usage', async () => {

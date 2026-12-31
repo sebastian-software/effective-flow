@@ -253,6 +253,7 @@ test('after a security stop nothing is pushed or prepared, and no answer names t
     'commit-order': { artifactDir: PLAN_DIR },
     integrate: { package: 1 },
     'base-record': { result: 'capacity' },
+    'stage-checkout': { dispatchId: `pd-${'a'.repeat(16)}` },
     'report-render': { provider: 'github' },
     'report-apply': { body: '', report: '' },
   };

@@ -55,7 +55,9 @@ stands only in the replay before acceptance; the first `complete` omits it.
 2. **Verdict.** A site the "Site bindings" name as not eligible is ineligible without the call and
    sends no `Deferred gate:` line. Elsewhere call `command-run eligibility` with these facts and
    those of step 3. Only `eligible` admits; any other verdict or a failed call means ineligible.
-   Hold the row's `authority` value. Report an `eligible` verdict with reason `acceptance-run` to
+   Every stage of a local concept run states these facts like a package thread. On native Codex no row admits
+   it or its observer: they send `Long command: to its end` to the workers `waiting` names for it, instead of the
+   `Deferred gate:` line. Hold the row's `authority` value. Report an `eligible` verdict with reason `acceptance-run` to
    the user as a long-gate acceptance run.
 3. **Trust.** Where the bound tree is a pull-request head, send `forPr: true` with
    `headRepoIsBase` the `sameRepository` of a fresh `remote-tracker.mjs pr-read` of that pull
@@ -120,7 +122,8 @@ completion is the gate's own output, reported as validation-generated changes.
 snapshot right after start, and `complete` it with the termination, the exit code and the
 completion snapshot. Immediately before accepting the result, repeat the identical `complete` call
 with `current`, a fresh snapshot: the replay changes nothing, and its `treeBinding` and `gate`
-decide. Keep the token in this run's context only.
+decide. Keep the token in this run's context only; a local concept run also
+keeps it in its ignored notes (`autopilot-concept-local` "Notes").
 
 ### Start and await
 

@@ -547,6 +547,10 @@ test('the overview card shows a concept run and keeps a security stop private', 
   );
   assert.match(
     card,
-    /`autopilot <concept-file>` needs T3 Code: on another host say so beside it\./,
+    /That command runs on T3 Code, native Claude Code and native Codex: on another host say so beside it\./,
+  );
+  assert.match(
+    card,
+    /A concept run of a native Claude Code or Codex session has no thread to watch: it reads "start again" with `autopilot <concept-file>`\./,
   );
 });

@@ -51,6 +51,21 @@ test('a concept run is offered only under the stated conditions', () => {
   }
 });
 
+// Invariant: a local run has no thread to read: only a process that provably ended or the user's own word
+// ends it, and its kept worktrees are named, never removed.
+test('a local run ends by its process or the statement of the user', () => {
+  const body = flat(fragment);
+  for (const pattern of [
+    /\*\*Local run\*\* \(`host` is `claude-code` or `codex`\): it has no threads, and this replaces the proof above on every host/,
+    /`liveness: "dead"` proves the end of the observer and of its stages/,
+    /`"sessionGone":true` only after the user's answer to that addition/,
+    /`observer-unproven` for a local run whose session has not provably ended/,
+    /name each one it kept with `git worktree remove <path>`, which the user runs/,
+  ]) {
+    assert.match(body, pattern);
+  }
+});
+
 // Invariant: a kept ledger names its reason and goes with its run, never on its own.
 test('the ledger class keeps the ledgers of a recorded concept run', () => {
   const body = flat(ledgers);

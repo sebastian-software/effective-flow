@@ -20,10 +20,10 @@
 // `eligibility` only reads: it checks that the caller's environment facts are consistent and
 // looks the host x harness family x install kind row up in `long-check-host-qualification.json`
 // beside this module. It proves nothing about the environment. A transport child and every
-// non-interactive or headless session are `ineligible`, with one exception: a top-level thread of an
-// open concept run on T3 Code names its run in `autopilotRun`, and `run-check` of `autopilot-core.mjs`
-// must return `conceptRun` for it (reason `concept-run`). A delegated orchestrator is eligible only
-// with its caller's grant (`callerGrant: true`); a pull-request site (`forPr: true`) only with both
+// non-interactive or headless session are `ineligible`, with one exception: a package stage of an open
+// concept run, a top-level thread on T3 Code or the observing session on Claude Code, names its run in
+// `autopilotRun`, and `run-check` of `autopilot-core.mjs` must return `conceptRun` for it, a run that is
+// observed on the stated host (reason `concept-run`). A delegated orchestrator is eligible only with its caller's grant (`callerGrant: true`); a pull-request site (`forPr: true`) only with both
 // trust facts literally `true` (`untrusted-head` otherwise). A `qualified` row admits; a
 // `candidate` row admits only an opted-in acceptance run (`acceptanceRun: true`, reason
 // `acceptance-run`). Only `commandRunEligibility`'s third parameter replaces the shipped table,
@@ -196,9 +196,10 @@ export const ELIGIBILITY_REASONS = Object.freeze([
 // The one reason besides `null` that accompanies an `eligible` verdict: a `candidate` row admitting
 // an opted-in acceptance run. It is no refusal reason, so it stays out of ELIGIBILITY_REASONS.
 export const ACCEPTANCE_RUN_REASON = 'acceptance-run';
-// The reason of an admitted thread of an open concept run, which exists only on T3 Code.
+// The reason of an admitted package stage of an open concept run. Codex as a host has no row, so a run
+// there is not among them.
 export const CONCEPT_RUN_REASON = 'concept-run';
-const CONCEPT_RUN_HOST = 't3-code';
+const CONCEPT_RUN_HOSTS = Object.freeze(['t3-code', 'claude-code']);
 export const QUALIFICATION_ROW_KEYS = Object.freeze([
   'host',
   'harnessFamily',
@@ -613,7 +614,7 @@ export function validateLongCheckHostQualification(table, options = {}) {
 }
 
 // The eligibility verdict for validated environment facts and table rows. `facts.conceptRun` is the
-// proven membership in an open concept run.
+// proven membership in an open concept run that is observed on `facts.host`.
 export function decideEligibility(facts, rows) {
   const result = (verdict, reason, row) => ({
     verdict,
@@ -639,7 +640,7 @@ export function decideEligibility(facts, rows) {
   const conceptRun =
     facts.sessionMode === 'non-interactive' &&
     facts.conceptRun === true &&
-    facts.host === CONCEPT_RUN_HOST;
+    CONCEPT_RUN_HOSTS.includes(facts.host);
   if (facts.sessionMode !== 'interactive' && !conceptRun) return verdict('session-mode');
   if (facts.delegationState === 'delegated-orchestrator' && !facts.callerGrant) {
     return verdict('no-caller-grant');
@@ -930,13 +931,18 @@ function requireAutopilotRun(value, facts) {
   return value;
 }
 
-// Whether `run-check` finds the run open and in an open concept run; every failure is no proof. The
-// import is dynamic so that no other state helper call loads the autopilot core.
-async function conceptRunProven({ cwd, runId }, deps) {
+// Whether `run-check` finds the run open and in an open concept run whose observer is on `host`; every
+// failure is no proof. The imports are dynamic so that no other state helper call loads these cores.
+async function conceptRunProven({ cwd, runId }, host, deps) {
   const { executeOperation } = await import('./autopilot-core.mjs');
   const { runner, env, now } = deps;
   const checked = await executeOperation('run-check', { cwd, runId }, { runner, env, now });
-  return checked.ok && checked.data.conceptRun !== undefined;
+  if (!checked.ok || checked.data.conceptRun === undefined) return false;
+  const { executeOperation: conceptRun } = await import('./concept-run-core.mjs');
+  const { conceptRunId } = checked.data.conceptRun;
+  const input = { runtimeRoot: cwd, cwd, conceptRunId };
+  const read = await conceptRun('run-read', input, { runner, env, now });
+  return read.ok && read.data.run.observer.host === host;
 }
 
 // `overlay` is the test-only replacement of the shipped table, a parsed table object. The
@@ -979,7 +985,9 @@ export async function commandRunEligibility(input, deps = {}, overlay) {
     }
   }
   const autopilotRun = requireAutopilotRun(input.autopilotRun, facts);
-  if (autopilotRun !== null) facts.conceptRun = await conceptRunProven(autopilotRun, deps);
+  if (autopilotRun !== null) {
+    facts.conceptRun = await conceptRunProven(autopilotRun, facts.host, deps);
+  }
   const rows =
     overlay === undefined
       ? await loadShippedTable(context)

@@ -156,7 +156,7 @@ the withdrawal do not.
   `autopilot-concept-integration` "Validate" step 1 has it.
 - **Validation** is always `full`; there is no ceiling call and no quick marker.
 - **Gates.** The observer binding of `top-level-gate-run` replaces "not eligible": resolver and validator may get a
-  `Deferred gate:` line.
+  `Deferred gate:` line or, in a local run on native Codex, both get the `Long command:` line.
 - **Success.** Commit as in step 10, then integration `validation-record` with the merge commit, "Push" of
   `autopilot-concept-integration`, and only after the push `base-record` with `{result: "resolved"}`.
   It is about the base commit you merged, also when the push already saw a newer one. `BASE_NOT_MERGED`: the

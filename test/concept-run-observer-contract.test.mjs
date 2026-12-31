@@ -33,10 +33,11 @@ const PARALLEL = resolveEagerIncludes(read('shared/autopilot-concept-parallel.md
   context: 'shared/autopilot-concept-parallel.md',
   readFragment: (name) => read(`shared/${name}.md`),
 });
+const LOCAL = read('shared/autopilot-concept-local.md');
 const WAIT = read('shared/concept-run-thread-wait.md');
 const CONFLICT = read('shared/autopilot-delivery-conflict.md');
 const AUTOPILOT = read('tools/autopilot.md');
-const OBSERVER = [RUN, INTEGRATION, PARALLEL, RESTART, END, STOP].join('\n');
+const OBSERVER = [RUN, INTEGRATION, PARALLEL, RESTART, END, STOP, LOCAL].join('\n');
 
 function section(text, title) {
   const start = text.indexOf(`### ${title}\n`);
@@ -69,7 +70,7 @@ const lazyIncluders = (name) =>
 // only where they are due.
 test('the concept route loads behind one pointer and its rare branches behind their own', () => {
   assert.deepEqual(lazyIncluders('autopilot-concept-run'), [join('tools', 'autopilot.md')]);
-  for (const name of ['integration', 'parallel', 'restart', 'end', 'security-stop']) {
+  for (const name of ['integration', 'parallel', 'restart', 'end', 'security-stop', 'local']) {
     assert.deepEqual(lazyIncluders(`autopilot-concept-${name}`), [
       join('shared', 'autopilot-concept-run.md'),
     ]);

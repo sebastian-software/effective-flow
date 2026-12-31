@@ -125,7 +125,8 @@ At the start of the actual implementation work, determine the effective mode:
   Phase 7 step 1, is recorded in this slot as the explicit action with that answer as its evidence,
   so handback step 3 never asks again.
 - Before any fetch, setup, branch change or other write-capable action, issue and verify an
-  execution-location receipt for the current checkout. Before worktree creation, resolve and
+  execution-location receipt for the current checkout; for a stage of a local concept run that is the
+  one `scored-decisions` "Execution root of a local stage" names. Before worktree creation, resolve and
   retain its verified `RUNTIME_STATE_ROOT` from the first record of
   `git worktree list --porcelain`; a path below `.effective-flow/.worktrees` does not prove
   ownership. Keep `EXECUTION_ROOT` and `RUNTIME_STATE_ROOT` separate for the entire run.
@@ -135,7 +136,8 @@ At the start of the actual implementation work, determine the effective mode:
 - When the current receipt points to an existing linked or harness-native worktree rather than
   the repository's main worktree, reuse it as `harness-managed`. Do not create a nested delivery
   worktree, repeat automatic setup or remove it during handback, and switch its branch only as
-  `harness-branch-reuse` creates a delivery branch (see "Worktree execution" step 1).
+  `harness-branch-reuse` creates a delivery branch (see "Worktree execution" step 1). A lifecycle
+  record such a checkout already has belongs to whoever created it: never claim, change or close it.
 - **Delivery is active as soon as work happens in a worktree or on a dedicated delivery
   branch** – so in the default case always. In addition, delivery is active when the
   user explicitly requests PR, branch or merge work (even with in-place work; then

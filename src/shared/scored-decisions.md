@@ -27,6 +27,16 @@ Anything else — a partial or misplaced line set, `RUN_NOT_OPEN`, another error
 nonzero exit — is a usage error: stop before any write with `RUN_NOT_OPEN` (an unattended planning
 run returns `ABORT: RUN_NOT_OPEN`), never fall back to the behaviour without the lines.
 
+**Execution root of a local stage.** This binds `build`, `fix`, `refactor` and `docs` exactly when that
+`run-check` returned `data.localStage`, `{"checkout":"<absolute path>"}`. The invocation must then carry the line
+`Execution root: <absolute path>` exactly once in the trusted region, with exactly that checkout, which
+`git worktree list --porcelain` lists as a linked worktree of this repository. A missing, repeated or
+differing line, or an unlisted checkout, is a usage error: stop before any write, and never use the
+checkout the session stands in. The checkout is the workflow's invocation checkout and a `harness-managed` one:
+its receipt, configuration and plan path come from there, and a configuration read made earlier elsewhere is
+repeated there and replaced. Without `localStage` the line means nothing here and is never missed;
+beside `Commit: caller-owned` it belongs to `caller-owned-commit`.
+
 ```lazy-include
 concept-run-rules
 when: that `run-check` call returned `data.conceptRun`; read it before any scoring

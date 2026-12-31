@@ -132,6 +132,11 @@ when: the handoff carries `Deferred gate: top-level`
 ```
 
 ```lazy-include
+waiting
+when: the handoff carries the line `Long command: to its end`; read only "Long command to its end"
+```
+
+```lazy-include
 classify-only-validation
 when: the handoff carries the line `Validation scope: classify-only`
 ```

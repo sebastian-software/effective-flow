@@ -5,6 +5,9 @@ draft pull request holds every package that could be finished. It launches one t
 stage, several at a time, approves plans, integrates one package at a time, pushes and reports. This fragment
 replaces Phases 1 and 3 to 6 of `{{SKILL:autopilot}}`; no `run-init` and no ledger of its own.
 
+In a **local run**, whose observer is a native Claude Code or Codex session, this session runs every stage
+itself, one at a time. `autopilot-concept-local` then takes the place of every step about threads.
+
 The observer reads no diff, writes no product code and never answers a question of a package thread.
 Integration checks and conflict resolution go to workers, and its own writes are only those named here. The
 user gave the authority for its launches and pushes by starting this command (`concept-run-rules` "Consent by
@@ -14,7 +17,7 @@ second one. Never ask, never force push, never mark the pull request ready and n
 **Calls.** `concept-run.mjs` (**run**) and `concept-integration.mjs` (**integration**) take
 `{"runtimeRoot":"<RUNTIME_STATE_ROOT>","cwd":"<RUNTIME_STATE_ROOT>","conceptRunId":"<id>"}` plus the fields
 named here. Every write of run and every integration operation but `branch-check` also takes
-`"threadId":"<own thread>"`; `run-next`, `run-read` and `thread-wait` refuse it. `language` is the resolved
+`"threadId":"<own thread>"`; `run-next` needs none, `run-read` and `thread-wait` refuse it. `language` is the resolved
 git language, in `report-render` the forge language. An operation repeats safely: when its answer is
 lost, call it again. `WORKTREE_MISSING` needs integration `open` first. `COMMIT_REFUSED` or `MERGE_REFUSED` of
 any operation while `integration.setup` in `run-read` is `pending`: a Git hook may need the setup, so run
@@ -27,11 +30,16 @@ Everything up to "Open" only reads. Each refusal names what is missing and the c
 
 1. **Preflight** steps 1, 4 and 5 of Phase 1. Also retain `concept.dir`. The argument is one existing file
    directly below `<concept.dir>/`.
-2. **Thread.** Take the own thread ID from `orchestrator_capabilities` (the field that identifies the parent of
+2. **Host.** Decide it once, T3 Code first. It is T3 Code when the runtime information names it, a T3 tool is
+   offered, or `T3CODE_THREAD_ID` is set; a T3 tool that is missing or fails there refuses, and such a session
+   never becomes a local run. Otherwise native Claude Code or Codex makes a local run, and
+   `autopilot-concept-local` "Start" replaces the rest of this step and step 3. Any other host refuses.
+
+   **Thread.** Take the own thread ID from `orchestrator_capabilities` (the field that identifies the parent of
    new delegates) and read that thread with `t3_thread_read`: its project and runtime mode. On Codex read
    its first item too (`afterPosition: -1`, `limit: 1`); it shows who created the thread. An agent or an
-   unclear answer refuses: Codex declines launches in a thread no person opened. A failed or missing tool
-   means another host.
+   unclear answer refuses: Codex declines launches in a thread no person opened.
+
 3. **Project.** `t3_project_read` of that project names its workspace. Its `realpath`-resolved
    `git rev-parse --git-common-dir` equals that of `RUNTIME_STATE_ROOT`.
 4. **Settings.** `remote-tracker.mjs repository-resolve` gives provider and the lower-case
@@ -45,16 +53,22 @@ Everything up to "Open" only reads. Each refusal names what is missing and the c
    `{runtimeRoot, cwd: <SOURCE_ROOT>, artifactDir: <concept.dir>, file, visibility: <data.visibility of step 1>, repository, provider, integrationBranch: <from step 5>, deliveryBase, host: {"kind":"t3-code","threadId":"<own thread>","runtimeMode":"<read mode>"}}`,
    and run `run-list` with `{runtimeRoot, cwd, concept}`.
 
-| Refusal                                                      | The message names                                                                          |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `run-approval-missing`, `concept-changed`                    | `{{SKILL:review}} <concept-file>`, which offers the approval for an unattended run         |
-| Any other concept or package problem                         | the problem and `{{SKILL:review}} <concept-file>`                                          |
-| `hidden-mode`, `visibility-invalid`, `delivery-base-invalid` | the setting and `{{SKILL:setup}}`                                                          |
-| Another host, `host-*`, `runtime-mode-unsupported`           | start it on T3 Code in a new thread with `full-access`                                     |
-| Thread not opened by a person, project of another repository | open a thread in this repository's T3 project and run `{{SKILL:autopilot}} <concept-file>` |
-| `foreign`                                                    | the branch, which the user renames or deletes                                              |
-| `concept-claimed`                                            | "Restart" decides                                                                          |
-| Every other code                                             | the code with its reason                                                                   |
+| Refusal                                                      | The message names                                                                           |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `run-approval-missing`, `concept-changed`                    | `{{SKILL:review}} <concept-file>`, which offers the approval for an unattended run          |
+| Any other concept or package problem                         | the problem and `{{SKILL:review}} <concept-file>`                                           |
+| `hidden-mode`, `visibility-invalid`, `delivery-base-invalid` | the setting and `{{SKILL:setup}}`                                                           |
+| Another host, `host-*`, `runtime-mode-unsupported`           | start it on T3 Code in a new thread with `full-access`, or natively in Claude Code or Codex |
+| In a local run also the codes of its "Start"                 | what `autopilot-concept-local` says, which precedes this table                              |
+| Thread not opened by a person, project of another repository | open a thread in this repository's T3 project and run `{{SKILL:autopilot}} <concept-file>`  |
+| `foreign`                                                    | the branch, which the user renames or deletes                                               |
+| `concept-claimed`                                            | "Restart" decides                                                                           |
+| Every other code                                             | the code with its reason                                                                    |
+
+```lazy-include
+autopilot-concept-local
+when: step 2 found a native Claude Code or Codex session without any sign of T3 Code
+```
 
 A listed run with an entry in `runs`, `concept-claimed` or a run ID in the check's answer is no first
 start:
@@ -87,7 +101,7 @@ yet answered.
 
 ```lazy-include
 wisdom-accumulation
-when: the first waiter or push of this session is due
+when: the first waiter or push of this session is due, or `open` returned in a local run
 ```
 
 ```lazy-include
@@ -111,6 +125,7 @@ normal.
 | `check-independence`   | `autopilot-concept-parallel` "Check independence"                                       |
 | `recheck-plan`         | `autopilot-concept-parallel` "Check a plan again"                                       |
 | `implement`            | "Implement a plan"                                                                      |
+| `continue-stage`       | `autopilot-concept-local` "Continue a stage"; only a local run returns it               |
 | `integrate`            | `autopilot-concept-integration` "Integrate a package"                                   |
 | `pull-request`         | "Pull request"                                                                          |
 | `final-check`          | `autopilot-concept-end` "Final check"                                                   |
@@ -151,6 +166,9 @@ A failure no step here names, such as an unreachable forge, remote or T3 or `RUN
 the pass: "Stop the pass". The run stays open at its last recorded step.
 
 ### Launch
+
+A local run launches nothing: `autopilot-concept-local` "Run a stage" replaces this section and "Wait" up to
+"Refused for a thread".
 
 1. For `plan` integration `plan-start-branch` with `{package, baseCommit}`: its `branch` is a local branch at exactly
    that commit, whatever is pushed meanwhile. The helper deletes it.

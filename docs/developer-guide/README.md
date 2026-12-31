@@ -90,3 +90,5 @@ is no runtime application – you edit `src/`, never `dist/`.
 - [T3 unattended run acceptance](t3-unattended-run-acceptance.md) – dated evidence for unattended
   T3 Code runs: launches without a question, ways to notice the end of a thread, abnormal ends,
   endurance and draft PRs from another worktree.
+- [Concept run acceptance on Claude Code and Codex](concept-run-cli-acceptance.md) – setup, runs,
+  host facts and evidence for concept runs without T3 Code.

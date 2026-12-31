@@ -161,6 +161,18 @@ then writes a short follow-up plan with the changed requirement.
 - **The final confirmation stays required.** At the merge it shows such a plan with the person's
   approval and the decision ID, in place of a missing observer approval.
 
+### Amendment 2026-12-31: one session plans and approves
+
+In a local concept run, led by a native Claude Code or Codex session without threads, the observer
+plans each package itself and then records the observer approval of that plan. This narrows the
+observer approval above, which on T3 Code comes from a session other than the planning thread.
+
+The separation that remains is the reviewer: a separate read-only reviewer compares the plan with the
+concept, and only its verdict, never the session's own judgment, permits the approval. Planning in a
+sub-agent to keep two sessions apart was rejected ([hosts](automation-tool-category.md#amendment-2026-12-31-hosts-of-a-concept-run)).
+The observer approval stays what it was: no person's approval, no receipt, and no permission to merge.
+The residual risk is that the approving session wrote the plan it approves.
+
 ## Consequences
 
 - **Documented limit.** An agent that calls a forge CLI directly with the maintainer's credential

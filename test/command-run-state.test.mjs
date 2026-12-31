@@ -1018,6 +1018,40 @@ test('a thread of an open concept run is eligible on both T3 Code rows with reas
   }
 });
 
+// Invariant: the stage of a local run needs the same proof, and the run must be led on the stated host.
+// Codex has no row, so its suites stay with the worker.
+test('a stage of a local run is eligible on Claude Code only, and only for a run of that host', async (t) => {
+  const stage = async (host) => {
+    const world = await packageRun.createWorld(t, { host });
+    await world.openRun();
+    const thread = await world.launched(await world.startThread(1));
+    return { world, autopilotRun: { cwd: world.repo, runId: thread.runId } };
+  };
+  const claude = await stage('claude-code');
+  const facts = { host: 'claude-code', autopilotRun: claude.autopilotRun };
+  const verdict = expectOk(await askAs(claude.world, facts));
+  assert.deepEqual([verdict.verdict, verdict.reason], ['eligible', 'concept-run']);
+  assert.equal(verdict.row.outcome, 'qualified');
+  await assertRefused(claude.world, { ...facts, autopilotRun: undefined }, 'session-mode');
+  await assertRefused(claude.world, { ...facts, host: 't3-code' }, 'session-mode');
+  await claude.world.ok(claude.world.observe('close'));
+  await assertRefused(claude.world, facts, 'session-mode', 'closed run');
+  const codex = await stage('codex');
+  const native = { harnessFamily: 'codex', autopilotRun: codex.autopilotRun };
+  for (const host of ['codex', 'claude-code', 't3-code']) {
+    const refused = await askAs(codex.world, { ...native, host });
+    assert.notEqual(refused.data?.verdict, 'eligible', JSON.stringify(refused));
+  }
+});
+
+// The observer of a local run is an attended session: its own gates need no proof.
+test('the observer of a local run is eligible for its own gate', async (t) => {
+  const world = await packageRun.createWorld(t, { host: 'claude-code' });
+  await world.openRun();
+  const verdict = expectOk(await askAs(world, { host: 'claude-code', sessionMode: 'interactive' }));
+  assert.deepEqual([verdict.verdict, verdict.reason], ['eligible', null]);
+});
+
 // Invariant: every failed proof leaves the session refused for its mode.
 test('a run that proves no open concept run keeps the session-mode refusal', async (t) => {
   await t.test('an ordinary autopilot run', async (t) => {

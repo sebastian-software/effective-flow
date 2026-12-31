@@ -120,7 +120,7 @@ test('the wait table owns the launched thread and the capacity hold', () => {
   );
   assert.match(
     waiting,
-    /\| Capacity hold \| Top-level thread of a concept run \| T3 Code \| One background wait per hold of `concept-run-rules` "Long checks", in the long-command form of this host\./,
+    /\| Capacity hold \| Top-level thread of a concept run \| T3 Code or native Claude Code \| One background wait per hold of `concept-run-rules` "Long checks", in the long-command form of this host\./,
   );
   assert.match(waiting, /```lazy-include concept-run-thread-wait when: /);
 });

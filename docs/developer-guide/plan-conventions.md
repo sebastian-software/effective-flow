@@ -244,7 +244,8 @@ the deep review and again on the finished plan
 after one reduction gets a blocking open point and no deep review.
 
 The observer of `autopilot <concept-file>` starts such a thread for each package
-([`autopilot-concept-run.md`](../../src/shared/autopilot-concept-run.md)).
+([`autopilot-concept-run.md`](../../src/shared/autopilot-concept-run.md)); in a local run, without T3
+Code, it plans the package itself in the same way.
 
 ### Planning readiness
 

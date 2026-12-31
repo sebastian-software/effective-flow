@@ -6242,6 +6242,23 @@ test('run-check adds the concept fields only for a concept run', async (t) => {
   assert.equal(checked.data.observerApproval, null);
 });
 
+// Invariant: only the stage of a local run is told its checkout, the one `run-init` proved. A thread of
+// T3 Code already stands in it.
+test('run-check names the checkout only for a stage of a local run', async (t) => {
+  for (const [host, local] of [
+    ['t3-code', false],
+    ['claude-code', true],
+    ['codex', true],
+  ]) {
+    const world = await packageRun.createWorld(t, { host });
+    await world.openRun();
+    const { runId, checkout } = await world.launched(await world.startThread(1));
+    const { data } = await runCheck(world, runId);
+    assert.deepEqual(data.localStage, local ? { checkout } : undefined, host);
+    assert.equal('localStage' in data, local, host);
+  }
+});
+
 // Invariant: a malformed `conceptRun`, an issue or plan pull request source and hidden mode are
 // LEDGER_INVALID, so no operation works on such a ledger.
 test('a ledger naming a concept run it cannot belong to is invalid', async (t) => {

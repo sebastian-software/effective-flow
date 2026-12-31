@@ -39,6 +39,8 @@ when: `base-check` returned `conflict` for an action with `conflictAttempt: true
 
 ### End
 
+In a local run first `autopilot-concept-local` "Release the worktrees"; step 3 does not apply.
+
 1. integration `release`. `UNPUSHED_COMMITS`: `rollback` first. `kept` names the worktree and its reason.
 2. run `close`. Afterwards only a new start continues.
 3. Tidy each package thread of the run as `concept-run-thread-wait` "Stopping and tidying" allows. A thread whose end is
@@ -66,7 +68,8 @@ request, only the reasons. Phase 6 of `{{SKILL:autopilot}}` stays replaced, but 
 The run stays open, and only a new `{{SKILL:autopilot}} <concept-file>` by the user goes on:
 
 1. Leave every package thread that still works alone, but stop its waiter, so that no wake continues the stopped
-   run. The next start collects the thread.
+   run. The next start collects the thread. In a local run stop what this session still runs for its stage; the
+   stage stays open, and its worktree and notes stay.
 2. integration `rollback`, then `release`, as far as they succeed, so that the branch can be checked out elsewhere.
 3. Say that the run is open and stopped, the exact cause, a follow-up plan by its path and decision ID with the
    `repair` when its approval stopped the push, the last recorded step, the pull request and

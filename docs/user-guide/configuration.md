@@ -725,6 +725,7 @@ retried unchanged after 1, 2, 5, then 10 minutes.
   [Troubleshooting](./troubleshooting.md#a-run-stopped-as-waiting-for-capacity).
 - In a [concept run](tools-automation.md#concept-runs) the end of the window does not stop the thread at
   once. It holds and makes one attempt every 30 minutes, for at most 12 hours; `0` means no hold.
+  Without T3 Code, Codex has no hold: the package is paused until the next start.
   See [Troubleshooting](./troubleshooting.md#a-run-stopped-as-waiting-for-capacity).
 - A test run that the top-level session runs in the background and the environment refused to start
   is retried under the same window, in interactive sessions too.

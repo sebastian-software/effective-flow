@@ -2752,6 +2752,7 @@ test('render-html shows a concept run with its packages, next step, pull request
     ['collect', 'collect a thread', 'Thread einsammeln'],
     ['check-independence', 'check independence', 'Unabhängigkeit prüfen'],
     ['recheck-plan', 'check a waiting plan again', 'wartenden Plan erneut prüfen'],
+    ['continue-stage', 'continue the open stage', 'offenen Schritt fortsetzen'],
   ]) {
     const row = { packages, runStep };
     assert.ok((await render('en', row)).includes(`1/4 packages done · 2 running · next: ${en} ·`));

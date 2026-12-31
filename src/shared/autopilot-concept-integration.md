@@ -44,9 +44,10 @@ A merge commit is pushed only after the complete validation of exactly that head
    another operation outside a validation, is "Stop the pass".
 2. Hand `{{AGENT:code-validator}}` the integration checkout, its head, the complete validation the project
    prescribes and the `Capacity wait:` line. It reads and runs, and changes nothing. The observer binding
-   of `top-level-gate-run` decides whether it gets a `Deferred gate:` line. The observer owns that budget:
-   before the first check of this session it builds the line as `capacity-refusal-retry` "One budget per run"
-   says, keeps it in the wisdom file, and hands on the line the last worker returned.
+   of `top-level-gate-run` decides whether it gets a `Deferred gate:` or a `Long command:` line. The observer
+   owns the capacity budget: before the first check of this session it builds the line as
+   `capacity-refusal-retry` "One budget per run" says, keeps it in the wisdom file, and hands on the line the
+   last worker returned.
    <!-- spawn-site:autopilot-concept-integration/validation -->
 3. By result:
    - **Passed**, with a clean checkout at the same head: integration `validation-record` with `{headOid}`. Without
@@ -123,6 +124,9 @@ failed read that of `forge-read-failed`.
 | Push: `REMOTE_BRANCH_DELETED`, `REMOTE_REWRITTEN`                                                                                                                                            | Overwrite nothing and repeat no package. "Stop the pass", naming the finished packages the remote no longer holds.                                                                                                                                                                                                                                                               |
 | Push: `SECURITY_STOP`, `FINDING_UNCOLLECTED`, `THREAD_STATE_UNREADABLE`                                                                                                                      | `rollback`, then "Refused for a thread" of `autopilot-concept-run`.                                                                                                                                                                                                                                                                                                              |
 | Push: every other code                                                                                                                                                                       | `rollback`, then "Stop the pass" with the code.                                                                                                                                                                                                                                                                                                                                  |
+
+In a local run the exit of `pull-request-not-open` ends the own stage and releases its worktrees before `close`, as
+`autopilot-concept-local` "End a stage" and "Release the worktrees" say.
 
 A failure with a `blocker` (`delta-publication-refused`, `delta-order-invalid`) has that as its code in
 this table. Without a package, "every
