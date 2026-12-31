@@ -214,6 +214,40 @@ test('Codex under T3 Code starts a background command without a timeout', () => 
   }
 });
 
+// Invariant: T3 wakes a Codex thread only for a command that outlives its turn, so an earlier end is
+// noticed in that turn with its real exit code, in every wait of this form, and by one check, no loop.
+test('Codex under T3 Code checks once whether the command ended before the turn', () => {
+  const start = waiting.indexOf('**Exit check on Codex.**');
+  assert.notEqual(start, -1);
+  const check = waiting.slice(start, waiting.indexOf('State a background timeout', start));
+  for (const meaning of [
+    /wakes the thread only for a command that ends after the turn that started it/,
+    /\(a gate, a thread waiter, a capacity hold, a pull-request wake\)/,
+    /As the last tool calls of the turn make one `write_stdin` call with empty `chars` for each session/,
+    /An exit code[^.]*means finished: go on in this turn with that code/,
+    /end the turn at once with one short sentence, without a further check/,
+    /An unknown session proves no result/,
+    /when a later turn starts for any reason, first check each session whose result was never read/,
+    /ends between its check and the end of the turn still wakes nobody/,
+  ]) {
+    assert.match(check, meaning);
+  }
+  assert.doesNotMatch(waiting, /without polling the session/);
+  assert.match(
+    flatSource('shared/top-level-gate-run.md'),
+    /make it after `attach` and the wait record\. A command that ended before the turn did goes to "Result" with its real exit code/,
+  );
+  // A gate that ended in the remaining gap leaves an active record; no other wake may keep it suspended.
+  assert.match(
+    flatSource('shared/top-level-gate-run.md'),
+    /leave the workflow suspended\. On Codex under T3 Code this holds only after the later-turn check of `waiting` "Exit check on Codex"[^.]*an exit code there is the task completion/,
+  );
+  assert.match(
+    flatSource('shared/autopilot-concept-restart.md'),
+    /for a gate after the check of `top-level-gate-run` "Wake disambiguation"/,
+  );
+});
+
 // Invariant: an observer never closes a Codex thread as lost while its suite still runs.
 test('a pending background task is unsettled work and a Codex wait proves no absence', () => {
   assert.match(

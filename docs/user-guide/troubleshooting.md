@@ -555,7 +555,8 @@ every check passed. The refusal names the reason:
 ## A concept run stopped or does not move
 
 - **Nothing happens, on Codex.** The observer waits for a background waiter. If that waiter is lost,
-  for example through a host restart, nothing wakes the observer. Send any message to the observer
+  for example through a host restart, nothing wakes the observer. The same happens in the rare case that a
+  background command ends in the last seconds of the turn that started it. Send any message to the observer
   thread, or run `/effective-flow autopilot <concept-file>` again. Only the command also releases
   blocked and paused packages.
 - **"The run is open and stopped".** A forge, remote or T3 could not be reached, or a step failed.

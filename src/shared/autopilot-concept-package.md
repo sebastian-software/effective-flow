@@ -158,8 +158,9 @@ comparison with the delivery base, no architecture fit, no appendix, no `deliver
 push. In this order:
 
 1. **Head.** `git -C '<checkout>' symbolic-ref --short HEAD` returns `<branch>`,
-   `git -C '<checkout>' rev-parse HEAD` returns the workflow's verified handback commit, or the commit of
-   a late decision directly on it (`concept-run-rules` "Decision record"), as `<head-oid>`, which is not
+   `git -C '<checkout>' rev-parse HEAD` returns the workflow's verified handback commit, or the last
+   commit of the decision record on top of it (`concept-run-rules` "Decision record": "Late decision",
+   "Repair"), as `<head-oid>`, which is not
    `baseCommit`, and
    `git -C '<checkout>' status --porcelain=v1 -z --untracked-files=all` prints nothing. Anything else
    is a `post-branch-failure` blocker; change nothing to make it fit.
@@ -167,6 +168,7 @@ push. In this order:
    reported `unarchived` is a `post-branch-failure` blocker.
 3. **Pre-delivery gate.** Run the pre-delivery gate of `autopilot-intent-gates` with
    `deliveryHeadOid: <head-oid>` and the archive path as `file`. A `stop` has recorded its blocker.
+   `DECISIONS_NOT_RECORDED` is none yet: `concept-run-rules` "Decision record", "Repair", then step 1.
 4. **Result.** Make the literal `autopilot.mjs package-result-record` call with
    `{cwd, runId, branch, headOid, notes}`: `<branch>`, `<head-oid>`, and as `notes` up to 20 texts of
    at most 500 characters with what later packages need to know and cannot read from plan or diff,

@@ -141,12 +141,18 @@ full-suite-limits
 when: a top-level gate entry is ready to start, or its result is `TIMEOUT` or an unconfirmed termination
 ```
 
+Where `waiting` asks for an exit check, make it after `attach` and the wait record. A command that ended
+before the turn did goes to "Result" with its real exit code like one after a wake; `hostTaskId` is
+`ended-at-start` when the start itself returned the exit code instead of a session.
+
 In a concept run, keep the wait record of `concept-run-rules` "Long checks" from `attach` until the
 result is read.
 
 **Wake disambiguation.** A wake that is not the record's task completion, such as a T3 pull-request
 watch wake or a user message, touches nothing in the execution root: answer it, re-register the
-wait, and leave the workflow suspended. A user message asking to stop triggers "Release".
+wait, and leave the workflow suspended. On Codex under T3 Code this holds only after the later-turn check
+of `waiting` "Exit check on Codex" for the record's session: an exit code there is the task completion
+and goes to "Result". A user message asking to stop triggers "Release".
 
 ### Result
 

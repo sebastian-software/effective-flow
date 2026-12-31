@@ -481,6 +481,21 @@ All stopped before the suite.
 | Codex 3  | The replacement thread left the suite unstarted, because the skill demanded a background timeout that Codex does not have                          | skill: corrected in `full-suite-limits` and `waiting`                        |
 | Codex 4  | The launch text forbade handling the expected 404                                                                                                  | launch text                                                                  |
 
+### Codex: a command that ends before its turn
+
+In a later acceptance run a gate failed about two seconds after its start and three seconds before the
+observer's turn ended. T3 sent no wake, and the run stood still until the user repeated the command.
+
+**Code only** (T3 Code `0.1.18`, read from the server code, not run): when a Codex command completes, the
+adapter offers the wake only if the turn that started the command has already settled. A completion during
+that turn is shown but wakes nobody; one during a later turn is offered. `waiting` "Exit check on Codex"
+therefore looks at the session once, as the last tool call of the turn. The gap between that check and the end of the turn remains.
+
+**Run once** with `codex exec` `0.180.0` outside T3 Code: the first empty `write_stdin` after a command
+had ended returned its real exit code and output at once, one during the command returned when it ended,
+and a second call after the exit code answered `Unknown process id`. The complete rule was not run on T3
+Code yet.
+
 ### Limits of the long-check run
 
 - One passing run per provider.
