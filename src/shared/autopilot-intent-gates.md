@@ -27,7 +27,7 @@ A failed read inside the helper stops as `intent-not-approved` with `approvalBlo
 and its code in `verifyError`; never retry it without the forge. A failed `intent-gate` call
 (nonzero exit or `ok: false`) is a stop as well: record an `intent-not-approved` blocker with
 `blocker-record`, its summary naming the error code, and take the gate stop, so nothing reaches the
-forge.
+forge. The one exception is `DECISIONS_NOT_RECORDED` ("Concept run").
 
 **Re-fetch.** Each gate's and pre-delivery step 4's fetch of `<head-branch>` on a plan
 pull-request source repeats the preflight's non-forced fetch and `rev-parse`. A failed one, which a
@@ -95,6 +95,9 @@ concept run, package, plan and, at pre-delivery, commit:
 - The pre-delivery gate follows `delivery-record` directly, on the verified handback head, without a
   delivery-base step, a rendered appendix or a `{{SKILL:pr}}` call. `package-result-record` needs its
   `continue` and refuses any other head with `HEAD_NOT_VERIFIED`.
+- Before it fixes the head, the pre-delivery gate checks the decision record of the archived plan. Its
+  error `DECISIONS_NOT_RECORDED` is no stop and records no blocker: `concept-run-rules` "Decision record"
+  says how to repair it.
 - A closed or missing concept run stops as `intent-not-approved` with `approvalBlocker: run-not-open`,
   never as `material-change`.
 - Every run with `conceptRun` counts as gated: without a forge repository, a held implementation

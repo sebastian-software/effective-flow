@@ -192,12 +192,14 @@ test('the finished implementation is recorded only after its gate', () => {
     `up to ${MAX_NOTES} texts of at most ${MAX_NOTE_LENGTH} characters`,
     'nothing of a security finding',
     'close with `no-pull-request`',
+    '`DECISIONS_NOT_RECORDED` is none yet: `concept-run-rules` "Decision record", "Repair", then step 1',
   );
   assert.ok(RUN_OUTCOMES.includes('package-implemented'));
   states(
     section(read('shared/autopilot-intent-gates.md'), 'Concept run'),
     'The pre-delivery gate follows `delivery-record` directly, on the verified handback head',
     '`package-result-record` needs its `continue`',
+    'Its error `DECISIONS_NOT_RECORDED` is no stop and records no blocker',
   );
 });
 

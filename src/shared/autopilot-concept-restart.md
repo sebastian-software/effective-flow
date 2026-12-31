@@ -3,7 +3,8 @@
 A start that finds a run of this concept. Take the newest run of `run-list` that no other continues
 (`continuedBy: null`). Make every read and refusal of its row before the first write.
 
-**Gate first.** While a worker or gate of this session has not returned, the run already works: "Loop" of
+**Gate first.** While a worker or gate of this session has not returned, for a gate after the check of
+`top-level-gate-run` "Wake disambiguation", the run already works: "Loop" of
 `autopilot-concept-run` says what is allowed, and nothing of this restart until the gate is over or the worker
 returned. Its reset would take the tree away from the running check.
 

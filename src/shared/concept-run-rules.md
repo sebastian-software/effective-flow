@@ -128,7 +128,8 @@ A decision of the ledger has the ID `<package>-D<n>`, counted in the order it wa
 local-only finding gets none and is not counted, and S-INC and S-PRC decide about the run's own records
 and get none either. The archived plan is the lasting source of all decisions with an ID, so `build`,
 `fix`, `refactor` and `docs` make this call at the place their source names, after the last scored
-decision with an ID and before the formatter, the digest checks and the archive move:
+decision with an ID and before the formatter, the digest checks and the archive move, also when the run
+has no decision at all:
 
 ```sh
 node <skill-root>/scripts/concept-decisions.mjs record <<< '{"runtimeRoot":"<RUNTIME_STATE_ROOT>","cwd":"<EXECUTION_ROOT>","runId":"<run-id>","planPath":"<plan path relative to EXECUTION_ROOT>"}'
@@ -143,9 +144,13 @@ node <skill-root>/scripts/concept-decisions.mjs record <<< '{"runtimeRoot":"<RUN
   it moved. Behind the handback commit, commit exactly that file, formatted like the project's other
   plans, as one more commit, which then is the verified head. After the pre-delivery gate no decision
   with an ID is scored any more: its question is a `site-blocker` at its site.
-- **Failure.** `DECISIONS_NOT_RECORDED` of `package-result-record` means that the archived plan at the
-  verified head does not hold exactly the ledger's decisions. It is a `post-branch-failure` blocker, like
-  every other error of `record`.
+- **Repair.** `DECISIONS_NOT_RECORDED` of the pre-delivery `intent-gate` means that the archived plan at
+  the delivery head does not hold exactly the ledger's decisions. The gate wrote nothing and fixed no head.
+  Repair it once: make the call with the archived plan, commit as "Late decision" says, and repeat
+  "Finished implementation" of `autopilot-concept-package` from its first step with the new head.
+- **Failure.** A second refusal, a repair that leaves nothing to commit, `DECISIONS_NOT_RECORDED` of
+  `package-result-record` and every other error of `record` but `PLAN_DECISIONS_MISSING` are
+  `post-branch-failure` blockers. Once the gate returned `continue`, no other head is delivered.
 
 ### Changed decisions
 
