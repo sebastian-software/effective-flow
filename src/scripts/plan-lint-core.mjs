@@ -252,7 +252,7 @@ function fail(code, message) {
 
 const FIELD_CELL = /^(\*\*[^*\n]+:\*\*)(?:\s+(.*))?$/;
 // An ATX heading may be indented up to three spaces; four make it indented code.
-const HEADING_LINE = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/;
+const HEADING_LINE = /^ {0,3}(#{1,6})(?:[ \t].*)?$/;
 
 function mappingRow(meaning) {
   const row = PLAN_CONTRACT_MAPPING.find((entry) => entry.meaning === meaning);
@@ -363,7 +363,7 @@ export function normalizePlanText(text) {
 }
 
 function fenceOpening(line) {
-  const opening = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+  const opening = line.match(/^ {0,3}(`{3,}(?!`)|~{3,}(?!~))(.*)$/);
   if (!opening || (opening[1][0] === '`' && opening[2].includes('`'))) return null;
   return { char: opening[1][0], length: opening[1].length };
 }
@@ -581,11 +581,13 @@ function findPlaceholders(outside) {
   const hits = [];
   for (const entry of outside) {
     const spans = codeSpanRanges(entry.text);
-    const quoted = (start, end) => spans.some((span) => start < span.end && end > span.start);
     for (const token of BRACKET_PLACEHOLDERS) {
+      // Spans and occurrences are both in column order, so one cursor pairs them.
+      let next = 0;
       let column = entry.text.indexOf(token);
       while (column !== -1) {
-        if (!quoted(column, column + token.length)) {
+        while (next < spans.length && spans[next].end <= column) next += 1;
+        if (next === spans.length || spans[next].start >= column + token.length) {
           hits.push({ token, line: entry.number, column });
         }
         column = entry.text.indexOf(token, column + token.length);
@@ -617,7 +619,7 @@ function headerField(outside, row) {
 
 function extractTitle(outside) {
   for (const entry of outside) {
-    const match = entry.text.match(/^ {0,3}#[ \t]+(.*)$/);
+    const match = entry.text.match(/^ {0,3}#[ \t](.*)$/);
     if (match) {
       const title = match[1].trim();
       return title === '' ? null : title;

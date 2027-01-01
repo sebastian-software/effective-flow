@@ -1,13 +1,19 @@
-// The plan reader and the spec reader pair each opening delimiter with its closing one. These
-// tests hold two properties of that pairing: the result equals the plain definition ("search the
-// rest of the input for the first matching closer"), and the readers' work grows linearly with
-// file size.
+// The plan reader and the spec reader pair each opening delimiter with its closing one and read
+// headings, fields and requirements line by line. These tests hold two properties: the result
+// equals a plain reference definition, and the readers' work grows linearly with file size.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { executedBlocks } from './support/executed-blocks.mjs';
-import { classifyPlanText, inventoryLines } from '../src/scripts/plan-lint-core.mjs';
+import {
+  classifyPlanText,
+  inventoryLines,
+  planSectionsByMeaning,
+} from '../src/scripts/plan-lint-core.mjs';
 import { parseSpec } from '../src/scripts/capability-specs-core.mjs';
+import { parseDeltaSections } from '../src/scripts/requirement-deltas-parse-core.mjs';
+import { headingOf } from '../src/scripts/system-state-forms-core.mjs';
 
 const SEED = 20270101;
 const SAMPLES = 3000;
@@ -258,6 +264,182 @@ test('spec fence handling equals the search-the-rest definition', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
+// Reference: headings, delta fields and delta fences as single expressions
+
+const LINE_PARTS = [
+  '#',
+  '##',
+  ' ',
+  '  ',
+  '\t',
+  'a',
+  'C#',
+  'word',
+  '\u00a0',
+  '\u2028',
+  '\u2029',
+  '`',
+];
+
+function lineOf(random, starts, parts = LINE_PARTS) {
+  let line = random.pick(starts);
+  for (let part = random.int(0, 7); part > 0; part -= 1) line += random.pick(parts);
+  return line;
+}
+
+// Invariant: a heading's title is trimmed and loses one closing `#` sequence, which counts only
+// after whitespace.
+test('heading titles equal the single-expression definition', () => {
+  const random = generator(SEED);
+  let headings = 0;
+  for (let sample = 0; sample < SAMPLES * 4; sample += 1) {
+    const line = lineOf(random, ['# ', '## ', '###\t', '#', '#######', ' ## ', '']);
+    const match = line.match(/^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/);
+    const expected = match ? { level: match[1].length, title: match[2].trim() } : null;
+    if (expected) headings += 1;
+    assert.deepEqual(headingOf(line), expected, `sample ${sample}: ${JSON.stringify(line)}`);
+  }
+  assert.ok(headings > SAMPLES, `headings generated: ${headings}`);
+});
+
+// Invariant: the plan title is the trimmed text of the first level-one heading that holds text.
+test('plan titles equal the single-expression definition', () => {
+  const random = generator(SEED);
+  const parts = LINE_PARTS.filter((part) => part !== '`');
+  let titles = 0;
+  for (let sample = 0; sample < SAMPLES; sample += 1) {
+    const line = lineOf(random, ['# ', '#\t', '#', '   # ', '    # ', '## ', ''], parts);
+    const expected = line.match(/^ {0,3}#[ \t]+(.*)$/)?.[1].trim() || null;
+    if (expected) titles += 1;
+    assert.equal(classifyPlanText(line).title, expected, JSON.stringify(line));
+  }
+  assert.ok(titles > SAMPLES / 10, `titles generated: ${titles}`);
+});
+
+// Invariant: a plan section ends at the next heading of level one or two, indented by at most
+// three spaces.
+test('plan section ends equal the single-expression definition', () => {
+  const random = generator(SEED);
+  let ends = 0;
+  for (let sample = 0; sample < SAMPLES; sample += 1) {
+    const line = lineOf(random, ['# ', '##', '##\t', '### ', '   ## ', '    ## ', '#a', '']);
+    const match = line.match(/^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/);
+    const endsSection = match !== null && match[1].length <= 2;
+    if (endsSection) ends += 1;
+    const text = ['# T', '', '## Requirement deltas', 'a', line, 'b'].join('\n');
+    const [section] = planSectionsByMeaning(text, 'Requirement deltas');
+    assert.deepEqual(section.body, endsSection ? ['a'] : ['a', line, 'b'], JSON.stringify(line));
+  }
+  assert.ok(ends > SAMPLES / 10 && ends < SAMPLES, `section ends generated: ${ends}`);
+});
+
+const HASH = 'a'.repeat(64);
+const deltaSection = (body) => [{ heading: '## Requirement deltas', line: 1, body }];
+
+// Invariant: a delta field's value is the text after the colon without surrounding blanks.
+test('delta field values equal the single-expression definition', () => {
+  const random = generator(SEED);
+  const parts = ['api', '-x', ' ', '  ', '\t', '`', '\u00a0', '\u2028', ':'];
+  let valid = 0;
+  for (let sample = 0; sample < SAMPLES; sample += 1) {
+    const line = lineOf(random, ['Capability:', 'Capability: ', ' Capability:\t', 'x'], parts);
+    const match = line.trim().match(/^(Capability):[ \t]*(.*?)[ \t]*$/);
+    const value = match ? match[2].replace(/^`(.*)`$/s, '$1') : null;
+    const parsed = parseDeltaSections(deltaSection(['### remove API-001', `Base: ${HASH}`, line]));
+    const context = `sample ${sample}: ${JSON.stringify(line)}`;
+    if (value === null || /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) {
+      if (value !== null) valid += 1;
+      assert.deepEqual(
+        parsed.deltas.map(({ capability }) => capability),
+        [value],
+        context,
+      );
+    } else {
+      assert.deepEqual(
+        parsed.failures.map(({ subject }) => subject),
+        [`API-001: capability ${value}`.trim().slice(0, 120)],
+        context,
+      );
+    }
+  }
+  assert.ok(valid > SAMPLES / 50, `valid values generated: ${valid}`);
+});
+
+// Invariant: a delta's record block opens with a complete fence run and the info string
+// `markdown` or `md`; an info string holds no backtick.
+test('delta record fences equal the single-expression definition', () => {
+  const random = generator(SEED);
+  const record = [
+    '## API-001: Name',
+    '',
+    'The system MUST answer.',
+    '',
+    '### Scenario: s',
+    '',
+    '- WHEN a',
+    '- THEN b',
+  ];
+  let accepted = 0;
+  for (let sample = 0; sample < SAMPLES; sample += 1) {
+    const run = random.pick(['`', '~']).repeat(random.int(3, 6));
+    const info = lineOf(
+      random,
+      ['md', ' markdown', '\tMD', 'js', ''],
+      [' ', '\t', 'x', '~', '`', '\u2028'],
+    );
+    const opener = `${random.pick(['', ' ', '   '])}${run}${info}`;
+    const match = opener.match(/^ {0,3}(`{3,}|~{3,})[ \t]*([^`\s]*)[^`]*$/);
+    const expected = match !== null && ['markdown', 'md'].includes(match[2].toLowerCase());
+    if (expected) accepted += 1;
+    const body = ['### modify API-001', `Base: ${HASH}`, '', opener, ...record, run];
+    const parsed = parseDeltaSections(deltaSection(body));
+    assert.equal(parsed.deltas.length, expected ? 1 : 0, JSON.stringify(opener));
+  }
+  assert.ok(accepted > SAMPLES / 10, `accepted fences generated: ${accepted}`);
+});
+
+// Invariant: every requirement that shares its ID with another one carries the duplicate code,
+// each repeated ID is reported once at its second heading, and a retired ID is listed once.
+test('duplicate requirement IDs equal the compare-all definition', () => {
+  const random = generator(SEED);
+  let repeated = 0;
+  for (let sample = 0; sample < SAMPLES / 10; sample += 1) {
+    const ids = repeatLines(random.int(1, 8), () => `API-00${random.int(1, 6)}`);
+    const retired = repeatLines(random.int(0, 5), () => `OLD-00${random.int(1, 3)}`);
+    const text = [
+      '# T',
+      ...ids.map((id) => `## ${id}: Name`),
+      '## Retired',
+      ...retired.map((id) => `- ${id}`),
+    ].join('\n');
+    const parsed = parseSpec(text);
+    const isDuplicate = (id) => ids.filter((other) => other === id).length > 1;
+    assert.deepEqual(
+      parsed.requirements.map(({ codes }) => codes.filter((c) => c === 'spec-duplicate-id').length),
+      ids.map((id) => (isDuplicate(id) ? 1 : 0)),
+      text,
+    );
+    const reports = ids.flatMap((id, index) =>
+      ids.slice(0, index).filter((other) => other === id).length === 1
+        ? [{ code: 'spec-duplicate-id', subject: id, line: index + 2 }]
+        : [],
+    );
+    repeated += reports.length;
+    assert.deepEqual(
+      parsed.diagnostics.filter(({ code }) => code === 'spec-duplicate-id'),
+      reports,
+      text,
+    );
+    assert.deepEqual(
+      parsed.retired,
+      retired.filter((id, index) => retired.indexOf(id) === index),
+      text,
+    );
+  }
+  assert.ok(repeated > SAMPLES / 20, `repeated IDs generated: ${repeated}`);
+});
+
+// ---------------------------------------------------------------------------------------------
 // Growth: work is counted in executed blocks, so the ratios are deterministic.
 
 // Twice the input may cost at most this much more work. Linear work gives about 2, work that
@@ -346,5 +528,59 @@ for (const [name, build] of [
       build,
       parseSpec,
     );
+  });
+}
+
+// Invariant: placeholder and requirement checks look at each earlier entry a bounded number of
+// times.
+test('plan placeholder work grows linearly: many code spans and placeholders', async () => {
+  await assertLinear(
+    ['/src/scripts/plan-lint-core.mjs'],
+    (n) => `- ${'`a` [Title] '.repeat(n)}`,
+    classifyPlanText,
+  );
+});
+
+for (const [name, build] of [
+  ['distinct unclosed openers', (n) => repeatLines(n, (index) => `\`\`\`x${index}`).join('\n')],
+  ['one requirement ID many times', (n) => repeatLines(n, () => '## API-001: Name').join('\n')],
+]) {
+  test(`spec diagnostic work grows linearly: ${name}`, async () => {
+    await assertLinear(['/src/scripts/capability-specs-core.mjs'], build, parseSpec);
+  });
+}
+
+// Block counts do not see the work inside one regular expression. These single lines of the
+// largest accepted file size therefore run in a child process whose generous limit ends a run
+// that does not grow linearly; a linear run stays far below it on a loaded machine too.
+const LIMIT_MS = 30_000;
+const SIZE = 512 * 1024 - 200;
+
+for (const [name, source] of [
+  ['plan fence opener', "plan.inventoryLines('~'.repeat(SIZE) + '\\u2028x')"],
+  ['plan title', "plan.classifyPlanText('# ' + ' '.repeat(SIZE) + '\\u2028x')"],
+  ['plan heading', "plan.classifyPlanText('## ' + ' '.repeat(SIZE) + '\\u2028x')"],
+  ['heading title', "forms.headingOf('# a' + ' '.repeat(SIZE) + 'x')"],
+  ['delta field', "section('Base: a' + ' '.repeat(SIZE) + 'x')"],
+  ['delta fence opener', "section('~'.repeat(SIZE) + '`')"],
+  ['delta fence info', "section('~~~' + 'a'.repeat(SIZE) + '`')"],
+]) {
+  test(`one long line stays within the limit: ${name}`, () => {
+    const scripts = new URL('../src/scripts/', import.meta.url).href;
+    const program = `
+      const plan = await import('${scripts}plan-lint-core.mjs');
+      const forms = await import('${scripts}system-state-forms-core.mjs');
+      const deltas = await import('${scripts}requirement-deltas-parse-core.mjs');
+      const SIZE = ${SIZE};
+      const section = (line) =>
+        deltas.parseDeltaSections([{ line: 1, body: ['### remove API-001', line] }]);
+      ${source};
+      console.log('done');`;
+    const result = spawnSync(process.execPath, ['--input-type=module', '--eval', program], {
+      encoding: 'utf8',
+      timeout: LIMIT_MS,
+      killSignal: 'SIGKILL',
+    });
+    assert.equal(result.stdout.trim(), 'done', result.stderr || `signal ${result.signal}`);
   });
 }

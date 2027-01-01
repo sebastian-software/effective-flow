@@ -104,9 +104,15 @@ export function fenceScan(lines) {
 }
 
 export function headingOf(line) {
+  const match = line.match(/^(#{1,6})\s/);
+  if (!match) return null;
+  let title = line.slice(match[0].length).trim();
   // A closing `#` sequence counts only after whitespace, so `## API-001: Supports C#` keeps its `#`.
-  const match = line.match(/^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/);
-  return match ? { level: match[1].length, title: match[2].trim() } : null;
+  let end = title.length;
+  while (title[end - 1] === '#') end -= 1;
+  const text = title.slice(0, end).trimEnd();
+  if (end < title.length && text.length < end) title = text;
+  return /[\n\r\u2028\u2029]/.test(title) ? null : { level: match[1].length, title };
 }
 
 const INLINE_LINK =
