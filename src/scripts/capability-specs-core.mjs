@@ -39,7 +39,13 @@ import {
   readWorkingFile,
   resolveSystemLayout,
 } from './system-state-core.mjs';
-import { fenceScan, headingOf, splitLines } from './system-state-forms-core.mjs';
+import {
+  closesFence,
+  FENCE_OPENER,
+  fenceCloserLookup,
+  headingOf,
+  splitLines,
+} from './system-state-forms-core.mjs';
 import { HIDDEN_SEGMENTS } from './system-state-links-core.mjs';
 
 export {
@@ -388,20 +394,24 @@ function tableRow(line, delimiter = false) {
 }
 
 // The fence flags of `lines` where an unterminated fence hides nothing: its opener line counts as
-// fenced, the lines after it are scanned again, and each such opener is returned.
+// fenced, scanning goes on with the line after it, and each such opener is returned.
 function specFences(lines) {
-  const flags = new Array(lines.length).fill(false);
+  const hasCloser = fenceCloserLookup(lines);
+  const flags = [];
   const unterminated = [];
-  let start = 0;
-  while (start < lines.length) {
-    const { flags: part, open } = fenceScan(lines.slice(start));
-    const end = open === null ? part.length : open;
-    for (let index = 0; index < end; index += 1) flags[start + index] = part[index];
-    if (open === null) break;
-    flags[start + open] = true;
-    unterminated.push(start + open);
-    start += open + 1;
-  }
+  let fence = null;
+  lines.forEach((line, index) => {
+    if (fence !== null) {
+      flags.push(true);
+      if (closesFence(line, fence)) fence = null;
+      return;
+    }
+    const opener = line.match(FENCE_OPENER);
+    flags.push(opener !== null);
+    if (opener === null) return;
+    if (hasCloser(index, opener[1][0], opener[1].length)) fence = opener[1];
+    else unterminated.push(index);
+  });
   return { flags, unterminated };
 }
 
@@ -441,10 +451,12 @@ export function parseSpec(text) {
   const lines = splitLines(text);
   const { flags, unterminated } = specFences(lines);
   const diagnostics = [];
+  const reported = new Set();
   const add = (code, subject, line) => {
-    if (!diagnostics.some((entry) => entry.code === code && entry.subject === subject)) {
-      diagnostics.push({ code, subject, line });
-    }
+    const key = `${code} ${subject}`;
+    if (reported.has(key)) return;
+    reported.add(key);
+    diagnostics.push({ code, subject, line });
   };
   for (const index of unterminated) {
     add('spec-unterminated-fence', subjectOf(lines[index]), index + 1);
@@ -459,7 +471,8 @@ export function parseSpec(text) {
   const first = lines.findIndex((line) => line.trim() !== '');
   let title = null;
   const requirements = [];
-  const retired = [];
+  const firstById = new Map();
+  const retired = new Set();
   let section = 'preamble';
   let requirement = null;
   let scenario = null;
@@ -562,10 +575,13 @@ export function parseSpec(text) {
           rawScenarios: [],
           codes: [],
         };
-        const earlier = requirements.filter((entry) => entry.id === id);
-        if (earlier.length > 0) {
+        // Every requirement after the first of its ID takes the code when it is read.
+        const earliest = firstById.get(id);
+        if (earliest === undefined) {
+          firstById.set(id, requirement);
+        } else {
           add('spec-duplicate-id', id, index + 1);
-          for (const entry of [...earlier, requirement]) {
+          for (const entry of [earliest, requirement]) {
             if (!entry.codes.includes('spec-duplicate-id')) entry.codes.push('spec-duplicate-id');
           }
         }
@@ -599,7 +615,7 @@ export function parseSpec(text) {
     if (section === 'retired') {
       const entry = trimmed.replace(/^[-*+]\s+/, '').replace(/^`(.*)`$/, '$1');
       if (REQUIREMENT_ID.test(entry)) {
-        if (!retired.includes(entry)) retired.push(entry);
+        retired.add(entry);
       } else {
         add('spec-invalid-id', subjectOf(entry), index + 1);
       }
@@ -679,7 +695,14 @@ export function parseSpec(text) {
   closeRequirement();
 
   diagnostics.sort((left, right) => left.line - right.line);
-  return { title, language, lineCount: lines.length, requirements, retired, diagnostics };
+  return {
+    title,
+    language,
+    lineCount: lines.length,
+    requirements,
+    retired: [...retired],
+    diagnostics,
+  };
 }
 
 // The `capability-requirement/v1` record of one parsed requirement.
