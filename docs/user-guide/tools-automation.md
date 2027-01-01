@@ -459,7 +459,15 @@ is no pull request, only the reasons.
 ### Security stop
 
 A private security finding ends the whole run, whether a package thread, a planning thread or a
-reviewer of the observer reports it. All running threads are stopped. Nothing further is pushed, also
+reviewer of the observer reports it. While planning, a weakness in existing code counts only on the path of
+the planned change, and only when the report names who the attacker is, how they reach the code and what
+they gain beyond the rights they already have. Input that makes a run take very long counts too. If only the
+reach stays unclear, the run still stops. Somebody who can already change the repository is no
+attacker for its code; content from outside, such as a fork's pull request, is outside input. Any other
+defect stops nothing: it stays as a note in the plan or in the reason of a check. A weakness beside the
+path that planning came across goes into a local report, which the package thread names.
+
+After a stop, all running threads are ended. Nothing further is pushed, also
 while a thread's finding has not been collected yet, and the finding appears in no commit, pull
 request, report or comment. A push already under way may still complete, and the draft pull request
 is left as it is. The final message names only the local report files with their finding IDs, for

@@ -430,13 +430,13 @@ test('the check asks for a weakness in the existing code and stops on it', () =>
     brief,
     'follow every value an outsider can choose',
     'or one whose origin is unclear',
-    'without a check that holds in the code itself',
+    'or work without a limit, no check in the code itself holds, and the weakness counts as defined here',
     'A documented precondition, a duty of the caller, a non-goal and an existing test settle nothing',
     '{"existingWeakness":"<none|found>","finding":',
   );
   states(
     section(CHECK, 'Consequences'),
-    '`existingWeakness: "found"` precedes every verdict',
+    '`existingWeakness: "found"` with attacker and gain, also in an otherwise malformed answer, precedes every verdict',
     '`ABORT: security-finding` of `unattended-planning`',
     'the `security` blocker of `autopilot-concept-package` "Plan"',
   );
@@ -460,9 +460,9 @@ test('a security weakness of existing code found while planning stops the run', 
   states(
     rule,
     'this rule precedes every row above, also in the delegated deep review',
-    'code that already exists and that the package calls, extends or stands beside',
-    'or its reach is unclear',
-    '`ABORT: security-finding`',
+    'Hand the codebase examination, every judgment, the deep review and its analysis leaves "What counts" to "What does not count" below verbatim',
+
+    'As soon as one of them reports a security weakness that counts, end the run at once with exactly `ABORT: security-finding`',
     'Never incorporate, score, defer or assume such a finding away.',
     'A documented precondition, a duty of the caller, a non-goal that protects the code and a narrower plan do not resolve it.',
     'Write nothing of it into the plan',
@@ -475,6 +475,24 @@ test('a security weakness of existing code found while planning stops the run', 
     '`localOnly: {reportPath, findingId}`',
     'the run must stop either way',
   );
+});
+
+// Invariant: a defect that is no weakness stops nothing but stays visible, and a real weakness beside the path
+// stays out of every published text and ends in a local report.
+test('what does not count is kept without growing the plan or stopping the run', () => {
+  states(
+    flat(read('shared/existing-weakness-definition.md')),
+    'stops nothing and by itself adds no step, criterion or file to the plan',
+    'one non-blocking note with file and defect: among the assumptions of the plan, or in `reason` from a reviewer that returns one',
+    'the planner copies it from a check before the deep review',
+    'A weakness that counts but for lying beside the path never enters the plan, a `reason` or a `finding`',
+  );
+  states(
+    section(THREAD, 'Plan'),
+    'A weakness beside the path that planning named above its result lines is no blocker: write it to a local report in the same way',
+    'When the report cannot be written, say only that and go on',
+  );
+  states(section(CHECK, 'Brief'), 'a `found` without attacker or gain) gets one retry');
 });
 
 // Invariant: `run-init` takes the repository visibility, not the resolved setting of the same name,

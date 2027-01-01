@@ -101,7 +101,7 @@ label or status write. Only that issue fails, with a general planning code; the 
 local security report. `plan-publication publish` itself refuses a plan without a passed check, so
 this does not rest on instructions alone. The check covers only code on the path of the planned
 change; a weakness elsewhere would otherwise stop every issue of a repository. It counts only what somebody
-without the rights of the code can cause: the argument of a local command or a link that only a
+without the rights of the code can cause and gains something from: the argument of a local command or a link that only a
 server account can create stops nothing and is not reported. A plan for a weakness
 the issue describes may be published, also in a public repository, but says no more about the attack
 than the issue does; that this makes the weakness more visible is accepted, as is that other plans of

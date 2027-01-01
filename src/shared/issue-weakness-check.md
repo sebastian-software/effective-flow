@@ -21,7 +21,7 @@ existing-weakness-question
 ```
 
 ```include
-issue-weakness-reach
+issue-same-weakness
 ```
 
 A weakness only the planned change would add is no `found`; the plan reviews own it.
@@ -50,8 +50,8 @@ One weakness as an object with exactly these non-empty strings, prose in the wor
 - `file`: the repository-relative file; `entryPoint`: where outside input enters, for example the route
   or function; `title`. Each is one line, `file` at most 512 characters, the others 300;
 - `effectClass`: `path`, `command`, `query`, `markup`, `network-target`, `access` or `other`;
-- `problem`, `evidence` and `correction`, each at most 4000 characters: what the value reaches, the code
-  locations that show it, and how the code itself prevents it;
+- `problem`, `evidence` and `correction`, each at most 4000 characters: who the attacker is, what the value
+  reaches and what they gain, the code locations that show it, and how the code itself prevents it;
 - `severity`: `critical`, `important` or `note`.
 
 ### Result

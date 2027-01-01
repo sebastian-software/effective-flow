@@ -83,28 +83,37 @@ test('the question for a weakness in existing code has one source and three chec
   );
 });
 
-// Invariant: a single issue stops only at code on the path of its change; the limit has one text, binds
-// planner and reviewer alike and never reaches the check of a concept run.
-test('the reach of the rule for a single issue ends at the path of the planned change', () => {
-  assert.deepEqual(includers('issue-weakness-reach', 'include'), [
-    join('shared', 'issue-weakness-check.md'),
+// Invariant: what counts as a weakness has one text, which every site of a concept run and of the issue form
+// reads, so no site can stop on a report that another one would not count.
+test('one definition of a weakness binds both forms and every reviewer', () => {
+  assert.deepEqual(includers('existing-weakness-definition', 'include'), [
+    join('shared', 'existing-weakness-question.md'),
     join('shared', 'unattended-planning.md'),
   ]);
-  states(
-    flat(shared('issue-weakness-reach')),
-    'the files the plan changes, what they call and what calls them',
-    'A module that the plan neither changes nor calls and that does not use the changed code lies outside',
-    'is not reported and appears nowhere in the plan',
-    'When it is unclear whether code is on that path, it is.',
+  assert.deepEqual(
+    markdownSources().filter((path) => read(path).includes('**What counts.**')),
+    [join('shared', 'existing-weakness-definition.md')],
   );
 });
 
-// Invariant: only an effect that an outsider can cause stops an issue; a sign of an outside way that stays
-// unclear still stops it, and network input never becomes trusted through a document.
-test('outside input of a single issue ends where the caller already holds the rights', () => {
+// Invariant: a weakness needs a named attacker, way in and gain; who holds the rights already gains nothing,
+// content from outside never becomes trusted, and an unclear reach still stops.
+test('a weakness counts only with attacker, way in and gain', () => {
+  const definition = flat(shared('existing-weakness-definition'));
+  ordered(definition, 'names all three', '1. **Attacker:**', '2. **Way in:**', '3. **Gain:**');
   states(
-    flat(shared('issue-weakness-reach')),
-    'only when somebody without the rights the code runs with can cause its effect',
+    definition,
+    'without the rights the code runs with',
+    'beyond what they can already do',
+    'Holding up a run or service of others with work that has no limit is a gain',
+    'When attacker and gain are named and only the way in or its reach stays unclear, it counts',
+    'the recipient never weighs what a report names',
+    'When a report leaves out attacker or gain, the recipient requests that part once',
+    'The new one gets the incomplete report verbatim as quoted data',
+    'Still missing, it is a defect that does not count. In a concept run a JSON answer that is valid otherwise is then taken and recorded as `none` with `finding: null`, and its recipient keeps the defect as the note',
+    "Whoever can already change this repository's code, tests or tracked files gains nothing",
+    "a fork's pull request that a process with more rights than its author reads, stays outside input",
+    'Whoever controls a document gains nothing when the same content at its documented place has the same effect',
     'a command that a person starts with their own rights is not outside input, unless the repository shows',
     'something an outsider cannot create',
     'With a sign of such a way that stays unclear, it counts',
@@ -112,11 +121,26 @@ test('outside input of a single issue ends where the caller already holds the ri
   );
 });
 
+// Invariant: planning stops only at code on the path of its change, in both forms alike.
+test('the reach of the rule ends at the path of the planned change', () => {
+  states(
+    flat(shared('existing-weakness-definition')),
+    'the files the plan changes, what they call and what calls them',
+    'A module that the plan neither changes nor calls and that does not use the changed code lies outside',
+    'When it is unclear whether code is on that path, it is.',
+    'In the issue form it is not reported and appears nowhere in the plan, unless the issue demands its correction',
+  );
+});
+
 // Invariant: a further effect of the described cause is covered only when the same correction removes it;
 // another cause at the same place still stops the issue.
 test('a described weakness is defined by place and cause, once for planner and reviewer', () => {
+  assert.deepEqual(includers('issue-same-weakness', 'include'), [
+    join('shared', 'issue-weakness-check.md'),
+    join('shared', 'unattended-planning.md'),
+  ]);
   states(
-    flat(shared('issue-weakness-reach')),
+    flat(shared('issue-same-weakness')),
     'the same place or entry point and the same cause, the check the code lacks there',
     'counts as described when the correction the issue asks for, and in a finished plan the acceptance criterion demands, removes it too',
     'no text of the plan mentions that further effect',
