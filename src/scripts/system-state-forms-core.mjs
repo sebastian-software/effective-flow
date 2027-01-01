@@ -44,6 +44,36 @@ export function splitLines(text) {
   return lines;
 }
 
+// The opening and closing fence lines; group 1 is the run of fence characters.
+export const FENCE_OPENER = /^\s{0,3}(`{3,}|~{3,})/;
+const FENCE_CLOSER = /^\s{0,3}(`{3,}|~{3,})\s*$/;
+
+// Whether `line` closes the fence that the run `fence` opened.
+export function closesFence(line, fence) {
+  const closer = line.match(FENCE_CLOSER);
+  return closer !== null && closer[1][0] === fence[0] && closer[1].length >= fence.length;
+}
+
+// Returns `hasCloser(index, char, length)`: whether a line after `index` closes a fence of `length`
+// times `char`. Group 1 of `closerPattern` is the closing run. One backward pass records the
+// longest closer of each character from every line on, so each answer is a single lookup and a
+// caller's work grows linearly with the file size.
+export function fenceCloserLookup(lines, closerPattern = FENCE_CLOSER) {
+  const longest = { '`': new Array(lines.length + 1), '~': new Array(lines.length + 1) };
+  longest['`'][lines.length] = 0;
+  longest['~'][lines.length] = 0;
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    longest['`'][index] = longest['`'][index + 1];
+    longest['~'][index] = longest['~'][index + 1];
+    const closer = lines[index].match(closerPattern);
+    if (closer) {
+      const reach = longest[closer[1][0]];
+      reach[index] = Math.max(reach[index], closer[1].length);
+    }
+  }
+  return (index, char, length) => longest[char][index + 1] >= length;
+}
+
 // Marks each line as fenced code or not, so headings and links inside a fence are ignored.
 export function fenceFlags(lines) {
   return fenceScan(lines).flags;
@@ -59,7 +89,7 @@ export function fenceScan(lines) {
   let open = null;
   lines.forEach((line, index) => {
     if (fence === null) {
-      const opener = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+      const opener = line.match(FENCE_OPENER);
       if (opener) {
         fence = opener[1];
         open = index;
@@ -68,8 +98,7 @@ export function fenceScan(lines) {
       return;
     }
     flags.push(true);
-    const closer = line.match(/^\s{0,3}(`{3,}|~{3,})\s*$/);
-    if (closer && closer[1][0] === fence[0] && closer[1].length >= fence.length) fence = null;
+    if (closesFence(line, fence)) fence = null;
   });
   return { flags, open: fence === null ? null : open };
 }

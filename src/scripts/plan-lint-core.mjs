@@ -19,6 +19,7 @@ import {
   DELTA_SECTION_MEANING,
   parseDeltaSections,
 } from './requirement-deltas-parse-core.mjs';
+import { fenceCloserLookup } from './system-state-forms-core.mjs';
 
 export const PLAN_LINT_OPERATIONS = Object.freeze(['lint', 'publication-metadata']);
 
@@ -367,8 +368,10 @@ function fenceOpening(line) {
   return { char: opening[1][0], length: opening[1].length };
 }
 
+const FENCE_CLOSING = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+
 function closesFence(line, fence) {
-  const closing = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+  const closing = line.match(FENCE_CLOSING);
   return Boolean(closing && closing[1][0] === fence.char && closing[1].length >= fence.length);
 }
 
@@ -377,23 +380,19 @@ function closesFence(line, fence) {
 // to the end of the document: an unclosed fence must not hide a later status line or section.
 export function inventoryLines(text) {
   const lines = normalizePlanText(text).split('\n');
-  const inventory = [];
-  let index = 0;
-  while (index < lines.length) {
-    const fence = fenceOpening(lines[index]);
-    const close = fence
-      ? lines.findIndex((line, cursor) => cursor > index && closesFence(line, fence))
-      : -1;
-    if (close === -1) {
-      inventory.push({ text: lines[index], number: index + 1, inFence: false });
-      index += 1;
-      continue;
+  const hasCloser = fenceCloserLookup(lines, FENCE_CLOSING);
+  let fence = null;
+  return lines.map((line, index) => {
+    const entry = { text: line, number: index + 1, inFence: true };
+    if (fence !== null) {
+      if (closesFence(line, fence)) fence = null;
+      return entry;
     }
-    for (; index <= close; index += 1) {
-      inventory.push({ text: lines[index], number: index + 1, inFence: true });
-    }
-  }
-  return inventory;
+    const opening = fenceOpening(line);
+    if (opening && hasCloser(index, opening.char, opening.length)) fence = opening;
+    else entry.inFence = false;
+    return entry;
+  });
 }
 
 function headingLevel(entry) {
@@ -525,11 +524,18 @@ function codeSpanRanges(text) {
     start: match.index,
     end: match.index + match[0].length,
   }));
+  // The index of the next run of the same length for each run, from one backward pass.
+  const closers = new Array(runs.length);
+  const nearest = new Map();
+  for (let index = runs.length - 1; index >= 0; index -= 1) {
+    const length = runs[index].end - runs[index].start;
+    closers[index] = nearest.get(length);
+    nearest.set(length, index);
+  }
   const ranges = [];
   for (let index = 0; index < runs.length; index += 1) {
-    const length = runs[index].end - runs[index].start;
-    const close = runs.findIndex((run, cursor) => cursor > index && run.end - run.start === length);
-    if (close === -1) continue;
+    const close = closers[index];
+    if (close === undefined) continue;
     ranges.push({ start: runs[index].start, end: runs[close].end });
     index = close;
   }

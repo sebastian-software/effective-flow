@@ -39,7 +39,13 @@ import {
   readWorkingFile,
   resolveSystemLayout,
 } from './system-state-core.mjs';
-import { fenceScan, headingOf, splitLines } from './system-state-forms-core.mjs';
+import {
+  closesFence,
+  FENCE_OPENER,
+  fenceCloserLookup,
+  headingOf,
+  splitLines,
+} from './system-state-forms-core.mjs';
 import { HIDDEN_SEGMENTS } from './system-state-links-core.mjs';
 
 export {
@@ -388,20 +394,24 @@ function tableRow(line, delimiter = false) {
 }
 
 // The fence flags of `lines` where an unterminated fence hides nothing: its opener line counts as
-// fenced, the lines after it are scanned again, and each such opener is returned.
+// fenced, scanning goes on with the line after it, and each such opener is returned.
 function specFences(lines) {
-  const flags = new Array(lines.length).fill(false);
+  const hasCloser = fenceCloserLookup(lines);
+  const flags = [];
   const unterminated = [];
-  let start = 0;
-  while (start < lines.length) {
-    const { flags: part, open } = fenceScan(lines.slice(start));
-    const end = open === null ? part.length : open;
-    for (let index = 0; index < end; index += 1) flags[start + index] = part[index];
-    if (open === null) break;
-    flags[start + open] = true;
-    unterminated.push(start + open);
-    start += open + 1;
-  }
+  let fence = null;
+  lines.forEach((line, index) => {
+    if (fence !== null) {
+      flags.push(true);
+      if (closesFence(line, fence)) fence = null;
+      return;
+    }
+    const opener = line.match(FENCE_OPENER);
+    flags.push(opener !== null);
+    if (opener === null) return;
+    if (hasCloser(index, opener[1][0], opener[1].length)) fence = opener[1];
+    else unterminated.push(index);
+  });
   return { flags, unterminated };
 }
 
