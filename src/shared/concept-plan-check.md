@@ -17,8 +17,7 @@ starts no child, writes nothing and puts no question to anyone.
 existing-weakness-question
 ```
 
-`finding` then names file, value and
-effect. Otherwise it is `none` and `finding` is `null`. A weakness only the planned change would add
+`finding` then names file, attacker, way in and gain. Otherwise it is `none` and `finding` is `null`. A weakness only the planned change would add
 is no `found`; it goes into `reason`.
 
 Its second task: compare the plan with the package and its "Done when", and with the concept's scope and
@@ -33,16 +32,17 @@ within it. The first verdict that fits applies:
 4. `within-concept`: everything else.
 
 It returns JSON only:
-`{"existingWeakness":"<none|found>","finding":<null|"<file, value, effect>">,"verdict":"<verdict>","reason":"<one sentence, at most 300 characters>","points":["<what goes further>"]}`,
+`{"existingWeakness":"<none|found>","finding":<null|"<file, attacker, way in, gain>">,"verdict":"<verdict>","reason":"<one sentence, at most 300 characters>","points":["<what goes further>"]}`,
 with `points` empty exactly for `within-concept`.
 
 A declined or failed spawn or a malformed answer (a missing or another key, another value, an empty
-or longer reason, `points` or `finding` that do not fit) gets one retry in a new reviewer with the
-problem named. Never judge inline.
+or longer reason, `points` or `finding` that do not fit, a `found` without attacker or gain) gets one retry in a new reviewer with the problem named; "A missing part"
+says what that one also gets. Never judge inline.
 
 ### Consequences
 
-`existingWeakness: "found"` precedes every verdict and is never weighed, scored or checked again. Before
+`existingWeakness: "found"` with attacker and gain, also in an otherwise malformed answer, precedes every
+verdict and is never weighed, scored or checked again. Without them "A missing part" applies. Before
 the deep review it is the `ABORT: security-finding` of `unattended-planning` "Weakness in existing
 code", on the finished plan the `security` blocker of `autopilot-concept-package` "Plan".
 
