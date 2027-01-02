@@ -33,7 +33,8 @@ returns `ABORT: unparseable plan switch`.
 
 A `Commit:` line in the control region in any other form, or one without its `Execution root:`
 line, is a broken caller contract: return `ABORT: unparseable commit switch` before any further
-write. Without the line nothing changes.
+write. Without the line nothing changes. An `Execution root:` line alone is no such switch: that of a
+local concept run stage belongs to `scored-decisions`.
 
 ### Validation: targeted
 

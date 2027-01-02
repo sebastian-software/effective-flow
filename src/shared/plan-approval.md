@@ -197,8 +197,8 @@ approval, which the person also gave. After both, run step 4 for each kind and p
 either write is refused with `DIGEST_MISMATCH` or `APPROVAL_NOT_OFFERABLE`, write nothing further and
 start again at step 1: the old answer covers no new digest.
 
-A run approval starts nothing. Name `autopilot <concept-file>` as the next command and T3 Code as the
-only host that runs it.
+A run approval starts nothing. Name `autopilot <concept-file>` as the next command; T3 Code, native
+Claude Code and native Codex run it.
 
 A consumer calls `verify` with `file` the concept path and `runtimeRoot` `RUNTIME_STATE_ROOT`. Only
 `approved` admits it, and the line is `Run approval: <state> (<source>, <digest prefix>)`. `verify`

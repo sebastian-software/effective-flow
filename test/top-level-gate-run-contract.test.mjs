@@ -29,6 +29,7 @@ export const LINE_OWNERS = Object.freeze({
   'SUSPENDED deferred-gate': 'deferred-gate-continuation',
   'Deferred gate result:': 'deferred-gate-continuation',
   'Validation scope: classify-only': 'classify-only-validation',
+  'Long command: to its end': 'waiting',
 });
 
 const WORKER_WHEN = 'the handoff carries `Deferred gate: top-level`';
@@ -460,6 +461,29 @@ test('fix corrects a failed replay and verifies the edited tree before completio
     /Each further deferral uses "Suspend" with the original dispatch, `before` and leg bound, and the latest completed record and token as `previous`, even when that record passed before the edit/,
   );
   assert.match(continuation, /A `not-run` result ends with `ABORT`/);
+});
+
+// Invariant: a stage of a local concept run gets a gate the way a package thread does, and on native Codex,
+// which no row admits, its validator and its conflict resolver get the one line that lets them wait for a long suite themselves.
+test('a local concept run defers on Claude Code and hands Codex validators the long-command line', () => {
+  const eligibility = prose(readSource('shared', 'top-level-gate-run.md'));
+  assert.match(
+    eligibility,
+    /Every stage of a local concept run states these facts like a package thread. On native Codex no row admits it or its observer: they send `Long command: to its end` to the workers `waiting` names for it, instead of the `Deferred gate:` line\./,
+  );
+  const waiting = prose(readSource('shared', 'waiting.md'));
+  assert.match(
+    waiting,
+    /Only a stage or the observer of a local concept run on native Codex sends this line, and only in the handoff of its validating worker or of the conflict resolver of its delivery-base attempt\./,
+  );
+  assert.match(waiting, /`not executed \(time\)`; never replay the command\./);
+  for (const worker of ['code-validator.md', 'merge-conflict-resolver.md']) {
+    const [line] = lazyIncludes(readSource('agents', worker)).filter(
+      ({ name }) => name === 'waiting',
+    );
+    assert.match(line.when, /^the handoff carries the line `Long command: to its end`/, worker);
+  }
+  assert.ok(readSource('shared', 'full-suite-limits.md').includes('`Long command: to its end`'));
 });
 
 // Invariant: autopilot keeps no wisdom file, so its run has no session id with a liveness marker

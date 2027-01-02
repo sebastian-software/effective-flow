@@ -22,13 +22,21 @@
 //   base-merge           { language? }
 //   base-record          { result: resolved | unresolved | capacity }
 //   release              {}
-//   report-render        { provider, language?, outsideLength? }
+//   stage-checkout       { dispatchId }    (a local run only, like the next one)
+//   release-stage-checkouts {}
+//   report-render       { provider, language?, outsideLength? }
 //   report-apply         { body, report }
 // `language` (en, de) sets the commit message or the report. A conflict is a `result` with its `paths`,
 // not an error, and leaves the checkout as it was. Any thread but the recorded observer fails with
 // `NOT_OBSERVER` (exit 3). After a security stop everything but `mark-done`, `rollback` and `release`
 // fails with `SECURITY_STOP`. `push` refuses while a thread holds a finding nobody collected
 // (`FINDING_UNCOLLECTED`) or its state cannot be read (`THREAD_STATE_UNREADABLE`). `branch-check`, `report-render` and `report-apply` change nothing.
+// `stage-checkout` returns { package, stage, dispatchId, baseCommit, checkout, branch, recordId, created }
+// for a dispatch that is open and unused, else `DISPATCH_USED` or `DISPATCH_INVALID`; repeated, it returns
+// the same checkout. It refuses `WORKTREE_PATH_EXISTS`, `BRANCH_IN_USE`, `START_BRANCH_CONFLICT`,
+// `PACKAGE_BRANCH_MISSING`, `WORKTREE_MOVED` and `WORKTREE_DIRTY`. `release-stage-checkouts` returns
+// { removed, kept: [{ package, stage, dispatchId, path, branch, reason }] } and refuses an open stage with
+// `DISPATCH_UNRESOLVED`; ignored files keep the worktree of a plan too (`changes`). In a run on T3 Code both are `NOT_LOCAL_RUN`.
 // Writes exactly one JSON envelope line to stdout and exits non-zero on failure. Input never
 // travels as command-line arguments; only the operation name does.
 

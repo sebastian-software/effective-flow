@@ -227,9 +227,9 @@ test('the third answer writes the concept receipt before the run approval', () =
   assert.match(flat(conceptBranch), /Format only that file before the offer/);
 });
 
-// Invariant: `autopilot <concept-file>` is recommended only after a recorded run approval and only on
-// T3 Code, the one host that runs it, and its row wins over the generic one below it.
-test('next-steps offers the concept run only with its approval and on T3 Code', () => {
+// Invariant: `autopilot <concept-file>` is recommended only after a recorded run approval and only on a
+// host that runs it, and its row wins over the generic one below it.
+test('next-steps offers the concept run only with its approval and on its three hosts', () => {
   const nextSteps = readSource('shared', 'next-steps.md');
   const rows = nextSteps
     .split('\n')
@@ -239,21 +239,21 @@ test('next-steps offers the concept run only with its approval and on T3 Code', 
   assert.deepEqual(
     offers.map(([, tool, condition]) => [tool, condition]),
     [
-      ['concept', 'deep review done, ready, run approval recorded, on T3 Code'],
-      ['review', 'concept file mode, ready, run approval recorded, on T3 Code'],
+      ['concept', 'deep review done, ready, run approval recorded, on a concept-run host'],
+      ['review', 'concept file mode, ready, run approval recorded, on a concept-run host'],
     ],
   );
   for (const offer of offers) {
-    const generic = offer[2].replace(', run approval recorded, on T3 Code', '');
+    const generic = offer[2].replace(', run approval recorded, on a concept-run host', '');
     const at = rows.findIndex((row) => row[1] === offer[1] && row[2] === generic);
     assert.ok(rows.indexOf(offer) < at, `${offer[1]}: the specific row precedes`);
   }
   assert.match(
     flat(nextSteps),
-    /on another host take the next concept row and never offer `autopilot <concept-file>`/,
+    /The concept-run hosts are T3 Code, native Claude Code and native Codex: on another host take the next concept row and never offer `autopilot <concept-file>`/,
   );
   assert.match(
     flat(approval),
-    /Name `autopilot <concept-file>` as the next command and T3 Code as the only host that runs it\./,
+    /Name `autopilot <concept-file>` as the next command; T3 Code, native Claude Code and native Codex run it\./,
   );
 });

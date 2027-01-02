@@ -6,7 +6,11 @@
 // `<RUNTIME_STATE_ROOT>/.effective-flow/concept-runs/<conceptRunId>/run.json`. A package thread only
 // consumes its dispatch. Both guards are cooperative: the caller states its thread.
 //
+// A local run has a native Claude Code or Codex session as its observer (`observer.host`), which also runs
+// every package stage; see "Observer identity". Its session ID is the thread ID of the record.
+//
 // Operations (one JSON object in, one `{ ok, operation, data | error }` envelope out):
+// - `session-identity` (reads only): the ID and the process of a local session.
 // - `start-check` (reads only): whether a run may start, with every blocker at once.
 // - `open`: fixes the concept, takes the claim and writes the record; the holder gets its open run
 //   back. A concept whose last run has finished packages or a pull request is CONTINUE_REQUIRED.
@@ -14,9 +18,13 @@
 //   and pull request. It first settles the dispatches the closed run left open; a private finding this
 //   brings up is recorded and refuses that one call.
 // - `takeover`: another thread becomes the observer of an open run, on stated evidence that the old
-//   one ended.
-// - `run-next` (reads only): the one next step, see `nextAction`.
-// - `run-resume`: the start of an open run by the user; the only way out of `paused` and `blocked`.
+//   one ended; in a local run on its process or the user's word (OBSERVER_UNPROVEN). An open run stays
+//   on its host (HOST_MISMATCH).
+// - `run-next`: the one next step, see `nextAction`. It reads the record only. A local run answers its
+//   observer only and may forget the process stored in its claim, see `verifyObserver`.
+// - `run-resume`: the start of an open run by the user; the only way out of `paused` and `blocked`. In a
+//   local run it stores the process of the session. Every call of the observer refuses OBSERVER_UNPROVEN
+//   while another process of the same session lives; `sessionGone` here, or in `takeover`, resolves it.
 // - `package-dispatch`, `dispatch-launched`, `package-collect`, `package-reject`, `package-rework`,
 //   `package-wait`, `security-stop`, `pull-request-intent`, `pull-request-record`, `final-check-record`,
 //   `close`: the observer's writes. Any other thread is NOT_OBSERVER.
@@ -30,15 +38,17 @@
 // Module half for `autopilot-core.mjs`: `checkDispatchFor`, `consumeDispatch`, `acceptingConceptRun`
 // and `conceptRunRetainsLedger`. Module half for the helper of the integration branch
 // (`concept-integration-core.mjs`): `readObservedRun`, `conceptRunRecords`, `readCollectedPlan`,
-// `changeConceptRun`, the state changes named there and `refuseUncollectedFinding`.
+// `changeConceptRun`, the state changes named there and `refuseUncollectedFinding`. For the other helpers
+// the observer writes with: `verifyObserver`, `observerIdentity`, `isLocalRun`.
 //
 // Claim: `concept-run-claims/<SHA-256 of repository identity and concept name>.json`, one create-only
 // file per concept. It is written before the run directory, and the record last and create-only, so a
 // claim without a record is an opening that broke off. Every write runs under the claim's guard, and
 // `close` writes the record before it removes the claim. A takeover changes the claim before the
 // record and marks it with `takenFrom`, so a repeated call finishes it. The claim of a continuation
-// names its `previousRunId`, so only `continue` finishes it. Liveness is reported, never a reason to
-// hand over a run.
+// names its `previousRunId`, so only `continue` finishes it. On T3 Code liveness is reported, never a
+// reason to hand over a run: its threads share processes. For a local run the claim holds the process of
+// the session, and one that is provably gone permits a takeover.
 //
 // Receipt: `concept-runs/<conceptRunId>/dispatches/<dispatchId>.json`, create-only. It is the only
 // arbiter between a thread's `run-init` (`used`) and the observer giving the dispatch up (`revoked`).
@@ -52,6 +62,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import nodeFs from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import path from 'node:path';
+import process from 'node:process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { canonicalCapabilitySpecs } from './capability-specs-core.mjs';
 // Used only inside functions: that module reaches this one back.
@@ -82,7 +93,9 @@ import {
 } from './concept-run-approval-core.mjs';
 import {
   claimLiveness,
+  isAncestorProcess,
   localHost,
+  processAncestors,
   sessionOwner,
   withClaimGuard,
 } from './effective-flow-state-planning-claim-core.mjs';
@@ -128,6 +141,7 @@ import {
 } from './runtime-state-guard.mjs';
 
 export const CONCEPT_RUN_OPERATIONS = Object.freeze([
+  'session-identity',
   'start-check',
   'open',
   'continue',
@@ -191,6 +205,7 @@ export const NEXT_ACTIONS = Object.freeze([
   'implement',
   'plan',
   'wait',
+  'continue-stage',
   'final-check',
   'paused',
   'end',
@@ -200,7 +215,8 @@ export const MAX_STAGE_DISPATCHES = 3;
 // New plans after a material change, and implementations after a failed integration, per package.
 export const MAX_REWORKS = 1;
 export const MAX_REWORK_REASON = 500;
-// Threads that run at the same time, and packages between the start of their planning and `done`.
+// Threads that run at the same time, and packages between the start of their planning and `done`, on
+// T3 Code. A local run has one of each; see `limitsOf`.
 export const MAX_PARALLEL_THREADS = 3;
 export const MAX_PARALLEL_PACKAGES = 3;
 export const INDEPENDENCE_RESULTS = Object.freeze(['independent', 'affected', 'unclear']);
@@ -234,9 +250,13 @@ export const THREAD_DATA_NOTICE =
 // `forgejo` is the identifier of the Gitea adapter.
 export const CONCEPT_RUN_PROVIDERS = Object.freeze(['github', 'forgejo']);
 export const CONCEPT_RUN_HOST = 't3-code';
+// The hosts of a local run: one native session is the observer and runs every package stage itself.
+export const LOCAL_RUN_HOSTS = Object.freeze(['claude-code', 'codex']);
 export const CONCEPT_RUN_RUNTIME_MODE = 'full-access';
-// The one notice of a start: a pull request with requirement changes needs a manual merge there.
+// Notices of a start: a pull request with requirement changes needs a manual merge there, and a session
+// that cannot tell its permission mode may stop at a prompt.
 export const NO_VERIFIED_MERGE_ROUTE = 'no-verified-merge-route';
+export const RUNTIME_MODE_UNKNOWN = 'runtime-mode-unknown';
 export const MAX_NOTES = 20;
 export const MAX_NOTE_LENGTH = 500;
 // `thread-wait`: its interval, its longest limit, which stays below the two hours Claude Code allows a
@@ -279,6 +299,12 @@ const CLAIM_FILE = /^[0-9a-f]{64}\.json$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const BLOCKER_KIND = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const RUN_DIRECTORIES = Object.freeze(['dispatches', 'approvals', 'confirmations']);
+// The variable that names the conversation, the same after a resume and a compaction.
+const SESSION_VARIABLES = Object.freeze({
+  'claude-code': 'CLAUDE_CODE_SESSION_ID',
+  codex: 'CODEX_THREAD_ID',
+});
+const NO_PROCESS = Object.freeze({ pid: null, pidStartTime: null });
 const TEMPORARY_FILE = /^\..+\.tmp$/;
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const CLAIM_KEYS = Object.freeze([
@@ -336,6 +362,9 @@ const threadEvidence = (value) =>
   threadId(value.threadId) &&
   typeof value.runningTurn === 'boolean' &&
   typeof value.unsettledWork === 'boolean';
+// What a local run takes too: which session the caller means. Its process is judged by this helper.
+const observerEvidence = (value) =>
+  threadEvidence(value) || (hasExactKeys(value, ['threadId']) && threadId(value.threadId));
 
 function withDefaults(deps) {
   return {
@@ -349,6 +378,91 @@ function withDefaults(deps) {
 }
 
 const timestamp = (deps) => new Date(deps.now()).toISOString();
+
+// ---------------------------------------------------------------------------------------------
+// Observer identity
+//
+// On T3 Code the caller states its thread. A local session never does: its ID comes from the
+// environment, and a stated one must equal it. `T3CODE_THREAD_ID` marks a session inside T3 Code, which
+// never becomes a local observer.
+
+export const isLocalHost = (kind) => LOCAL_RUN_HOSTS.includes(kind);
+// Whether a run is led by a native session, for every reader of its record.
+export const isLocalRun = (record) => isLocalHost(record?.observer?.host);
+
+const envOf = (deps) => deps.env ?? process.env;
+const insideT3Code = (env) => Boolean(env.T3CODE_THREAD_ID);
+
+// Why this session cannot be the local observer `given` of this host: `[code, message]`, or null.
+function identityProblem(host, given, env) {
+  if (insideT3Code(env)) {
+    return ['INSIDE_T3_CODE', 'a session inside T3 Code never observes a local concept run'];
+  }
+  const variable = SESSION_VARIABLES[host];
+  if (!threadId(env[variable])) {
+    return ['SESSION_ID_MISSING', `${variable} does not name the session of ${host}`];
+  }
+  if (given !== undefined && given !== env[variable]) {
+    return ['NOT_OBSERVER', 'the given thread ID is not that of this session'];
+  }
+  return null;
+}
+
+// Claude Code names its process; Codex is recognized by its process name.
+function sessionProcess(host, ancestors, env) {
+  const found =
+    host === 'claude-code'
+      ? ancestors.find(({ pid }) => String(pid) === env.CLAUDE_PID)
+      : ancestors.find(({ name }) => name === 'codex');
+  return found === undefined ? null : { pid: found.pid, pidStartTime: found.pidStartTime };
+}
+
+const ancestorsOfHelper = (deps) => processAncestors({ runner: deps.runner }, deps);
+
+// Who calls: `{ host, threadId, process }`, `process` null when the session process is not found. For
+// T3 Code the stated thread, unchecked. Everything that writes as the observer passes through here.
+export async function observerIdentity({ host, threadId: given }, deps) {
+  if (!isLocalHost(host)) return { host, threadId: given, process: null };
+  const env = envOf(deps);
+  const problem = identityProblem(host, given, env);
+  if (problem !== null) fail(problem[0], problem[1], { host });
+  return {
+    host,
+    threadId: env[SESSION_VARIABLES[host]],
+    process: sessionProcess(host, await ancestorsOfHelper(deps), env),
+  };
+}
+
+// The host of the caller of a takeover, as far as the environment tells it apart from the recorded one.
+// A T3 thread carries the variables of its provider too, but it states another ID.
+function callerHost(recorded, given, env) {
+  if (insideT3Code(env)) return CONCEPT_RUN_HOST;
+  const own = LOCAL_RUN_HOSTS.filter((kind) => threadId(env[SESSION_VARIABLES[kind]]));
+  if (!isLocalHost(recorded)) {
+    return own.find((kind) => env[SESSION_VARIABLES[kind]] === given) ?? recorded;
+  }
+  return own.length === 0 || own.includes(recorded) ? recorded : own[0];
+}
+
+// `claimLiveness` of the session a claim names. A shell with an isolated process view sees no foreign
+// process at all, so a missing one proves an end only to a caller that finds its own (`ownProcess`).
+function sessionLiveness(claim, ownProcess, deps) {
+  const liveness = claimLiveness(claim, localHost(deps), deps);
+  return liveness === 'dead' && ownProcess === null ? 'unknown' : liveness;
+}
+
+// The session process of a caller on any host, for a reader that is no observer.
+function anySessionProcess(ancestors, deps) {
+  for (const host of LOCAL_RUN_HOSTS) {
+    const found = sessionProcess(host, ancestors, envOf(deps));
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+async function sessionIdentityOperation({ host }, deps) {
+  return observerIdentity({ host }, deps);
+}
 
 // ---------------------------------------------------------------------------------------------
 // Input validation
@@ -366,15 +480,17 @@ const START_INPUT = Object.freeze([
 ]);
 const RUN_INPUT = Object.freeze([...ROOTS, 'conceptRunId']);
 const SCHEMAS = Object.freeze({
+  'session-identity': { required: [...ROOTS, 'host'] },
   'start-check': { required: START_INPUT, optional: ['deliveryBase'] },
   open: { required: START_INPUT, optional: ['deliveryBase'] },
   continue: {
     required: [...START_INPUT, 'previousRunId'],
     optional: ['deliveryBase', 'pullRequestState', 'endedDispatches'],
   },
-  takeover: { required: [...RUN_INPUT, 'threadId', 'oldObserver'] },
-  'run-next': { required: RUN_INPUT },
-  'run-resume': { required: [...RUN_INPUT, 'threadId'] },
+  // Which evidence a takeover needs depends on the host of the run: see `takeoverOperation`.
+  takeover: { required: [...RUN_INPUT, 'threadId'], optional: ['oldObserver', 'sessionGone'] },
+  'run-next': { required: RUN_INPUT, optional: ['threadId'] },
+  'run-resume': { required: [...RUN_INPUT, 'threadId'], optional: ['oldObserver', 'sessionGone'] },
   'package-dispatch': {
     required: [...RUN_INPUT, 'threadId', 'package', 'stage', 'baseCommit'],
   },
@@ -418,7 +534,7 @@ const SCHEMAS = Object.freeze({
   'run-list': { required: ROOTS, optional: ['concept'] },
   'run-prune': {
     required: RUN_INPUT,
-    optional: ['pullRequest', 'pullRequestState', 'oldObserver', 'endedDispatches'],
+    optional: ['pullRequest', 'pullRequestState', 'oldObserver', 'sessionGone', 'endedDispatches'],
   },
   close: { required: [...RUN_INPUT, 'threadId'] },
 });
@@ -451,7 +567,8 @@ const inputFields = () => ({
   kind: [matches(BLOCKER_KIND), 'a lower-case blocker kind'],
   previousRunId: [runReference, 'a concept run ID'],
   concept: [conceptNameValid, 'a concept name'],
-  oldObserver: [threadEvidence, 'an object with threadId, runningTurn and unsettledWork only'],
+  oldObserver: [observerEvidence, 'an object with threadId, runningTurn and unsettledWork only'],
+  sessionGone: [(value) => value === true, 'true'],
   pullRequest: [positive, 'a pull request number'],
   pullRequestState: [
     (value) => PULL_REQUEST_STATES.includes(value),
@@ -517,10 +634,17 @@ function requireInput(operation, input) {
     fail('INVALID_INPUT', `missing input keys: ${missing.join(', ')}`, { fields: missing });
   }
   const fields = inputFields();
+  if (operation === 'session-identity') {
+    fields.host = [isLocalHost, `one of ${LOCAL_RUN_HOSTS.join(', ')}`];
+  }
   for (const [field, value] of Object.entries(input)) {
     if (value === undefined || !Object.hasOwn(fields, field)) continue;
     const [valid, expected] = fields[field];
     if (!valid(value)) fail('INVALID_INPUT', `${field} must be ${expected}`, { field });
+  }
+  // The user's word counts for one named session only.
+  if (input.sessionGone === true && input.oldObserver === undefined) {
+    fail('INVALID_INPUT', 'sessionGone needs oldObserver.threadId', { field: 'oldObserver' });
   }
 }
 
@@ -529,7 +653,7 @@ function requireInput(operation, input) {
 
 const observerValid = (value) =>
   hasExactKeys(value, ['host', 'threadId']) &&
-  value.host === CONCEPT_RUN_HOST &&
+  (value.host === CONCEPT_RUN_HOST || isLocalHost(value.host)) &&
   threadId(value.threadId);
 
 const optional = (check) => (value) => value === undefined || check(value);
@@ -791,12 +915,19 @@ function requireRun(run, { open = true } = {}) {
   return run;
 }
 
-function requireObserver(observer, input) {
-  if (observer.threadId !== input.threadId) {
+function requireObserver(observer, caller) {
+  if (observer.threadId !== caller.threadId) {
     fail('NOT_OBSERVER', 'only the observer of the concept run writes its record', {
       observer: observer.threadId,
     });
   }
+}
+
+// The identity of a caller that has to be this observer.
+async function observerCalling(observer, input, deps) {
+  const caller = await observerIdentity({ host: observer.host, threadId: input.threadId }, deps);
+  requireObserver(observer, caller);
+  return caller;
 }
 
 function serializeRecord(record) {
@@ -887,18 +1018,91 @@ const takeoverPending = (claim, record) =>
   claim.observer.threadId !== record.observer.threadId &&
   claim.takenFrom === record.observer.threadId;
 
+// The claim with the process a local observer's call shows, or null when it stays as it is. `renew` stores
+// the current session process. Without it a stored process that is no ancestor of this helper becomes
+// unknown: a wrong assumption about the process tree then ends in a question, not in a second observer.
+// Refuses while the stored process provably lives beside the caller's: one conversation open twice has one
+// ID. `sessionGone` is the user's word that the other process no longer works on the run.
+async function claimWithProcess(claim, conceptRunId, caller, { renew, sessionGone }, deps) {
+  if (
+    !isLocalHost(caller.host) ||
+    claim?.conceptRunId !== conceptRunId ||
+    claim.observer.threadId !== caller.threadId
+  ) {
+    return null;
+  }
+  const known = { pid: claim.pid, pidStartTime: claim.pidStartTime };
+  const ancestor =
+    claim.pid === null || isAncestorProcess(known, await ancestorsOfHelper(deps)) ? known : null;
+  if (
+    ancestor === null &&
+    sessionGone !== true &&
+    // Without its own process a caller that stores none cannot tell a second one from a hidden tree.
+    (renew || caller.process !== null) &&
+    // A present number without a recorded start time may belong to a new process.
+    claim.pidStartTime !== null &&
+    claimLiveness(claim, localHost(deps), deps) === 'alive'
+  ) {
+    fail(
+      'OBSERVER_UNPROVEN',
+      'another process of the observing session still runs',
+      sessionFacts(claim, 'alive'),
+    );
+  }
+  const next = {
+    ...claim,
+    ...((renew ? caller.process : ancestor) ?? NO_PROCESS),
+    hostname: renew ? localHost(deps) : claim.hostname,
+  };
+  return JSON.stringify(next) === JSON.stringify(claim) ? null : next;
+}
+
+const writeClaim = (context, key, claim) =>
+  atomicWrite(context, claimPath(context, key), `${JSON.stringify(claim)}\n`);
+
+// Under the claim's guard.
+async function keepSessionProcess(context, key, claim, conceptRunId, caller, options, deps) {
+  const next = await claimWithProcess(claim, conceptRunId, caller, options, deps);
+  if (next !== null) await writeClaim(context, key, next);
+}
+
+// Refuses every caller but the observer of a readable open run, for the calls that do not go through
+// `changeConceptRun`. In a local run it also refuses a second process of that session and forgets a stored
+// one that is not the caller's, the only thing it writes. `input` holds the stated `threadId`, if any.
+export async function verifyObserver(run, input, rawDeps) {
+  const deps = withDefaults(rawDeps);
+  const { record, repository } = run;
+  const caller = await observerCalling(record.observer, input, deps);
+  if (!isLocalHost(caller.host)) return caller;
+  const context = { ...run.context, fs: deps.fsPromises };
+  const key = claimKey(repository, record.concept.artifactId);
+  const stored = async () => (await readClaim(context, key, deps)).claim;
+  const claim = await stored();
+  if (takeoverPending(claim, record)) requireObserver(claim.observer, caller);
+  const { conceptRunId } = record;
+  if ((await claimWithProcess(claim, conceptRunId, caller, {}, deps)) !== null) {
+    await guarded(context, key, deps, async () =>
+      keepSessionProcess(context, key, await stored(), conceptRunId, caller, {}, deps),
+    );
+  }
+  return caller;
+}
+
 // One write of the observer: the record is read again under the guard, `change` edits it, and only
 // an edited record is written. `change` returns `{ data, write = true }`. The claim is read too, so a
-// takeover that broke off before the record already refuses the old observer.
-async function changeRun(input, deps, change) {
+// takeover that broke off before the record already refuses the old observer. `session` are the options of
+// `claimWithProcess` for a local session.
+async function changeRun(input, deps, change, session = {}) {
   const seen = requireRun(await readRun(input, deps));
-  requireObserver(seen.record.observer, input);
+  const caller = await observerCalling(seen.record.observer, input, deps);
   const key = claimKey(seen.repository, seen.record.concept.artifactId);
   return guarded(seen.context, key, deps, async () => {
     const run = requireRun(await readRun(input, deps));
-    requireObserver(run.record.observer, input);
-    const { claim } = await readClaim(run.context, key, deps);
-    if (takeoverPending(claim, run.record)) requireObserver(claim.observer, input);
+    requireObserver(run.record.observer, caller);
+    const { context, record } = run;
+    const { claim } = await readClaim(context, key, deps);
+    if (takeoverPending(claim, record)) requireObserver(claim.observer, caller);
+    await keepSessionProcess(context, key, claim, record.conceptRunId, caller, session, deps);
     const { data, write = true } = await change(run);
     if (write) await writeRecord(run);
     return data;
@@ -911,10 +1115,11 @@ async function changeRun(input, deps, change) {
 // Edits of a run that `changeConceptRun` holds. A change that already holds is no error, so a caller
 // repeats it after a crash; each one refuses the states it does not belong to.
 
-// The open run `{ context, directory, repository, record }` for its recorded observer. Reads only.
+// The open run `{ context, directory, repository, record }` for its recorded observer. Reads the record
+// only; see `verifyObserver` for the claim of a local run.
 export async function readObservedRun(input, rawDeps) {
   const run = requireRun(await readRun(input, withDefaults(rawDeps)));
-  requireObserver(run.record.observer, input);
+  await verifyObserver(run, input, rawDeps);
   return run;
 }
 
@@ -1744,10 +1949,54 @@ function recheckRecordOperation(input, deps) {
 
 const conceptNameOf = (input) => path.posix.basename(input.file, '.md');
 const observerOf = ({ host }) =>
-  host.kind === CONCEPT_RUN_HOST && threadId(host.threadId)
+  (host.kind === CONCEPT_RUN_HOST || isLocalHost(host.kind)) && threadId(host.threadId)
     ? { host: host.kind, threadId: host.threadId }
     : null;
-const noticesOf = ({ provider }) => (provider === 'forgejo' ? [NO_VERIFIED_MERGE_ROUTE] : []);
+const noticesOf = ({ provider, host }) => [
+  ...(provider === 'forgejo' ? [NO_VERIFIED_MERGE_ROUTE] : []),
+  ...(isLocalHost(host.kind) && host.runtimeMode === 'unknown' ? [RUNTIME_MODE_UNKNOWN] : []),
+];
+
+// The input of a start with the identity of a local session in `host`: its own ID, its process and, when
+// it has none that may observe, the blocker. For T3 Code the input as it is.
+async function withSession(input, deps) {
+  const { kind, threadId: given } = input.host;
+  if (!isLocalHost(kind)) return input;
+  const [code] = identityProblem(kind, given, envOf(deps)) ?? [];
+  const session = code === undefined ? await observerIdentity({ host: kind }, deps) : {};
+  const host = { ...input.host, threadId: session.threadId, process: session.process ?? null };
+  return { ...input, host: { ...host, ...(code === undefined ? {} : { blocker: code }) } };
+}
+
+const IDENTITY_BLOCKERS = Object.freeze({
+  INSIDE_T3_CODE: 'inside-t3-code',
+  SESSION_ID_MISSING: 'session-id-missing',
+  NOT_OBSERVER: 'session-id-mismatch',
+});
+
+// Only Claude Code marks a session without a user; `codex exec` cannot be told from Codex.
+const isHeadless = (kind, env) =>
+  kind === 'claude-code' &&
+  (env.CLAUDE_CODE_SESSION_ATTENDED === '0' || env.CLAUDE_CODE_ENTRYPOINT === 'sdk-cli');
+
+// What keeps this session from observing a run, as blocker codes. `restricted` is any stated mode but
+// `full-access`.
+function hostBlockers({ kind, threadId: thread, runtimeMode, blocker }, env) {
+  if (isLocalHost(kind)) {
+    return [
+      ...(blocker === undefined ? [] : [IDENTITY_BLOCKERS[blocker]]),
+      ...(isHeadless(kind, env) ? ['session-headless'] : []),
+      ...([CONCEPT_RUN_RUNTIME_MODE, 'unknown'].includes(runtimeMode)
+        ? []
+        : ['runtime-mode-unsupported']),
+    ];
+  }
+  if (kind !== CONCEPT_RUN_HOST) return ['host-unsupported'];
+  return [
+    ...(threadId(thread) ? [] : ['host-thread-missing']),
+    ...(runtimeMode === CONCEPT_RUN_RUNTIME_MODE ? [] : ['runtime-mode-unsupported']),
+  ];
+}
 
 async function startContext(input, deps) {
   const context = { ...(await runtimeContext(input, deps.runner)), fs: deps.fsPromises };
@@ -1765,7 +2014,7 @@ async function startContext(input, deps) {
   return { context, repository };
 }
 
-function settingBlockers(input) {
+function settingBlockers(input, env) {
   const { visibility, repository, provider, integrationBranch, deliveryBase, host } = input;
   const blockers = [];
   const add = (code) => blockers.push({ code });
@@ -1783,11 +2032,7 @@ function settingBlockers(input) {
   ) {
     add('delivery-base-invalid');
   }
-  if (host.kind !== CONCEPT_RUN_HOST) add('host-unsupported');
-  else {
-    if (!threadId(host.threadId)) add('host-thread-missing');
-    if (host.runtimeMode !== CONCEPT_RUN_RUNTIME_MODE) add('runtime-mode-unsupported');
-  }
+  hostBlockers(host, env).forEach(add);
   return blockers;
 }
 
@@ -1888,7 +2133,7 @@ async function startCheck(input, { context, repository }, deps) {
       blockers.push({ code: 'concept-changed' });
     }
   }
-  return { blockers: [...blockers, ...settingBlockers(input)], concept };
+  return { blockers: [...blockers, ...settingBlockers(input, envOf(deps))], concept };
 }
 
 // What the claim of a concept means for a caller, `state` one of `free`, `open` (the caller's own
@@ -1921,13 +2166,19 @@ async function claimSituation(input, { context, repository }, deps) {
   return own ? { state: 'open', claim, record: run.record } : { state: 'held', claim };
 }
 
-function holderOf(claim, deps) {
+// The host is named for a local observer only: a T3 thread is looked up by its ID.
+const localHostOf = ({ host }) => (isLocalHost(host) ? { host } : {});
+
+function holderOf(claim, { host }, deps) {
   return {
     conceptRunId: claim.conceptRunId,
     threadId: claim.observer.threadId,
+    ...localHostOf(claim.observer),
     acquiredAt: claim.acquiredAt,
     ageMs: Math.max(0, deps.now() - Date.parse(claim.acquiredAt)),
-    liveness: claimLiveness(claim, localHost(deps), deps),
+    liveness: isLocalHost(claim.observer.host)
+      ? sessionLiveness(claim, host.process ?? null, deps)
+      : claimLiveness(claim, localHost(deps), deps),
     claim: `${CONCEPT_RUN_CLAIMS_DIR}/${claimKey(claim.repository, claim.concept)}.json`,
   };
 }
@@ -1935,12 +2186,13 @@ function holderOf(claim, deps) {
 const ownClaim = ({ state, claim }) =>
   ['open', 'unfinished'].includes(state) ? { conceptRunId: claim.conceptRunId } : {};
 
-async function startCheckOperation(input, deps) {
+async function startCheckOperation(given, deps) {
+  const input = await withSession(given, deps);
   const start = await startContext(input, deps);
   const situation = await claimSituation(input, start, deps);
   const { blockers } = await startCheck(input, start, deps);
   if (situation.state === 'held') {
-    blockers.push({ code: 'concept-claimed', ...holderOf(situation.claim, deps) });
+    blockers.push({ code: 'concept-claimed', ...holderOf(situation.claim, input, deps) });
   } else if (['claim-invalid', 'record-invalid'].includes(situation.state)) {
     blockers.push({ code: situation.state, reason: situation.reason });
   }
@@ -1955,7 +2207,7 @@ async function startCheckOperation(input, deps) {
 // The caller's open run, or null when the start check decides. Every other situation is refused.
 function openRunOf(input, { state, claim, record, reason }, deps) {
   if (state === 'held') {
-    fail('CONCEPT_CLAIMED', 'another thread holds this concept', holderOf(claim, deps));
+    fail('CONCEPT_CLAIMED', 'another thread holds this concept', holderOf(claim, input, deps));
   }
   if (state === 'claim-invalid') {
     fail('CLAIM_INVALID', 'the claim of this concept is unsafe or malformed', { reason });
@@ -1978,6 +2230,14 @@ function openRunOf(input, { state, claim, record, reason }, deps) {
 function requireReady({ blockers }, situation) {
   if (blockers.length === 0) return;
   fail('START_BLOCKED', 'the concept run cannot start', { blockers, ...ownClaim(situation) });
+}
+
+// An opening that broke off is not finished beside a living process of the same local session; `takeover`
+// by that session takes the user's word for it.
+async function refuseSecondOpening({ host }, { state, claim }, deps) {
+  if (state !== 'unfinished') return;
+  const caller = { host: host.kind, threadId: host.threadId, process: host.process ?? null };
+  await claimWithProcess(claim, claim.conceptRunId, caller, { renew: true }, deps);
 }
 
 // A new run would repeat what an earlier one finished: a continuation that broke off after its claim, and
@@ -2006,7 +2266,8 @@ async function requireNothingToContinue(input, { state, claim }, deps) {
   });
 }
 
-async function openOperation(input, deps) {
+async function openOperation(given, deps) {
+  const input = await withSession(given, deps);
   const start = await startContext(input, deps);
   const before = await claimSituation(input, start, deps);
   const existing = openRunOf(input, before, deps);
@@ -2024,6 +2285,7 @@ async function openOperation(input, deps) {
       fail('CONCEPT_CHANGED', 'the concept changed while its run was opened');
     }
     requireReady({ blockers }, situation);
+    await refuseSecondOpening(input, situation, deps);
     await requireNothingToContinue(input, situation, deps);
     return writeNewRun(input, start, { key, situation, concept }, deps);
   });
@@ -2072,6 +2334,8 @@ async function writeNewRun(input, { context, repository }, opening, deps) {
   const content = serializeRecord(record);
   const previous =
     inherited.previousRun === undefined ? {} : { previousRunId: inherited.previousRun };
+  const local = isLocalHost(observer.host);
+  const owner = local ? (input.host.process ?? NO_PROCESS) : await sessionOwner(context, deps);
   const target = claimPath(context, key);
   if (!resumed) {
     const claim = {
@@ -2081,16 +2345,18 @@ async function writeNewRun(input, { context, repository }, opening, deps) {
       conceptRunId,
       observer,
       acquiredAt: startedAt,
-      ...(await sessionOwner(context, deps)),
+      ...owner,
       hostname: localHost(deps),
       ...previous,
     };
     const line = `${JSON.stringify(claim)}\n`;
     if (situation.state === 'closed') await atomicWrite(context, target, line);
     else await createOnly(context, target, line);
-  } else if (situation.claim.previousRunId !== previous.previousRunId) {
+  } else if (local || situation.claim.previousRunId !== previous.previousRunId) {
     const { previousRunId: _replaced, ...claim } = situation.claim;
-    await atomicWrite(context, target, `${JSON.stringify({ ...claim, ...previous })}\n`);
+    // A resumed local session has a new process.
+    const renewed = local ? { ...owner, hostname: localHost(deps) } : {};
+    await writeClaim(context, key, { ...claim, ...renewed, ...previous });
   }
   const directory = path.join(context.cwd, CONCEPT_RUNS_DIR, conceptRunId);
   await ensureGuardedDirectory(context, path.dirname(directory));
@@ -2213,6 +2479,15 @@ const continuedRun = (input, { state, record }) =>
       }
     : null;
 
+const wrongHost = (host, caller) =>
+  fail('HOST_MISMATCH', `the concept run stays on ${host}`, { host, callerHost: caller });
+
+// Only its own host can tell whether a stage still works, so a closed run with open dispatches stays there.
+function requireHostOfDispatches({ record }, kind) {
+  const { host } = record.observer;
+  if (host !== kind && openDispatches(record).length > 0) wrongHost(host, kind);
+}
+
 // Everything that refuses a continuation, before its first write.
 async function continuation(input, start, deps) {
   const situation = await claimSituation(input, start, deps);
@@ -2227,6 +2502,7 @@ async function continuation(input, start, deps) {
   requirePullRequestOpen(previous, input);
   const { blockers, concept } = await startCheck(input, start, deps);
   requireReady({ blockers }, situation);
+  await refuseSecondOpening(input, situation, deps);
   const finished = await finishedPackages(previous, concept, deps);
   const { finalCheck, pullRequestReport: report } = previous.record;
   // A run that stopped before its final check was reported still has to make it up.
@@ -2236,11 +2512,13 @@ async function continuation(input, start, deps) {
       pullRequest: previous.record.pullRequest ?? null,
     });
   }
+  requireHostOfDispatches(previous, input.host.kind);
   await requireDispatchesEnded(previous, input.endedDispatches, deps);
   return { repeated: null, situation, previous, concept, finished };
 }
 
-async function continueOperation(input, deps) {
+async function continueOperation(given, deps) {
+  const input = await withSession(given, deps);
   const start = await startContext(input, deps);
   const first = await continuation(input, start, deps);
   if (first.repeated !== null) return first.repeated;
@@ -2312,10 +2590,37 @@ function requireEnded({ threadId: thread, runningTurn, unsettledWork }) {
   }
 }
 
+const observerChanged = (observer) =>
+  fail('OBSERVER_CHANGED', 'the evidence is about another thread than the observer', { observer });
+
+// On T3 Code only the caller can say what a thread does, so the evidence is needed; a local run has none
+// but the process and the user's word. `observer` is the recorded one.
+function requireEvidenceOfHost({ host }, { oldObserver, sessionGone }) {
+  if (isLocalHost(host)) return;
+  if (sessionGone !== undefined) {
+    fail('INVALID_INPUT', 'sessionGone belongs to a local run', { field: 'sessionGone' });
+  }
+  if (oldObserver !== undefined && !threadEvidence(oldObserver)) {
+    fail('INVALID_INPUT', 'oldObserver must have runningTurn and unsettledWork', {
+      field: 'oldObserver',
+    });
+  }
+}
+
+// What is known about the session that observes a local run, for the caller's one question to the user.
+const sessionFacts = ({ observer, pid, pidStartTime, hostname }, liveness) => ({
+  observer: observer.threadId,
+  ...localHostOf(observer),
+  liveness,
+  process: pid === null ? null : { pid, pidStartTime, hostname },
+});
+
 // Claim first, then record: a takeover that broke off in between is finished by repeating it. The
-// evidence must be about the thread the claim names or, for the claim's own thread, the record.
+// evidence must be about the thread the claim names or, for the claim's own thread, the record. A local
+// run is judged here: a process that is provably gone permits the takeover, everything else needs
+// `sessionGone`, the user's statement; `oldObserver.threadId` ties that statement to one session.
 async function takeoverOperation(input, deps) {
-  requireEnded(input.oldObserver);
+  if (input.oldObserver !== undefined) requireEnded(input.oldObserver);
   const seen = await readRun(input, deps);
   const key = claimKey(seen.repository, await conceptOf(seen, input.conceptRunId, deps));
   return guarded(seen.context, key, deps, async () => {
@@ -2334,38 +2639,67 @@ async function takeoverOperation(input, deps) {
         reason: stored.state === 'ok' ? 'claim-mismatch' : (stored.reason ?? stored.state),
       });
     }
-    const own = claim.observer.threadId === input.threadId;
+    const { host } = claim.observer;
+    const calling = callerHost(host, input.threadId, envOf(deps));
+    if (calling !== host) wrongHost(host, calling);
+    requireEvidenceOfHost(claim.observer, input);
+    const local = isLocalHost(host);
+    if (!local && input.oldObserver === undefined) {
+      fail('INVALID_INPUT', 'missing input keys: oldObserver', { fields: ['oldObserver'] });
+    }
+    const caller = await observerIdentity({ host, threadId: input.threadId }, deps);
+    const own = claim.observer.threadId === caller.threadId;
     const old = own ? (record?.observer ?? claim.observer) : claim.observer;
     const answer = (takenOver) => ({
       conceptRunId: input.conceptRunId,
       takenOver,
-      observer: input.threadId,
+      observer: caller.threadId,
       recorded: record !== null,
     });
-    if (old.threadId === input.threadId) return answer(false);
-    if (old.threadId !== input.oldObserver.threadId) {
-      fail('OBSERVER_CHANGED', 'the evidence is about another thread than the observer', {
-        observer: old.threadId,
-      });
+    if (own) {
+      const { conceptRunId, oldObserver } = input;
+      // The word about an earlier session is none about a second process of this one.
+      const sessionGone = input.sessionGone && oldObserver.threadId === caller.threadId;
+      const options = { renew: true, sessionGone };
+      await keepSessionProcess(run.context, key, claim, conceptRunId, caller, options, deps);
+    }
+    if (old.threadId === caller.threadId) return answer(false);
+    // An own claim of a local run was written on evidence already, and its process is the caller's.
+    if (
+      !(local && own) &&
+      input.oldObserver !== undefined &&
+      old.threadId !== input.oldObserver.threadId
+    ) {
+      observerChanged(old.threadId);
+    }
+    if (local && !own && input.sessionGone !== true) {
+      const liveness = sessionLiveness(claim, caller.process, deps);
+      if (liveness !== 'dead') {
+        fail(
+          'OBSERVER_UNPROVEN',
+          'nothing proves that the observing session ended',
+          sessionFacts(claim, liveness),
+        );
+      }
     }
     const time = timestamp(deps);
-    const observer = { host: CONCEPT_RUN_HOST, threadId: input.threadId };
+    const observer = { host, threadId: caller.threadId };
     const from = record?.observer.threadId;
     if (!own) {
       const { takenFrom: _takenFrom, ...kept } = claim;
-      const next = {
+      const owner = local ? (caller.process ?? NO_PROCESS) : await sessionOwner(run.context, deps);
+      await writeClaim(run.context, key, {
         ...kept,
         observer,
         acquiredAt: time,
-        ...(await sessionOwner(run.context, deps)),
+        ...owner,
         hostname: localHost(deps),
-        ...(from === undefined || from === input.threadId ? {} : { takenFrom: from }),
-      };
-      await atomicWrite(run.context, claimPath(run.context, key), `${JSON.stringify(next)}\n`);
+        ...(from === undefined || from === caller.threadId ? {} : { takenFrom: from }),
+      });
     }
-    if (record !== null && from !== input.threadId) {
+    if (record !== null && from !== caller.threadId) {
       record.observer = observer;
-      record.takeovers = [...(record.takeovers ?? []), { from, to: input.threadId, time }].slice(
+      record.takeovers = [...(record.takeovers ?? []), { from, to: caller.threadId, time }].slice(
         -MAX_TAKEOVERS,
       );
       await writeRecord(run);
@@ -2510,19 +2844,25 @@ const packagesInProgress = (run) =>
       (entry.state === 'implemented' && !lacksCapacity(run, entry)),
   );
 
-const threadsLeft = ({ record }) => openDispatches(record).length < MAX_PARALLEL_THREADS;
-const packagesLeft = (run) => packagesInProgress(run).length < MAX_PARALLEL_PACKAGES;
+// One session runs every stage of a local run, so nothing works beside it.
+const limitsOf = ({ record }) =>
+  isLocalRun(record)
+    ? { threads: 1, packages: 1 }
+    : { threads: MAX_PARALLEL_THREADS, packages: MAX_PARALLEL_PACKAGES };
+const threadsLeft = (run) => openDispatches(run.record).length < limitsOf(run).threads;
+const packagesLeft = (run) => packagesInProgress(run).length < limitsOf(run).packages;
 
 // Both limits and, for an implementation, the independence check, so that no caller can skip them.
 async function requireParallel(run, entry, stage, deps) {
+  const { threads, packages } = limitsOf(run);
   if (!threadsLeft(run)) {
-    fail('THREAD_LIMIT', `at most ${MAX_PARALLEL_THREADS} threads of a run work at the same time`, {
+    fail('THREAD_LIMIT', `at most ${threads} threads of a run work at the same time`, {
       packages: openDispatches(run.record).map((item) => item.entry.number),
     });
   }
   if (stage === 'plan') {
     if (packagesLeft(run)) return;
-    fail('PACKAGE_LIMIT', `at most ${MAX_PARALLEL_PACKAGES} packages are in progress`, {
+    fail('PACKAGE_LIMIT', `at most ${packages} packages are in progress`, {
       packages: packagesInProgress(run).map(({ number }) => number),
     });
   }
@@ -2569,7 +2909,8 @@ function packageDispatchOperation(input, deps) {
       baseCommit,
       dispatchId: id,
       controlLine: controlLine(conceptRunId, number, id),
-      message: launchMessage(conceptRunId, number, id),
+      // A local run launches no thread that could read it.
+      ...(isLocalRun(run.record) ? {} : { message: launchMessage(conceptRunId, number, id) }),
     });
     const pending = unresolvedDispatch(entry);
     if (
@@ -2618,7 +2959,8 @@ function findDispatch(record, id) {
 }
 
 // Records the thread of a dispatch. `declinedThreadId` takes a recorded thread out again: it declined
-// because another thread holds the dispatch, so its end would be read as that thread's.
+// because another thread holds the dispatch, so its end would be read as that thread's. A stage of a local
+// run is always the observer's own.
 function dispatchLaunchedOperation(input, deps) {
   if ((input.launchedThreadId === undefined) === (input.declinedThreadId === undefined)) {
     fail('INVALID_INPUT', 'exactly one of launchedThreadId and declinedThreadId is needed', {
@@ -2626,6 +2968,11 @@ function dispatchLaunchedOperation(input, deps) {
     });
   }
   return changeRun(input, deps, async ({ record }) => {
+    if (isLocalRun(record) && input.launchedThreadId !== record.observer.threadId) {
+      fail('INVALID_INPUT', 'a stage of a local run is launched with the ID of its observer', {
+        field: 'launchedThreadId',
+      });
+    }
     const found = findDispatch(record, input.dispatchId);
     if (found === null) dispatchInvalid('unknown');
     const { entry, dispatch } = found;
@@ -2685,6 +3032,27 @@ async function requireCheckout(context, cwd, baseCommit, deps) {
   return checkout;
 }
 
+async function requireUnused(run, entry, dispatch, deps) {
+  const receipt = await readReceipt(run, dispatch.dispatchId, deps);
+  if (receipt.state !== 'missing') {
+    fail('DISPATCH_USED', 'the dispatch was used or given up', { receipt: receipt.state });
+  }
+  if (dispatch !== entry.dispatches.at(-1)) dispatchInvalid('replaced');
+  if (dispatch.result !== null) dispatchInvalid('resolved');
+}
+
+// The open, unused dispatch of a run that `readObservedRun` returned, as `{ entry, dispatch }`, for the
+// checkout of a local stage. One that names an earlier session can only be collected.
+export async function unusedStage(run, id, rawDeps) {
+  const found = findDispatch(run.record, id);
+  if (found === null) dispatchInvalid('unknown');
+  await requireUnused(run, found.entry, found.dispatch, withDefaults(rawDeps));
+  if (![null, run.record.observer.threadId].includes(found.dispatch.threadId)) {
+    dispatchInvalid('other-thread');
+  }
+  return found;
+}
+
 // Reads only: an open run, its latest dispatch of the package, unused, and `cwd` as its checkout.
 // Returns `{ run, entry, dispatch, checkout }`; `consumeDispatch` then uses the dispatch up.
 async function checkDispatch(input, deps) {
@@ -2693,12 +3061,7 @@ async function checkDispatch(input, deps) {
   const entry = run.record.packages.find(({ number }) => number === input.package);
   const dispatch = entry?.dispatches.find((item) => item.dispatchId === input.dispatchId);
   if (dispatch === undefined) dispatchInvalid('unknown');
-  const receipt = await readReceipt(run, dispatch.dispatchId, deps);
-  if (receipt.state !== 'missing') {
-    fail('DISPATCH_USED', 'the dispatch was used or given up', { receipt: receipt.state });
-  }
-  if (dispatch !== entry.dispatches.at(-1)) dispatchInvalid('replaced');
-  if (dispatch.result !== null) dispatchInvalid('resolved');
+  await requireUnused(run, entry, dispatch, deps);
   const checkout = await requireCheckout(run.context, input.cwd, dispatch.baseCommit, deps);
   return { run, entry, dispatch, checkout };
 }
@@ -2857,8 +3220,23 @@ async function dispatchLedger(run, named, runId, deps) {
   return own ? ledger : { state: 'invalid' };
 }
 
-const waitCurrent = (ledger, deps) =>
-  ledger.state === 'open' && ledger.wait && deps.now() <= Date.parse(ledger.wait.until);
+// Whose stage a dispatch is. In a local run one without a session belongs to the observer.
+const threadOfDispatch = ({ record }, { threadId: thread }) =>
+  thread ?? (isLocalRun(record) ? record.observer.threadId : null);
+
+// Whether a wait in the ledger ended with its session: the stage of a local run is worked on by nobody
+// but the session that observed the run then.
+const waitedInObserver = (run, dispatch) => {
+  const { observer, takeovers = [] } = run.record;
+  const sessions = [observer.threadId, ...takeovers.flatMap(({ from, to }) => [from, to])];
+  return isLocalRun(run.record) && sessions.includes(threadOfDispatch(run, dispatch));
+};
+
+const waitCurrent = (run, dispatch, ledger, deps) =>
+  ledger.state === 'open' &&
+  ledger.wait &&
+  deps.now() <= Date.parse(ledger.wait.until) &&
+  !waitedInObserver(run, dispatch);
 
 // A recorded wait with whether it is over at `now`. At its very end it still counts as current.
 const waitWithOverdue = (wait, now) => ({ ...wait, overdue: now > Date.parse(wait.until) });
@@ -2896,7 +3274,9 @@ async function dispatchEnd(run, entry, dispatch, ended, deps) {
       : { state: 'closed', ...facts };
   }
   if (!ended) return { state: 'running', reason: `ledger-${ledger.state}`, ...facts };
-  if (waitCurrent(ledger, deps)) return { state: 'waiting', reason: 'wait-current', ...facts };
+  if (waitCurrent(run, dispatch, ledger, deps)) {
+    return { state: 'waiting', reason: 'wait-current', ...facts };
+  }
   return lost('ledger-not-closed', facts);
 }
 
@@ -3052,7 +3432,10 @@ function packageCollectOperation(input, deps) {
       }),
       write: false,
     });
-    if (end.state === 'lost' && threadUnknown({ thread: dispatch.threadId, gone }, end)) {
+    if (
+      end.state === 'lost' &&
+      threadUnknown({ thread: threadOfDispatch(run, dispatch), gone }, end)
+    ) {
       end = { ...end, state: 'running', reason: 'thread-unknown' };
     }
     const { stage } = dispatch;
@@ -3143,7 +3526,9 @@ const openDispatches = ({ packages }) =>
 //
 // What the caller states about one of them: whether its thread ended, and which thread that is. An entry
 // about another thread than the recorded one proves nothing.
-function endProof(ended = [], { dispatchId: id, threadId: recorded }) {
+function endProof(run, ended = [], dispatch) {
+  const { dispatchId: id } = dispatch;
+  const recorded = threadOfDispatch(run, dispatch);
   const entry = ended.find((item) => item === id || item.dispatchId === id);
   const named = entry?.threadId ?? null;
   return {
@@ -3174,14 +3559,14 @@ async function requireDispatchesEnded(run, ended, deps) {
   const refused = [];
   for (const { entry, dispatch } of openDispatches(run.record)) {
     const { dispatchId: id, threadId: thread } = dispatch;
-    if (endProof(ended, dispatch).gone) requireNoThread(dispatch);
+    const proof = endProof(run, ended, dispatch);
+    if (proof.gone) requireNoThread(dispatch);
     const end = await dispatchEnd(run, entry, dispatch, false, deps).catch((error) => {
       // A damaged receipt is judged like an open ledger: only proof ends its thread.
       if (!(error instanceof ConceptRunError)) throw error;
       return { state: 'running', reason: error.details.reason };
     });
-    const waiting = end.ledger !== undefined && waitCurrent(end.ledger, deps);
-    const proof = endProof(ended, dispatch);
+    const waiting = end.ledger !== undefined && waitCurrent(run, dispatch, end.ledger, deps);
     const unknown = proof.ended && threadUnknown(proof, end);
     if (end.state !== 'running' || (proof.ended && !waiting && !unknown)) continue;
     const reason = waiting ? 'wait-current' : unknown ? 'thread-unknown' : end.reason;
@@ -3194,7 +3579,7 @@ async function settleOldDispatches(run, ended, deps) {
   const ends = [];
   const started = [];
   for (const { entry, dispatch } of openDispatches(run.record)) {
-    const proof = endProof(ended, dispatch);
+    const proof = endProof(run, ended, dispatch);
     const end = await dispatchEnd(run, entry, dispatch, proof.ended, deps);
     ends.push({ entry, dispatch, proof, end });
     // A late thread took the receipt after the check above and before it was revoked.
@@ -3377,13 +3762,45 @@ async function approvedPlans(run, deps) {
 }
 
 // The lowest open dispatch whose thread closed its ledger or recorded a private finding, or undefined.
+// In a local run also one that a collection gave up before it broke off: nothing can continue it.
 async function endedDispatch(run, open, deps) {
+  const over = isLocalRun(run.record) ? ['closed', 'lost'] : ['closed'];
   for (const item of open) {
     const { entry, dispatch } = findDispatch(run.record, item.dispatchId);
     const end = await readable(() => dispatchEnd(run, entry, dispatch, false, deps));
-    if (end?.state === 'closed' || end?.ledger?.securityStop) return item;
+    if (over.includes(end?.state) || end?.ledger?.securityStop) return item;
   }
   return undefined;
+}
+
+// The notes of a local run's observer, named like every wisdom file with the run's ID as the session, so
+// that a compacted conversation finds them by the run alone.
+const notesPathOf = ({ context, record }) =>
+  path.join(context.cwd, RUNTIME_STATE_DIR, `.wisdom-accumulation-${record.conceptRunId}.tmp.md`);
+
+// The open stage of a local run, which nobody but the observer works on. `used`, `ledgerRunId` and
+// `checkout` come from the receipt and its ledger, so the last two are null before the dispatch is used,
+// and also when they cannot be read. `sessionId` is the session it was launched in, or null.
+async function continueStage(run, { package: number, stage, dispatchId: id, ...open }, deps) {
+  const receipt = await readReceipt(run, id, deps);
+  const ledgerRunId = receipt.autopilotRunId ?? null;
+  const named = { conceptRunId: run.record.conceptRunId, package: number, dispatchId: id };
+  const ledger =
+    ledgerRunId === null
+      ? null
+      : await readable(() => dispatchLedger(run, named, ledgerRunId, deps));
+  return {
+    action: 'continue-stage',
+    package: number,
+    stage,
+    dispatchId: id,
+    baseCommit: open.baseCommit,
+    used: receipt.state !== 'missing',
+    ledgerRunId,
+    sessionId: open.threadId,
+    checkout: ledger?.conceptDispatch?.checkout ?? null,
+    notesPath: notesPathOf(run),
+  };
 }
 
 // Every planned package the observer approved as `{ entry, standing }`, the lowest first.
@@ -3419,7 +3836,8 @@ function implementationStep(standings) {
 // order: finish a security stop; collect an ended thread; bring a finished package into the pull request;
 // integrate; approve a plan; check or implement the lowest planned package that does not wait for another
 // one; plan the lowest ready package; wait for the running threads; then the steps of the end. No more
-// than `MAX_PARALLEL_THREADS` threads and `MAX_PARALLEL_PACKAGES` packages are under way. `collect` does
+// threads and packages than `limitsOf` allows are under way. A local run never waits: its open stage comes
+// back as `continue-stage` right after `collect`, before anything else is begun. `collect` does
 // not say that a private finding is its reason. A delivery base that conflicts with the pushed branch
 // (`base.conflict`) starts no planning and no implementation: once the threads ended, `open` leads
 // straight to the final check with the one conflict attempt, `resolved` integrates what is finished.
@@ -3435,7 +3853,9 @@ async function nextAction(run, { ready, held, approvals, standings }, deps) {
     threadId: dispatch.threadId,
     baseCommit: dispatch.baseCommit,
     controlLine: controlLine(record.conceptRunId, entry.number, dispatch.dispatchId),
-    message: launchMessage(record.conceptRunId, entry.number, dispatch.dispatchId),
+    ...(isLocalRun(record)
+      ? {}
+      : { message: launchMessage(record.conceptRunId, entry.number, dispatch.dispatchId) }),
   }));
   if (securityStop !== undefined) {
     const { package: number, localOnly } = securityStop;
@@ -3447,6 +3867,7 @@ async function nextAction(run, { ready, held, approvals, standings }, deps) {
   }
   const ended = await endedDispatch(run, open, deps);
   if (ended !== undefined) return { action: 'collect', ...ended, openDispatches: open };
+  if (open.length > 0 && isLocalRun(record)) return continueStage(run, open[0], deps);
   const done = byNumber.filter(({ state }) => state === 'done').map(({ number }) => number);
   const missing = done.filter((number) => !report?.packages.includes(number));
   if (missing.length > 0) {
@@ -3521,8 +3942,10 @@ async function nextAction(run, { ready, held, approvals, standings }, deps) {
   return { action: 'end', pullRequest };
 }
 
+// In a local run for its observer only: the stage and the notes belong to that session.
 async function runNextOperation(input, deps) {
   const run = requireRun(await readRun(input, deps));
+  if (isLocalRun(run.record)) await verifyObserver(run, input, deps);
   const openOnes = openPackages(run);
   const { skipped, waiting, ready } = openOnes;
   const approvals = await plannedApprovals(run, deps);
@@ -3556,9 +3979,21 @@ async function runNextOperation(input, deps) {
   };
 }
 
-// Only for a start by the user, never on a wake.
-function runResumeOperation(input, deps) {
-  return changeRun(input, deps, async (run) => {
+// The user's word that another process of the observing local session ended.
+async function requireOwnSession(input, deps) {
+  const { observer } = requireRun(await readRun(input, deps)).record;
+  if (!isLocalHost(observer.host)) {
+    fail('INVALID_INPUT', 'oldObserver belongs to a local run', { field: 'oldObserver' });
+  }
+  await observerCalling(observer, input, deps);
+  requireEnded(input.oldObserver);
+  if (input.oldObserver.threadId !== observer.threadId) observerChanged(observer.threadId);
+}
+
+// Only for a start by the user, never on a wake. A resumed local session keeps its ID in a new process.
+async function runResumeOperation(input, deps) {
+  if (input.oldObserver !== undefined) await requireOwnSession(input, deps);
+  const resume = async (run) => {
     refuseAfterStop(run);
     const { record } = run;
     const before = JSON.stringify(record);
@@ -3588,7 +4023,8 @@ function runResumeOperation(input, deps) {
       data: { conceptRunId, resumed, openDispatches: open },
       write: JSON.stringify(record) !== before,
     };
-  });
+  };
+  return changeRun(input, deps, resume, { renew: true, sessionGone: input.sessionGone });
 }
 
 // Before every write of a report to the forge, so that after a crash the text found there is known to
@@ -3916,6 +4352,18 @@ async function conceptOf(run, conceptRunId, deps) {
   return concept;
 }
 
+// Ends what a local run still has open, because the claim with the process data goes with the close. A
+// private finding this brings up is recorded and refuses that one call.
+async function settleOwnStages(run, deps) {
+  const own = openDispatches(run.record).map(({ dispatch }) => dispatch.dispatchId);
+  await settleOldDispatches(run, own, deps);
+  if (!(await announceStop(run))) return;
+  fail('SECURITY_STOP_FOUND', 'the open stage of the run stopped at a private security finding', {
+    localOnly: run.record.securityStop.localOnly,
+    furtherFindings: furtherFindings(run.record),
+  });
+}
+
 // The record first, then the claim: a call repeated after a crash finishes the removal. A claim that
 // is damaged or names another run stays.
 async function closeOperation(input, deps) {
@@ -3928,11 +4376,17 @@ async function closeOperation(input, deps) {
     const claimed = stored.claim?.conceptRunId === input.conceptRunId;
     const observer = run.record?.observer ?? (claimed ? stored.claim.observer : null);
     if (observer === null) fail('RUN_NOT_OPEN', 'no run and no claim has this concept run ID');
-    requireObserver(observer, input);
+    const caller = await observerCalling(observer, input, deps);
     if (run.record !== null && takeoverPending(stored.claim, run.record)) {
-      requireObserver(stored.claim.observer, input);
+      requireObserver(stored.claim.observer, caller);
+    }
+    // Only for its refusal: the claim goes with the close. A closed run has nothing a second process could
+    // still work on, and no `takeover` would lift the refusal there.
+    if (run.record?.status !== 'closed') {
+      await claimWithProcess(stored.claim, input.conceptRunId, caller, {}, deps);
     }
     if (run.record?.status === 'open') {
+      if (isLocalRun(run.record)) await settleOwnStages(run, deps);
       run.record.status = 'closed';
       await writeRecord(run);
     }
@@ -4010,8 +4464,28 @@ async function threadState(run, deps) {
   return { ledgers: [...ledgers], worktrees: [...worktrees] };
 }
 
+// The host of a local run and, while it is open, whether its session still lives and whether its recorded
+// process runs this helper (`ownProcess`); nothing for T3 Code, where threads share processes.
+async function localObserverFacts({ context, repository, record }, ancestors, deps) {
+  const { observer, status, concept, conceptRunId } = record;
+  const { host } = observer;
+  if (!isLocalHost(host)) return {};
+  if (status !== 'open') return { host };
+  const { claim } = await readClaim(context, claimKey(repository, concept.artifactId), deps);
+  if (claim?.conceptRunId !== conceptRunId) {
+    return { host, liveness: 'unknown', ownProcess: false };
+  }
+  return {
+    host,
+    liveness: sessionLiveness(claim, anySessionProcess(ancestors, deps), deps),
+    ownProcess: isAncestorProcess(claim, ancestors),
+  };
+}
+
 async function runListOperation(input, deps) {
   const { context, repository } = await startContext(input, deps);
+  const ancestors = await ancestorsOfHelper(deps);
+  const ownProcess = anySessionProcess(ancestors, deps);
   const listed = [];
   const runs = await allRuns(input, context, deps);
   for (const { conceptRunId, run } of runs) {
@@ -4033,6 +4507,7 @@ async function runListOperation(input, deps) {
       startedAt: record.startedAt,
       ageMs: Math.max(0, deps.now() - Date.parse(record.startedAt)),
       observer: record.observer.threadId,
+      ...(await localObserverFacts(run, ancestors, deps)),
       integrationBranch: record.integrationBranch,
       pullRequest: record.pullRequest ?? null,
       previousRunId: record.previousRun ?? null,
@@ -4066,6 +4541,9 @@ async function runListOperation(input, deps) {
       state: 'unfinished',
       concept,
       observer: observer.threadId,
+      ...(isLocalHost(observer.host)
+        ? { host: observer.host, liveness: sessionLiveness(claim, ownProcess, deps) }
+        : {}),
       startedAt: acquiredAt,
       // Null also when that run was removed: only `open` can finish such an opening.
       previousRunId:
@@ -4104,7 +4582,8 @@ async function removalOrder(context, directory, deps) {
 }
 
 // Removes the state of one run. An open run, or a claim that never got its record, needs the evidence
-// that its observer and its package threads ended; it is closed first. A closed run needs that evidence
+// that its observer and its package threads ended; it is closed first. For a local run the process of the
+// session, or `sessionGone`, is the evidence for both. A closed run needs that evidence
 // for the dispatches it left open. The record goes only when no later run needs it and its pull request
 // was merged or closed, or when the whole chain has none. A private finding that settling the dispatches
 // brings up keeps the record for this call, so that it is not lost unseen. The record is the last file,
@@ -4137,16 +4616,33 @@ async function runPruneOperation(input, deps) {
     const { claim } = await readClaim(context, key, deps);
     const claimed = claim?.conceptRunId === conceptRunId;
     const abandoned = run.record === null ? claimed : run.record.status === 'open';
+    const holder = (claimed ? claim : run.record)?.observer;
+    const local = abandoned && isLocalHost(holder.host);
     if (abandoned) {
-      const observer = (claimed ? claim : run.record).observer.threadId;
-      if (oldObserver === undefined) return retained('run-open', { observer });
-      if (oldObserver.threadId !== observer) return retained('observer-changed', { observer });
+      const observer = holder.threadId;
+      requireEvidenceOfHost(holder, input);
+      if (oldObserver === undefined && !local) return retained('run-open', { observer });
+      if (oldObserver !== undefined && oldObserver.threadId !== observer) {
+        return retained('observer-changed', { observer });
+      }
+      if (local && input.sessionGone !== true) {
+        const named = claimed ? claim : { observer: holder, ...NO_PROCESS };
+        const liveness = claimed
+          ? sessionLiveness(claim, anySessionProcess(await ancestorsOfHelper(deps), deps), deps)
+          : 'unknown';
+        if (liveness !== 'dead')
+          return retained('observer-unproven', sessionFacts(named, liveness));
+      }
     }
     const { successors, unreadable } =
       run.record === null ? { successors: [], unreadable: [] } : await runFamily(run, deps);
     const settle = async () => {
-      await requireDispatchesEnded(run, endedDispatches, deps);
-      await settleOldDispatches(run, endedDispatches, deps);
+      // The stages of a local run ended with its session.
+      const ended = local
+        ? openDispatches(run.record).map(({ dispatch }) => dispatch.dispatchId)
+        : endedDispatches;
+      await requireDispatchesEnded(run, ended, deps);
+      await settleOldDispatches(run, ended, deps);
     };
     const stopped = (extra) =>
       retained('security-stop', {
@@ -4194,6 +4690,7 @@ async function runPruneOperation(input, deps) {
 // Envelope
 
 const HANDLERS = Object.freeze({
+  'session-identity': sessionIdentityOperation,
   'start-check': startCheckOperation,
   open: openOperation,
   continue: continueOperation,

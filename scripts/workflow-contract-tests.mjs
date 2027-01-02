@@ -598,17 +598,27 @@ const MAPPING = {
   ],
   'src/shared/autopilot-concept-end.md': [...SHARED_SCANS, 'concept-run-observer-contract'],
   'src/shared/autopilot-concept-integration.md': [...SHARED_SCANS, 'concept-run-observer-contract'],
+  'src/shared/autopilot-concept-local.md': [...SHARED_SCANS, 'concept-run-local-contract'],
   'src/shared/autopilot-concept-package.md': [...SHARED_SCANS, 'concept-package-planning-contract'],
   'src/shared/autopilot-concept-parallel.md': [
     ...SHARED_SCANS,
     'concept-run-observer-contract',
     'issue-security-stop-contract',
   ],
-  'src/shared/autopilot-concept-restart.md': [...SHARED_SCANS, 'concept-run-observer-contract'],
-  'src/shared/autopilot-concept-run.md': [...SHARED_SCANS, 'concept-run-observer-contract'],
+  'src/shared/autopilot-concept-restart.md': [
+    ...SHARED_SCANS,
+    'concept-run-observer-contract',
+    'concept-run-local-contract',
+  ],
+  'src/shared/autopilot-concept-run.md': [
+    ...SHARED_SCANS,
+    'concept-run-observer-contract',
+    'concept-run-local-contract',
+  ],
   'src/shared/autopilot-concept-security-stop.md': [
     ...SHARED_SCANS,
     'concept-run-observer-contract',
+    'concept-run-local-contract',
   ],
   'src/shared/autopilot-delivery-conflict.md': [
     ...SHARED_SCANS,
@@ -616,6 +626,7 @@ const MAPPING = {
     'capacity-refusal-retry-contract',
     'concept-run-observer-contract',
     'scored-decisions-contract',
+    'concept-run-local-contract',
   ],
   'src/shared/autopilot-intent-gates.md': [
     ...SHARED_SCANS,
@@ -799,6 +810,7 @@ const MAPPING = {
     'concept-run-observer-contract',
     'fix-validation-budget-contract',
     'merge-gate-eval',
+    'concept-run-local-contract',
   ],
   'src/shared/unattended-planning-package.md': [
     ...SHARED_SCANS,
@@ -826,7 +838,12 @@ const MAPPING = {
     'validation-environment-fallback-contract',
   ],
   'src/shared/verification-evidence.md': [...SHARED_SCANS, 'build-validation-budget-contract'],
-  'src/shared/waiting.md': [...SHARED_SCANS, 'merge-gate-eval', 'no-improvised-polling-contract'],
+  'src/shared/waiting.md': [
+    ...SHARED_SCANS,
+    'merge-gate-eval',
+    'no-improvised-polling-contract',
+    'concept-run-local-contract',
+  ],
   'src/shared/worktree-integration.md': [
     ...SHARED_SCANS,
     'execution-location-contract',

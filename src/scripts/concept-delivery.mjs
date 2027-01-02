@@ -17,7 +17,8 @@
 //                                                           confirmedWithdrawals })
 // `order-append` adds the archived plan `file`, as integrated at `commit`, to the delivery order file
 // of its concept in the checkout `cwd`. It fails with `ORDER_APPEND_FORBIDDEN` (exit 3) unless
-// `role` is `observer`, with `NOT_OBSERVER` (exit 3) unless `threadId` is the run's recorded observer,
+// `role` is `observer`, with `NOT_OBSERVER` (exit 3) unless `threadId` is the run's recorded observer
+// (in a local run also with the other identity refusals of `concept-run.mjs`),
 // with `COMMIT_NOT_IN_CHECKOUT` unless `commit` is HEAD of `cwd` or an ancestor
 // of it, and returns `unchanged` when the plan already is the last entry.
 // `order-append-follow-up` adds the archived, uncommitted follow-up plan `file` with the decision

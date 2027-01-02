@@ -4,7 +4,8 @@
 //
 // Every operation but `branch-check` takes `{ runtimeRoot, cwd, conceptRunId, threadId }` and is
 // NOT_OBSERVER for any thread but the recorded observer. It works in one worktree, which the run owns:
-// lifecycle purpose `delivery`, the concept run ID as session and path leaf. No operation calls a forge.
+// lifecycle purpose `delivery`, the concept run ID as session and path leaf. A local run also owns one per
+// dispatch, with the dispatch ID behind the run ID. No operation calls a forge.
 //
 // Operations (one JSON object in, one `{ ok, operation, data | error }` envelope out):
 // - `branch-check` (reads only, before a run exists): the name of the integration branch and whether it
@@ -23,6 +24,8 @@
 // - `base-check`, `base-merge`, `base-record`: the comparison with the delivery base, its merge, and the
 //   one conflict attempt of the run.
 // - `release`: removes the worktree and keeps the branch, unless nothing was ever committed on it.
+// - `stage-checkout`, `release-stage-checkouts` (a local run only): the worktree of one package stage, and
+//   the removal of those that hold nothing of their own; see "Checkouts of a local run".
 // - `report-render`, `report-apply` (read only): the report as a text between two markers, and a pull
 //   request body in which it replaces the last one written. The report shows every scored decision under
 //   its ID; `concept-decisions-core.mjs` numbers them and reads their record in the archived plan.
@@ -79,10 +82,12 @@ import {
 import {
   CONCEPT_RUN_PROVIDERS,
   ConceptRunError,
+  DISPATCH_ID,
   blockPackage,
   changeConceptRun,
   conceptRunRecords,
   executeOperation as runOperation,
+  isLocalRun,
   markPackageDone,
   readCollectedPlan,
   readObservedRun,
@@ -94,6 +99,7 @@ import {
   recordValidatedHead,
   refuseUncollectedFinding,
   returnRefusedPlan,
+  unusedStage,
 } from './concept-run-core.mjs';
 import { isSafeBaseRef } from './config-resolve-core.mjs';
 import { diagnosticText, nonInteractiveFetchEnv } from './delivery-selection-core.mjs';
@@ -104,6 +110,7 @@ import {
   pathResolve,
   recordInit,
   removeRecords,
+  transition,
 } from './effective-flow-state-worktree-core.mjs';
 import { PlanApprovalError, normativePayloadFromText } from './plan-approval-core.mjs';
 import {
@@ -145,6 +152,8 @@ export const CONCEPT_INTEGRATION_OPERATIONS = Object.freeze([
   'base-merge',
   'base-record',
   'release',
+  'stage-checkout',
+  'release-stage-checkouts',
   'report-render',
   'report-apply',
 ]);
@@ -265,6 +274,8 @@ const SCHEMAS = Object.freeze({
   'base-merge': { required: RUN_INPUT, optional: ['language'] },
   'base-record': { required: [...RUN_INPUT, 'result'] },
   release: { required: RUN_INPUT },
+  'stage-checkout': { required: [...RUN_INPUT, 'dispatchId'] },
+  'release-stage-checkouts': { required: RUN_INPUT },
   'report-render': {
     required: [...RUN_INPUT, 'provider'],
     optional: ['language', 'outsideLength'],
@@ -286,6 +297,7 @@ const inputFields = (operation) => ({
   concept: [conceptNameValid, 'a concept name'],
   branchPrefix: [isSafeBaseRef, 'a branch name prefix'],
   package: [packageNumber, 'a work package number'],
+  dispatchId: [(value) => typeof value === 'string' && DISPATCH_ID.test(value), 'a dispatch ID'],
   file: [containedPath, 'a repository-relative path'],
   artifactDir: [(value) => value === '.' || containedPath(value), 'a repository-relative path'],
   headOid: [oid, 'a full lower-case object ID'],
@@ -632,9 +644,8 @@ async function recordRemote(session, head) {
 // Worktree
 
 async function worktrees(session) {
-  const listed = parseWorktreeList(
-    (await git(session, session.root, ['worktree', 'list', '--porcelain', '-z'])).stdout,
-  );
+  const { stdout } = await git(session, session.root, ['worktree', 'list', '--porcelain', '-z']);
+  const listed = parseWorktreeList(stdout);
   const real = async (target) => {
     try {
       return await session.deps.fsPromises.realpath(target);
@@ -642,7 +653,12 @@ async function worktrees(session) {
       return target;
     }
   };
-  for (const entry of listed) entry.path = await real(entry.path);
+  // `git worktree add` holds this lock until the checkout is complete, so it marks one that broke off.
+  const blocks = asBuffer(stdout).toString('utf8').split('\0\0');
+  for (const [index, entry] of listed.entries()) {
+    entry.path = await real(entry.path);
+    entry.unfinished = blocks[index].split('\0').includes('locked initializing');
+  }
   return listed;
 }
 
@@ -706,17 +722,19 @@ async function checkout(session, { merging = null, except = null } = {}) {
   return directory;
 }
 
-// `--no-renames` keeps one path per entry.
+// `--no-renames` keeps one path per entry, after its two-letter state and a space. `ignored` adds the
+// ignored entries, a directory as one.
+const statusOf = (session, directory, { ignored = false } = {}) =>
+  gitPaths(session, directory, [
+    'status',
+    '--porcelain=v1',
+    '-z',
+    '--no-renames',
+    '--untracked-files=all',
+    ...(ignored ? ['--ignored=matching'] : []),
+  ]);
 const changedPaths = async (session, directory) =>
-  (
-    await gitPaths(session, directory, [
-      'status',
-      '--porcelain=v1',
-      '-z',
-      '--no-renames',
-      '--untracked-files=all',
-    ])
-  ).map((entry) => entry.slice(3));
+  (await statusOf(session, directory)).map((entry) => entry.slice(3));
 
 const discardChanges = async (session, directory, target = 'HEAD') => {
   await git(session, directory, ['reset', '-q', '--hard', target]);
@@ -728,10 +746,16 @@ async function leaveDetached(session, directory) {
   await git(session, directory, ['switch', '-q', session.branch], { timeoutMs: HOOK_TIMEOUT_MS });
 }
 
-async function initRecord(session, directory, conceptRunId) {
+// Whose lifecycle record the integration worktree of a run has.
+const integrationOwner = ({ branch }, conceptRunId) => ({
+  recordId: lifecycleId(conceptRunId),
+  sessionId: conceptRunId,
+  branch,
+});
+
+async function initRecord(session, directory, { recordId, sessionId, branch }) {
   const { root, deps } = session;
-  const recordId = lifecycleId(conceptRunId);
-  const head = await commitOf(session, session.localRef);
+  const head = await commitOf(session, `refs/heads/${branch}`);
   const time = `${new Date(deps.now()).toISOString().slice(0, 19)}Z`;
   const identity = {
     repositoryIdentity: await commonDir(session.context, root),
@@ -746,17 +770,17 @@ async function initRecord(session, directory, conceptRunId) {
       record: {
         schemaVersion: 1,
         recordId,
-        sessionId: conceptRunId,
+        sessionId,
         componentId: null,
         ...identity,
         worktreePath: directory,
-        branch: session.branch,
+        branch,
         creationOid: head,
         ownership: 'effective-flow-created',
         receipt: {
           ...identity,
           executionRoot: directory,
-          checkout: { kind: 'branch', branch: session.branch },
+          checkout: { kind: 'branch', branch },
           origin: 'effective-flow-created',
           setupOwner: SETUP_OWNER,
           setupStatus: 'pending',
@@ -772,6 +796,20 @@ async function initRecord(session, directory, conceptRunId) {
   );
   if (written instanceof StateOutcome && written.code === 'RECORD_EXISTS') return;
   lifecycleValue(written, 'recorded');
+}
+
+// The lifecycle's removal of one worktree with its record, as its result item. It refuses a worktree with
+// changes, and removes without `--force`.
+async function removeOwned(session, { recordId, sessionId }) {
+  const { root } = session;
+  const { items } = lifecycleValue(
+    await removeRecords(
+      { cwd: root, executionRoot: root, sessionId, recordIds: [recordId] },
+      stateDeps(session),
+    ),
+    'removed',
+  );
+  return items[0];
 }
 
 // Removes the worktree of one run and its lifecycle record; the branch stays. Returns
@@ -792,17 +830,9 @@ async function removeWorktree(session, conceptRunId, { discard = false } = {}) {
     else await leaveDetached(session, directory);
   }
   // A crash between `worktree add` and its record leaves a worktree that nothing could remove.
-  await initRecord(session, directory, conceptRunId);
-  const { root } = session;
-  const recordIds = [lifecycleId(conceptRunId)];
-  const { items } = lifecycleValue(
-    await removeRecords(
-      { cwd: root, executionRoot: root, sessionId: conceptRunId, recordIds },
-      stateDeps(session),
-    ),
-    'removed',
-  );
-  const [item] = items;
+  const owner = integrationOwner(session, conceptRunId);
+  await initRecord(session, directory, owner);
+  const item = await removeOwned(session, owner);
   if (item?.ok !== true) {
     // Keeps the commit and every change the worktree holds.
     await git(session, directory, ['switch', '-q', '--detach'], { timeoutMs: HOOK_TIMEOUT_MS });
@@ -917,7 +947,7 @@ async function openOperation(input, deps) {
       branch: entry.branch,
     });
   }
-  await initRecord(session, directory, conceptRunId);
+  await initRecord(session, directory, integrationOwner(session, conceptRunId));
   if (remoteOid !== null) await recordRemote(session, remoteOid);
   const startBranches = await dropStartBranches(session);
   return {
@@ -1298,6 +1328,8 @@ async function planStartBranchOperation(input, deps) {
   return { conceptRunId, package: number, branch, baseCommit, created: existing === null };
 }
 
+const packageBranchPrefix = ({ branch }, number) => `${branch}-package-${number}-`;
+
 // The commit of the plan alone on `parent` that an earlier call made and no dispatch used yet, or null.
 async function plannedCommit(session, prefix, { dispatches, plan }, parent) {
   const refs = await localBranches(session, prefix, /^\d+$/);
@@ -1338,7 +1370,7 @@ async function commitPlanOperation(input, deps) {
   const parent = await readRemote(session);
   if (parent === null) fail('NOT_PUBLISHED', 'the integration branch was never pushed');
   const directory = await checkout(session);
-  const prefix = `${session.branch}-package-${number}-`;
+  const prefix = packageBranchPrefix(session, number);
   const earlier = await plannedCommit(session, prefix, entry, parent);
   if (earlier.commit !== null) {
     const { commit, branch } = earlier;
@@ -1976,6 +2008,302 @@ async function releaseOperation(input, deps) {
     });
   }
   return { conceptRunId, ...removal, branch: session.branch, startBranches };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Checkouts of a local run
+//
+// No host gives the stages of a local run a checkout, so `stage-checkout` creates one per dispatch, at a
+// path that follows from the dispatch and with a lifecycle record of its own. An implementation works on
+// the package branch of `commit-plan`; a plan gets a branch per dispatch, because a repeated stage on the
+// same base would meet the one its old worktree still holds. `release-stage-checkouts` removes, at the
+// end of the run, only what is proven to be on the pushed branch.
+
+function requireLocalRun({ record }) {
+  if (!isLocalRun(record)) {
+    fail('NOT_LOCAL_RUN', 'only a run led by a native session has checkouts of its own stages');
+  }
+}
+
+// Never the form of a start branch, whose deletion rule would then take it.
+const planningBranchOf = ({ branch }, { number }, { dispatchId }) =>
+  `${branch}-planning-${number}-${dispatchId}`;
+
+function stageOwner({ record }, { dispatchId }, branch) {
+  const recordId = `${record.conceptRunId}-${dispatchId}`;
+  return { recordId, sessionId: recordId, branch };
+}
+
+// The local branch the dispatch works on, at its base commit.
+async function stageBranch(session, entry, dispatch) {
+  const { stage, baseCommit } = dispatch;
+  if (stage === 'implement') {
+    const prefix = packageBranchPrefix(session, entry.number);
+    // A plan committed again within one second has the same commit; only the newest branch is free.
+    const numbers = (await localBranches(session, prefix, /^\d+$/))
+      .filter(([commit]) => commit === baseCommit)
+      .map(([, name]) => Number(name.slice(prefix.length)));
+    if (numbers.length === 0) {
+      fail('PACKAGE_BRANCH_MISSING', 'no package branch is at the base commit of the dispatch', {
+        baseCommit,
+      });
+    }
+    return `${prefix}${Math.max(...numbers)}`;
+  }
+  const branch = planningBranchOf(session, entry, dispatch);
+  const ref = `refs/heads/${branch}`;
+  const existing = await commitOf(session, ref);
+  if (existing !== null && existing !== baseCommit) {
+    fail('START_BRANCH_CONFLICT', 'the start branch exists at another commit', {
+      branch,
+      commit: existing,
+    });
+  }
+  // The empty old value creates only.
+  if (existing === null) await git(session, session.root, ['update-ref', ref, baseCommit, '']);
+  return branch;
+}
+
+const exists = async ({ deps }, target) => {
+  try {
+    await deps.fsPromises.lstat(target);
+    return true;
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+    return false;
+  }
+};
+
+// Finishes a `git worktree add` that broke off, or returns false when it has to run again. Nobody was
+// told of this worktree yet, so its files can only come from that command.
+async function finishWorktree(session, directory, branch) {
+  if (!(await exists(session, directory))) return false;
+  // Without its link to the repository Git would answer for the one around the directory.
+  const top = await gitText(session, directory, ['rev-parse', '--show-toplevel'], {
+    allowed: [0, 128],
+  });
+  if (top !== directory) {
+    try {
+      await session.deps.fsPromises.rmdir(directory);
+    } catch (error) {
+      if (!['ENOTEMPTY', 'EEXIST', 'ENOTDIR'].includes(error?.code)) throw error;
+      fail('WORKTREE_PATH_EXISTS', 'the path of the worktree holds files of someone else', {
+        checkout: directory,
+      });
+    }
+    return false;
+  }
+  await git(session, directory, ['symbolic-ref', 'HEAD', `refs/heads/${branch}`]);
+  await git(session, directory, ['reset', '-q', '--hard'], { timeoutMs: HOOK_TIMEOUT_MS });
+  await git(session, session.root, ['worktree', 'unlock', directory]);
+  return true;
+}
+
+// The worktree of a stage at `directory`, on `branch` at `commit` and clean. Returns whether this call
+// created it.
+async function stageWorktree(session, owner, directory, commit) {
+  const { root } = session;
+  const { branch, sessionId } = owner;
+  const ref = `refs/heads/${branch}`;
+  const entries = await worktrees(session);
+  const elsewhere = entries.find(
+    (item) => item.branch === ref && item.path !== directory && !item.prunable,
+  );
+  if (elsewhere !== undefined) {
+    fail('BRANCH_IN_USE', 'the branch of the stage is checked out in another worktree', {
+      branch,
+      checkout: elsewhere.path,
+    });
+  }
+  const entry = entries.find((item) => item.path === directory && !item.prunable);
+  const unfinished = entry?.unfinished === true;
+  const present =
+    entry !== undefined && (!unfinished || (await finishWorktree(session, directory, branch)));
+  if (!present) {
+    // Refuses any directory that is no worktree of this repository.
+    await pathPrepare({ cwd: root, purpose: PURPOSE, sessionId }, stateDeps(session));
+    // The second `--force` takes over the lock of a registration that broke off.
+    const force = unfinished ? ['--force', '--force'] : ['--force'];
+    await git(session, root, ['worktree', 'add', '-q', ...force, directory, branch], {
+      // Keeps the reason of Git's own lock readable for `worktrees`.
+      env: { ...session.context.env, LC_ALL: 'C' },
+      timeoutMs: HOOK_TIMEOUT_MS,
+    });
+  } else if (!unfinished && (entry.branch !== ref || entry.head !== commit)) {
+    fail('WORKTREE_MOVED', 'the worktree of the stage is on another branch or commit', {
+      checkout: directory,
+      branch: entry.branch,
+    });
+  }
+  const changed = await changedPaths(session, directory);
+  if (changed.length > 0) {
+    fail('WORKTREE_DIRTY', 'the worktree of the stage has changes although nobody used it', {
+      checkout: directory,
+      paths: reportedPaths(changed),
+    });
+  }
+  return entry === undefined;
+}
+
+// Creates or finds the checkout of an unused dispatch. Repeated after a crash at any step, or before the
+// stage used its dispatch, it returns the same one.
+async function stageCheckoutOperation(input, deps) {
+  const session = await openSession('stage-checkout', input, deps);
+  requireLocalRun(session);
+  const { entry, dispatch } = await unusedStage(session.run, input.dispatchId, deps);
+  const { dispatchId, stage, baseCommit } = dispatch;
+  const branch = await stageBranch(session, entry, dispatch);
+  const owner = stageOwner(session, dispatch, branch);
+  const directory = await worktreePathOf(session, owner.sessionId);
+  const created = await stageWorktree(session, owner, directory, baseCommit);
+  await initRecord(session, directory, owner);
+  return {
+    conceptRunId: input.conceptRunId,
+    package: entry.number,
+    stage,
+    dispatchId,
+    baseCommit,
+    checkout: directory,
+    branch,
+    recordId: owner.recordId,
+    created,
+  };
+}
+
+// Whether the pushed branch holds the commit of this exact plan.
+async function planPublished(session, { plan, dispatches }, pushed) {
+  for (const { stage, baseCommit } of dispatches) {
+    if (stage !== 'implement' || !(await holds(session, pushed, baseCommit))) continue;
+    const content = await fileAt(session, baseCommit, plan.path);
+    if (content !== null && sha256(content) === plan.sha256) return true;
+  }
+  return false;
+}
+
+// The one untracked file a planning worktree may hold: the collected plan, when the pushed branch has it.
+// Returns its path, null for a clean worktree, or false when anything else is there. Ignored files count in
+// a planning worktree, which needs no installed dependencies; an implementation leaves them regularly.
+async function disposablePlan(session, entry, { stage }, directory, pushed) {
+  const status = await statusOf(session, directory, { ignored: stage === 'plan' });
+  if (status.length === 0) return null;
+  const { plan } = entry;
+  if (stage !== 'plan' || plan === null || status.join('\0') !== `?? ${plan.path}`) return false;
+  const target = path.join(directory, ...plan.path.split('/'));
+  await assertDirectoryChain(directory, path.dirname(target));
+  const read = await readBoundedFile(session.deps.fsPromises, target, MAX_PLAN_BYTES);
+  const same = read.state === 'ok' && sha256(read.content) === plan.sha256;
+  return same && (await planPublished(session, entry, pushed)) ? target : false;
+}
+
+// Writes the lifecycle record of a worktree that lost it in a crash. False when the lifecycle refuses.
+async function recordStage(session, directory, owner) {
+  try {
+    await initRecord(session, directory, owner);
+    return true;
+  } catch (error) {
+    if (error instanceof ConceptIntegrationError && error.code === 'WORKTREE_STATE') return false;
+    throw error;
+  }
+}
+
+// One status change of a stage's record. A refusal is no error here: the record then keeps what an
+// earlier call, or a removal that broke off, wrote.
+const moveRecord = (session, { recordId, sessionId }, input) =>
+  transition(
+    { cwd: session.root, executionRoot: session.root, recordId, sessionId, ...input },
+    stateDeps(session),
+  );
+
+// Removes a stage's worktree. A record that an earlier `release-stage-checkouts` left `aborted`, because
+// the package was not finished then, is taken up again first. Returns the refusal's code, or null.
+async function removeStage(session, owner, { baseCommit }) {
+  let item = await removeOwned(session, owner);
+  if (item.code === 'NOT_ELIGIBLE' && item.status === 'aborted') {
+    await moveRecord(session, owner, {
+      ...{ from: 'aborted', to: 'active', reason: null, fetchedHeadOid: baseCommit },
+      ...{ branch: owner.branch, workflow: WORKFLOW },
+    });
+    item = await removeOwned(session, owner);
+  }
+  return item.ok === true ? null : (item.code ?? 'REMOVE_FAILED');
+}
+
+// Deletes the branch of a resolved planning dispatch that holds nothing of its own and is free.
+async function dropPlanningBranch(session, entry, dispatch, pushed) {
+  if (dispatch.stage !== 'plan') return false;
+  const ref = `refs/heads/${planningBranchOf(session, entry, dispatch)}`;
+  const commit = await commitOf(session, ref);
+  if (commit === null || pushed === null || !(await contains(session, pushed, commit)))
+    return false;
+  const inUse = (await worktrees(session)).some(
+    ({ branch, prunable }) => branch === ref && !prunable,
+  );
+  if (inUse) return false;
+  return succeeded(await raw(session, session.root, ['update-ref', '-d', ref, commit]));
+}
+
+// Why the worktree `tree` of a dispatch stays, or null after its removal.
+async function releaseStage(session, entry, dispatch, tree, pushed) {
+  const owner = stageOwner(session, dispatch, tree.branch?.slice('refs/heads/'.length));
+  const own =
+    dispatch.stage === 'plan'
+      ? owner.branch === planningBranchOf(session, entry, dispatch)
+      : owner.branch?.startsWith(packageBranchPrefix(session, entry.number));
+  const recorded = own === true && (await recordStage(session, tree.path, owner));
+  const keep = async (reason) => {
+    const outcome = moveRecord(session, owner, { from: 'active', to: 'aborted', reason });
+    await outcome.catch((error) => {
+      // A damaged record is reported by `cleanup`; the worktree stays all the same.
+      if (!(error instanceof StateError || error instanceof RuntimeStateError)) throw error;
+    });
+    return reason;
+  };
+  if (entry.state !== 'done') return keep(`package-${entry.state}`);
+  if (own !== true) return keep('worktree-moved');
+  if (pushed === null || !(await contains(session, pushed, tree.head))) {
+    return keep('unpushed-commits');
+  }
+  const plan = await disposablePlan(session, entry, dispatch, tree.path, pushed);
+  if (plan === false) return keep('changes');
+  if (!recorded) return keep('lifecycle-refused');
+  if (plan !== null) await session.deps.fsPromises.rm(plan);
+  return (await removeStage(session, owner, dispatch)) === null ? null : keep('lifecycle-refused');
+}
+
+// Works without the remote, from the head the run pushed last. A worktree that is already gone is named
+// nowhere, so a repeated call finishes the first one.
+async function releaseStageCheckoutsOperation(input, deps) {
+  const session = await openSession('release-stage-checkouts', input, deps);
+  requireLocalRun(session);
+  const { packages, pushedHead } = session.record;
+  const stages = packages.flatMap((entry) =>
+    entry.dispatches.map((dispatch) => ({ entry, dispatch })),
+  );
+  const open = stages.find(({ dispatch }) => dispatch.result === null);
+  if (open !== undefined) {
+    fail('DISPATCH_UNRESOLVED', 'a stage is still open; collect it first', {
+      package: open.entry.number,
+      dispatchId: open.dispatch.dispatchId,
+    });
+  }
+  const pushed =
+    pushedHead !== undefined && (await commitOf(session, pushedHead)) ? pushedHead : null;
+  const listed = await worktrees(session);
+  const answer = { conceptRunId: input.conceptRunId, removed: [], kept: [] };
+  for (const { entry, dispatch } of stages) {
+    const directory = await worktreePathOf(session, stageOwner(session, dispatch).sessionId);
+    const tree = listed.find(({ path: target, prunable }) => target === directory && !prunable);
+    const reason =
+      tree === undefined ? null : await releaseStage(session, entry, dispatch, tree, pushed);
+    if (reason === null) await dropPlanningBranch(session, entry, dispatch, pushed);
+    if (tree === undefined) continue;
+    const { dispatchId, stage } = dispatch;
+    const branch = tree.branch?.slice('refs/heads/'.length) ?? null;
+    const item = { package: entry.number, stage, dispatchId, path: directory, branch };
+    if (reason === null) answer.removed.push(item);
+    else answer.kept.push({ ...item, reason });
+  }
+  return answer;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3025,6 +3353,8 @@ const HANDLERS = Object.freeze({
   'base-merge': baseMergeOperation,
   'base-record': baseRecordOperation,
   release: releaseOperation,
+  'stage-checkout': stageCheckoutOperation,
+  'release-stage-checkouts': releaseStageCheckoutsOperation,
   'report-render': reportRenderOperation,
   'report-apply': reportApplyOperation,
 });

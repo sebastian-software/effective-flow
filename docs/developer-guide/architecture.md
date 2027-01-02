@@ -206,10 +206,18 @@ the #841 decision that no workflow runs a handed-back command; the ADR
 rejected option "Orchestrator runs it".
 
 Non-interactive sessions are not eligible, with one exception: a top-level thread of an open concept
-run on T3 Code. It passes `autopilotRun` to `command-run eligibility`, which checks the run's ledger
-with `run-check` and answers `eligible` with reason `concept-run` on a `qualified` row. The guard is
-cooperative and no security boundary
-([amendment](../adr/top-level-gate-runs.md#threads-of-a-concept-run-2026-12-28)). A proven refusal to
+run on T3 Code, or a stage of a local run on native Claude Code. It passes `autopilotRun` to
+`command-run eligibility`, which checks the run's ledger with `run-check` and answers `eligible` with
+reason `concept-run` on a `qualified` row. The guard is cooperative and no security boundary
+([amendment](../adr/top-level-gate-runs.md#threads-of-a-concept-run-2026-12-28)).
+
+A **local run** is a concept run led by a native Claude Code or Codex session, which also runs every
+package stage itself, one at a time, in a checkout that `concept-integration stage-checkout` creates.
+`run-next` answers `continue-stage` for the open stage, `autopilot run-check` returns `localStage` so
+the implementing workflow takes that checkout, and `release-stage-checkouts` removes finished ones
+([operations](build-system.md#runtime-scripts)). Native Codex has no row for a background gate, so its
+validating worker runs a long suite to its end
+([amendment](../adr/top-level-gate-runs.md#local-concept-runs-2026-12-31)). A proven refusal to
 start a background gate is retried by the top-level thread that registered it, in interactive
 sessions too.
 

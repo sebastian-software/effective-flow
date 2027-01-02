@@ -24,8 +24,9 @@ counted:
 5. **Next step:** the `next-step` primary as an invocation in inline code, then one evidence line
    with its triggering fact, then the alternative with its fact, if any. Render exactly the returned
    steps; never re-rank or add one. Row 1 reads "continue or watch" with the thread's link, or "check again later" for a plan an
-   autopilot run holds (`plan-claimed`). `autopilot <concept-file>` needs T3 Code: on another host say so
-   beside it. Row 8
+   autopilot run holds (`plan-claimed`). A concept run of a native Claude Code or Codex session has no thread to
+   watch: it reads "start again" with `autopilot <concept-file>`. That command runs on T3 Code, native Claude
+   Code and native Codex: on another host say so beside it. Row 8
    quotes the concept's own handoff line for the returned work package. Row 9 fills in the goal.
    With several goal candidates, list them as "likely related" and suggest
    `{{FLOW}} overview <path>` for the intended one.

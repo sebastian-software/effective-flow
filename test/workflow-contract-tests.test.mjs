@@ -671,16 +671,26 @@ const expectedPaths = {
     'concept-run-observer-contract',
     'issue-security-stop-contract',
   ],
-  'src/shared/autopilot-concept-restart.md': [...sharedScans, 'concept-run-observer-contract'],
-  'src/shared/autopilot-concept-run.md': [...sharedScans, 'concept-run-observer-contract'],
+  'src/shared/autopilot-concept-restart.md': [
+    ...sharedScans,
+    'concept-run-local-contract',
+    'concept-run-observer-contract',
+  ],
+  'src/shared/autopilot-concept-run.md': [
+    ...sharedScans,
+    'concept-run-local-contract',
+    'concept-run-observer-contract',
+  ],
   'src/shared/autopilot-concept-security-stop.md': [
     ...sharedScans,
+    'concept-run-local-contract',
     'concept-run-observer-contract',
   ],
   'src/shared/autopilot-delivery-conflict.md': [
     ...sharedScans,
     'autopilot-delivery-base',
     'capacity-refusal-retry-contract',
+    'concept-run-local-contract',
     'concept-run-observer-contract',
     'scored-decisions-contract',
   ],
@@ -856,6 +866,7 @@ const expectedPaths = {
   'src/shared/top-level-gate-run.md': [
     ...sharedScans,
     'capacity-refusal-retry-contract',
+    'concept-run-local-contract',
     'concept-run-observer-contract',
     'fix-validation-budget-contract',
     'merge-gate-eval',
@@ -886,7 +897,12 @@ const expectedPaths = {
     'validation-environment-fallback-contract',
   ],
   'src/shared/verification-evidence.md': [...sharedScans, 'build-validation-budget-contract'],
-  'src/shared/waiting.md': [...sharedScans, 'merge-gate-eval', 'no-improvised-polling-contract'],
+  'src/shared/waiting.md': [
+    ...sharedScans,
+    'concept-run-local-contract',
+    'merge-gate-eval',
+    'no-improvised-polling-contract',
+  ],
   'src/shared/worktree-integration.md': [
     ...sharedScans,
     'execution-location-contract',

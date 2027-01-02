@@ -77,8 +77,8 @@ older concept without the section cannot be approved until the deep review adds 
 well-formed work packages, the question has a third answer, **Approve for an unattended run**. It
 also approves the whole concept file for a [concept run](tools-automation.md#concept-runs), which
 plans and implements every package without asking you and publishes code no person has read as a
-draft pull request. It starts nothing: run `/effective-flow autopilot <concept-file>` on T3 Code
-yourself. Any change to the file afterwards makes this approval stale.
+draft pull request. It starts nothing: run `/effective-flow autopilot <concept-file>` yourself, on
+T3 Code, in Claude Code or in Codex. Any change to the file afterwards makes this approval stale.
 
 **Interplay:** concept → deep concept review → `/effective-flow plan` per work package →
 `/effective-flow build`. The concept workflows never write a plan file themselves; the handoff is
@@ -452,7 +452,9 @@ A [concept run](tools-automation.md#concept-runs) takes one activity row per con
 or else the newest: its status, each package with its state (every running one with its stage, a
 skipped one with the package that blocks it, a waiting one with the packages it waits for), the next
 step, the pull request and its age. A run that stopped at a private security
-finding is only marked as stopped, with a new start as the way on.
+finding is only marked as stopped, with a new start as the way on. A
+[local run](tools-automation.md#local-runs-without-t3-code) has no thread to watch: the card offers
+to start the command again, and only the session that leads it knows its next step.
 
 **Read-only guarantee:** It writes no file, runtime state, tracker state, branch, worktree,
 configuration or session title, starts no sub-agent and runs no test, build or check.

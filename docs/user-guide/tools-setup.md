@@ -813,8 +813,15 @@ can remove it. A pull request that cannot be read keeps the run; age never decid
 and, for each worktree, whether it holds work of its own. Closed runs are confirmed together,
 open ones one by one. Removal ends the run for good.
 
-Cleanup removes no package worktree: T3 Code created it and it goes with its thread there, so
-move any work that exists nowhere else first. An integration worktree left active by an abandoned run
+A [local run](tools-automation.md#local-runs-without-t3-code) has no threads. Its session and its
+stages count as ended when the session's process is provably gone. Otherwise an open run is a
+candidate only if you confirm that this session has ended; without that it is kept
+(`observer-unproven`).
+
+Cleanup removes no package worktree. On T3 Code, T3 Code created it and it goes with its thread
+there, so move any work that exists nowhere else first. A local run created its worktrees itself and
+removes those of finished packages when it ends; cleanup names each one that stayed, with
+`git worktree remove <path>`, which you run after checking it. An integration worktree left active by an abandoned run
 stays too; remove it with `git worktree remove <path>` after checking it. The integration branch is
 not deleted either. A later start of the same concept treats a leftover branch of that name, local or
 remote, as foreign and refuses until you delete or rename it.

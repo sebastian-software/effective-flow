@@ -13,11 +13,12 @@
 - **Observer approval**: The approval that the session leading a concept run records under its own name for one work package's plan. Avoid: intent approval, receipt.
 - **Final confirmation**: A person's one approval of all plans with requirement changes in a concept run's PR, bound to its exact head. Avoid: observer approval, receipt.
 - **Observer**: The session that opened a concept run or took it over, leads it and alone writes its record. Avoid: coordinator, autopilot thread.
+- **Local run**: A concept run whose observer is a native Claude Code or Codex session, which runs every package stage itself. Avoid: T3 run, headless run.
 - **Concept run record**: The local file with the state of one concept run and its packages. Avoid: run record, which is `merge-gate`'s; ledger.
-- **Package dispatch**: The one-time permission with which the observer hands one stage of a work package to a thread. Avoid: delegation.
+- **Package dispatch**: The one-time permission with which the observer hands one stage of a work package to a thread, or in a local run takes it on itself. Avoid: delegation.
 - **Thread waiter**: The observer's time-limited background command that looks for the closed ledger of one launched thread. Avoid: wake, poller.
 - **Independence check**: The comparison that decides whether two work packages of a concept run may be implemented at the same time. Avoid: plan overlap, which is the advisory across plans of a repository.
-- **Capacity hold**: The state of a concept-run thread that keeps its run open and tries again later because no test capacity was free. Avoid: blocker, retry, capacity pause.
+- **Capacity hold**: The state of a concept-run session that keeps its run open and tries again later because no test capacity was free. Avoid: blocker, retry, capacity pause.
 - **Decision ID**: The name `<package>-D<n>` of one scored decision of a concept run, in the report and in the archived plan. Avoid: finding ID, site ID.
 - **Security stop**: The end of unattended planning because of an externally exploitable weakness in existing code; it ends a whole concept run, or only the affected issue in Issue Buddy. Avoid: blocker, not-ready.
 - **Candidate validation mode**: Whether `build`, `fix` or `refactor` validates its change with the full local suite (`full`) or leaves that suite to pull request CI (`quick`). Avoid: test mode.

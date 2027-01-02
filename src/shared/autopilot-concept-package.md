@@ -7,6 +7,9 @@ names every step of them that still applies. The thread works in the checkout it
 creates no worktree and writes nothing to the forge, and a planning thread creates no branch or
 commit either. The observer reads the result from the ledger, never from this thread's message.
 
+In a local run the observer follows this fragment itself, and `autopilot-concept-local` "Run a stage" names
+what replaces the control line, the thread's own checkout and the end of the thread.
+
 ### Observer sentence
 
 Below the control line the observer puts exactly this sentence, the same for a planning and an

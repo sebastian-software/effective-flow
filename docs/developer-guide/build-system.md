@@ -806,7 +806,7 @@ The build aborts with an error message if any of these guards is violated:
   below `docs/` or heading anchor does not resolve in the checkout, or whose `releasedVersion` is
   newer than the build's version. Both files are in `RUNTIME_SCRIPT_FILES` and ship byte for byte. The table is read only through `command-run eligibility`, whose optional fact
   `autopilotRun: {cwd, runId}` admits a non-interactive top-level thread of an open concept run on
-  T3 Code: valid only with `delegationState: top-level`, `callerGrant: false` and
+  T3 Code or on `claude-code` (a [local run](#runtime-scripts)): valid only with `delegationState: top-level`, `callerGrant: false` and
   `acceptanceRun: false` (otherwise `INVALID_INPUT`), proven by `run-check` of that run (reason
   `concept-run`, else `session-mode`). A test replaces the table with an
   overlay passed as a core-function parameter, and the build fails when any shipped `scripts/`
@@ -1802,9 +1802,26 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   `concept-independence-core.mjs` is their pure comparison of two packages by affected files,
   requirement IDs and capabilities (`affected`, `unclear` or `open`); it has no CLI and is imported by
   `concept-run-core.mjs`.
+  - **Local run.** A run whose observer is a native Claude Code or Codex session (`observer.host`
+    `claude-code` or `codex`, predicate `isLocalRun`); that session also runs every package stage
+    itself, following `autopilot-concept-local`, which only such a run loads. `session-identity`
+    (`runtimeRoot`, `cwd`, `host`; reads only) returns `{host, threadId, process}` from the
+    environment and refuses with `INSIDE_T3_CODE` or `SESSION_ID_MISSING`. The same identity check
+    covers every write of the observer and `run-next`, also in `concept-integration`,
+    `concept-run-approval approve` and `concept-delivery order-append`; another session is
+    `NOT_OBSERVER`. A start takes `runtimeMode` `full-access`, `restricted` (blocker) or `unknown`
+    (notice `runtime-mode-unknown`) and refuses inside T3 Code and in a headless Claude Code session.
+    At most one dispatch and one package are in progress. For the open stage `run-next` returns
+    `continue-stage` with the package, stage, dispatch, checkout, ledger run and `notesPath`.
+    A call with the same session ID while the stored process still lives is `OBSERVER_UNPROVEN`;
+    `takeover` with the own ID as `oldObserver` and `sessionGone: true` resolves it, also for an
+    opening without a record.
+    `takeover` judges the old session by its recorded process, refuses with `OBSERVER_UNPROVEN` until
+    that process is provably gone or `sessionGone: true` states what the user said, and with
+    `HOST_MISMATCH` from another host; `run-prune` takes `sessionGone` likewise.
   - **Opening.** `start-check` (reads only) returns `ready` or `blocked` with every blocker: the run
     approval and the settings (no hidden mode, a GitHub or Gitea repository, a T3 Code thread in
-    `full-access`, a usable delivery base, no claim of another thread). With `forgejo` it adds the
+    `full-access` or a local session as above, a usable delivery base, no claim of another thread). With `forgejo` it adds the
     notice `no-verified-merge-route`, which blocks nothing. `open` creates one claim file per concept,
     the fixed concept copy and, last, the run record; it refuses with `CONTINUE_REQUIRED` while a closed
     run with finished packages or a pull request has no successor. `continue` opens that successor,
@@ -1813,12 +1830,13 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
     (`SECURITY_STOP_FOUND`). `NOTHING_TO_CONTINUE` means that every package is finished and the final
     check reported. `takeover` makes another thread the observer on stated evidence that the old one has no running
     turn and no unsettled work (`OBSERVER_ACTIVE`, `OBSERVER_CHANGED`).
-  - **Next step.** `run-next` (reads only) returns one action, the first that applies:
+  - **Next step.** `run-next` (reads only, except that a local run's call can forget the process stored
+    in the claim) returns one action, the first that applies:
     `finish-security-stop`, `collect` (a dispatch whose ledger closed or holds a finding),
-    `pull-request`, `integrate`, `approve`, `check-independence`, `recheck-plan`, `implement`, `plan`,
-    `wait` (with `openDispatches`), `final-check`, `paused` or `end`, with the skipped, waiting,
-    queued (`{package, waitsFor}`), blocked and not-started packages. At most
-    three threads run and three packages are between planning and `done`. When every planned package
+    `continue-stage` (any other open stage of a local run), `pull-request`, `integrate`, `approve`, `check-independence`, `recheck-plan`, `implement`, `plan`,
+    `wait` (T3 Code, with `openDispatches`), `final-check`, `paused` or `end`, with the skipped, waiting,
+    queued (`{package, waitsFor}`), blocked and not-started packages. On T3 Code at most
+    three threads run and three packages are between planning and `done`; a local run has one of each. When every planned package
     waits and nothing can go on, it fails with `RUN_STALLED`. `run-resume`, for a start by the user
     alone, is the only way out of `paused` and `blocked` and resets the repeat limits.
   - **Independence.** `independence-compare` (`package`) compares a planned package with every one it
@@ -1887,8 +1905,8 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   input. The pair `concept-integration.mjs` and `concept-integration-core.mjs` does the Git work on
   the integration branch `<branchPrefix>/concept/<concept name>` and renders the run's report; it
   calls no forge and changes the record only through `concept-run-core.mjs`. Every operation but
-  `branch-check` needs the recorded observer and works in one worktree the run owns (lifecycle purpose
-  `delivery`, the run ID as session).
+  `branch-check` needs the recorded observer and, except for the two stage operations below, works in
+  one worktree the run owns (lifecycle purpose `delivery`, the run ID as session).
   - `branch-check` (before a run exists): the branch is `free`, `own` or `foreign`.
   - `open`, `release`, `setup-record`, `validation-record`: the worktree, its `worktree.setup` and the
     head that passed validation.
@@ -1922,6 +1940,12 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
     with their numbers and the reason per pair (after a later check found otherwise, both the reason
     relied on and the later one), and one with a missed overlap, blocked or not, a line naming the
     others; the reasons go with the `notes` stage, the numbers stay.
+  - `stage-checkout` (`dispatchId`; a local run only, `NOT_LOCAL_RUN` on T3 Code): the worktree of
+    an unused dispatch at its base commit with a lifecycle record, a planning stage on its own branch
+    and an implementation on the package branch. A repeated call returns the same checkout.
+  - `release-stage-checkouts` (a local run only; no open dispatch, else `DISPATCH_UNRESOLVED`):
+    removes the stage worktrees of finished packages whose work is on the pushed branch and returns
+    the others as `kept` with a reason. Run it before `close`, never after a security stop.
 
   A recorded security stop refuses everything but `mark-done`, `rollback` and `release`. The push needs
   one admitted approval for every plan of the delivery order: the observer's for a package plan, a
@@ -2478,7 +2502,9 @@ migrate-directory` performs the whole `.effective-flow/` directory migration: a 
   confirms an open ledger as `{runId, status: "open", source}` and otherwise fails with
   `RUN_NOT_OPEN` (exit 2); a plan source carries `reviewedPlanSha256` and `sourceRoot` once
   `plan-reviewed` (`{cwd, runId, sourceRoot}`) hashed the reviewed plan in the invocation checkout
-  itself. `fit-record` also accepts `{unavailable: true}` without sources,
+  itself. For a stage of a [local concept run](#runtime-scripts), and only for one, it adds
+  `localStage: {checkout}`, the checkout recorded at `run-init`; the implementing workflow then needs
+  the matching `Execution root:` line. `fit-record` also accepts `{unavailable: true}` without sources,
   rendered as `Architecture fit: not assessed — scoring unavailable`. `delivery-record` stores the
   archive path (exactly `<dir>/archive/<file>`) or `unarchived: true`, which the appendix source
   line names; `delivery-confirm` stores the verified pushed head and, after a `resolved` delivery

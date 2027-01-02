@@ -45,6 +45,8 @@ import {
   readConceptRun,
   readConceptRuns,
 } from './concept-run-approval-core.mjs';
+// Used only inside functions: that module imports this one.
+import { ConceptRunError, verifyObserver, isLocalRun } from './concept-run-core.mjs';
 import { isSafeBaseRef } from './config-resolve-core.mjs';
 import {
   PlanApprovalError,
@@ -1213,7 +1215,8 @@ async function orderAppendOperation(input, deps) {
     );
   }
   // A thread whose run was taken over states nothing any more.
-  if (run.record.observer?.threadId !== input.threadId) {
+  if (isLocalRun(run.record)) await verifyObserver(run, input, deps);
+  else if (run.record.observer?.threadId !== input.threadId) {
     fail('NOT_OBSERVER', 'another thread observes this concept run', {
       observer: run.record.observer?.threadId ?? null,
     });
@@ -2070,6 +2073,7 @@ export function errorEnvelope(operation, error) {
   const known =
     error instanceof ConceptDeliveryError ||
     error instanceof ConceptRunApprovalError ||
+    error instanceof ConceptRunError ||
     error instanceof PlanApprovalError ||
     error instanceof RuntimeStateError ||
     error?.name === 'RequirementDeltasError';

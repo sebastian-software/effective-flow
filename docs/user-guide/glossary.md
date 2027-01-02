@@ -122,9 +122,15 @@ carried in chat instead. The harness determines the exact visual presentation.
 
 ## Concept run
 
-An unattended [`autopilot`](tools-automation.md#concept-runs) run on T3 Code that implements every
-work package of one concept you approved for it, into one draft pull request. The thread that leads
-it is the **observer**.
+An unattended [`autopilot`](tools-automation.md#concept-runs) run that implements every work package
+of one concept you approved for it, into one draft pull request. It runs on T3 Code, in Claude Code
+or in Codex. The thread or session that leads it is the **observer**.
+
+## Local run
+
+A [concept run](tools-automation.md#local-runs-without-t3-code) started in Claude Code or Codex
+without T3 Code. That session is the observer and also plans and implements every package itself, one
+at a time.
 
 ## Concept (file)
 

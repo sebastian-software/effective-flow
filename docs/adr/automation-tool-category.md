@@ -256,6 +256,28 @@ nothing to attach it to. Plans given to `autopilot` as a file or plan pull reque
 The mechanics are in [`issue-weakness-check`](../../src/shared/issue-weakness-check.md) and
 [`issue-buddy-security-stop`](../../src/shared/issue-buddy-security-stop.md).
 
+### Amendment 2026-12-31: hosts of a concept run
+
+`autopilot <concept-file>` also runs in native Claude Code and native Codex, not only on T3 Code
+(Amendment 2026-12-28). There the session in which the user starts it is the observer and runs the
+packages itself, one at a time, to the same draft pull request with the same record, rules and report.
+A package stage then ends in its closed ledger instead of a thread; the other bullets of that amendment
+hold unchanged.
+
+- **One session does everything.** It plans and implements each package, and a separate read-only
+  reviewer still compares each plan with the concept. Planning in a sub-agent was rejected, because it
+  makes two different flows and needs nested sub-agents. Both stages in sub-agents were rejected,
+  because suites over ten minutes would block on Claude Code.
+- **Permission mode.** A session that visibly asks for permissions or is restricted is refused. When
+  it cannot tell its mode, the run starts and names the mode it needs. A headless session is refused
+  where the host gives a reliable signal for it (Claude Code); Codex gives none.
+- **T3 Code is unchanged.** A session inside T3 Code never takes the local way.
+
+Parallel packages without T3 Code, headless sessions and moving an open run to another host are out of
+scope. The mechanics are in
+[`autopilot-concept-local`](../../src/shared/autopilot-concept-local.md), which only a local run loads;
+the record side is in the [concept run record](concept-run-record.md).
+
 ### Amendment 2027-01-01: what counts as a weakness
 
 One wrong classification ended whole concept runs: reports named defects that gave nobody anything they

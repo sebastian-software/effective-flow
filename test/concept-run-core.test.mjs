@@ -740,6 +740,7 @@ test('every writing operation refuses another thread with NOT_OBSERVER', async (
   const writing = CONCEPT_RUN_OPERATIONS.filter(
     (name) =>
       ![
+        'session-identity',
         'start-check',
         'open',
         'continue',

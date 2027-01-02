@@ -30,10 +30,14 @@ export async function harness(
     writes = {},
     prepare,
     precheck,
+    host,
   } = {},
 ) {
-  const world = await integrationWorld(t, { concept: conceptText({ packages }), start: false });
-  Object.assign(world, { files, extra, writes, precheck, observerId: OBSERVER });
+  const concept = conceptText({ packages });
+  const world = await integrationWorld(t, { concept, start: false, ...(host && { host }) });
+  Object.assign(world, { files, extra, writes, precheck });
+  // The observer of a local run is always `world.session`.
+  if (!world.localRun) world.observerId = OBSERVER;
   world.forge = simulatedForge(provider);
   world.provider = provider;
   world.threads = new Map();
@@ -64,6 +68,8 @@ export async function harness(
 
 async function startPlanThread(world, number) {
   const { remoteOid } = await world.done('sync');
+  // A local run has the checkout of its stage instead of a thread that starts from a branch.
+  if (world.localRun) return { ...(await world.startThread(number)), stage: 'plan' };
   const branch = { package: number, baseCommit: remoteOid };
   await world.done('plan-start-branch', branch);
   if (world.twice) {
@@ -192,6 +198,8 @@ export async function drive(world, options = {}) {
     else if (next.action === 'wait') {
       const chosen = order(next.openDispatches);
       await finishThread(world, world.threads.get(chosen.dispatchId));
+    } else if (next.action === 'continue-stage') {
+      await finishThread(world, world.threads.get(next.dispatchId));
     } else if (next.action === 'collect') {
       await world.ok(world.collect(world.threads.get(next.dispatchId)));
     } else if (next.action === 'approve') {

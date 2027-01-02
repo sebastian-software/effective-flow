@@ -169,6 +169,41 @@ another thread of the run has a result; without one it waits for a new start.
 No capability requirement changes: no capability spec describes concept runs, and `EF-VAL-002` keeps
 holding.
 
+### Amendment 2026-12-31: local runs without threads
+
+A **local run** is a concept run whose observer is a native Claude Code or Codex session. That session
+also runs every package stage itself. The record keeps its schema version and fields; `observer.host`
+gains `claude-code` and `codex`. The dispatch, the ledgers and the collection stay, so there is one
+state machine and one report. A local stage records the observer's own ID as its thread, and `run-next`
+returns `continue-stage` for an open stage instead of `wait`, because nobody else works on it.
+
+**The session ID takes the place of the thread ID, read from the environment.** The helpers read
+`CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID` themselves and refuse another session with
+`NOT_OBSERVER`, also for `run-next`. An ID typed by the model was rejected. A session inside T3 Code
+is recognized first and refused; it never falls back to a local run.
+
+**Only the operating system proves that an old session ended.** This reverses, for a local run, the
+sentences above that identify the observer by its thread and never by its process. The claim holds the
+session's process ID and start time, and a call whose stored process is no ancestor of the helper makes
+it unknown. A takeover needs no question only when the recorded process is provably gone, and a missing
+process counts only when the helper finds its own session process. Everything else is
+`OBSERVER_UNPROVEN`: the start asks the user once, and only the answer permits `sessionGone: true`. So a
+wrong assumption about the process tree leads to a question, never to a second observer. The same holds
+for one conversation open in two processes: they share the ID, so `run-next`, `run-resume` and every
+other write refuse while the stored process provably lives beside the caller's. An open run
+stays on its host (`HOST_MISMATCH`); moving it between hosts was left out as the larger way.
+
+**The helper decides the limit by host.** A local run has at most one open dispatch and one package in
+progress; T3 Code keeps the three of the amendment above. A limit in prose alone could not be enforced
+after a compaction.
+
+**Each local dispatch gets its own checkout.** `stage-checkout` creates a worktree at the dispatch's
+base commit with a lifecycle record, and the implementing workflow treats it as `harness-managed`.
+Planning gets a branch per dispatch, because a repeated stage on the same base would otherwise meet the
+branch its old worktree still holds. `release-stage-checkouts` runs before `close` and removes only the
+worktrees of finished packages whose work is on the pushed branch; every other one stays and is named
+with its reason. After a security stop every worktree stays.
+
 ### Amendment 2027-01-02: waits ended from outside
 
 Settling or archiving a package thread ends its background command, and the recorded wait went on
@@ -197,8 +232,10 @@ observer's thread. The recognition is proven for Codex and Claude only
 
 - Two plans can affect each other in a way that neither the check nor the tests notice. A project whose
   packages change the same file gains nothing, and every merge costs one more complete validation.
-- A vanished observer blocks its concept until the user starts the run again from a thread; the takeover
-  is refused while the old one may still work.
+- A vanished observer blocks its concept until the user starts the run again from a thread or session;
+  the takeover is refused while the old one may still work.
+- Without T3 Code a session cannot see what another session does, only whether its process lives, so an
+  idle old session has to be closed or continued.
 - On a host that loses the observer's background waiter, nothing wakes the observer. A new start or a
   message to its thread goes on from the record.
 - The thread identity, the host mode and the evidence of a takeover are stated by the caller, so these
@@ -210,8 +247,8 @@ observer's thread. The recognition is proven for Codex and Claude only
 ## Review triggers
 
 Review this living decision when a run spans machines, when the limit of three threads needs to
-differ, when a host without threads should run a concept, when a host offers a verifiable thread
-identity, or when `coordinate` is built.
+differ, when a local run should work on packages beside each other or move between hosts, when a host
+offers a verifiable thread identity, or when `coordinate` is built.
 
 ## References
 

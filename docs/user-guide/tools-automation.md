@@ -15,9 +15,9 @@ unchanged. The decision behind the category is
 **Purpose:** Takes one trusted GitHub or Gitea issue or one local plan to a draft pull request without
 asking you a single question, and implements a plan only after a person approved its intent. Every question a downstream workflow would ask is resolved by 1–10
 option scores, and the pull request documents the close decisions, any blockers and how well the
-change fits the existing architecture. On T3 Code, `autopilot` also takes every work package of an
-approved concept to one draft pull request; see [Concept runs](#concept-runs), which differ from
-the issue and plan runs described first.
+change fits the existing architecture. On T3 Code, in Claude Code and in Codex, `autopilot` also
+takes every work package of an approved concept to one draft pull request; see
+[Concept runs](#concept-runs), which differ from the issue and plan runs described first.
 
 **When to use:** When a clarified issue or plan should become a reviewable draft pull request
 without you answering questions along the way, and you are ready to review that draft before
@@ -32,8 +32,8 @@ questions yourself.
   plan pull request on its own draft branch.
 - `/effective-flow autopilot docs/plan/2026-11-16-my-feature.md` – implement an approved local
   plan that has no plan pull request.
-- `/effective-flow autopilot docs/concept/2026-11-16-my-app.md` – on T3 Code, implement every work
-  package of a concept you approved for an unattended run; see [Concept runs](#concept-runs).
+- `/effective-flow autopilot docs/concept/2026-11-16-my-app.md` – implement every work package of a
+  concept you approved for an unattended run; see [Concept runs](#concept-runs).
 
 To target a non-default branch, add `**Base branch:** origin/<branch>` to the plan and target the
 same branch with its draft pull request. `autopilot --plan-pr <N>` continues that existing draft;
@@ -333,24 +333,38 @@ once you have checked it for a late save.
 
 ## Concept runs
 
-`/effective-flow autopilot <concept-file>` (in T3 Code with Codex, write `$effective-flow`)
-implements the work packages of one approved concept file into **one draft pull request**. The
-thread you start it in is the **observer**: it opens one planning and one implementation thread per
-package, approves each plan, integrates the results one at a time, pushes and reports. Independent
-packages can run at the same time; see [Packages at the same time](#packages-at-the-same-time). It
-never asks you anything.
+`/effective-flow autopilot <concept-file>` (in Codex, and in T3 Code with Codex, write
+`$effective-flow`) implements the work packages of one approved concept file into **one draft pull
+request**. Where you start it decides how it works:
 
-> A concept run works for hours with the full access of your T3 Code thread and **publishes code no
-> person has read** as a draft pull request. Start one only for a concept whose every package you
+- **In a T3 Code thread**, that thread is the **observer**: it opens one planning and one
+  implementation thread per package, approves each plan, integrates the results one at a time, pushes
+  and reports. Independent packages can run at the same time; see
+  [Packages at the same time](#packages-at-the-same-time).
+- **In Claude Code or Codex without T3 Code**, your session is the observer and also plans and
+  implements every package itself, one after another. This is a **local run**; see
+  [Local runs without T3 Code](#local-runs-without-t3-code).
+
+A run does not ask you anything while it works. The one exception is a question at the start of a
+local run that another session began; see [Restarting a local run](#restarting-a-local-run).
+
+> A concept run works for hours with the full access of your thread or session and **publishes code
+> no person has read** as a draft pull request. Start one only for a concept whose every package you
 > are willing to have built that way.
 
 ### Before you start
 
 You need:
 
-- **T3 Code**, a thread in the T3 project of this repository, with runtime mode `full-access`. The
-  package threads inherit model and runtime mode from it. Other hosts cannot run a concept.
-- On **Codex**, a thread that you opened yourself, not one an agent created.
+- One of three hosts. Other hosts cannot run a concept.
+  - **T3 Code:** a thread in the T3 project of this repository, with runtime mode `full-access`. The
+    package threads inherit model and runtime mode from it. With Codex, open the thread yourself, not
+    one an agent created.
+  - **Claude Code** without T3 Code: an interactive session with permission prompts bypassed,
+    started with `claude --permission-mode bypassPermissions`.
+  - **Codex** without T3 Code: an interactive session with approval policy `never` and full access to
+    files and network, started with
+    `codex --ask-for-approval never --sandbox danger-full-access`.
 - A **GitHub or Gitea** `origin` and Standard visibility. [Hidden mode](configuration.md#hidden-mode)
   is refused.
 - A concept file directly below `<concept.dir>/` with status `Elaborated`, a valid approval view,
@@ -366,8 +380,9 @@ You need:
   something else, locally or on `origin`.
 - No secret or other content in the concept that the publication check stops.
 
-Starting the run is your consent to its threads, to its pushes and to publishing the concept, the
-plans and the report on the forge, private repositories included. The start checks all of the above
+Starting the run is your consent to its threads, or in a local run to every stage running in your
+session, to its pushes and to publishing the concept, the plans and the report on the forge, private
+repositories included. The start checks all of the above
 before it writes anything, and each refusal names what is missing and the command that fixes it; see
 [Troubleshooting](troubleshooting.md#a-concept-run-does-not-start). Only one run per concept is open
 at a time.
@@ -375,13 +390,14 @@ at a time.
 ### What happens
 
 The run takes the packages in dependency order, lowest number first. Each package goes through
-these steps:
+these steps, as two **stages** (planning and implementation) that T3 Code runs in separate threads
+and a local run in your session:
 
-1. **Plan.** A new thread plans the package and reviews the plan. The observer checks the plan
-   against the concept and approves it under its own name. This is an **observer approval**, not
-   yours.
-2. **Implement.** A second thread implements the approved plan on a branch of its own, without a
-   pull request.
+1. **Plan.** The package is planned and the plan reviewed. The observer checks the plan against the
+   concept, on the verdict of a separate read-only reviewer, and approves it under its own name. This
+   is an **observer approval**, not yours. In a local run the same session therefore writes and
+   approves the plan, on that reviewer's verdict only.
+2. **Implement.** The approved plan is implemented on a branch of its own, without a pull request.
 3. **Integrate.** The observer merges that branch into the run's **integration branch**, validates
    the merged state when a merge was needed, and pushes. A package is finished only once the pushed
    branch contains it. A failed integration sends the package back once to be implemented again.
@@ -401,7 +417,79 @@ change is preferred, and a step that would need your agreement takes the best op
 under **Needs your decision**. A plan that must go beyond the concept is accepted only when no way
 inside it works, and the report says so.
 
+### Local runs without T3 Code
+
+A local run keeps the same run record, rules, integration, pushes and report as a run on T3 Code.
+What differs:
+
+| Topic                  | T3 Code                                      | Local run in Claude Code or Codex                             |
+| ---------------------- | -------------------------------------------- | ------------------------------------------------------------- |
+| Who works              | Separate threads for every stage             | Your session, for every stage, visible in your chat           |
+| Packages at once       | Up to three                                  | One                                                           |
+| Worktrees              | Created and removed by T3 Code with threads  | Created by the run below the configured worktree directory    |
+| Interrupted stage      | Its thread is read before a new one starts   | Starts again when you start the run again                     |
+| Another session        | A new thread, after the old observer stopped | Takes over after a proven end or your statement               |
+| Suite over ten minutes | A launched thread waits in the background    | Claude Code: in the background; Codex: a worker waits for it  |
+| No test capacity       | The thread holds and retries                 | Claude Code holds in the background; Codex pauses the package |
+
+**The session stays a session.** Each worktree has its own checkout and branch; while a stage runs,
+your session works only there. The configured
+[`worktree.setup`](configuration.md#block-worktree) command runs in an implementation worktree before
+the work starts. A message you send during a run is answered, then the run goes on.
+
+**Permission mode.** A session that states another mode than the one above is refused before anything
+is written. A session that states nothing about its mode starts, reports once which mode to use and
+stands still at any permission prompt until you answer it; nothing is lost. A session inside T3 Code
+never becomes a local run, even when the T3 tools fail there. Headless sessions are not supported:
+`claude -p` is refused. Codex gives no signal that tells `codex exec` apart, so do not start a run
+that way.
+
+**Long conversations.** When the program compacts the conversation, the session reads the run record
+and its own notes again and goes on with the stage. The run never compacts by itself.
+
+**Long test runs.** Claude Code runs a test suite over ten minutes in the background. Codex has no
+reliable wake for that, so the worker that runs the suite waits until the command ends. If the environment
+refuses a check for lack of capacity, Claude Code waits and retries in the background (for at most 12
+hours); Codex does not wait on, pauses the package and goes on with the others. The next start tries
+it again.
+
+**Worktrees at the end.** Worktrees of finished packages are removed once their work is on the pushed
+branch. Blocked packages, interrupted attempts with work of their own and every worktree after a
+security stop stay. The final message names each one with its reason and the command
+`git worktree remove <path>`, which you run after checking it. After a security stop it names only the
+reports; [`/effective-flow cleanup`](tools-setup.md#effective-flow-cleanup) lists the kept worktrees.
+
+#### Restarting a local run
+
+Start the same command again, in the same session (for example after resuming it) or in a new one.
+Finished packages stay; a stage that was open before your start runs again from the beginning, in a
+new worktree (at most three dispatches per package and stage). The old worktree stays. A stage this
+session is still working on is not restarted, also while its test run, its worker or its wait for test
+capacity runs in the background: it goes on. A conversation you resume counts as a new start as soon as
+you send a message, even without the command, unless the run had stopped or paused: then repeat the
+command.
+
+A new session takes the run over without a question only when the process of the old session has
+provably ended. Otherwise, for example after you cleared the conversation in the same window, the
+start asks **once** whether the old session has ended. Answer yes only if that session is really
+closed: if it is still open, close it or continue the run there. The same question comes when you resumed
+a conversation that is still open in another running process. Without your confirmation the start
+stops and changes nothing. Only your answer in that chat counts; the command text never does.
+
+Codex runs its sessions in a shared background server that stays when you leave the program. A new Codex
+conversation therefore usually asks this question, and a test run that was going on may continue after you
+left. Resuming the same conversation with `codex resume` is the simpler way: it goes on with that test run.
+
+#### No change of host
+
+An open run stays on its host: you cannot move it between T3 Code, Claude Code and Codex. A start on
+another host refuses and names the host that continues it. A run that is closed, and has no open
+stage, continues on any of the three.
+
 ### Packages at the same time
+
+This section applies to T3 Code. A local run works on one package at a time; the independence check
+still applies when a package that waits for test capacity is overtaken.
 
 - **Limit.** At most three package threads run at once, and a new package is planned only while
   fewer than three are between the start of their planning and their delivery. Blocked and paused
@@ -431,7 +519,7 @@ whose packages all change the same file run them one after another.
 - It never marks the pull request ready and never merges it.
 - It never implements two packages at the same time that the independence check found affected or
   unclear, and never integrates two at once.
-- It never rebases or force-pushes, and never asks you a question.
+- It never rebases or force-pushes, and never asks you a question while it works.
 - It never **starts** code that transfers data, causes costs or deletes data, unless the concept
   names that effect. Such code may be written, and the decision is marked for you.
 - It changes CI, deployment or release configuration only when the concept names that change, and
@@ -447,7 +535,8 @@ whose packages all change the same file run them one after another.
 - **Paused:** the test environment refused to start a check for lack of
   [capacity](configuration.md#block-validation). This is no blocker. A finished implementation is
   kept and only its integration is repeated. While other threads of the run are working, the observer
-  repeats it by itself after one of them has ended; otherwise your next start does.
+  repeats it by itself after one of them has ended; otherwise your next start does. A local run has no
+  other threads, so your next start does.
 - **Not started:** the base branch conflicted with the run's branch, so no further package is
   planned or implemented in this run. Threads that already work are awaited first.
 
@@ -467,7 +556,8 @@ attacker for its code; content from outside, such as a fork's pull request, is o
 defect stops nothing: it stays as a note in the plan or in the reason of a check. A weakness beside the
 path that planning came across goes into a local report, which the package thread names.
 
-After a stop, all running threads are ended. Nothing further is pushed, also
+After a stop, all running threads are ended; a local run ends its own open stage and keeps every
+worktree. Nothing further is pushed, also
 while a thread's finding has not been collected yet, and the finding appears in no commit, pull
 request, report or comment. A push already under way may still complete, and the draft pull request
 is left as it is. The final message names only the local report files with their finding IDs, for
@@ -485,13 +575,16 @@ The same command continues a run. The run's record, not the conversation, decide
 finished packages and commits you added stay.
 
 - **After a stop or interruption:** `/effective-flow autopilot <concept-file>`, in the observer
-  thread or a new one. It releases paused, waiting and blocked packages and resets their repeat
-  limits. A package is handed to a new thread only once its old thread has provably ended.
+  thread or session, or a new one. It releases paused, waiting and blocked packages and resets their
+  repeat limits. The next two points describe T3 Code; for a local run see
+  [Restarting a local run](#restarting-a-local-run).
+- **Threads (T3 Code):** A package is handed to a new thread only once its old thread has provably
+  ended.
   When a package was started but its thread cannot be found, the run stops and names the thread's
   title: find and end that thread in T3 Code, then reply in the same chat with its ID, or reply that the
   thread no longer exists. The ID is never an argument of the command.
-- **From a new thread:** the new thread takes the run over. It is refused while the old observer
-  still works, a running waiter included, so stop the old thread first. Package threads that still
+- **From a new thread (T3 Code):** the new thread takes the run over. It is refused while the old
+  observer still works, a running waiter included, so stop the old thread first. Package threads that still
   work do not prevent the takeover; the new observer waits for each of them.
 - **Changed concept:** approve the new file for an unattended run, then start again. Finished
   packages stay as they are and are not repeated; the report names those whose text changed. All
@@ -502,8 +595,9 @@ finished packages and commits you added stay.
   rewritten or deleted remote branch stops the run; it overwrites nothing and repeats no package.
 - **Merged or closed pull request:** the run is not continued. A run that is still open is ended, also
   by a new start: its package threads are stopped, its checkout is released and it is closed. From a
-  new thread it takes the run over first, under the rule above. Further work needs a new concept or
-  plan.
+  new thread it takes the run over first, under the rule above. A local run ends its own open stage
+  in the same way and follows [Restarting a local run](#restarting-a-local-run) for another session.
+  Further work needs a new concept or plan.
 
 A later package of the run gets the decisions you changed (see below) and follows them, even where an
 older plan or note says otherwise. Finished packages are not repeated.
@@ -617,4 +711,4 @@ Everything else about the run is the same on both forges.
 [`/effective-flow overview`](tools-understand.md#effective-flow-overview) shows one row per concept:
 the run's status, each package with its state (a skipped one with the package that blocks it), the
 next step, the pull request and its age. [`/effective-flow cleanup`](tools-setup.md) removes a
-finished run.
+finished run. A local run has no thread to watch; its row offers to start the command again.

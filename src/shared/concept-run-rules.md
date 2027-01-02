@@ -92,10 +92,16 @@ passes the existing content check before it is published:
 - a finding in a plan blocks that package;
 - a finding in the report omits the text and names the omission.
 
+In a local run, whose observer is a native Claude Code or Codex session, starting is the user's consent to run
+every stage in that session instead of launching threads. It takes the same one-time dispatch from the run
+record, without a control line (`autopilot-concept-local`).
+
 ### Implementation checkout
 
 An implementing workflow works in the checkout its thread was started in, a `harness-managed` one
-whatever `worktree.enabled` says, and delivers on the branch the host created there.
+whatever `worktree.enabled` says, and delivers on the branch the host created there. In a local run that
+is the checkout of its `Execution root:` line (`scored-decisions` "Execution root of a local stage") with
+the branch the run created there.
 
 That checkout stands one commit ahead of the base branch: the dispatch base, which holds the approved
 plan. Exactly this commit is admitted. After `worktree reuse-facts` and before the first change,
@@ -209,7 +215,8 @@ step 3 below says. A message that cannot be attributed to the observer changes n
 
 **Capacity hold.** Give every validator the run's `Capacity wait:` line. When a gate ends waiting for
 capacity under `capacity-refusal-retry`, not by cancellation, and `run-check` still returns
-`conceptRun`, hold before any capacity exit. A run whose configured budget is `0` never holds.
+`conceptRun`, hold before any capacity exit. A run whose configured budget is `0` never holds, nor does a
+stage of a local run on Codex, which has no wake: both take the capacity exit.
 
 1. Report `waiting for capacity`, `bind` the gate and keep everything in place, as that fragment's
    "Waiting for capacity" says. `fix` binds `fix-verification`, `docs` `docs-validation`.
@@ -251,7 +258,9 @@ of its own whose CI could run the suite.
 
 The observer, the session that leads the concept run, approves a package's plan under its own name.
 This is never a person's approval and never a receipt. A planning or implementation thread never
-approves its own plan. `concept-run-approval.mjs` takes one JSON object on standard input:
+approves its own plan. In a local run one session plans and approves: only the verdict of the separate
+reviewer, never its own judgment, permits that approval. `concept-run-approval.mjs` takes one JSON object
+on standard input:
 
 - `approve`, with the input of `autopilot-concept-run` "Approve a plan": `verdict` is `within-concept` or
   `extension-unavoidable` from the separate reviewer, and `reason` has at most 300 characters. Any role

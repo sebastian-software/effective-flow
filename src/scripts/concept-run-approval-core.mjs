@@ -9,7 +9,8 @@
 //
 // Operations (one JSON object in, one `{ ok, operation, data | error }` envelope out):
 // - `approve` (local write): records the approval of a finished, reviewed plan of the run's concept.
-//   With `threadId` it is refused with NOT_OBSERVER for any thread but the recorded observer.
+//   With `threadId`, and in a local run always, it is refused with NOT_OBSERVER for any thread but the
+//   recorded observer.
 // - `verify` (reads only): the decision `{ state, approver, conceptRunId, package, digest, ... }` at
 //   the `entry` gate (whole file and view), the `pre-delivery` gate (view, read from `commit`) or
 //   the `publication` gate (as `pre-delivery`, but a closed run and a changed concept still count).
@@ -22,6 +23,8 @@ import nodeFs from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import path from 'node:path';
 import { MAX_CONCEPT_BYTES, conceptFacts } from './concept-facts-core.mjs';
+// Used only inside functions: that module imports this one.
+import { ConceptRunError, verifyObserver, isLocalRun } from './concept-run-core.mjs';
 import {
   PRE_OFFER_CHECKS,
   PlanApprovalError,
@@ -435,7 +438,8 @@ async function approveOperation(input, deps) {
   }
   const run = await requireOpenRun(input, deps);
   // A caller that states its thread is refused once another thread took the run over.
-  if (input.threadId !== undefined && run.record.observer?.threadId !== input.threadId) {
+  if (isLocalRun(run.record)) await verifyObserver(run, input, deps);
+  else if (input.threadId !== undefined && run.record.observer?.threadId !== input.threadId) {
     fail('NOT_OBSERVER', 'another thread observes this concept run', {
       observer: run.record.observer?.threadId ?? null,
     });
@@ -660,11 +664,10 @@ export async function executeOperation(operation, input = {}, deps = {}) {
       fail('INVALID_INPUT', 'concept-run-approval requires a process runner');
     }
     const data = await HANDLERS[operation](input, {
-      runner: deps.runner,
+      ...deps,
       fs: deps.fs ?? nodeFs,
       fsPromises: deps.fsPromises ?? fsPromises,
       now: deps.now ?? (() => Date.now()),
-      precheckDeltas: deps.precheckDeltas,
     });
     return { ok: true, operation, data };
   } catch (error) {
@@ -675,6 +678,7 @@ export async function executeOperation(operation, input = {}, deps = {}) {
 export function errorEnvelope(operation, error) {
   const known =
     error instanceof ConceptRunApprovalError ||
+    error instanceof ConceptRunError ||
     error instanceof PlanApprovalError ||
     error instanceof RuntimeStateError;
   const details = known ? (error.details ?? {}) : {};

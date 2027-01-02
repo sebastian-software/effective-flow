@@ -393,7 +393,9 @@ const ITEM_SCHEMA = S.object(
       ),
     ),
     // The newest concept run of this item's concept. `unfinished`: a work package is not `done`;
-    // `action`: the next step of an open run, null when it only waits for a new start.
+    // `action`: the next step of an open run, null when it only waits for a new start. `local`: a native
+    // Claude Code or Codex session leads it, so `observer` names no thread to watch, and only that
+    // session knows the `action`.
     conceptRun: S.nullable(
       S.object(
         {
@@ -402,8 +404,9 @@ const ITEM_SCHEMA = S.object(
           action: S.nullable(S.enumOf(CONCEPT_RUN_STEPS)),
           observer: S.nullable(THREAD_ID),
           pr: S.nullable(NUMBER),
+          local: S.bool,
         },
-        { action: null, observer: null, pr: null },
+        { action: null, observer: null, pr: null, local: false },
       ),
     ),
     issue: S.nullable(S.object({ number: NUMBER, state: S.enumOf(['open', 'closed']) })),
@@ -1305,7 +1308,8 @@ async function listedState(runtimeRoot, deps) {
 }
 
 // The concept runs of this repository with their packages and, for an open run, its next step. A
-// security stop is only a flag: neither its package nor its local report reference is returned.
+// security stop is only a flag: neither its package nor its local report reference is returned. A run led
+// by a native session also has its `host` and, while it is open, the `liveness` of that session.
 async function listedConceptRuns(runtimeRoot, conceptFiles, deps, now) {
   const { runner, env } = deps;
   const runDeps = { runner, env, readPackageLedger, now: () => now, ...(deps.stateDeps ?? {}) };
@@ -1343,7 +1347,12 @@ async function listedConceptRuns(runtimeRoot, conceptFiles, deps, now) {
       queued: [],
       next: null,
     };
-    if (state === 'valid' && run.status === 'open') {
+    // Of a local run only its own session learns the step, so `next` stays null for every other one. Its
+    // claim forgets a process that is not the caller's, a write this read-only call must not cause: it
+    // asks only when the recorded process is the one it runs in.
+    const local = run.host !== undefined;
+    if (local) Object.assign(facts, { host: run.host, liveness: run.liveness ?? null });
+    if (state === 'valid' && run.status === 'open' && (!local || run.ownProcess === true)) {
       const step = await conceptRunOperation('run-next', { ...roots, conceptRunId }, runDeps);
       if (step.ok) {
         const { action, package: number = null, reason = null, skipped, queued } = step.data;
@@ -1861,6 +1870,7 @@ function nextStepSeed(data, { openPlans, branches, worktrees, baseBranch }) {
           action: CONCEPT_RUN_STEPS.includes(run.next?.action) ? run.next.action : null,
           observer: THREAD_ID_PATTERN.test(run.observer ?? '') ? run.observer : null,
           pr: run.pr,
+          ...(run.host === undefined ? {} : { local: true }),
         };
   const runItem = (run, associationKind) => ({
     association: associationKind,
@@ -2017,7 +2027,8 @@ function activeSession(item) {
   const sessions = item.sessions
     .filter(
       (session) =>
-        (VERIFIED_VIA.includes(session.via) || session.threadId === item.conceptRun?.observer) &&
+        (VERIFIED_VIA.includes(session.via) ||
+          (session.threadId === item.conceptRun?.observer && !item.conceptRun.local)) &&
         ['running', 'waiting'].includes(session.status) &&
         session.minutesSinceActivity !== null &&
         session.minutesSinceActivity <= ACTIVE_SESSION_MINUTES &&
@@ -2053,11 +2064,16 @@ const ROWS = Object.freeze([
   //    a session, a plan whose implementation claim a running autopilot run holds only gets looked at
   //    again later, and `selectNextStep` offers no other row for it. An open concept run holds its
   //    concept the same way: its observer thread leads, a new start is the alternative, and a run that
-  //    waits for that start names only it.
+  //    waits for that start names only it. A local run has no thread to watch, so the start, which asks
+  //    about a session that still works, is its only step.
   (item, index) => {
     const session = activeSession(item);
     if (!session && item.concept && item.conceptRun?.status === 'open') {
-      const { action, observer } = item.conceptRun;
+      const { action, observer, local } = item.conceptRun;
+      if (local) {
+        const paused = action === 'paused' ? 'concept-run-paused' : 'concept-run-open';
+        return [startRun(1, item, index, paused)];
+      }
       if (observer === null || [null, 'paused'].includes(action)) {
         return [startRun(1, item, index, 'concept-run-paused')];
       }
@@ -2446,6 +2462,7 @@ const TERMS = Object.freeze({
     collect: 'collect a thread',
     'check-independence': 'check independence',
     'recheck-plan': 'check a waiting plan again',
+    'continue-stage': 'continue the open stage',
   },
   de: {
     idle: 'inaktiv',
@@ -2494,6 +2511,7 @@ const TERMS = Object.freeze({
     plan: 'planen',
     'final-check': 'Abschlussprüfung',
     paused: 'pausiert',
+    'continue-stage': 'offenen Schritt fortsetzen',
     end: 'beenden',
   },
 });

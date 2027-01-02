@@ -37,7 +37,8 @@ uses the host's maximum background timeout, never below 4500 s. Where that maxim
 such a launch unstarted, report it `not executed (time)` and leave the suite to CI evidence. A host
 without a time limit on background commands meets the bound with no timeout stated; the sizing below
 then uses 4500 s as the minimum timeout. A leaf
-without a qualified top-level wait keeps its ordinary foreground limits; a focused selection may use
+without a qualified top-level wait keeps its ordinary foreground limits, unless its handoff carries
+`Long command: to its end` (`waiting`), which puts its suite under this bound; a focused selection may use
 a shorter limit. The timeout counts from the call's start: it covers the execution environment's
 admission-wait limit, that limit's documented overrun and the run time, summed over every link of a
 chained command. Size the admission-wait limits to fit, never the timeout, and spend the rest of the
