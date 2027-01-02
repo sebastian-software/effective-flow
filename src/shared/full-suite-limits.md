@@ -55,7 +55,8 @@ host-tool timeout (`host-timeout` in a build-run receipt). Never rerun it with t
 a timeout or replay a command whose start is unproven; the environment's own recovery instructions
 decide inspection first. A full run it ended is invalid and blocks the second slot. The suite goes to
 the workflow's existing environment continuation and CI evidence. In a concept run CI evidence
-replaces no suite, here or under the bound: `concept-run-rules` "Long checks" decides.
+replaces no suite, here or under the bound: `concept-run-rules` "Long checks" decides, also for a
+launch ended from outside.
 
 **Evidence.** Record a full suite's durations as `admission wait <duration>; run time <duration>`,
 the admission wait taken from the execution environment's own record of the run where it provides

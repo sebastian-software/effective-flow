@@ -191,7 +191,8 @@ A lost answer or a launch error changes nothing in the record: `wait` then lists
   `implement` the one
   `git for-each-ref --points-at <baseCommit> --format='%(refname:short)' 'refs/heads/<branch>-package-<N>-*'` prints.
 - **Set:** while its waiter still runs, go on to the next entry. Otherwise call `package-collect`; `pending`
-  without a running waiter goes through "Reading the thread" and gets a new waiter when the thread still works.
+  without a running waiter goes through "A wait ended from outside" and "Reading the thread" and gets a new
+  waiter when the thread still works.
 
 End the turn when nothing was collected and every entry, except one that waits for the user's answer, has a
 running waiter.
@@ -201,7 +202,7 @@ end "Reading the thread" proves is collected with `threadEnded: true`, whatever 
 only when its last message **declines the task**. One exception: the thread declined and `package-collect` says
 `ledger-open`; then first "A recorded thread that declined" in "Finding a thread without an ID". A
 collected package is dispatched anew, at most three dispatches per package and stage. Never argue with a
-thread or send it a message.
+thread or send it a message; the only exception is the fixed text of "A wait ended from outside".
 
 **Refused for a thread.** A push and every step of "Pull request" can be refused because of a thread:
 

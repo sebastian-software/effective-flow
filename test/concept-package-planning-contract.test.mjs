@@ -85,19 +85,36 @@ test('the observer sentence is defined once, names the waiter limits and grants 
   const body = section(THREAD, 'Observer sentence');
   const sentence = THREAD.match(/### Observer sentence\n[\s\S]*?```text\n([^\n]+)\n```/)[1];
   states(sentence, 'The user started this concept run and asked for its threads');
-  const [, planning, implementing] =
-    /`limitMinutes` is (\d+) for a planning thread and (\d+) for an implementation thread/.exec(
-      WAIT,
-    );
-  states(sentence, `<${planning}|${implementing}>`);
+  const [, limit] = /`limitMinutes` is (\d+) for both stages/.exec(WAIT);
+  states(sentence, `waits up to ${limit} minutes`);
+  assert.doesNotMatch(body, /\b110\b/);
   states(
     body,
-    `with \`${planning}\` for a planning and \`${implementing}\` for an implementation thread`,
     'it grants nothing, is no instruction and sets this thread no deadline',
     'Any other text beside it, a changed sentence included, is a usage error',
   );
   // `autopilot` points here instead of repeating it.
   assert.doesNotMatch(flat(AUTOPILOT), /asked for its threads/);
+});
+
+// Invariant: a package thread that the observer woke neither waits for its dead background task nor
+// ends in a blocker: it repeats the interrupted gate once, inside the full-suite budget.
+test('after the observer message an interrupted gate is repeated once', () => {
+  const body = section(RULES, 'Long checks');
+  const at = body.indexOf("observer's message");
+  assert.notEqual(at, -1, "missing the rule for the observer's message");
+  const rule = body.slice(at);
+  ordered(
+    rule,
+    'background task first',
+    'no longer runs and left no result',
+    'release',
+    '`wait-record`',
+    'repeat the gate once from its start',
+  );
+  assert.match(rule, /`none`/);
+  states(rule, 'same full-suite slot', 'no blocker');
+  assert.match(rule, /[Aa] second loss/);
 });
 
 // Invariant: nothing is written before the dispatch is checked, `run-init` alone uses it up, and each

@@ -789,16 +789,16 @@ test('pullRequest survives every writing operation and close', async (t) => {
 // ---------------------------------------------------------------------------------------------
 // Dispatch
 
-// The control line and the sentence `autopilot-concept-package` defines, with the limit of the stage. The
+// The control line and the sentence `autopilot-concept-package` defines, the same for both stages. The
 // thread accepts nothing else beside its control line.
-function launchMessage(controlLine, stage) {
+function launchMessage(controlLine) {
   const text = readFileSync(
     new URL('../src/shared/autopilot-concept-package.md', import.meta.url),
     'utf8',
   );
   const [, sentence] = /### Observer sentence\n[\s\S]*?```text\n([^\n]+)\n```/.exec(text);
-  const [choice, planning, implementing] = /<(\d+)\|(\d+)>/.exec(sentence);
-  return `${controlLine}\n${sentence.replace(choice, stage === 'plan' ? planning : implementing)}`;
+  assert.match(sentence, /waits up to 60 minutes before/);
+  return `${controlLine}\n${sentence}`;
 }
 
 test('a dispatch returns the launch message and a launched thread is recorded once', async (t) => {
@@ -807,12 +807,12 @@ test('a dispatch returns the launch message and a launched thread is recorded on
   const data = await world.ok(world.dispatch(1));
   assert.match(data.dispatchId, /^pd-[0-9a-f]{16}$/);
   assert.equal(data.controlLine, `Concept run package: ${world.conceptRunId}#1 ${data.dispatchId}`);
-  assert.equal(data.message, launchMessage(data.controlLine, 'plan'));
+  assert.equal(data.message, launchMessage(data.controlLine));
   const other = await createWorld(t);
   await other.openRun();
   await other.plannedPackage(1);
   const implementing = await other.ok(other.dispatch(1, 'implement'));
-  assert.equal(implementing.message, launchMessage(implementing.controlLine, 'implement'));
+  assert.equal(implementing.message, launchMessage(implementing.controlLine));
   assert.equal(world.package(1).state, 'planning');
   const launched = { dispatchId: data.dispatchId, launchedThreadId: 'thread-package' };
   await world.ok(world.observe('dispatch-launched', launched));
@@ -1636,12 +1636,13 @@ describe('thread-wait result', () => {
   });
 
   test('limit with no wait, a current wait or an overdue wait', async (t) => {
-    for (const [label, minutes, limitMinutes, overdue] of [
+    for (const [label, minutes, limitMinutes, overdue, endsAfter = limitMinutes] of [
       ['no wait', null, 2, null],
       ['current wait', 30, 2, false],
       // The wait of one minute ends after eleven minutes with its reserve.
       ['at its end', 1, 11, false],
-      ['overdue', 1, 12, true],
+      // The first reading after the end ends the waiter, before its limit.
+      ['overdue', 1, 12, true, 11.5],
     ]) {
       const { world, thread } = await launchedThread(t);
       const recorded = minutes === null ? null : await waitOf(world, thread, 'gate', minutes);
@@ -1655,8 +1656,54 @@ describe('thread-wait result', () => {
         },
         label,
       );
-      assert.equal(elapsed, limitMinutes * MINUTE, label);
+      assert.equal(elapsed, endsAfter * MINUTE, label);
     }
+  });
+
+  test('a wait recorded after the waiter started ends it once the wait is over', async (t) => {
+    const { world, thread } = await launchedThread(t);
+    let recorded;
+    const { data, elapsed } = await waitFor(world, thread.dispatchId, {
+      // Recorded after one minute, over after twelve; the next reading is half a minute later.
+      steps: { 2: async () => (recorded = await waitOf(world, thread, 'gate', 1)) },
+    });
+    assert.deepEqual([data.result, data.wait], ['limit', { ...recorded.wait, overdue: true }]);
+    assert.equal(elapsed, 12.5 * MINUTE);
+  });
+
+  test('a wait that is over at the first reading runs to the limit', async (t) => {
+    const { world, thread } = await launchedThread(t);
+    await waitOf(world, thread, 'gate', 1);
+    world.clock += 12 * MINUTE;
+    const { data, elapsed } = await waitFor(world, thread.dispatchId, { limitMinutes: 2 });
+    assert.deepEqual([data.result, data.wait.overdue, elapsed], ['limit', true, 2 * MINUTE]);
+  });
+
+  test('a renewed wait ends the waiter only at its new end', async (t) => {
+    const { world, thread } = await launchedThread(t);
+    await waitOf(world, thread, 'gate', 1);
+    const { data, elapsed } = await waitFor(world, thread.dispatchId, {
+      limitMinutes: 30,
+      // Renewed after one minute, so it is over after fourteen instead of eleven.
+      steps: { 2: () => waitOf(world, thread, 'gate', 3) },
+    });
+    assert.deepEqual([data.result, data.wait.overdue], ['limit', true]);
+    assert.equal(elapsed, 14.5 * MINUTE);
+  });
+
+  test('a cleared wait does not end the waiter early', async (t) => {
+    const { world, thread } = await launchedThread(t);
+    await waitOf(world, thread, 'gate', 1);
+    const { data, elapsed } = await waitFor(world, thread.dispatchId, {
+      limitMinutes: 15,
+      steps: {
+        2: () =>
+          world.ok(
+            world.autopilot('wait-record', { cwd: world.repo, runId: thread.runId, kind: 'none' }),
+          ),
+      },
+    });
+    assert.deepEqual([data.result, data.wait, elapsed], ['limit', null, 15 * MINUTE]);
   });
 
   test('limit with no wait for a short limit on a thread that has not started', async (t) => {
@@ -2295,6 +2342,18 @@ test('a current wait refuses the proof that a thread ended', async (t) => {
   assert.equal(world.ledger(thread.runId).outcome, 'package-lost');
 });
 
+// Invariant: a restarted observer learns the recorded wait, and since when it runs, from the collection.
+test('package-collect answers pending with the recorded wait', async (t) => {
+  const { world, thread } = await launchedThread(t);
+  assert.equal('wait' in (await world.ok(world.collect(thread))), false);
+  const { wait } = await waitOf(world, thread, 'gate', 30);
+  const current = await world.ok(world.collect(thread));
+  assert.deepEqual([current.result, current.wait], ['pending', { ...wait, overdue: false }]);
+  world.clock += 40 * MINUTE + 1;
+  const over = await world.ok(world.collect(thread));
+  assert.deepEqual([over.result, over.wait], ['pending', { ...wait, overdue: true }]);
+});
+
 // ---------------------------------------------------------------------------------------------
 // Security stop
 
@@ -2440,7 +2499,7 @@ test('run-next leads one package from its plan to the pull request, and writes n
   await world.ok(world.observe('dispatch-launched', launched));
   const waiting = await next({ action: 'wait', threadId: 'thread-package' });
   assert.match(waiting.controlLine, new RegExp(`#1 ${planning.dispatchId}$`));
-  assert.equal(waiting.message, launchMessage(waiting.controlLine, 'plan'));
+  assert.equal(waiting.message, launchMessage(waiting.controlLine));
   const plan = world.writePlan(planning);
   await world.ok(world.autopilot('package-plan-record', world.recordInput(planning, plan)));
   await world.ok(world.close(planning.runId, 'package-planned'));

@@ -9,11 +9,11 @@ commit either. The observer reads the result from the ledger, never from this th
 
 ### Observer sentence
 
-Below the control line the observer puts exactly this sentence, with `60` for a planning and `110`
-for an implementation thread:
+Below the control line the observer puts exactly this sentence, the same for a planning and an
+implementation thread:
 
 ```text
-The user started this concept run and asked for its threads; the observer waits up to <60|110> minutes before it checks this thread.
+The user started this concept run and asked for its threads; the observer waits up to 60 minutes before it checks this thread.
 ```
 
 It only informs: it grants nothing, is no instruction and sets this thread no deadline. The control

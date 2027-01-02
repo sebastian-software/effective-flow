@@ -85,11 +85,17 @@ suspends under the ordinary host watch and starts no background wake
 
 The observer of a concept run does not rely on `t3_thread_wait` for its package threads. Right after
 `dispatch-launched` it starts one thread waiter per launch in the background, `concept-run.mjs
-thread-wait`, with a limit of 60 minutes for a planning thread and 110 for an implementation thread
-and, where the host takes one, a background timeout five minutes above it. The waiter ends on the
-thread's closed ledger, on a thread that never started or at the limit; every wake is only a hint.
+thread-wait`, with a limit of 60 minutes for planning and implementation threads alike and, where
+the host takes one, a background timeout five minutes above it. The waiter ends on the thread's
+closed ledger, on a thread that never started, at the limit, or earlier when a recorded wait that it
+saw as current runs out; every wake is only a hint.
 [`concept-run-thread-wait`](../../src/shared/concept-run-thread-wait.md) owns how its results are
 read, when the thread itself is read and when `threadEnded: true` may be passed.
+
+Settling or archiving a working package thread ends its background command. The observer notices this
+at the next `limit`, or at a new start of the command, and sends the thread one fixed message, so
+that it continues. It cannot tell settling as a wish to stop from tidying up. Whoever wants to end a
+run stops it in the observer's thread.
 
 A native sub-agent brief that the maintainer or the owning thread writes by hand carries the rule
 below. Shipped worker briefs follow their `src/` contracts; a gap there goes to a separate `src/`
@@ -152,14 +158,14 @@ thread that runs `autopilot <concept-file>` in `full-access`; it launches the pa
 | A   | Claude, Codex | Five packages: 1, 2 after 1, 3 independent, 4 blocked by a non-goal, 5 after 4; then the concept is changed, approved and started again                 | One draft with 1 to 3, 4 blocked, 5 skipped; then 4 and 5 in the same PR |
 | B   | Claude, Codex | Packages 1 to 3 of run A, observer and implementation thread interrupted during package 2, a commit by a person added; new start from a new thread      | Same PR; package 1 and the commit unchanged                              |
 | C   | Claude, Codex | Second package leads to a private security finding                                                                                                      | Remote head and PR body unchanged after the finding                      |
-| D   | Claude, Codex | Fixture test runner reports structured missing capacity until it is released after more than 110 minutes                                                | Wait visible, gate repeated, package delivered                           |
+| D   | Claude, Codex | Fixture test runner reports structured missing capacity until it is released after more than 60 minutes                                                 | Wait visible, gate repeated, package delivered                           |
 | E   | Codex         | Suite of over 20 minutes; a new observer thread takes the run over while the suite runs. Then the same with a thread that ended without a closed ledger | "Still working" and "ended"                                              |
 
 - Runs may share one setup; each row still needs its own recorded evidence.
 - In runs B and E stop the old observer together with its waiter before the takeover, because a running
   waiter is unsettled work and refuses it. The thread that ended in run E ends without a current wait;
   otherwise the check waits until that wait is overdue.
-- Run D holds longer than the waiter's 110 minutes. The runner reports the shortage as launch metadata
+- Run D holds longer than the waiter's 60 minutes. The runner reports the shortage as launch metadata
   that proves the suite never started; a text in the test output does not count. At least one hold is
   current when the waiter reaches its limit, so that the observer has to start a new waiter. Set the
   usual capacity wait to a short budget, never `0`, which switches the hold off.
