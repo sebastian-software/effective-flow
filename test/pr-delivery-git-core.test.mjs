@@ -1811,8 +1811,8 @@ function squashFixture(t, { migrated = false, featureFiles } = {}) {
     verifyInput,
     mergeInput,
     check: () => executeForgeSquash('forge-squash-precheck', mergeInput, deps),
-    merge: () =>
-      executeForgeSquash('forge-squash-merge', { ...mergeInput, mergeSubject: pr.title }, deps),
+    merge: (mergeSubject = pr.title) =>
+      executeForgeSquash('forge-squash-merge', { ...mergeInput, mergeSubject }, deps),
     verify: () => executeForgeSquash('forge-squash-verify', verifyInput, deps),
   };
 }
@@ -1838,6 +1838,20 @@ test('a migrated target squashes and verifies an ordinary PR through the real de
   assert.deepEqual(verified.changes, []);
   assert.deepEqual(await f.merge(), verified);
   assert.equal(f.state.calls, 1);
+});
+
+// Invariant: the refusal of a subject that is not the checked title names that cause, and sends
+// nothing; another policy refusal carries no cause.
+test('forge squash names a subject that differs from the title as its cause', async (t) => {
+  const f = squashFixture(t);
+  const refused = await f.merge(`${f.pr.title} (#7)`);
+  assert.equal(refused.reason, 'forge-policy', JSON.stringify(refused));
+  assert.equal(refused.cause, 'subject-differs-from-title');
+  f.pr.draft = true;
+  const draft = await f.merge();
+  assert.equal(draft.reason, 'forge-policy', JSON.stringify(draft));
+  assert.equal(Object.hasOwn(draft, 'cause'), false);
+  assert.equal(f.state.calls, 0);
 });
 
 test('forge squash still refuses a fixture-local custom merge driver with an isolated home', async (t) => {

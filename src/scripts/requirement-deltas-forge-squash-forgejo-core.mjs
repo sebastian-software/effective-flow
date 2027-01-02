@@ -67,10 +67,15 @@ export function giteaForgeAdapter(input, deps, origin) {
       resultOid: pr.merge_commit_sha ?? null,
     };
   }
-  const policy = (pr, subject) =>
-    isGiteaDraft(pr) || pr.title !== subject
-      ? { mergeable: pr.mergeable ?? null, draft: isGiteaDraft(pr) }
-      : null;
+  const policy = (pr, subject) => {
+    const draft = isGiteaDraft(pr);
+    if (!draft && pr.title === subject) return null;
+    return {
+      mergeable: pr.mergeable ?? null,
+      draft,
+      ...(draft ? {} : { cause: 'subject-differs-from-title' }),
+    };
+  };
   return {
     provider: 'forgejo',
     schema: 2,

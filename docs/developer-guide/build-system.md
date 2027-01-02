@@ -2119,6 +2119,8 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   adapter: `requirement-deltas-forge-squash-github-core.mjs` (historical target proof from the
   `MergedEvent`) and `requirement-deltas-forge-squash-forgejo-core.mjs` (Gitea, named after the
   tracker provider `forgejo`; it reuses the tracker's transport and verifies by reachability).
+  `forge-squash-merge` takes the current title as `mergeSubject`; a `forge-policy` refusal for a
+  different subject alone carries `cause: "subject-differs-from-title"`.
   `requirement-deltas-forge-attempt-core.mjs` holds the PR-scoped attempt and verdict across
   sessions: schema 1 records GitHub attempts, schema 2 Gitea attempts. The
   `plan-approval.mjs` entry injects the core's precheck into `view`. `canonical-json-core.mjs` is
