@@ -496,7 +496,11 @@ async function verifyAttempt({ input, deps, store, forge, git, claim }) {
       verdict.failures = check.failures ?? [];
       verdict.changes = check.changes ?? [];
       const expectedAffected = claim.plans.length > 0;
-      if (check.passed !== true || check.affected !== expectedAffected) {
+      if (
+        check.passed !== true ||
+        check.authority !== undefined ||
+        check.affected !== expectedAffected
+      ) {
         const unreadable = verdict.failures.some(({ code }) => /unreadable|unproven/.test(code));
         verdict.status = unreadable || verdict.failures.length === 0 ? 'unverified' : 'mismatch';
         verdict.reason = unreadable ? 'historical-deltas-unreadable' : 'historical-deltas-differ';
@@ -662,6 +666,69 @@ async function eligibility(input, deps, git) {
   };
 }
 
+// The one builder and check of the prospective squash result of `pr` on `base`. It writes only
+// unreferenced Git objects. Returns `checked` with the shared checker's result, or `blocked`.
+async function prospectiveResult({ input, deps, git, pr, base, hidden, confirmationEvidence }) {
+  await git.require(base, pr.head);
+  const tree = await git.tree(base, pr.head);
+  if (tree.status !== 'clean') return tree;
+  const candidate = await git.commit(base, pr.head, tree.oid);
+  if (!isForgeOid(candidate)) return blocked('integration-tree-unreadable');
+  if (hidden && !(await trackedSystemAbsent(input.cwd, [base, pr.head, candidate], deps)))
+    return blocked('tracked-system-state-unproven');
+  const check = hidden
+    ? { passed: true, affected: true, plans: [hidden.plan] }
+    : await (deps.checkForgeSquashIntegration ?? deltas.checkForgeSquashIntegration)(
+        {
+          cwd: input.cwd,
+          runtimeRoot: input.runtimeRoot,
+          artifactDir: input.artifactDir,
+          base,
+          candidate,
+          head: pr.head,
+          pullRequest: pr.number,
+          expectedTarget: pr.target,
+          ...(confirmationEvidence === undefined ? {} : { confirmationEvidence }),
+        },
+        deps,
+      );
+  return { status: 'checked', base, candidate, check };
+}
+
+// Read-only check of the prospective result for `concept-delivery.mjs confirmation-view`: the input
+// of `forge-squash-precheck`, judged without a stored confirmation. `unsupported` names why no
+// verified route would merge this pull request; no attempt is read or claimed.
+export async function prospectiveSquashCheck(input, deps) {
+  validate('forge-squash-precheck', input);
+  const git = gitClient(input, deps);
+  const unsupported = (reason) => ({ status: 'unsupported', reason });
+  const selected = await selectForge(input, deps, await git.origin());
+  if (selected.reason) return unsupported(selected.reason);
+  if (selected.forge.schema !== 1) return unsupported('affected-deltas-unqualified-provider');
+  const resolver = deps.resolveForgeSquashLayout ?? resolveSystemLayout;
+  const { config, layout, stop } = await resolver(makeContext(deps), {
+    cwd: input.cwd,
+    tool: input.tool,
+    mode: input.mode,
+    oid: null,
+  });
+  if (stop || !layout) return blocked('layout-unproven');
+  if (layout.hidden === true) return unsupported('hidden-mode');
+  if (configuredMergeMethod(config) !== 'squash') return unsupported('merge-method-unsupported');
+  const pr = await selected.forge.read();
+  if (!matchOpen(pr, input)) return blocked('pull-request-changed');
+  const base = await git.tip(pr.target);
+  return prospectiveResult({
+    input,
+    deps,
+    git,
+    pr,
+    base,
+    hidden: null,
+    confirmationEvidence: false,
+  });
+}
+
 export async function executeForgeSquash(operation, input, deps) {
   validate(operation, input);
   const git = gitClient(input, deps);
@@ -693,35 +760,22 @@ export async function executeForgeSquash(operation, input, deps) {
       return blocked('pull-request-changed');
 
     async function checkAt(base) {
-      await git.require(base, pr.head);
-      const tree = await git.tree(base, pr.head);
-      if (tree.status !== 'clean') return tree;
-      const candidate = await git.commit(base, pr.head, tree.oid);
-      if (!isForgeOid(candidate)) return blocked('integration-tree-unreadable');
-      if (hidden && !(await trackedSystemAbsent(input.cwd, [base, pr.head, candidate], deps)))
-        return blocked('tracked-system-state-unproven');
-      const check = hidden
-        ? { passed: true, affected: true, plans: [hidden.plan] }
-        : await (deps.checkForgeSquashIntegration ?? deltas.checkForgeSquashIntegration)(
-            {
-              cwd: input.cwd,
-              runtimeRoot: input.runtimeRoot,
-              artifactDir: input.artifactDir,
-              base,
-              candidate,
-              head: pr.head,
-              pullRequest: pr.number,
-              expectedTarget: pr.target,
-            },
-            deps,
-          );
+      const prospective = await prospectiveResult({ input, deps, git, pr, base, hidden });
+      if (prospective.status !== 'checked') return prospective;
+      const { candidate, check } = prospective;
       const hasPlans = check.plans?.length > 0;
       // Only GitHub's merge event supplies the historical target proof approved deltas need. The
       // shared checker's receipt evidence accepts only GitHub, so an affected plan on another
       // provider fails that check; it is answered here, before an approval repair that cannot
       // qualify the pull request is suggested.
       if (hasPlans && forge.schema !== 1) return blocked('affected-deltas-unqualified-provider');
-      if (check.passed !== true || !Array.isArray(check.plans) || check.affected !== hasPlans) {
+      // Publication evidence answers whether a push is allowed, never whether a merge is.
+      if (
+        check.passed !== true ||
+        check.authority !== undefined ||
+        !Array.isArray(check.plans) ||
+        check.affected !== hasPlans
+      ) {
         return blocked('prospective-deltas', check);
       }
       if (!hasPlans && check.forgeSystemState !== 'present') {

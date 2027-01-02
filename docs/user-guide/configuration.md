@@ -411,6 +411,8 @@ already-open pull request to merge-readiness and, if allowed, merges it.
 [`/effective-flow autopilot`](./tools-automation.md) also reads `conflictResolution` and
 `conflictValidation` for its single attempt to resolve a conflict with the base before delivery.
 There `off` skips the attempt and `ask` counts as the attempt, because an unattended run cannot ask.
+A [concept run](tools-automation.md#concept-runs) makes its one attempt at the end and always
+validates it in full.
 
 | Key                     | Values                                | Default   | Meaning                                                                                                                      |
 | ----------------------- | ------------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------- |
@@ -721,6 +723,12 @@ retried unchanged after 1, 2, 5, then 10 minutes.
   plan; it neither fails nor delivers. Once capacity is back, follow the local report's re-entry
   command with its `Capacity resume:` line; see
   [Troubleshooting](./troubleshooting.md#a-run-stopped-as-waiting-for-capacity).
+- In a [concept run](tools-automation.md#concept-runs) the end of the window does not stop the thread at
+  once. It holds and makes one attempt every 30 minutes, for at most 12 hours; `0` means no hold.
+  Without T3 Code, Codex has no hold: the package is paused until the next start.
+  See [Troubleshooting](./troubleshooting.md#a-run-stopped-as-waiting-for-capacity).
+- A test run that the top-level session runs in the background and the environment refused to start
+  is retried under the same window, in interactive sessions too.
 - Setting it: `/effective-flow setup` asks it in the advanced settings (block 11), or use
   `/effective-flow setup set validation.capacityWaitBudgetMinutes to 30`.
 

@@ -6,9 +6,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { normativePayloadFromText } from '../src/scripts/plan-approval-core.mjs';
-import { planOverlap } from '../src/scripts/plan-overlap-core.mjs';
+import { footprint, intersection, planOverlap } from '../src/scripts/plan-overlap-core.mjs';
 import { buildPlanPrMarkerLine } from '../src/scripts/plan-publication-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
+import { specIndex } from '../src/scripts/requirement-deltas-parse-core.mjs';
 
 function plan(id, operation = 'modify') {
   return `# Plan\n\n**Plan status:** Not implemented\n\n## Requirement deltas\n\n### ${operation} ${id}\n\nBase: ${'a'.repeat(64)}\n\n\`\`\`markdown\n## ${id}: Invoice numbers\n\nInvoice numbers are sequential.\n\n### Scenario: Issue an invoice\n\n- WHEN an invoice is issued\n- THEN its number is sequential\n\`\`\`\n`;
@@ -82,6 +83,30 @@ test('local inventory reports an exact modify overlap even without a resolvable 
     [{ file: 'docs/plan/other.md', requirementIds: ['BILL-001'], capabilities: [] }],
   );
   assert.ok(result.session.limitations.includes('capability-unresolved'));
+});
+
+// Invariant: a requirement without a known capability keeps its ID, so an exact match is never lost.
+test('footprint and intersection give the shared IDs and capabilities of two plans', () => {
+  const requirements = [
+    { id: 'BILL-001', path: 'docs/specs/billing.md', hash: 'a'.repeat(64), name: 'One' },
+    { id: 'BILL-002', path: 'docs/specs/billing.md', hash: 'a'.repeat(64), name: 'Two' },
+  ];
+  const of = (id, index = specIndex({ requirements, files: [] })) =>
+    footprint(plan(id), index, new Set()).keys;
+  assert.deepEqual([...of('BILL-001')], [['BILL-001', 'billing']]);
+  assert.deepEqual([...of('BILL-001', specIndex(null))], [['BILL-001', null]]);
+  assert.deepEqual(intersection(of('BILL-001'), of('BILL-001', specIndex(null))), {
+    requirementIds: ['BILL-001'],
+    capabilities: [],
+  });
+  assert.deepEqual(intersection(of('BILL-001'), of('BILL-002')), {
+    requirementIds: [],
+    capabilities: ['billing'],
+  });
+  assert.equal(
+    footprint('# Plan\n\n## Requirement deltas\n\nBroken.\n', specIndex(null), new Set()).status,
+    'malformed',
+  );
 });
 
 // Draft discovery is restricted to regular direct children of the invocation checkout.

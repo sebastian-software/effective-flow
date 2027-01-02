@@ -131,6 +131,12 @@ moved ahead.
   upstream commit, untracked files, a disclosing hidden-mode name, or a failed fetch, which leaves
   the facts unproven.
 
+**Implementation threads of a concept run.** Their harness checkout stands one commit ahead of the
+base, the accepted plan commit. Exactly that commit is admitted and the host branch becomes the
+delivery branch; every other commit ahead stays a blocker.
+[`concept-run-rules`](../../src/shared/concept-run-rules.md), "Implementation checkout", owns the
+rule.
+
 ### Part 2: host-created worktrees, deferred
 
 No host offers a usable facility to create a worktree in the middle of a session:

@@ -16,16 +16,25 @@ counted:
    for a plan, planned work packages for a concept. Omit it without a total.
 3. **Activity:** a table of at most 6 rows: pull requests (`#959 · checks ✓ · approved` and the
    title), sessions (`● running · 4m ago · implementing · via title`, its link and digest phrase),
-   and associated branches or worktrees (ahead/behind and dirty counts). Summarize the rest in one
-   count.
+   and associated branches or worktrees (ahead/behind and dirty counts). A concept run
+   (`markers.conceptRuns`) takes one row per concept, its open run or else the newest: its status, each
+   package with its state, every `running` one with its stage, a skipped one with the package that blocks it, a
+   `queued` one with those it waits for, `next` in words, pull request and age. Show an `invalid` run as "not readable" with its run ID. Summarize the rest in one count.
 4. **Blockers:** a list; omit the section without blockers.
 5. **Next step:** the `next-step` primary as an invocation in inline code, then one evidence line
    with its triggering fact, then the alternative with its fact, if any. Render exactly the returned
    steps; never re-rank or add one. Row 1 reads "continue or watch" with the thread's link, or "check again later" for a plan an
-   autopilot run holds (`plan-claimed`). Row 8
+   autopilot run holds (`plan-claimed`). A concept run of a native Claude Code or Codex session has no thread to
+   watch: it reads "start again" with `autopilot <concept-file>`. That command runs on T3 Code, native Claude
+   Code and native Codex: on another host say so beside it. Row 8
    quotes the concept's own handoff line for the returned work package. Row 9 fills in the goal.
    With several goal candidates, list them as "likely related" and suggest
    `{{FLOW}} overview <path>` for the intended one.
+
+A concept run with `securityStop: true` stopped at a private security finding. Say only that, in the
+Markdown card, with the new start as the way on; `next` `finish-security-stop` means the same. Never
+name the package, the finding or a report. When the card goes anywhere outside this private chat, leave
+the stop out as well; the HTML card has no field for it.
 
 End with one source line: forge state, session state, and the age of the last fetch behind the
 ahead/behind counts.
@@ -49,7 +58,9 @@ Only on T3 Code, after the Markdown card:
    `planDir`, `conceptDir`, `language`, `surface` (always `dollar`, T3 Code's form), `mode`,
    `subject`, `stage` (the `next-step` result's `stage`, a top-level field),
    `progress`, `counts`, `activity`, `blockers`, `next` (only the result's `primary` and
-   `alternative`; its `stage` and `stages` stay out) and `sources`, mirroring the Markdown card. The helper's
+   `alternative`; its `stage` and `stages` stay out) and `sources`, mirroring the Markdown card. A concept
+   run is an `activity` entry of kind `concept-run`: `path`, `status`, `packages` as counts, `runStep` (the
+   `next` action), `number` and its age as `minutesSinceActivity`. The helper's
    closed schema owns every nested field and cap and names a rejected one in its error. Only
    identifiers, numbers, booleans and enums: titles and digest phrases stay out; the helper
    re-reads plan and concept titles itself.

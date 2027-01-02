@@ -174,7 +174,11 @@ test('the fixed-answer rows keep approval, completion, review publication and di
       ['fixed', true],
     );
   }
-  assert.match(rows.get('S-CMP').outcome, /`pr` \+ `Draft: requested`/);
+  assert.match(
+    rows.get('S-CMP').outcome,
+    /`pr` \+ `Draft: requested` directive; in a concept run `Branch only`\.$/,
+  );
+  assert.match(rows.get('S-DCH').outcome, /^`pr`, .*; in a concept run `branch`\.$/);
   assert.equal(rows.get('S-PRR').outcome, 'No.');
   assert.match(rows.get('S-SEC').outcome, /^Keep local; record a `security` blocker/);
   assert.match(FRAGMENT, /even under `delivery\.prReview: always`/);
@@ -244,7 +248,7 @@ test('conditional row blockers record their site and the siteless kinds are name
   const flatFragment = FRAGMENT.replace(/\s+/g, ' ');
   assert.match(
     flatFragment,
-    /only a blocker without a site \(`plan-not-approved`, `appendix-scan`, `post-branch-failure`, `unknown-question`, `worktree-location-conflict`, and a `scoring-failure` from a malformed `decision-extract` block\) omits it/,
+    /only a blocker without a site \(`plan-not-approved`, `appendix-scan`, `post-branch-failure`, `unknown-question`, `worktree-location-conflict`, `concept-boundary`, which only a concept run records \(`concept-run-rules`\), a `scoring-failure` from a malformed `decision-extract` block, and the `security` blocker of `issue-buddy-autopilot`\) omits it/,
   );
   assert.match(
     flatFragment,
@@ -356,12 +360,12 @@ function regionAfter(text, lead) {
   return text.slice(start, close + '\n```\n'.length);
 }
 
-// Pinned verbatim from origin/develop 61985a05: the envelopes emitted without autopilot inputs;
-// Issue Buddy's adds only the trusted `Execution root:` line naming its planning worktree.
+// Pinned verbatim: the envelopes emitted without autopilot inputs; Issue Buddy's adds only the
+// trusted `Execution root:` line naming its planning worktree.
 const LANGUAGE_LINE =
   'Language context: source=<de|en>; documentation.user=<de|en>; documentation.technical=<de|en>; workflow=<de|en>; forge=<de|en>; git=<de|en>';
 const ISSUE_BUDDY_ENVELOPE = [
-  "After the probe, invoke `plan` with WP2's five required argument control lines, its",
+  "After the probe, invoke `plan` with WP2's six required argument control lines, its",
   '`Execution root:` line naming `PLANNING_ROOT`, and the delimiter, substituting concrete values; the',
   'separate brief is not appended inside or after the envelope:',
   '',
@@ -371,14 +375,15 @@ const ISSUE_BUDDY_ENVELOPE = [
   LANGUAGE_LINE,
   'Issue: #<N>',
   'Issue text: <absolute trustedTextPath>',
+  'Issue Buddy pass: <passId>',
   'Execution root: <absolute PLANNING_ROOT>',
   '--- end of control lines ---',
   '```',
   '',
 ].join('\n');
 const PLANNING_ENVELOPE = [
-  'The envelope contains these five required control lines exactly once, followed by exactly one delimiter;',
-  '`Run state: non-interactive` is the first non-empty line, the other four may follow in any order:',
+  'The envelope contains these six required control lines exactly once, followed by exactly one delimiter;',
+  '`Run state: non-interactive` is the first non-empty line, the other five may follow in any order:',
   '',
   '```text',
   'Run state: non-interactive',
@@ -386,15 +391,16 @@ const PLANNING_ENVELOPE = [
   LANGUAGE_LINE,
   'Issue: #<N>',
   'Issue text: <absolute path>',
+  'Issue Buddy pass: <passId>',
   '--- end of control lines ---',
   '```',
   '',
 ].join('\n');
 const PLAN_REVIEW_HANDOFF =
-  'In an unattended run always delegate the exact generated file to `{{SKILL:plan-review}}` with `Run state: non-interactive`, `Next steps: suppressed`, the concrete six-key `Language context:` and verified roots per `unattended-planning`; do not send the planning envelope.\n';
+  'In an unattended run always delegate the exact generated file to `{{SKILL:plan-review}}` with `Run state: non-interactive`, `Next steps: suppressed`, the concrete six-key `Language context:`, for an issue plan its `Issue text:` line, and verified roots per `unattended-planning`; do not send the planning envelope.\n';
 
 // Invariant: without autopilot inputs, issue-buddy's planning envelope, the planning entry's
-// envelope and plan's file-review handoff stay byte-identical to origin/develop; the scored lines
+// envelope and plan's file-review handoff stay byte-identical to their pin; the scored lines
 // never enter them.
 test('envelopes emitted without autopilot inputs stay byte-identical', () => {
   assert.equal(
@@ -402,7 +408,7 @@ test('envelopes emitted without autopilot inputs stay byte-identical', () => {
     ISSUE_BUDDY_ENVELOPE,
   );
   assert.equal(
-    regionAfter(read('shared/unattended-planning.md'), 'The envelope contains these five'),
+    regionAfter(read('shared/unattended-planning.md'), 'The envelope contains these six'),
     PLANNING_ENVELOPE,
   );
   assert.ok(tool('plan').includes(PLAN_REVIEW_HANDOFF));
@@ -458,6 +464,11 @@ test('the fixed answers hold at their downstream sites', () => {
     /record `pr` as the explicit action in `worktree-integration`'s "Determine mode" slot/,
   );
   assert.match(implementing, /A configured `merge` or `branch` never applies/);
+  // The one exception is the concept run, whose rules only `data.conceptRun` turns on.
+  assert.match(
+    implementing,
+    /In a concept run record `branch` the same way; "Before `pr`" below then does not apply/,
+  );
   assert.match(
     flat(read('shared/worktree-integration.md')),
     /Use the unambiguous affirmative current-run action recorded during setup first\. If it overrides a valid `delivery\.completion`/,
@@ -522,7 +533,10 @@ test('P-JDG and the clarity gate become blockers under scored mode', () => {
 test('planning sub-runs classify only, write the machine block and scope the dialog-only exception', () => {
   const unattended = read('shared/unattended-planning.md');
   const scored = flat(unattended.slice(unattended.indexOf('### Scored decision mode')));
-  assert.match(scored, /call only `decision-classify`; this run writes no runtime state/);
+  assert.match(
+    scored,
+    /call only `decision-classify`; besides the planner's `planning-check-record` in the issue form this run writes no runtime state/,
+  );
   assert.match(scored, /one "Decided by score" machine block/);
   assert.match(scored, /A blocker never enters the block/);
   assert.match(
@@ -549,6 +563,34 @@ test('planning sub-runs classify only, write the machine block and scope the dia
   assert.match(entry, /In-place revision of exactly that file is allowed/);
 });
 
+// Invariant: planning reads its own decision block after its last edit, corrects a refused one at
+// most once and never ends in success with an unreadable or missing block.
+test('unattended completion reads the decision block back before it succeeds', () => {
+  const planning = flat(read('shared/unattended-planning.md'));
+  const completion = planning.slice(
+    planning.indexOf('### Completion'),
+    planning.indexOf('plan-lint.mjs publication-metadata'),
+  );
+  const start = completion.indexOf('`decision-extract`');
+  assert.notEqual(start, -1, 'step 1 of Completion calls `decision-extract`');
+  assert.match(completion, /after the last edit/);
+  const check = completion.slice(Math.max(0, start - 300));
+  assert.match(check, /one correction round[^]*`ABORT/);
+  assert.match(check, /applied decisions[^.]{0,80}\bno\b[^.]{0,40}block[^.]{0,80}refused/);
+
+  const records = planning.slice(
+    planning.indexOf('**Records:**'),
+    planning.indexOf('**Forwarding:**'),
+  );
+  assert.match(records, /`decision-extract`[^]*read-only|read-only[^]*`decision-extract`/);
+  const fragment = flat(FRAGMENT);
+  const subRun = fragment.slice(
+    fragment.indexOf('**Planning sub-run**'),
+    fragment.indexOf('**Same-session step**'),
+  );
+  assert.match(subRun, /read-only/);
+});
+
 // Invariant: the deep plan review is mandatory in unattended runs, scored or not.
 test('the deep review is mandatory in unattended runs', () => {
   const unattended = read('shared/unattended-planning.md');
@@ -557,7 +599,15 @@ test('the deep review is mandatory in unattended runs', () => {
   assert.match(flat(unattended), /P-DPR stays Yes, so the deep review always runs/);
   assert.ok(tool('plan').includes(PLAN_REVIEW_HANDOFF));
   const row = siteRows().find((entry) => entry.site === 'S-DPR');
-  assert.deepEqual([row.kind, row.outcome], ['fixed', 'Yes; the deep plan review always runs.']);
+  // The one exception belongs to concept packages and is owned by the P-DPR row.
+  assert.match(review, /One exception: a concept package whose plan still fails/);
+  assert.deepEqual(
+    [row.kind, row.outcome],
+    [
+      'fixed',
+      'Yes; the deep plan review always runs, except in the one case row P-DPR of `unattended-planning` names.',
+    ],
+  );
 });
 
 // Invariant: under scored mode every implementing workflow classifies its admitted residual
@@ -769,7 +819,7 @@ test('local-change and partial-diff confirmations have rows with single-line anc
   }
   assert.match(
     rows.get('S-LOC').outcome,
-    /^Continue and leave other changes untouched; an overlapping change or a local commit ahead of the resolved base ref is a blocker\.$/,
+    /^Continue and leave other changes untouched; an overlapping change or a local commit ahead of the resolved base ref is a blocker; `concept-run-rules` "Implementation checkout" admits one commit\.$/,
   );
   assert.equal(
     rows.get('S-PDCF').outcome,

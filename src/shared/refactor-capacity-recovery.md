@@ -20,6 +20,8 @@ root, `workflow: refactor`, original session ID and gate `refactor-baseline` or
 runtime root with the invocation, pending checks and launch contexts, plan/scope/input digests,
 validation mode, execution receipt, record identity and owner, baseline evidence and diff-baseline
 handle if captured, latest review and its tree, and any pilot reservation and attempt state.
+In a concept run the capacity hold of `concept-run-rules` "Long checks" comes next, and repeating the
+gate follows the resume rules below; the rest of this pause is its capacity exit.
 If binding or persistence fails, keep the work and report the missing durable handoff; allow no
 automatic re-entry. Leave the owned record `active`, all work and unfinished tasks intact; finalize
 no pilot or external review state and run no later phase. Return `ABORT: waiting for capacity`,

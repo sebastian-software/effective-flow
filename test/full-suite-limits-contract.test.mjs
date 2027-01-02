@@ -372,3 +372,23 @@ test('readers of the capacity label also read not executed (time)', () => {
     /with `wall-clock`, `no-space`, `version-control`, `process-termination` or `host-timeout`/,
   );
 });
+
+// Invariant: a concept run has no pull request per package, so CI evidence replaces no suite there.
+test('in a concept run CI evidence replaces no suite', () => {
+  assert.match(
+    readFileSync(new URL('../src/shared/full-suite-limits.md', import.meta.url), 'utf8').replace(
+      /\s+/g,
+      ' ',
+    ),
+    /In a concept run CI evidence replaces no suite, here or under the bound: `concept-run-rules` "Long checks" decides/,
+  );
+});
+
+// Invariant: a host that cannot state a timeout because it sets no limit still starts the suite.
+test('a host without a background time limit meets the timeout bound', () => {
+  const fragment = readFileSync(
+    new URL('../src/shared/full-suite-limits.md', import.meta.url),
+    'utf8',
+  ).replace(/\s+/g, ' ');
+  assert.match(fragment, /without a time limit on background commands meets the bound/);
+});

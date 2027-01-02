@@ -50,6 +50,8 @@ with `AUTHORITY_MISMATCH`, never downgrading it. That `branchSource` decides:
   via worktree" with a fresh delivery branch from the named base; never deliver the existing
   harness branch against it.
 
+In a concept run `concept-run-rules` "Implementation checkout" decides instead of the `existing` arm.
+
 For exactly the two `created` cases this supersedes the rules to obtain the branch only through
 the harness-supported flow and never to switch a harness-managed checkout. An adoption's
 fast-forward moves the host branch it keeps and switches nothing.

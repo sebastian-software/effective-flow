@@ -41,7 +41,8 @@ dependency:
 - **Necessity:** what the dependency enables, and why the existing toolchain cannot do it;
 - **Alternative:** the smallest dependency-free alternative, or why none exists;
 - **Decision:** `Accepted (user, <date>)`, `Required by <cited binding constraint>`, or
-  `Rejected → <dependency-free alternative>`.
+  `Rejected → <dependency-free alternative>`; in a concept run also the two values of "Concept
+  runs".
 
 ### Decision
 
@@ -65,6 +66,19 @@ alternatives as choosable options; scoring may pick among them, and the plan rec
 `Rejected → <alternative>`. With no dependency-free alternative no scoring leaf starts, and the
 item becomes a blocking open point that forces `Revision required`. Unscored unattended runs record
 a blocking open point, with the dependency-free alternative as recommendation when one exists.
+
+### Concept runs
+
+Only when the run's `run-check` returned `data.conceptRun` (`concept-run-rules`), two more decision
+values count as decided:
+
+- `Named in the approved concept (<concept>, <section>)` for a dependency the run's fixed concept
+  copy names;
+- `Continued, needs the user's decision (<site>)`, with S-CRD as the site, for an unnamed one decided there.
+
+For an unnamed dependency without a dependency-free alternative, `concept-run-rules` "Effects
+outside the repository" and "Unclear consent" replace the outcome that "Decision" states. "Binding
+constraints" keeps applying: a forbidden dependency is never offered.
 
 ### Review findings
 

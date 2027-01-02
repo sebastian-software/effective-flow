@@ -14,5 +14,9 @@ such as `Failure attribution:` and expected-failure lines. This scope replaces t
 - Take each command's terminal state from the log and the exit code, classify environment
   signatures with your contract's signature classes, and apply the handed attribution as its own rule states. A
   failure whose identity the log does not expose is real.
+- A command is `not executed (capacity)` only when the log, or a launch record file the handoff names,
+  holds the structured launch metadata `environment-signature-classes` demands for exactly this
+  attempt. Return that without a retry: the top-level thread is the executor. Without this proof the
+  command keeps its other classification.
 - Return the normal Effective Flow result for those commands, quoting only the decisive diagnostics
   from the log; an unreadable or truncated log is an evidence gap, never a pass.

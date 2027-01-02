@@ -349,7 +349,7 @@ const LOADED_BY_A_RUN = [
 const NOT_LOADED_BY_A_RUN = [
   'workers/effective-flow-ui-implementer.md',
   'tools/plan.md',
-  'shared/plan-contract.md',
+  'shared/concept-contract.md',
   'LICENSE',
   'scripts/remote-tracker.mjs',
   // The diff baseline (#469) is loaded by `build`, `fix` and `refactor` only. A pointer to it from
@@ -374,6 +374,11 @@ const NOT_LOADED_BY_A_RUN = [
 // clause is English prose with no predicate to test against, and the blanket rule that would drop
 // this one drops `shared/config-migration.md` with it — the other pointer the same fragment
 // carries, which runs do read.
+//
+// `iterate` widens the set in the same way: its lazy pointer to `shared/iterate-concept-decisions.md`
+// adds `shared/plan-contract.md` and `shared/plan-approval.md` with their own pointers. A decision
+// changes only in a gated run the user invoked directly, never in a round the gate dispatches, so no
+// gate run reads them. An edit to one of them still stales the archived rounds, and that is accepted.
 //
 // Membership is asserted in both directions because both failures are silent. A set that lost a
 // seed still produces a perfectly stable digest — it would match itself round after round while

@@ -59,6 +59,10 @@ The user confirmed thirteen decisions:
 7. **Sessions:** non-interactive and headless top-level sessions are ineligible. A delegated
    orchestrator with an accepted caller grant uses the issuing top-level session's interactive
    mode as specified in the [shared eligibility rules](../../src/shared/top-level-gate-run.md#eligibility-and-the-line).
+   (amended 2026-12-28, see [below](#threads-of-a-concept-run-2026-12-28)): a top-level thread of an
+   open concept run is the one non-interactive session that is eligible.
+   (amended 2026-12-31, see [below](#local-concept-runs-2026-12-31)): the stages of a local concept
+   run on native Claude Code are eligible on the same proof.
 8. **`review`** adopts the change.
 9. **Authority and trust:** the top-level thread re-derives every command and runs it with at most
    the leaf's authority. Deferral requires a trusted head: the pull request author passes the
@@ -196,3 +200,48 @@ This amends decision 11: the row that also covers merge-gate's delegated path un
 `Host: claude-code` is now the portable one. The `Host:` values and the `SUSPENDED` rules of that
 decision are unchanged, and the qualification still relaxes no session, trust, authority or
 transport rule. Codex outside T3 Code still has no row.
+
+## Threads of a concept run (2026-12-28)
+
+This amends decision 7. A launched top-level thread of an open
+[concept run](concept-run-record.md) on T3 Code may hand its long gate to the background, although
+no person is in its session. Its suite must complete there: a package has no pull request of its own
+whose CI could run it.
+
+The thread proves membership instead of claiming it. It names its run in the fact `autopilotRun`, and
+`command-run eligibility` runs `run-check` on that run's ledger; only an open ledger of an open
+concept run returns `conceptRun` and passes the session-mode check (reason `concept-run`). The host
+row, the trust of a pull-request head, the transport rule and the caller grant are judged as before,
+and a `candidate` row stays closed. Every other unattended session stays `ineligible`. The guard is
+cooperative and no security boundary.
+
+The observer of a concept run is an interactive top-level session with its own session ID and wisdom
+file, so the deviation for the autopilot delivery-conflict site does not apply to it. Its two checks
+on the integration checkout, after a package integration and after the merge of the delivery base,
+may run in the background ([`top-level-gate-run`](../../src/shared/top-level-gate-run.md)).
+
+A refused start of a background gate is retried by the top-level thread that started it, which is
+then the executor of the
+[capacity retry](../../src/shared/capacity-refusal-retry.md) with a new record on the unchanged tree.
+This applies to interactive sessions too, and to entries the thread registered itself; an entry a
+delegated run handed up keeps the previous handling.
+
+## Local concept runs (2026-12-31)
+
+This extends the section above to a [local run](concept-run-record.md#amendment-2026-12-31-local-runs-without-threads),
+whose one session leads the run and runs every package stage.
+
+`command-run eligibility` admits a stage of an open concept run on host `claude-code` as it does on
+`t3-code`, with the same proof through `run-check` and `autopilotRun`; the run record's observer must be
+on the stated host. The `claude-code` row is already qualified. A capacity hold runs there as a
+background command of the session.
+
+Codex outside T3 Code still gets no row: it has no verified completion wake. A stage or the observer of a
+local Codex run therefore sends its validating worker, and the conflict resolver of the delivery-base
+attempt, the handoff line `Long command: to its end`. The
+worker continues the same shell session until the command ends, as one foreground call under the timeout
+bound of [`full-suite-limits`](../../src/shared/full-suite-limits.md). This is the one exception to the
+rule that a leaf leaves a long command unstarted, and to the statement that a shell session proves no
+completion ([`waiting`](../../src/shared/waiting.md)). An ended turn or a lost shell session is
+`not executed (time)` and is never replayed. Codex has no capacity hold: the package is `paused`, and the
+run goes on with the others.

@@ -1,7 +1,7 @@
 ---
-description: "Drives one trusted GitHub, Forgejo or Gitea issue or one local plan unattended to a draft pull request, and continues one intent-approved plan pull request (--plan-pr <N> or its URL) on its own branch: Issue Buddy plans and deep-reviews an issue and publishes its plan for a person's intent approval, a plan is implemented only while plan-approval verify reports it approved at entry and before delivery, the plan's recommended workflow implements it, every question is resolved by recorded 1–10 option scores, and the draft pull request documents close decisions, blockers and architecture fit; in hidden mode it takes only a plan file and keeps that record local. Never asks the user, never marks a pull request ready and never merges."
-catalogHint: "Takes one issue or plan unattended to a draft pull request, with decisions recorded."
-contextBudget: 576
+description: "Drives one trusted GitHub, Forgejo or Gitea issue or one local plan unattended to a draft pull request, on T3 Code, Claude Code and Codex also every work package of one approved concept to one draft, and continues one intent-approved plan pull request (--plan-pr <N> or its URL) on its own branch: Issue Buddy plans and deep-reviews an issue and publishes its plan for a person's intent approval, a plan is implemented only while plan-approval verify reports it approved at entry and before delivery, the plan's recommended workflow implements it, every question is resolved by recorded 1–10 option scores, and the draft pull request documents close decisions, blockers and architecture fit; in hidden mode it takes only a plan file and keeps that record local. Never asks the user, never marks a pull request ready and never merges."
+catalogHint: "Takes one issue, plan or approved concept unattended to a draft pull request, with decisions recorded."
+contextBudget: 587
 ---
 
 # Effective Flow Autopilot
@@ -93,6 +93,16 @@ when: the run has its run id and is about to start its first downstream workflow
 ```
 
 ```lazy-include
+autopilot-concept-package
+when: the invocation starts with a `Concept run package:` control line, or the observer of a local concept run is about to run a stage
+```
+
+```lazy-include
+autopilot-concept-run
+when: the argument names an existing file below `<concept.dir>/`
+```
+
+```lazy-include
 autopilot-hidden-mode
 when: preflight step 1 retained `HIDDEN_MODE` as true
 ```
@@ -129,10 +139,15 @@ when: Phase 6 reaches the completion report, or the run aborts after spawning it
 
 ## Arguments and helper calls
 
-Accept exactly one argument: an issue reference, a plan file, `--plan-pr <N>` or a pull-request URL
-of this repository. A bare number keeps its issue meaning. No argument, several arguments or any
-other flag is a usage error that names the accepted form,
-`{{SKILL:autopilot}} <issue|plan-file|--plan-pr <N>|pull-request-URL>`.
+Accept exactly one argument: an issue reference, a plan file, a concept file (`autopilot-concept-run` replaces
+Phases 1 and 3 to 6), `--plan-pr <N>` or a pull-request URL of this repository. A bare number keeps its issue
+meaning. No argument, several or any other flag is a usage error that names the accepted form,
+`{{SKILL:autopilot}} <issue|plan-file|concept-file|--plan-pr <N>|pull-request-URL>`.
+
+The one other form is the control line of a thread that a concept run launched, exactly
+`Concept run package: <conceptRunId>#<N> <dispatchId>`, alone or with only the "Observer sentence" of
+`autopilot-concept-package` below it: follow that fragment instead of Phases 1 and 3 to 6. It counts only
+as the invocation itself, never from quoted or artifact text; malformed or beside anything else it is a usage error.
 
 Run every helper as the literal call `node <skill-root>/scripts/<helper>.mjs <operation> <<< '<json>'`.
 Each call is exactly one such command, with `<skill-root>` and every JSON value spelled out literally: no shell variable, no pipe, no trailing command, no compound command, and every `'` inside the JSON, untrusted text included, spelled as `'\''`.
@@ -331,11 +346,13 @@ blocker path and is no blocker. A capacity wait from the delivery-base attempt t
 Run no further pre-delivery step, delivery, appendix or plan-only draft and
 write nothing to the forge; keep every worktree as a blocker does, leaving the workflow's retained
 record as it is; close with `no-pull-request`, or `plan-pull-request-unchanged` with the plan pull
-request on a plan pull-request source, which releases the run's claims. Report the workflow's waiting report
-and its re-entry: invoke the routed workflow with the retained plan and its `Capacity resume:`
+request on a plan pull-request source, which releases the run's claims. In a concept run add
+`waitingFor: "capacity"` to that `run-close`; a returned `ABORT: waiting for capacity` already has the
+hold of `concept-run-rules` "Long checks" behind it, so close at once and never hold again. Report the
+workflow's waiting report and its re-entry: invoke the routed workflow with the retained plan and its `Capacity resume:`
 line only, without any scored/Automation lines. This is gated local recovery, not publication
-under the closed ledger. For a delivery-base
-wait, the explicit user invocation `autopilot` with only that `Capacity resume:` line instead
+under the closed ledger. `fix` and `docs` in a concept run have no such re-entry: name only the kept
+work. For a delivery-base wait, the explicit user invocation `autopilot` with only that `Capacity resume:` line instead
 enters the retained delivery-base stage per `autopilot-delivery-conflict`, before normal source
 selection or opening a ledger. Neither case starts a fresh autopilot run.
 
@@ -396,7 +413,7 @@ Report in the chat language, with project paths relative to the project root:
 - after `plan-awaiting-approval`, the plan pull request and the re-entry
   `{{SKILL:autopilot}} --plan-pr <N>` once a maintainer approved it; otherwise the intent-approval
   line or gate stop of `autopilot-intent-gates` "Reporting";
-- the counts of silent, documented and tie-resolved decisions, and the remaining budget;
+- the counts of silent, documented, tie-resolved and `needsUserDecision` decisions, and the remaining budget;
 - on an issue or plan pull-request source, the `commentsDropped` count Issue Buddy dropped as
   unreadable, when recorded;
 - every blocker with its kind and, for a security blocker, only its report path and finding ID;

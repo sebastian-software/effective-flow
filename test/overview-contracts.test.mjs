@@ -534,3 +534,23 @@ test('overview card: the vocabulary has no emoji', async () => {
     assert.deepEqual(found, [], 'the rendered card contains emoji');
   }
 });
+
+// Invariant: the card names a security stop only in the private Markdown card and never the finding; the
+// HTML card, which can be shared, has no field for it.
+test('the overview card shows a concept run and keeps a security stop private', () => {
+  const card = flat(CARD);
+  assert.match(card, /A concept run \(`markers\.conceptRuns`\) takes one row per concept/);
+  assert.match(card, /Never name the package, the finding or a report\./);
+  assert.match(
+    card,
+    /When the card goes anywhere outside this private chat, leave the stop out as well; the HTML card has no field for it\./,
+  );
+  assert.match(
+    card,
+    /That command runs on T3 Code, native Claude Code and native Codex: on another host say so beside it\./,
+  );
+  assert.match(
+    card,
+    /A concept run of a native Claude Code or Codex session has no thread to watch: it reads "start again" with `autopilot <concept-file>`\./,
+  );
+});

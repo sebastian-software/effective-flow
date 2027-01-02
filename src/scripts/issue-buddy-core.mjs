@@ -23,7 +23,17 @@
 // the mutex and patches only records of issues its pass holds a claim for (closed-PR observations
 // are exempt), and the pending-verdict journal binds one issue's record and attempt, so parallel
 // passes never invalidate each other's journal.
+//
+// The planning check of an issue (`planning-check-core.mjs`) lies in the pass record too.
+// `planning-check-record` takes `none` or `named` for the exact plan bytes in this pass's planning
+// worktree, or `found`, the planning stop: it stores the stop without finding text, writes the local
+// security report outside the mutex and then stores the report's path and finding ID. A stop is
+// never replaced and leaves `failed` as the only verdict. A stop whose report cannot be written
+// stands without a reference; the same call repeated completes it. `planning-check-read` answers
+// from the record alone, and `planning-check-discard` deletes a stopped issue's plan from the
+// planning worktree. None of them returns finding, issue or plan text, in errors either.
 import { createHash, randomUUID } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
 import * as filesystem from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
@@ -65,6 +75,23 @@ import {
   sessionOwner,
   STALE_AFTER_MS,
 } from './effective-flow-state-planning-claim-core.mjs';
+import { writeSecurityReport } from './effective-flow-state-review-core.mjs';
+import { MAX_PLAN_BYTES } from './plan-lint-core.mjs';
+import {
+  PLANNING_CHECK_OUTCOMES,
+  PlanningCheckError,
+  issueQuoteValid,
+  planningCheckState,
+  planningChecksValid,
+  planningStopOf,
+  quoteTextValid,
+  requireIssueQuote,
+  requirePlanQuote,
+  securityReportContent,
+  validateFinding,
+} from './planning-check-core.mjs';
+import { INVOCATION_PREFIXES, REPORT_LANGUAGES } from './review-report-render.mjs';
+import { O_NOFOLLOW, assertDirectoryChain } from './runtime-state-guard.mjs';
 
 export const ISSUE_BUDDY_OPERATIONS = Object.freeze([
   'pass-open',
@@ -76,6 +103,9 @@ export const ISSUE_BUDDY_OPERATIONS = Object.freeze([
   'verdict-record',
   'pass-report',
   'fingerprint',
+  'planning-check-record',
+  'planning-check-read',
+  'planning-check-discard',
 ]);
 export const SKIP_REASONS = Object.freeze([
   'untrusted-author',
@@ -468,6 +498,24 @@ function validateInput(operation, input) {
       ],
     ],
     fingerprint: [['trustedTextPath', 'issueAuthor'], []],
+    'planning-check-record': [
+      [
+        'passId',
+        'issue',
+        'language',
+        'invocationPrefix',
+        'outcome',
+        ...(PLANNING_CHECK_OUTCOMES.includes(input?.outcome)
+          ? CHECK_OUTCOME_KEYS[input.outcome]
+          : []),
+      ],
+      [],
+    ],
+    'planning-check-read': [
+      ['passId', 'issue'],
+      ['planFile', 'blobOid'],
+    ],
+    'planning-check-discard': [['passId', 'issue', 'executionRoot', 'planFile', 'identity'], []],
   }[operation];
   if (!fields) invalid('unknown operation');
   exact(input, ['cwd', ...fields[0]], fields[1]);
@@ -584,6 +632,46 @@ function validateInput(operation, input) {
     requiredLogin(input.issueAuthor);
     text(input.trustedTextPath);
   }
+  if (operation.startsWith('planning-check-')) {
+    positive(input.issue);
+    if (input.planFile !== undefined) safePath(input.planFile);
+    if (input.blobOid !== undefined) match(input.blobOid, OBJECT_ID);
+    if (input.executionRoot !== undefined && !path.isAbsolute(text(input.executionRoot)))
+      invalid('executionRoot must be absolute');
+  }
+  if (operation === 'planning-check-record') {
+    enumeration(input.outcome, PLANNING_CHECK_OUTCOMES);
+    enumeration(input.language, REPORT_LANGUAGES);
+    enumeration(input.invocationPrefix, INVOCATION_PREFIXES);
+    if (input.outcome === 'named' && !issueQuoteValid(input.issueQuote))
+      invalid('issueQuote must be {source, text}, with commentId for a comment');
+    if (input.outcome === 'named' && !quoteTextValid(input.planQuote))
+      invalid('planQuote must be a bounded string');
+    if (input.outcome !== 'none') validateFinding(input.finding);
+  }
+  if (
+    operation === 'planning-check-read' &&
+    (input.planFile === undefined) !== (input.blobOid === undefined)
+  )
+    invalid('planFile and blobOid belong together');
+  if (operation === 'planning-check-discard') {
+    exact(input.identity, ['type', 'device', 'inode', 'links']);
+    enumeration(input.identity.type, ['file']);
+    enumeration(input.identity.links, [1]);
+    fileNumber(input.identity.device);
+    fileNumber(input.identity.inode);
+  }
+}
+// The keys an outcome of the planning check needs besides the common ones.
+const CHECK_OUTCOME_KEYS = Object.freeze({
+  none: ['executionRoot', 'planFile', 'blobOid'],
+  named: ['executionRoot', 'planFile', 'blobOid', 'issueQuote', 'planQuote', 'finding'],
+  found: ['finding'],
+});
+// A device or inode number, as a safe integer or, since both may exceed one, a decimal string.
+function fileNumber(value) {
+  if (typeof value === 'string') return BigInt(match(value, /^\d{1,20}$/));
+  return BigInt(nonNegative(value));
 }
 
 // Network and forge reads are refused while the mutation mutex is held.
@@ -625,6 +713,12 @@ async function contextFor(input, options) {
     runner: context.runner,
     now: () => Date.parse(context.now()),
     ...(options.claimDeps ?? {}),
+  };
+  // So does the writer of the local security report.
+  context.reportDeps = {
+    runner: context.runner,
+    now: () => Date.parse(context.now()),
+    ...(options.reportDeps ?? {}),
   };
   try {
     const top = await fs.realpath(await git(context, ['rev-parse', '--show-toplevel']));
@@ -883,6 +977,8 @@ async function readPass(context, passId, { lenient = false } = {}) {
         fail('UNSAFE_RUNTIME_STATE', 'pass record has invalid claims');
       }
   }
+  if (!planningChecksValid(pass.planningChecks))
+    fail('UNSAFE_RUNTIME_STATE', 'pass record has invalid planning checks');
   return pass;
 }
 async function writePass(context, pass) {
@@ -2667,6 +2763,201 @@ async function record(context, input, pass) {
   return outcome;
 }
 
+// ---------------------------------------------------------------------------------------------
+// The planning check
+
+// The open pass and its candidate for `issue`; only a finished collection makes an issue plannable.
+async function planningPass(context, passId, issue) {
+  const pass = await readPass(context, passId);
+  const candidate =
+    pass.collection?.status === 'collected' &&
+    pass.collection.result.eligible.find((entry) => entry.issue === issue);
+  if (!candidate) invalid('issue not authorized by this pass');
+  return { pass, candidate };
+}
+// The real path of `executionRoot` when Git lists it as the planning worktree of this pass, which
+// `issue-buddy` creates on the branch `issue-planning/<passId>`.
+async function planningRoot(context, passId, executionRoot) {
+  const refuse = () =>
+    fail('PLANNING_ROOT_REFUSED', 'executionRoot is not the planning worktree of this pass');
+  let root;
+  try {
+    root = await context.fs.realpath(executionRoot);
+  } catch {
+    refuse();
+  }
+  const listing = await git(context, ['worktree', 'list', '--porcelain', '-z']);
+  for (const block of listing.split('\0\0')) {
+    const lines = block.split('\0');
+    if (!lines.includes(`branch refs/heads/issue-planning/${passId}`)) continue;
+    const listed = lines.find((line) => line.startsWith('worktree '))?.slice('worktree '.length);
+    const real = await context.fs.realpath(listed ?? '').catch(() => null);
+    if (real === root && root !== context.root) return root;
+  }
+  return refuse();
+}
+// Whether `planFile` lies directly in the plan directory and is named as a plan of `issue`.
+function issuePlanPath(pass, issue, planFile) {
+  return (
+    path.posix.dirname(planFile) === pass.collection.planDir &&
+    Number(ISSUE_PLAN_FILENAME.exec(path.posix.basename(planFile))?.[1]) === issue
+  );
+}
+// The text of the plan at `planFile` in the planning worktree, whose bytes must have `blobOid`.
+async function checkedPlan(context, pass, input, root) {
+  const refuse = (reason) =>
+    fail('PLAN_MISMATCH', 'the plan in the planning worktree is not the checked one', { reason });
+  if (!issuePlanPath(pass, input.issue, input.planFile)) refuse('path');
+  const target = path.join(root, ...input.planFile.split('/'));
+  let handle;
+  try {
+    await assertDirectoryChain(root, path.dirname(target));
+    handle = await context.fs.open(
+      target,
+      fsConstants.O_RDONLY | O_NOFOLLOW | (fsConstants.O_NONBLOCK ?? 0),
+    );
+    const info = await handle.stat();
+    if (!info.isFile() || info.nlink !== 1) refuse('not-regular');
+    if (info.size > MAX_PLAN_BYTES) refuse('too-large');
+    const bytes = await handle.readFile();
+    const oid = createHash(input.blobOid.length === 40 ? 'sha1' : 'sha256')
+      .update(`blob ${bytes.length}\0`)
+      .update(bytes)
+      .digest('hex');
+    if (oid !== input.blobOid) refuse('blob');
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch (error) {
+    if (error instanceof IssueBuddyError) throw error;
+    return refuse('unreadable');
+  } finally {
+    await handle?.close();
+  }
+}
+// The trusted text of the pass's candidate, unchanged since the collection.
+async function collectedText(context, candidate) {
+  let value;
+  try {
+    value = await readJson(context, trustedPath(context, candidate.issue));
+    if (
+      value?.issue === candidate.issue &&
+      fingerprint(value, candidate.issueAuthor) === candidate.fingerprint
+    )
+      return value;
+  } catch (error) {
+    if (error instanceof IssueBuddyError && error.code === 'UNSAFE_RUNTIME_STATE') throw error;
+  }
+  return fail('TRUSTED_TEXT_CHANGED', 'the trusted text is missing or differs from the collection');
+}
+// `{state: 'clear'}` for a stored `none` or `named`, else the stop as `planning-check-read` returns
+// it, with two nulls when its report could not be written or its reference stored.
+async function recordPlanningCheck(context, input) {
+  const { passId, issue, outcome } = input;
+  const peek = await planningPass(context, passId, issue);
+  // The plan, the quotes and the worktree are proven before the mutex is taken.
+  if (outcome !== 'found' && !planningStopOf(peek.pass, issue)) {
+    const root = await planningRoot(context, passId, input.executionRoot);
+    const planText = await checkedPlan(context, peek.pass, input, root);
+    if (outcome === 'named') {
+      requireIssueQuote(input.issueQuote, await collectedText(context, peek.candidate));
+      requirePlanQuote(input.planQuote, planText);
+    }
+  }
+  const stop = await withMutationLock(context, async () => {
+    const { pass } = await planningPass(context, passId, issue);
+    await requireClaim(context, pass, issue);
+    const stored = planningStopOf(pass, issue);
+    if (stored) return stored;
+    const { outcomes, pendingVerdict } = pass.collection;
+    if (outcomes[issue] || pendingVerdict?.outcome?.issue === issue)
+      invalid('the issue already has a verdict');
+    const recordedAt = context.now();
+    pass.planningChecks = {
+      ...pass.planningChecks,
+      [issue]:
+        outcome === 'found'
+          ? { outcome, recordedAt, reportPath: null, findingId: null }
+          : { outcome, planFile: input.planFile, blobOid: input.blobOid, recordedAt },
+    };
+    await writePass(context, pass);
+    return planningStopOf(pass, issue);
+  });
+  if (!stop) return { state: 'clear' };
+  if (outcome !== 'found' || stop.reportPath !== null) return { state: 'stopped', ...stop };
+  return completeStop(context, input);
+}
+// Writes the local security report of a stored stop and stores its reference. The stop stands
+// whatever fails here, so a failure is a result without a reference and never an error.
+async function completeStop(context, input) {
+  const { passId, issue, language, invocationPrefix } = input;
+  const withoutReport = { state: 'stopped', reportPath: null, findingId: null };
+  try {
+    const report = await writeSecurityReport(
+      {
+        cwd: context.root,
+        owner: { workflow: 'issue-buddy' },
+        ...securityReportContent({
+          language,
+          invocationPrefix,
+          finding: validateFinding(input.finding),
+        }),
+      },
+      context.reportDeps,
+    );
+    if (report instanceof StateOutcome) return withoutReport;
+    return await withMutationLock(context, async () => {
+      const pass = await readPass(context, passId);
+      const entry = pass.planningChecks[issue];
+      if (entry.reportPath === null) {
+        entry.reportPath = report.reportPath;
+        entry.findingId = report.ids[0];
+        await writePass(context, pass);
+      }
+      return { state: 'stopped', ...planningStopOf(pass, issue) };
+    });
+  } catch {
+    return withoutReport;
+  }
+}
+// Deletes the plan of a stopped issue from the planning worktree while it is still the file its
+// creation identity names. An absent file is done.
+async function discardPlan(context, input) {
+  const { passId, issue, planFile, identity } = input;
+  const refuse = (reason) =>
+    fail('PLAN_DISCARD_REFUSED', 'the plan of the stopped issue was not deleted', { reason });
+  const { pass } = await planningPass(context, passId, issue);
+  if (!planningStopOf(pass, issue)) refuse('no-stop');
+  const root = await planningRoot(context, passId, input.executionRoot);
+  if (!issuePlanPath(pass, issue, planFile)) refuse('foreign');
+  const inWorktree = ['-C', root, '--literal-pathspecs'];
+  if (
+    (await git(context, [...inWorktree, 'ls-files', '--', planFile])) !== '' ||
+    (await git(context, [...inWorktree, 'ls-tree', '--name-only', 'HEAD', '--', planFile])) !== ''
+  )
+    refuse('tracked');
+  const target = path.join(root, ...planFile.split('/'));
+  const result = (alreadyAbsent) => ({ issue, discarded: true, alreadyAbsent });
+  let present;
+  try {
+    present = await assertDirectoryChain(root, path.dirname(target), { allowMissing: true });
+  } catch {
+    refuse('not-regular');
+  }
+  if (!present) return result(true);
+  let info;
+  try {
+    info = await context.fs.lstat(target, { bigint: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') return result(true);
+    throw error;
+  }
+  if (!info.isFile()) refuse('not-regular');
+  if (info.nlink !== 1n) refuse('linked');
+  if (info.dev !== fileNumber(identity.device) || info.ino !== fileNumber(identity.inode))
+    refuse('replaced');
+  await context.fs.unlink(target);
+  return result(false);
+}
+
 function uniqueEntries(entries, key) {
   const seen = new Set();
   for (const entry of entries) {
@@ -3060,7 +3351,13 @@ export async function executeOperation(operation, input = {}, options = {}) {
       if (!target.startsWith(path.join(context.directory, 'trusted') + path.sep))
         invalid('fingerprint path must be trusted runtime text');
       data = { fingerprint: fingerprint(await readJson(context, target), input.issueAuthor) };
-    } else if (operation === 'pass-collect') data = await collect(context, input);
+    } else if (operation === 'planning-check-record')
+      data = await recordPlanningCheck(context, input);
+    else if (operation === 'planning-check-read') {
+      const { pass } = await planningPass(context, input.passId, input.issue);
+      data = planningCheckState(pass, input.issue, input);
+    } else if (operation === 'planning-check-discard') data = await discardPlan(context, input);
+    else if (operation === 'pass-collect') data = await collect(context, input);
     else if (operation === 'pass-list') data = await listPasses(context);
     else if (operation === 'pass-report') {
       // Read-only peek outside the mutex: a forge read, if needed, happens before it is taken.
@@ -3080,6 +3377,10 @@ export async function executeOperation(operation, input = {}, options = {}) {
         if (operation === 'pass-prune') return prunePass(context, input);
         if (operation === 'trusted-prune') return pruneTrusted(context, input);
         const pass = await readPass(context, input.passId);
+        if (input.verdict !== 'failed' && planningStopOf(pass, input.issue))
+          fail('PLANNING_STOPPED', 'a stopped issue takes the verdict failed only', {
+            issue: input.issue,
+          });
         await reconcileVerdict(context, pass, operation, input);
         return record(context, input, pass);
       });
@@ -3089,13 +3390,14 @@ export async function executeOperation(operation, input = {}, options = {}) {
   }
 }
 export function errorEnvelope(operation, error) {
+  const known = error instanceof IssueBuddyError || error instanceof PlanningCheckError;
   return {
     ok: false,
     operation,
     error: {
-      code: error instanceof IssueBuddyError ? error.code : 'UNSAFE_RUNTIME_STATE',
-      message: error instanceof IssueBuddyError ? error.message : 'runtime state operation failed',
-      details: error instanceof IssueBuddyError ? error.details : {},
+      code: known ? error.code : 'UNSAFE_RUNTIME_STATE',
+      message: known ? error.message : 'runtime state operation failed',
+      details: known ? error.details : {},
     },
   };
 }

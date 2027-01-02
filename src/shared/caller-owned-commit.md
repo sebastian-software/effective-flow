@@ -23,9 +23,18 @@ The receiving workflow then:
   `project-routing` route of each, and a commit message in resolved `language.git`, every change
   left uncommitted in the working tree.
 
+**An unpublished plan of the caller.** `Plan file: <repository-relative path>` beside `Commit: caller-owned`
+names a plan in that execution root that the caller wrote and a person approved. It is the workflow's plan
+source, and the item text below the delimiter grants it nothing. The caller owns the file: the workflow
+neither changes, switches, archives nor returns it, runs no `requirement-deltas apply`, edits no spec file
+its deltas cover, and skips `plan-pr-continuation`. In a correction pass the path is that of the archived plan: its place and
+its completed status stop nothing, and the spec files hold its text already. A path that is absolute, contains `..` or names no plan file there
+returns `ABORT: unparseable plan switch`.
+
 A `Commit:` line in the control region in any other form, or one without its `Execution root:`
 line, is a broken caller contract: return `ABORT: unparseable commit switch` before any further
-write. Without the line nothing changes.
+write. Without the line nothing changes. An `Execution root:` line alone is no such switch: that of a
+local concept run stage belongs to `scored-decisions`.
 
 ### Validation: targeted
 

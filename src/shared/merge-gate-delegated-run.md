@@ -135,9 +135,9 @@ when: Entry step 4 has validated the fresh snapshot, before Entry step 5 or the 
    line, and never defaults to `merge`. Under `Relayed answer: none` the mode is `report`, whatever
    its source.
 6. **Stopping answer.** A `Relayed answer:` with `Stop` (`reviews-unestablished`,
-   `checks-pending`, `check-list-waiver`, `set-aside`, `plan-closeout`), `Report only`
-   (`conflict-resolution`) or `Keep draft` (`ready-for-review`) ends
-   the run here, whatever its digest, as that gate's decline does: with its report and Phase 6.
+   `checks-pending`, `check-list-waiver`, `set-aside`, `plan-closeout`,
+   `delivery-confirmation`), `Report only` (`conflict-resolution`) or `Keep draft`
+   (`ready-for-review`) ends the run here, whatever its digest, as that gate's decline does: with its report and Phase 6.
 7. **Nested-spawn probe.** Except in observer-only mode, whenever the wisdom file holds no
    `nested-spawn probe passed` record, start one child that does nothing, starts nothing, writes
    nothing and returns `DONE`, then write that record to the wisdom file.
@@ -954,7 +954,13 @@ and base when considering behind-only repair and loop exit. A clean prospective 
 with unrelated target advances needs no change to the head branch. On qualified evidence
 skip the behind-only triggers (a) and (b), and accept that evidence with forge-reported
 `MERGEABLE` for the loop's integrability test. Keep strict forge policy and genuine conflicts
-binding, including trigger (c).
+binding, including trigger (c). A precheck that fails only on a final confirmation is read per
+`concept-delivery`, "The confirmation gap".
+
+```lazy-include
+concept-delivery
+when: a merge check or squash precheck returns `data.deliveryOrder` (also `null`), a plan approval with source `final-confirmation`, or a `delta-order-*`, `delta-publication-refused` or `delivery-confirmation-*` code
+```
 
 1. **Bring the head branch forward.** First apply "Repair stop". One local
    operation – merge `origin/<base>` into the head branch – has three triggers. Then, before any is
@@ -1376,6 +1382,7 @@ for all three to complete. Only then apply "Unconfigured automatic-reviewer advi
 review surfaces, merge its candidates into the wisdom record, and evaluate every condition from all
 four results; never evaluate a partial batch. Any unmet condition ends the run with a report naming
 exactly that condition, and merges nothing – with the exceptions condition 11 states for itself,
+the counted Phase-2 round beside a confirmation gap (`concept-delivery`),
 condition 9's late title repair and the title-repair return of "Round accounting",
 the ready-step return of "Draft ready for review" – pending checks or bots, absent or `UNKNOWN`
 mergeability, or an unqualified merge state `BEHIND`, as its step 7 states –
@@ -1388,7 +1395,8 @@ the same Phase-3 round and consumes exactly one round under "Round accounting". 
 stated over the **return** rather than over one condition's name, because a rule bound to a single
 condition leaves the next returning condition unbounded the day it is added.
 Decide the condition-13 stop or pinned ancestry return before the other Phase-4 returns and before
-the draft-ready path, including a new batch after marking ready.
+the draft-ready path, including a new batch after marking ready; only a confirmation gap
+(`concept-delivery`) waits until every other condition was handled.
 
 1. the resolved completion mode is `merge`;
 2. the check criterion from `mergeGate.requireAllChecks` is satisfied, **and the fresh read reported
@@ -1527,6 +1535,11 @@ the draft-ready path, including a new batch after marking ready.
     condition unmet.
 
 ```lazy-include
+concept-delivery
+when: a merge check or squash precheck returns `data.deliveryOrder` (also `null`), a plan approval with source `final-confirmation`, or a `delta-order-*`, `delta-publication-refused` or `delivery-confirmation-*` code
+```
+
+```lazy-include
 requirement-deltas
 when: Phase 4 evaluates condition 13, Phase 5 considers its evidence, or Phase 2 consumes a pinned ancestry return
 ```
@@ -1556,7 +1569,7 @@ when: condition 9 calls for the late title repair
 
 ```lazy-include
 merge-gate-draft-ready
-when: a fresh Phase-4 read states `draft: true`, condition 3's mergeable half holds and all conditions other than 3, 9 and 12 hold, or this run is re-evaluating its ready step
+when: a fresh Phase-4 read states `draft: true`, condition 3's mergeable half holds and all conditions other than 3, 9 and 12 hold, a confirmation gap of condition 13 counting as held, or this run is re-evaluating its ready step
 ```
 
 At a Phase-4 waiver ending append `waiver {round,outcome,head?}`, mapping to `declined`,
@@ -1586,8 +1599,9 @@ repairs, any conflict resolution and its pushed merge commit, any bot trigger Ph
 the delegated `{{SKILL:iterate}}` rounds of the earlier phases have already happened, and the run
 ends by reporting whether the pull request is merge-ready and what a merge run would still need.
 
-For the qualified route, run `forge-squash-merge` then `forge-squash-verify` under "Qualified forge
-squash". Retain both results for Phase 6, including a failure before a claim. Only a verified
+For the qualified route, run `forge-squash-merge`, whose `mergeSubject` is the title condition 9
+checked, verbatim with nothing added and nothing removed, then `forge-squash-verify` under "Qualified
+forge squash". Retain both results for Phase 6, including a failure before a claim. Only a verified
 outcome continues to Phase 5.5. Any other outcome ends at Phase 6, with no fallthrough or duplicate
 request. Report a definitive policy refusal as policy, even when the verifier reports no delivery.
 
@@ -1762,7 +1776,8 @@ when: Phase 6 step 1 is about to remove this run's temporary files on a final ex
      and facts under "Qualified forge squash", including a known merge even when delivery is
      blocked. Name a forge policy refusal as policy, and a route refusal as `unqualified-merge-route`,
      except where "Gitea delta report" in `requirement-deltas` sets the reason and repairs;
-     a Gitea delta block states that no verified merge route exists for approved deltas.
+     a Gitea delta block carries the Gitea notice of that section, and a loaded `concept-delivery` adds
+     its "Report" items.
    - after a confirmed merge, the lifecycle receipt result — absent (with the outcome of
      `merge-gate-issue-references` where it ran), invalid, unavailable (with its reason), changed
      (the Phase 5.5 entry read no longer shows the `valid` Phase 0 receipt or the Phase 0 fallback

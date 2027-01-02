@@ -50,6 +50,7 @@ import { executeOperation as autopilotOperation } from '../src/scripts/autopilot
 import { executeOperation as stateOperation } from '../src/scripts/effective-flow-state-core.mjs';
 import { main } from '../src/scripts/overview.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
+import { CONCEPT, CONCEPT_FILE, OBSERVER, createWorld } from './support/concept-run-fixtures.mjs';
 
 // An empty HOME keeps the developer's Git configuration out of every fixture command.
 const ISOLATED_HOME = realpathSync(mkdtempSync(join(tmpdir(), 'effective-flow-overview-home-')));
@@ -2486,4 +2487,275 @@ test('collect recognizes abbreviated, verb-led and primary-source package owners
   const data = await collectOk(repository({ files }), { kind: 'concept', reference: 'big-idea' });
   assert.equal(data.subject.concept.plannedPackages, 3);
   assert.equal(data.subject.concept.unplannedPackage, 4);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Concept runs
+
+const CONCEPT_RUN_INPUT = { baseBranch: 'integration' };
+
+const conceptRunItem = (conceptRun, extra = {}) => ({
+  concept: { path: CONCEPT_PATH, workPackages: 3, unplannedPackage: 2 },
+  conceptRun: { status: 'open', unfinished: true, ...conceptRun },
+  ...extra,
+});
+
+// Invariant: `collect` shows a real concept run with the package states of its record and with the
+// step `run-next` returns, writes nothing, and seeds the run for its concept, its pull request and the
+// project alike.
+test('collect maps a real concept run with its packages, next step, pull request and age', async (t) => {
+  const world = await createWorld(t);
+  await world.openRun();
+  await world.plannedPackage(1);
+  world.editRecord((record) => {
+    record.pullRequest = 7;
+    record.packages[2].state = 'blocked';
+    record.packages[2].blocker = { kind: 'plan-rejected', summary: 'Needs a person.' };
+  });
+  world.clock += 90 * 60_000;
+  const before = world.snapshot();
+  const view = (subject) =>
+    collectOk(world.repo, subject, CONCEPT_RUN_INPUT, { now: () => world.clock });
+  const data = await view({ kind: 'none' });
+  assert.deepEqual(world.snapshot(), before);
+  assert.deepEqual(data.markers.conceptRuns, {
+    state: 'ok',
+    runs: [
+      {
+        runId: world.conceptRunId,
+        state: 'valid',
+        status: 'open',
+        concept: CONCEPT,
+        path: CONCEPT_FILE,
+        observer: OBSERVER,
+        ageMinutes: 90,
+        pr: 7,
+        continuedBy: null,
+        securityStop: false,
+        packages: [
+          { package: 1, state: 'planned' },
+          { package: 2, state: 'open' },
+          { package: 3, state: 'blocked' },
+          { package: 4, state: 'open' },
+        ],
+        running: [],
+        skipped: [],
+        queued: [],
+        next: { action: 'implement', package: 1, reason: null },
+      },
+    ],
+  });
+  assert.equal((await world.next()).action, 'implement');
+  const facts = {
+    status: 'open',
+    unfinished: true,
+    action: 'implement',
+    observer: OBSERVER,
+    pr: 7,
+  };
+  for (const subject of [
+    { kind: 'none' },
+    { kind: 'concept', reference: CONCEPT },
+    { kind: 'ref', refKind: 'pr', number: 7 },
+  ]) {
+    const seed = (await view(subject)).nextStepSeed;
+    const item = seed.items.find((entry) => entry.concept?.path === CONCEPT_FILE);
+    assert.deepEqual(item?.conceptRun, facts, subject.kind);
+    const result = await executeOperation('next-step', seed);
+    assert.equal(result.ok, true, JSON.stringify(result.error));
+    assert.equal(result.data.primary.fact.code, 'concept-run-open');
+  }
+  const foreign = await view({ kind: 'ref', refKind: 'pr', number: 8 });
+  assert.equal(foreign.nextStepSeed.items[0].conceptRun, undefined);
+});
+
+// Invariant: the running packages come from the open dispatches, so all of them show beside every next
+// step, and `next` is always the step `run-next` returns.
+test('collect names every running package beside each next step', async (t) => {
+  const world = await createWorld(t);
+  const view = async () => {
+    const data = await collectOk(world.repo, { kind: 'none' }, CONCEPT_RUN_INPUT);
+    const [{ running, queued, next }] = data.markers.conceptRuns.runs;
+    const { action, package: number = null } = await world.next();
+    assert.deepEqual([next.action, next.package], [action, number]);
+    const [item] = data.nextStepSeed.items;
+    assert.equal(item.conceptRun.action, action);
+    const result = await executeOperation('next-step', data.nextStepSeed);
+    assert.equal(result.ok, true, JSON.stringify(result.error));
+    return { running, queued, action };
+  };
+  await world.openRun();
+  await world.plannedPackage(1);
+  await world.plannedPackage(3);
+  assert.deepEqual(await view(), { running: [], queued: [], action: 'check-independence' });
+  await world.judge(1);
+  await world.startImplementation(1);
+  const implementing = { package: 1, stage: 'implement' };
+  const queued = [{ package: 3, waitsFor: [1] }];
+  assert.deepEqual(await view(), { running: [implementing], queued, action: 'wait' });
+  world.editRecord((record) => {
+    record.packages[3].dependencies = [];
+  });
+  assert.deepEqual(await view(), { running: [implementing], queued, action: 'plan' });
+  const thread = await world.planThread(4);
+  const running = [implementing, { package: 4, stage: 'plan' }];
+  assert.deepEqual(await view(), { running, queued, action: 'collect' });
+  await world.ok(world.collect(thread));
+  assert.deepEqual((await view()).action, 'approve');
+  await world.ok(world.observe('close'));
+  const closed = await collectOk(world.repo, { kind: 'none' }, CONCEPT_RUN_INPUT);
+  assert.deepEqual(closed.markers.conceptRuns.runs[0].running, []);
+});
+
+// Invariant: a security stop is shown as a flag only. Neither the package, the report reference nor the
+// stop itself reaches the seed, so `next-step` and the HTML card, which can be shared, say nothing.
+test('a security stop of a concept run stays out of the seed and out of the finding', async (t) => {
+  const world = await createWorld(t);
+  await world.openRun();
+  const localOnly = {
+    reportPath: '.effective-flow/review/MARKER-report.md',
+    findingId: 'MARKER-1',
+  };
+  await world.ok(world.observe('security-stop', { package: 2, localOnly }));
+  const data = await collectOk(world.repo, { kind: 'none' }, CONCEPT_RUN_INPUT);
+  const [run] = data.markers.conceptRuns.runs;
+  assert.equal(run.securityStop, true);
+  assert.deepEqual(run.next, { action: 'finish-security-stop', package: null, reason: null });
+  assert.doesNotMatch(JSON.stringify(data), /MARKER/);
+  assert.doesNotMatch(JSON.stringify(data.nextStepSeed), /security/);
+  const result = await executeOperation('next-step', data.nextStepSeed);
+  assert.equal(result.data.primary.tool, 'autopilot');
+  assert.doesNotMatch(JSON.stringify(result.data), /security/);
+  const activity = [{ kind: 'concept-run', path: CONCEPT_FILE, runStep: 'finish-security-stop' }];
+  const card = await executeOperation('render-html', cardModel(world.repo, { activity }));
+  assert.equal(card.error?.code, 'INVALID_INPUT');
+});
+
+// Invariant: an unreadable record is one invalid entry without an item, like an unreadable ledger, and
+// an opening that broke off still holds its concept.
+test('collect degrades an unreadable concept run and shows a broken-off opening', async (t) => {
+  const world = await createWorld(t);
+  await world.openRun();
+  const record = readFileSync(world.recordPath(), 'utf8');
+  writeFileSync(world.recordPath(), '{');
+  const damaged = await collectOk(world.repo, { kind: 'none' }, CONCEPT_RUN_INPUT);
+  const [run] = damaged.markers.conceptRuns.runs;
+  assert.deepEqual([run.state, run.status, run.path, run.next], ['invalid', null, null, null]);
+  assert.deepEqual(run.packages, []);
+  assert.deepEqual(damaged.nextStepSeed.items, []);
+  rmSync(world.recordPath());
+  const broken = await collectOk(world.repo, { kind: 'none' }, CONCEPT_RUN_INPUT);
+  assert.equal(broken.markers.conceptRuns.runs[0].state, 'unfinished');
+  const result = await executeOperation('next-step', broken.nextStepSeed);
+  assert.equal(result.data.primary.fact.code, 'concept-run-paused');
+  assert.deepEqual(result.data.primary.args.path, CONCEPT_FILE);
+  writeFileSync(world.recordPath(), record);
+});
+
+// Invariant: an open concept run holds its concept. Its observer leads and a new start is the
+// alternative; no row offers parallel planning, a repair round or a merge meanwhile.
+test('next-step row 1: an open concept run names its observer or its new start', () => {
+  const working = conceptRunItem({ action: 'wait', observer: 'thread-o' });
+  const led = next([{ ...working, pr: pr({ checks: 'failing' }) }], { subjectKind: 'concept' });
+  assert.equal(led.primary.action, 'watch-session');
+  assert.equal(led.primary.args.threadId, 'thread-o');
+  assert.deepEqual(describeStep(led.alternative), {
+    row: 1,
+    tool: 'autopilot',
+    action: 'run-tool',
+    code: 'concept-run-open',
+  });
+  assert.equal(led.alternative.args.path, CONCEPT_PATH);
+  assert.equal(led.stage, 'in-review');
+  for (const run of [{ action: 'paused', observer: 'thread-o' }, { observer: 'thread-o' }]) {
+    const result = next([conceptRunItem(run)], { subjectKind: 'concept' });
+    assert.deepEqual(
+      [result.primary.tool, result.primary.fact.code, result.alternative],
+      ['autopilot', 'concept-run-paused', null],
+    );
+  }
+  // The observer's own active session needs no other key.
+  const sessions = [session({ threadId: 'thread-o', via: 'none' })];
+  const active = next([{ ...working, sessions }], { subjectKind: 'concept' });
+  assert.deepEqual(
+    [active.primary.fact.code, active.primary.fact.via, active.alternative],
+    ['session-active', null, null],
+  );
+});
+
+// Invariant: a closed run with unfinished packages goes on by a new start while its pull request is
+// neither merged nor closed; nobody plans a package whose plan lies on the integration branch.
+test('next-step: a closed concept run continues before its pull request ends', () => {
+  const step = (run, pullRequest) => {
+    const item = conceptRunItem({ status: 'closed', pr: 959, ...run });
+    const extra = pullRequest === undefined ? {} : { pr: pr(pullRequest) };
+    const { primary, alternative } = next([{ ...item, ...extra }], { subjectKind: 'concept' });
+    return [primary, alternative].map((found) => found && [found.tool, found.fact.code]);
+  };
+  const resume = ['autopilot', 'concept-run-unfinished'];
+  const plan = ['plan', 'concept-unplanned-package'];
+  assert.deepEqual(step({}), [resume, null]);
+  assert.deepEqual(step({}, { draft: true }), [resume, ['merge-gate', 'pr-draft']]);
+  assert.deepEqual(step({}, { checks: 'failing' }), [['iterate', 'checks-failing'], resume]);
+  assert.deepEqual(step({}, { state: 'merged' }), [plan, null]);
+  assert.deepEqual(step({}, { state: 'closed' }), [plan, null]);
+  assert.deepEqual(step({ unfinished: false }), [['merge-gate', 'pr-status-unknown'], null]);
+  assert.deepEqual(step({ unfinished: false }, { draft: true }), [
+    ['merge-gate', 'pr-draft'],
+    null,
+  ]);
+});
+
+test('render-html shows a concept run with its packages, next step, pull request and age', async () => {
+  const root = repository({ files: { [CONCEPT_PATH]: conceptText() } });
+  const overrides = {
+    subject: { kind: 'concept', path: CONCEPT_PATH },
+    activity: [
+      {
+        kind: 'concept-run',
+        path: CONCEPT_PATH,
+        status: 'open',
+        number: 7,
+        minutesSinceActivity: 90,
+        packages: { done: 1, blocked: 1, paused: 0, total: 4 },
+        runStep: 'implement',
+      },
+    ],
+    next: {
+      primary: {
+        row: 1,
+        action: 'run-tool',
+        tool: 'autopilot',
+        args: { path: CONCEPT_PATH },
+        fact: { code: 'concept-run-paused' },
+      },
+    },
+  };
+  const render = async (language, row = {}) => {
+    const activity = [{ ...overrides.activity[0], ...row }];
+    const model = cardModel(root, { ...overrides, activity, language, surface: 'dollar' });
+    const rendered = await executeOperation('render-html', model);
+    assert.equal(rendered.ok, true, JSON.stringify(rendered.error));
+    return rendered.data.html;
+  };
+  const english = await render('en');
+  assert.ok(
+    english.includes(
+      `Concept run ${CONCEPT_PATH} · open · 1/4 packages done · 1 blocked · next: implement · #7 · started 1h ago`,
+    ),
+    english,
+  );
+  assert.ok(english.includes(`$effective-flow autopilot ${CONCEPT_PATH}`));
+  assert.match(await render('de'), /als Nächstes: umsetzen · #7 · gestartet vor 1h/);
+  const packages = { done: 1, running: 2, blocked: 0, paused: 0, total: 4 };
+  for (const [runStep, en, de] of [
+    ['collect', 'collect a thread', 'Thread einsammeln'],
+    ['check-independence', 'check independence', 'Unabhängigkeit prüfen'],
+    ['recheck-plan', 'check a waiting plan again', 'wartenden Plan erneut prüfen'],
+    ['continue-stage', 'continue the open stage', 'offenen Schritt fortsetzen'],
+  ]) {
+    const row = { packages, runStep };
+    assert.ok((await render('en', row)).includes(`1/4 packages done · 2 running · next: ${en} ·`));
+    assert.ok((await render('de', row)).includes(`· 2 laufen · als Nächstes: ${de} ·`));
+  }
 });

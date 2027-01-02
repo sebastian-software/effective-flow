@@ -1625,3 +1625,57 @@ test('the acceptance-lens spawn site resolves to the deep acceptance-reviewer an
     1,
   );
 });
+
+// Invariant: the separate reviewer of a concept package's plan is a deep, read-only leaf that never
+// moves down, and both call sites reach it through its one marker.
+test('the check against the concept is one deep site that never moves down', () => {
+  const site = spawnSites().find((entry) => entry.id === 'concept-plan-check/review');
+  assert.ok(site, 'missing spawn site concept-plan-check/review');
+  assert.deepEqual(
+    site.clauses.map(({ tier }) => tier),
+    ['deep'],
+  );
+  assert.equal(site.downAllowed, false);
+  assert.match(
+    readSource('shared/concept-plan-check.md'),
+    /start one new read-only sub-agent[\s\S]{0,700}<!-- spawn-site:concept-plan-check\/review -->/,
+  );
+});
+
+// Invariant: what lets two packages run beside each other, or a waiting plan go on, is judged by one fresh
+// deep reviewer per check that never moves down.
+test('both reviewers of parallel packages are deep and never move down', () => {
+  const fragment = readSource('shared/autopilot-concept-parallel.md');
+  assert.match(fragment, /Each reviewer is a new one, never resumed/);
+  for (const id of [
+    'autopilot-concept-parallel/independence',
+    'autopilot-concept-parallel/recheck',
+  ]) {
+    const site = spawnSites().find((entry) => entry.id === id);
+    assert.ok(site, `missing spawn site ${id}`);
+    assert.deepEqual(
+      site.clauses.map(({ tier }) => tier),
+      ['deep'],
+    );
+    assert.equal(site.downAllowed, false);
+    assert.equal(fragment.split(`<!-- spawn-site:${id} -->`).length, 2);
+    assert.match(
+      fragment,
+      new RegExp(`Start one new read-only sub-agent[\\s\\S]{0,700}<!-- spawn-site:${id} -->`),
+    );
+  }
+});
+
+// Invariant: the weakness check of an issue plan is as deep on the flat route as on the native one,
+// and neither site moves down.
+test('both sites of the weakness check of an issue plan are deep and never move down', () => {
+  for (const id of ['issue-weakness-check/review', 'issue-buddy-flat-planning/weakness-check']) {
+    const site = spawnSites().find((entry) => entry.id === id);
+    assert.ok(site, `missing spawn site ${id}`);
+    assert.deepEqual(
+      site.clauses.map(({ tier }) => tier),
+      ['deep'],
+    );
+    assert.equal(site.downAllowed, false);
+  }
+});

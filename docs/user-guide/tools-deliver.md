@@ -703,6 +703,30 @@ the run may merge at the end or only report merge-readiness, then drives an orde
    both no requirement-delta change and proven System-State absence. Local delivery checks the
    exact candidate and updates the target only if it still points to the checked commit. [Merge guarantee](../adr/merging-requirement-deltas-in-the-delivery-branch.md)
 
+   **Final confirmation of a concept run.** A concept run implements the work packages of one
+   approved concept file in one pull request;
+   [`autopilot <concept-file>`](tools-automation.md#concept-runs) opens it. In that pull request several plans may change the same requirement; the
+   delivery order file lists them in the order the check applies them. The gate then asks
+   `delivery-confirmation` with `Confirm` or `Stop`. It asks last, when this confirmation is the only
+   thing missing: before it marks a draft ready, or, on a pull request that is already ready, when
+   every other merge condition holds. It first shows the pull request, target and head, each plan in
+   order with its requirement changes and the state of its observer approval (the run's own approval,
+   not yours; the plan of a [decision you changed](tools-automation.md#changing-a-decision) shows your
+   approval and the decision ID instead), the combined change per requirement, whether a run is still open and a short digest.
+   `Confirm` records your approval of all these plans for exactly this head; any later commit needs a
+   new confirmation. `Stop` writes nothing and ends the run. Before asking, the gate may merge the
+   base into a branch that the forge requires to be up to date. If someone withdraws approval by
+   comment after you confirmed, the merge stays blocked: settle the objection, and after a new commit
+   `merge-gate` asks again and shows the withdrawal. If such a branch falls behind after you
+   confirmed, merge the base into it, run `merge-gate` again and confirm the new head.
+
+   The confirmation works only on the machine that holds the run, and only for a squash merge on
+   GitHub outside hidden mode. A non-interactive or `report` run does not ask and names the missing
+   confirmation. On Gitea no confirmation is offered: approved requirement changes have no verified
+   merge route there, so you merge by hand and the merge stays unverified. `iterate` without a pull
+   request and local delivery refuse a branch whose delivery order file changed. The full rules are
+   in [`concept-delivery`](../../src/shared/concept-delivery.md).
+
    **Declared no-CI policy.** A repository that intentionally runs no CI can record
    `mergeGate.noCiPolicy.bases` (exact base branch names) in its setup, and `setup` writes it only
    on your explicit choice. For a pull request into a listed base whose fresh status read reports
@@ -800,7 +824,7 @@ translated: your session asks you to restate it or stops, and if you insist, run
 your session. Before the gate starts, your session asks about an invalid
 [squash title](#the-squash-title), if there is one, and then, without a "do not merge" restriction,
 for the merge completion mode. Keeping an invalid title counts as "do not merge". Every later question – a waiver for a missing check list, a conflict resolution, a
-finding it set aside, an issue transition – comes back through your session with what each answer
+finding it set aside, a final confirmation, an issue transition – comes back through your session with what each answer
 does, and the run then continues with your answer, or ends with its report when you stop it. A host that cannot start a nested sub-agent runs the gate inline and says so once.
 
 **Waiting on T3 Code:** On T3 Code the gate links the resolved pull request to the thread and leaves

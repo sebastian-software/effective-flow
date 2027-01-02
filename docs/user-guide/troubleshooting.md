@@ -212,6 +212,7 @@ conflict between an open pull request's head branch and its base, and
 its delivery branch and the base before it opens the draft pull request and publishes the draft
 unchanged if that attempt fails. Both resolve in a delegated worker whose result is verified before
 anything is committed. `mergeGate.conflictResolution: off` switches both off.
+A [concept run](tools-automation.md#concept-runs) makes the same single attempt at its end.
 
 ## Worktree provisioning stopped: location conflict
 
@@ -524,6 +525,134 @@ The workflow verifies the retained inputs before repeating the interrupted gate 
 window. If it cannot prove the inputs are unchanged, it revalidates or stops for reconciliation
 instead of trusting earlier results. Pull request text carries only
 `not executed (capacity); attempts: <n>`; commands and paths stay in the local report.
+
+A long gate that the top-level session started in the background and the environment refused to
+start is retried the same way. Where the tool has no waiting-for-capacity stop (`fix`, `docs`,
+`review`, `maintain`), the gate then counts as not run and is reported as `not executed (capacity)`.
+
+In a [concept run](tools-automation.md#concept-runs), the end of the window first starts a capacity hold: the
+thread or session keeps its run open and makes one attempt every 30 minutes, for at most 12 hours (no
+hold with a budget of `0`, and none in a local run on Codex, which pauses the package until your next
+start). If capacity is still missing, the work is kept, no pull request is opened and the report says
+that capacity was missing, which is not a blocker. `fix` and `docs` offer no automatic re-entry here;
+they name the kept work.
+
+## A concept run does not start
+
+The start of [`autopilot <concept-file>`](tools-automation.md#concept-runs) writes nothing until
+every check passed. The refusal names the reason:
+
+| Refusal                                                      | Fix                                                                                                            |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `run-approval-missing` or `concept-changed`                  | Run `/effective-flow review <concept-file>` and answer **Approve for an unattended run**.                      |
+| Another concept or work-package problem                      | Fix what it names with `/effective-flow review <concept-file>`, then approve again.                            |
+| `hidden-mode`, `visibility-invalid`, `delivery-base-invalid` | Correct the named setting with `/effective-flow setup`.                                                        |
+| Another host or an unsupported runtime mode                  | Start it on T3 Code in a new thread with `full-access`, or in Claude Code or Codex in the mode named below.    |
+| Thread not opened by a person, or another repository         | Open a thread yourself in this repository's T3 project and run the command there.                              |
+| `inside-t3-code`                                             | Start a new T3 Code thread with `full-access`, or a terminal outside T3 Code.                                  |
+| `session-headless`                                           | Start an interactive Claude Code or Codex session; `claude -p` cannot run a concept.                           |
+| `session-id-missing`                                         | Update Claude Code or Codex and start it again; it did not set its session ID.                                 |
+| `runtime-mode-unsupported` in a local session                | `claude --permission-mode bypassPermissions` or `codex --ask-for-approval never --sandbox danger-full-access`. |
+| A host mismatch on a restart                                 | Continue an open run on the host the message names.                                                            |
+| A foreign branch                                             | Delete or rename `<delivery.branchPrefix>/concept/<name>`, locally and on `origin`. Check its content first.   |
+| `concept-claimed`                                            | A run of this concept already exists. The command takes it over only when its old observer no longer works.    |
+| A content finding in the concept                             | Remove what the named finding points to, approve the new file and start again.                                 |
+
+## A concept run stopped or does not move
+
+The points about threads and waiters apply to T3 Code. For a run in Claude Code or Codex without T3
+Code:
+
+- **It stands still.** The session may wait at a permission prompt; answer it. Otherwise send any
+  message, or run `/effective-flow autopilot <concept-file>` again.
+- **The start asks whether an old session has ended.** Confirm only if that session is closed; see
+  [Restarting a local run](tools-automation.md#restarting-a-local-run).
+- **A worktree stayed.** The final message names it with its reason, and after a security stop
+  [`/effective-flow cleanup`](tools-setup.md#effective-flow-cleanup) does; remove it with
+  `git worktree remove <path>` after checking it.
+
+The other points:
+
+- **Nothing happens, on Codex.** The observer waits for a background waiter. If that waiter is lost,
+  for example through a host restart, nothing wakes the observer. The same happens in the rare case that a
+  background command ends in the last seconds of the turn that started it. Send any message to the observer
+  thread, or run `/effective-flow autopilot <concept-file>` again. Only the command also releases
+  blocked and paused packages.
+- **You settled or archived a working package thread.** This ends its background command. On Codex and
+  Claude the observer notices it within about an hour, or when you start the command again, and sends
+  the thread one message so that it continues. To end a run, stop it in the observer's thread.
+- **"The run is open and stopped".** A forge, remote or T3 could not be reached, or a step failed.
+  Nothing is lost and no package is blocked by that. Fix the cause named in the message and run the
+  same command again. Package threads that still work are left alone and named; the next start
+  collects them.
+- **A package is planned but not implemented.** It may wait for another package that the
+  [independence check](tools-automation.md#packages-at-the-same-time) found affected or unclear, or
+  for one that is implemented alone after a missed overlap. `overview` shows what it waits for. No
+  action is needed.
+- **A package is planned or implemented a second time.** Another package was delivered meanwhile: its
+  plan no longer fitted, or its integration failed beside that delivery (a missed overlap, named in
+  the report). A second failed integration blocks the package.
+- **`RUN_STALLED`.** Planned packages wait although nothing they wait for can go on. The run stops
+  rather than ending with them; start the same command again, and report it if it repeats.
+- **A push or pull-request step is refused.** A thread holds a security finding that was not
+  collected yet (`FINDING_UNCOLLECTED`) or a started thread's state cannot be read
+  (`THREAD_STATE_UNREADABLE`). The observer settles the first by itself; for the second it stops
+  the run when it cannot prove that the thread ended. End that thread in T3 Code, then start again.
+- **Local branches `<integration branch>-plan-<N>-<12 hex>`.** Each planning thread starts from one,
+  at the commit its plan is written on. Once that planning has a result, the run deletes the branch at
+  its next planning start or plan commit, or when it opens or releases the integration worktree. A
+  branch that is checked out or was moved is kept, so delete it yourself if it stays.
+- **`START_BRANCH_CONFLICT`.** A branch of that name already exists at another commit. Check its
+  content, delete or rename it, and start again.
+- **A takeover is refused.** The old observer thread still works or has a waiter running. Stop that
+  thread, then start again.
+- **A start names a thread that works, or removed or renumbered packages.** Wait for that thread to
+  end or stop it; restore finished packages in the concept under their old numbers and titles, approve
+  the file again and restart.
+- **A branch is in use.** The message names the checkout holding the integration branch; free it
+  (switch that checkout to another branch or remove the worktree) and start again.
+- **The remote branch was rewritten or deleted.** The run overwrites nothing and names the finished
+  packages the remote no longer holds. Restore the branch on `origin` and start again.
+- **The pull request was merged or closed.** The run ends there; further work needs a new concept or
+  plan.
+- **A security stop.** See [Security stop](tools-automation.md#security-stop).
+- **A follow-up plan's approval is missing or withdrawn.** The message names the plan and the decision.
+  Approve exactly that plan again with `/effective-flow review <archived plan path>`, in an interactive
+  session on the machine of the run and in a checkout that holds the plan (see
+  [the steps](tools-automation.md#when-the-change-affects-a-requirement)), then start
+  the run again. Editing a comment on the pull request after your approval can also require this. If the
+  forge cannot say who withdrew or what they may do, the run reports that the forge could not be read.
+
+## `iterate` stops on the pull request of a concept run
+
+[`iterate`](tools-automation.md#changing-a-decision) checks every such pull request before it changes
+anything ([which ones](tools-automation.md#when-iterate-stops-on-such-a-pull-request)). A stop before the
+round changes nothing. The last three rows can also come up later, when files or local commits exist
+already.
+
+| Stop                                                            | Way out                                                                                                                                                                |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The pull request has requirement changes; no run record here    | Run `iterate` on the machine that ran the concept.                                                                                                                     |
+| The run's checkout holds the branch                             | Pause or end the run, then call `iterate` again. A run that is open but has no checkout on the branch is only reported.                                                |
+| The local branch has commits that `iterate` did not make        | Push them yourself or move them to another branch. A new start of the run can discard them.                                                                            |
+| Its own unpushed commits, and the branch is behind              | The branch diverged; settle it by hand. A branch that is only behind is updated as usual.                                                                              |
+| An earlier call still owns the worktree with its commits        | Say that the earlier call ended, or resume it. `iterate` asks only when you run it yourself.                                                                           |
+| Unpushed commits that can never be pushed                       | `iterate` asks whether to add a commit that takes the change back. A commit with blocked text has to stay.                                                             |
+| A follow-up plan's approval is missing or withdrawn             | Approve it again with `/effective-flow review <archived plan path>`; while it is unpushed, `iterate` can also take the change back.                                    |
+| A commit would change a requirement that no approved plan names | Nothing is committed, but the refused files stay changed in the checkout. Clean them up first; then call `iterate` with the decision ID so it writes a follow-up plan. |
+
+Unpushed commits of an earlier `iterate` call, for example after a refused push, are continued by the
+next call: it checks them again and pushes them. A call that `merge-gate` made with a restricted scope
+does not do this; call `iterate` yourself.
+
+## Planning an issue ended without a publishable plan
+
+Issue Buddy, or `autopilot` on an issue, records the issue as `failed` with `PLANNING_FAILED`. When
+the final message names a security report and finding ID, this was a
+[security stop](tools-understand.md#security-stop-for-an-issue): fix the weakness first, for example
+with `/effective-flow apply <report path>`, then plan the issue again. An unchanged issue is eligible
+once more after its first `failed`; after the second, change its text. A
+[concept run](tools-automation.md#security-stop) handles a security stop differently.
 
 ## DALO reports an ambiguous `effective-flow` slot
 

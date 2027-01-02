@@ -42,6 +42,8 @@ import {
   errorEnvelope,
   executeOperation,
   exitCodeFor,
+  citedMatcher,
+  compileCitedPattern,
   extractCitedTokens,
   hasClosingKeyword,
   normalizeCitedToken,
@@ -60,6 +62,7 @@ import {
 import { forwardTermination, main } from '../src/scripts/plan-publication.mjs';
 import { inspectPlanPrMarker, redact } from '../src/scripts/remote-tracker-core.mjs';
 import { SKIP_UNLESS_READ_DENIED } from './support/permission-probe.mjs';
+import { passedPlanningCheck } from './support/planning-check-fixtures.mjs';
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CLI = fileURLToPath(new URL('../src/scripts/plan-publication.mjs', import.meta.url));
@@ -1215,6 +1218,32 @@ test('scan: the closed schema refuses unknown keys, missing keys and a bad runSt
   assert.equal((await run('scan', [])).error.code, 'INVALID_INPUT');
 });
 
+test('scan: a concept file or a report is judged alone by the same classes', async (t) => {
+  const cwd = tempDirectory(t);
+  const secret = `token ghp_${'a'.repeat(36)}`;
+  write(cwd, 'docs/concept/concept.md', `# Concept\n\n${secret}\n`);
+  const conceptFile = 'docs/concept/concept.md';
+  const concept = await run('scan', { cwd, runState: 'unattended', conceptFile });
+  assert.equal(concept.ok, true, JSON.stringify(concept.error));
+  assert.equal(concept.data.conceptFile, conceptFile);
+  assert.deepEqual(concept.data.blocking, ['provider-token:concept:3']);
+  const report = await run('scan', { cwd, runState: 'unattended', report: `Fine\n${secret}` });
+  assert.deepEqual(report.data.blocking, ['provider-token:report:2']);
+  assert.equal(JSON.stringify([concept, report]).includes('ghp_'), false);
+  for (const extra of [
+    { conceptFile, report: 'x' },
+    { conceptFile, planFile: conceptFile },
+    { report: 'x', title: 'docs: x' },
+    { report: 'x'.repeat(65_537) },
+    { conceptFile: '../concept.md' },
+  ]) {
+    assert.equal((await run('scan', { cwd, runState: 'unattended', ...extra })).ok, false);
+  }
+  symlinkSync(join(cwd, conceptFile), join(cwd, 'linked.md'));
+  const linked = await run('scan', { cwd, runState: 'unattended', conceptFile: 'linked.md' });
+  assert.equal(linked.error.code, 'UNSAFE_PATH');
+});
+
 test('scan: the plan must be a regular Markdown file physically inside cwd', async (t) => {
   const cwd = tempDirectory(t);
   const outside = tempDirectory(t);
@@ -1287,8 +1316,10 @@ const KEYWORDS = [
 ];
 const REFERENCES = ['#12', 'owner/repo#12', 'https://github.com/owner/repo/issues/12'];
 
+// The proof of the planning check is seeded only below a test's own directory; an input for this
+// repository is refused before it is read.
 function publishInput(overrides = {}) {
-  return {
+  const input = {
     cwd: REPOSITORY_ROOT,
     runState: 'unattended',
     visibility: 'standard',
@@ -1300,12 +1331,27 @@ function publishInput(overrides = {}) {
     baseBranch: 'main',
     languageGit: 'en',
     languageForge: 'en',
+    runtimeRoot: REPOSITORY_ROOT,
+    passId: 'fixture-pass',
+    checkedBlobOid: 'a'.repeat(40),
+    formatted: true,
+    expectedBlobOid: 'a'.repeat(40),
     ...overrides,
   };
+  if (overrides.cwd === undefined || overrides.cwd === REPOSITORY_ROOT) return input;
+  return { ...input, ...passedPlanningCheck(input.cwd, input) };
 }
 
 function completeBranchInput(overrides = {}) {
-  const { planFile: _planFile, ...rest } = publishInput();
+  const {
+    planFile: _planFile,
+    runtimeRoot: _runtimeRoot,
+    passId: _passId,
+    checkedBlobOid: _checkedBlobOid,
+    formatted: _formatted,
+    expectedBlobOid: _expectedBlobOid,
+    ...rest
+  } = publishInput();
   return { ...rest, branch: 'effective-flow/plan/issue-12', ...overrides };
 }
 
@@ -1313,6 +1359,37 @@ const MUTATING = [
   ['publish', publishInput],
   ['complete-branch', completeBranchInput],
 ];
+
+// Invariant: the proof of the planning check is required by `publish` alone and is validated
+// without any call.
+test('publish: a missing or malformed planning check proof is refused with zero runner calls', async () => {
+  for (const overrides of [
+    { runtimeRoot: undefined },
+    { runtimeRoot: 'relative' },
+    { passId: undefined },
+    { passId: '../pass' },
+    { checkedBlobOid: undefined },
+    { checkedBlobOid: 'abc' },
+    { formatted: undefined },
+    { formatted: 'false' },
+    { expectedBlobOid: undefined },
+    { expectedBlobOid: undefined, formatted: false },
+  ]) {
+    const runner = recordingRunner();
+    const envelope = await executeOperation('publish', publishInput(overrides), {
+      apply: true,
+      runner,
+    });
+    assert.equal(envelope.error.code, 'INVALID_INPUT', JSON.stringify(overrides));
+    assert.equal(runner.calls.length, 0);
+  }
+  const envelope = await executeOperation(
+    'complete-branch',
+    completeBranchInput({ passId: 'fixture-pass' }),
+    { runner: recordingRunner() },
+  );
+  assert.deepEqual(envelope.error.details.keys, ['passId']);
+});
 
 for (const [operation, makeInput] of MUTATING) {
   test(`${operation}: schema, runState, visibility and hidden mode are refused with zero runner calls`, async () => {
@@ -1626,7 +1703,15 @@ function isGitWrite(call) {
 // AMBIGUOUS_HOST for any other host, which the core reports as UNSUPPORTED_PROVIDER before any Git
 // write or forge command, for both mutating operations. The gt login lookup is a local read.
 function providerRunner(cwd, url, { gh, gt } = {}) {
+  const gitDirectory = join(cwd, '.git');
+  mkdirSync(gitDirectory, { recursive: true });
   return recordingRunner(({ executable, args }) => {
+    if (executable === 'git' && args[0] === 'rev-parse' && args[1] === '--path-format=absolute') {
+      const answers = args
+        .slice(2)
+        .map((question) => (question === '--show-toplevel' ? cwd : gitDirectory));
+      return { status: 0, stdout: `${answers.join('\n')}\n`, stderr: '' };
+    }
     if (executable === 'git' && args[0] === 'rev-parse' && args[1] === '--show-toplevel') {
       return { status: 0, stdout: `${cwd}\n`, stderr: '' };
     }
@@ -2607,6 +2692,64 @@ test('extractCitedTokens splits table and prose tokens, counts every token in a 
   );
   assert.equal(cited.table[1].path, 'src/b.mjs');
   assert.equal(cited.table[2].kind, 'pattern');
+});
+
+// Invariant: only a caller that asks for them sees the File-cell code spans that name no path form.
+test('extractCitedTokens keeps an ignored File-cell token on request only', () => {
+  const text = [
+    ...['## Affected files', '', '| File | Description |', '|---|---|'],
+    ...['| `Makefile` `src/a.mjs` | runs `build` |', ''],
+  ].join('\n');
+  const kinds = (options) =>
+    extractCitedTokens(text, options).table.map(({ raw, kind }) => [raw, kind]);
+  assert.deepEqual(kinds(), [['src/a.mjs', 'literal']]);
+  assert.deepEqual(kinds({ keepIgnored: true }), [
+    ['Makefile', 'ignored'],
+    ['src/a.mjs', 'literal'],
+  ]);
+  assert.deepEqual(
+    extractCitedTokens(text, { keepIgnored: true }).prose,
+    extractCitedTokens(text).prose,
+  );
+});
+
+// Invariant: a short name, a directory and a pattern of a plan match the tracked paths they stand for.
+test('citedMatcher and compileCitedPattern match the paths a plan stands for', () => {
+  const literal = (path, directory = false) => ({ kind: 'literal', path, directory });
+  const matches = citedMatcher(
+    [literal('autopilot.mjs'), literal('docs', true)],
+    [compileCitedPattern('src/api/*.mjs', false, (value) => value)],
+    [],
+    new Set(['src/scripts/autopilot.mjs']),
+    'docs/plan',
+    {},
+  );
+  for (const [file, expected] of [
+    ['src/scripts/autopilot.mjs', true],
+    ['src/scripts/other-autopilot.mjs', false],
+    ['docs/new.md', true],
+    ['src/api/client.mjs', true],
+    ['src/api/deep/client.mjs', false],
+  ]) {
+    assert.equal(matches(file), expected, file);
+  }
+});
+
+// Invariant: a base move ignores Markdown of the plan directory that no plan names exactly; only the
+// comparison of two packages asks for it.
+test('citedMatcher covers plan directory Markdown by a directory only when asked', () => {
+  const matcher = (options) =>
+    citedMatcher(
+      [{ kind: 'literal', path: 'docs', directory: true }],
+      [],
+      [],
+      new Set(['docs/plan/index.md']),
+      'docs/plan',
+      {},
+      options,
+    );
+  assert.equal(matcher()('docs/plan/index.md'), false);
+  assert.equal(matcher({ planMarkdown: true })('docs/plan/index.md'), true);
 });
 
 test('extractCitedTokens reads the German heading, a named File column and ignores tables elsewhere', () => {

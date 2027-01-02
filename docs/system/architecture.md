@@ -38,6 +38,10 @@ One source tree produces one portable build. The release archive retains it for 
 
 A plan file records intent and acceptance criteria. The agent review records its verdict separately from human intent approval. Delivery verifies the plan and target, runs checks and records completed work in the archive. Eligible published transitions mirror plan state to the issue.
 
+### Concept run
+
+On T3 Code, `autopilot <concept-file>` makes the thread the observer. It launches one thread per work package and stage, at most three at once; two packages are implemented at the same time only after the independence check found their plans independent. Each implementation ends in a local branch. The observer integrates one package at a time into the integration branch and keeps one draft pull request. In a local run, in native Claude Code or Codex, the starting session is the observer and runs each stage itself, one package at a time, in a checkout the run creates. The run record decides every next step ([ADR](../adr/concept-run-record.md), [ADR](../adr/one-integration-branch-per-concept.md)). The archived plan of each package records its scored decisions under IDs; while the run is stopped or closed, `iterate` changes one of them on that branch after a person's approval.
+
 ### Capability activation
 
 Existing supported behavior continues under its current contract. Planned-build delegation uses the inline Quality path until the applicable acceptance contract passes. Focus snapshot execution, follow-up and sends have their own activation gates.

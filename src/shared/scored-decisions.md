@@ -27,13 +27,30 @@ Anything else — a partial or misplaced line set, `RUN_NOT_OPEN`, another error
 nonzero exit — is a usage error: stop before any write with `RUN_NOT_OPEN` (an unattended planning
 run returns `ABORT: RUN_NOT_OPEN`), never fall back to the behaviour without the lines.
 
+**Execution root of a local stage.** This binds `build`, `fix`, `refactor` and `docs` exactly when that
+`run-check` returned `data.localStage`, `{"checkout":"<absolute path>"}`. The invocation must then carry the line
+`Execution root: <absolute path>` exactly once in the trusted region, with exactly that checkout, which
+`git worktree list --porcelain` lists as a linked worktree of this repository. A missing, repeated or
+differing line, or an unlisted checkout, is a usage error: stop before any write, and never use the
+checkout the session stands in. The checkout is the workflow's invocation checkout and a `harness-managed` one:
+its receipt, configuration and plan path come from there, and a configuration read made earlier elsewhere is
+repeated there and replaced. Without `localStage` the line means nothing here and is never missed;
+beside `Commit: caller-owned` it belongs to `caller-owned-commit`.
+
+```lazy-include
+concept-run-rules
+when: that `run-check` call returned `data.conceptRun`; read it before any scoring
+```
+
 ### Procedure
 
 1. **Look up the row** of the question in the site table and read its Outcome before its Kind: an
    Outcome that names a condition under which the row is a blocker records that blocker while the
    condition holds, and the Kind applies otherwise. Follow a `fixed` row's answer exactly. A
    `blocker` row records the kind "Records" maps it to; a question without a row records an
-   `unknown-question` blocker. A `scored` row continues here.
+   `unknown-question` blocker. Only in a concept run, S-CRD and S-CRC take the questions
+   and the decisions to add code that `concept-run-rules` "Unclear consent" names. A `scored` row
+   continues here.
 2. **Check the budget.** If `Decision budget:` is 0, record a `decision-cap` blocker instead of
    scoring.
 3. **Score.** Spawn one read-only scoring leaf with the brief below. Classify its scores with
@@ -69,6 +86,8 @@ context. They read only, spawn nothing and return JSON only:
   pairwise distinct integer scores, each with a reason that differentiates it from the other tied
   options. The re-scores rank only the tied options.
 
+In a concept run both briefs also carry the sentence of `concept-run-rules` "Smallest change".
+
 ### Fixed answers
 
 The `fixed` rows answer questions that weigh no alternatives under the autopilot run.
@@ -78,7 +97,8 @@ The `fixed` rows answer questions that weigh no alternatives under the autopilot
 - Intent approval (S-PAP): `Not now`. Invoking the Automation tool is never a person's intent
   approval, and a scored run writes no receipt.
 - Completion: the caller's explicit current-run directive, `pr` with `Draft: requested`. A
-  configured `delivery.completion` of `merge` or `branch` never applies.
+  configured `delivery.completion` of `merge` or `branch` never applies. Only in a concept run the
+  directive and the answer are `branch` instead (`concept-run-rules` "Completion as a branch").
 - PR-review publication: off for the run, even under `delivery.prReview: always`.
 - Security disclosure: keep local and record a `security` blocker by report path and finding ID.
 - Local state in the invocation checkout (S-LOC, S-STSH): stop and record a blocker only on state
@@ -93,21 +113,27 @@ The `fixed` rows answer questions that weigh no alternatives under the autopilot
 Call `node <skill-root>/scripts/autopilot.mjs <operation> <<< '<json>'` with `<skill-root>` and
 every value spelled out literally.
 
-- **Planning sub-run** (`plan`, `plan-review`, whose write boundary forbids runtime writes): call
-  only `decision-classify` with
+- **Planning sub-run** (`plan`, `plan-review`, whose write boundary forbids runtime writes except the
+  planner's own `planning-check-record` calls per `unattended-planning`, never a child's): call only `decision-classify` with
   `{"decision":{"site","question","options","escape","stop","scores","tieScores"},"budgetRemaining"}`.
-  Write every applied decision's `decision` object into the plan's machine block. The parent
-  extracts the block with `decision-extract` (`{"planPath":"<absolute>"}`) and persists every
-  record with `decision-record`.
+  Write every applied decision's `decision` object into the plan's machine block and, as a read-only
+  check, read it back with `decision-extract` (`unattended-planning` "Completion" step 1). The parent
+  extracts it with the same call (`{"planPath":"<absolute>"}`) and persists every record with `decision-record`.
 - **Same-session step** of an implementing workflow or `pr`: the Automation caller calls
   `decision-record` with `{"cwd":"<RUNTIME_STATE_ROOT>","runId","record":<decision>}`. A
   decision about a local-only finding is recorded as `{"site","localOnly":{"reportPath",
-"findingId"},"classification"}` and never carries its question, options or reasons.
+"findingId"},"classification"}` and never carries its question, options or reasons. In a concept run
+  the ledger also keeps every scored option, and `concept-run-rules` "Decision record" gives the
+  decision its ID and its place in the plan.
+- **Mark:** a decision may carry `needsUserDecision`, one sentence that says why the user must
+  decide. `decision-classify`, `decision-extract` and `decision-record` accept it in every run; it
+  adds visibility and permits nothing. S-CRD and S-CRC require it, a `localOnly` record refuses it.
 - **Blockers:** call `blocker-record` with `{"cwd","runId","kind","summary","site"?}`. `site` is
   the question-site id the blocker arose at: pass it for every blocker that comes from a site row;
   only a blocker without a site (`plan-not-approved`, `appendix-scan`, `post-branch-failure`,
-  `unknown-question`, `worktree-location-conflict`, and a `scoring-failure` from a malformed
-  `decision-extract` block) omits it. A `security` blocker carries `localOnly` instead of
+  `unknown-question`, `worktree-location-conflict`, `concept-boundary`, which only a concept run
+  records (`concept-run-rules`), a `scoring-failure` from a malformed `decision-extract` block, and the
+  `security` blocker of `issue-buddy-autopilot`) omits it. A `security` blocker carries `localOnly` instead of
   `summary`; a `worktree-location-conflict` blocker (`worktree-conflict-stop`) carries neither. Its kinds are the
   `BLOCKER_KINDS` of `autopilot-core.mjs`. A `blocker` row records `site-blocker`, which requires
   `site`, except S-GATE (`clarity-gate`) and the red-validation rows S-GFIX, S-GRFC, S-GDOC and
@@ -133,12 +159,14 @@ A blocker never goes into the block. It stays a blocking open point.
 
 `build`, `fix`, `refactor` and `docs` accept the Automation caller's invocation: one plan file
 under `<plan.dir>/`, the three control lines, `Next steps: suppressed`, and the completion
-directive `pr` with `Draft: requested`. Every same-session handoff of the run (`commit`, `pr`)
-copies the received control lines verbatim, with `Decision budget:` reduced per step 7.
+directive `pr` with `Draft: requested`, in a concept run `branch`. Every same-session handoff of the
+run (`commit`, `pr`) copies the received control lines verbatim, with `Decision budget:` reduced per
+step 7.
 
 - **Completion:** record `pr` as the explicit action in `worktree-integration`'s "Determine mode"
   slot, with the trusted invocation as its evidence. A configured `merge` or `branch` never applies,
-  and the environment lane (S-DCH) continues as `pr`.
+  and the environment lane (S-DCH) continues as `pr`. In a concept run record `branch` the same way;
+  "Before `pr`" below then does not apply, and the caller continues after the workflow's return.
 - **Clarity gate:** a failed gate records a `clarity-gate` blocker and ends the run before any
   implementation. The plan's "Decided by score" records are decisions already taken: the gate
   never counts them as open points or implementation-relevant assumptions.
@@ -207,9 +235,11 @@ The Automation caller renders the pull-request appendix only with `pr-appendix`
 (`{"cwd","runId","planPullRequest"?,"headOid"?}`) and passes the returned `sha256` to `pr` as listed under
 "Before `pr`". The helper does all of the following:
 
-- writes the source reference, the entry gate's `Intent approval:` line or the awaiting-approval
-  note, the close decisions with their alternatives and tie rounds, the
-  count of silent decisions, the blockers and the architecture fit between its marker lines;
+- writes the source reference, the entry gate's `Intent approval:` line (`Observer approval:` in a
+  concept run) or the awaiting-approval note, the decisions marked `needsUserDecision` with their
+  strongest alternative or "no alternative" and the mark's reason, the other close decisions with
+  their alternatives and tie rounds, the count of the other silent decisions, the blockers and the
+  architecture fit between its marker lines;
 - runs the body check's strip rules and the plan-publication content scan with unattended
   strictness on every free-text field;
 - leaves out local-only decisions entirely;
@@ -227,61 +257,63 @@ test checks every `ask` fence in the include closure of `plan`, `plan-review`, `
 `refactor`, `docs` and `pr` against this table. Prose questions are covered only through their
 hand-listed anchors here. A new prose question needs a row before it can run under this mode.
 
-| Site   | File                                     | Anchor                                                                 | Kind      | Outcome                                                                                                                          |
-| ------ | ---------------------------------------- | ---------------------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| S-INT  | src/tools/build.md                       | header: Intent                                                         | `fixed`   | The intent of the workflow the Automation caller routed to; any other result is a blocker.                                       |
-| S-APR  | src/tools/build.md                       | header: Approval                                                       | `fixed`   | Yes.                                                                                                                             |
-| S-RST  | src/tools/build.md                       | On missing information ask the user and restart planning.              | `blocker` | Autopilot always passes a reviewed plan; reaching Phase 1 planning is a blocker.                                                 |
-| S-FXP  | src/tools/fix.md                         | header: Fix plan                                                       | `fixed`   | Yes.                                                                                                                             |
-| S-FXR  | src/tools/fix.md                         | ask only when the file                                                 | `scored`  | Score the candidate routes of the ambiguous file.                                                                                |
-| S-RFA  | src/tools/refactor.md                    | header: Approval                                                       | `fixed`   | Yes.                                                                                                                             |
-| S-RFQ  | src/tools/refactor.md                    | Clarify open questions directly with the user:                         | `scored`  | Score each question that has options; one without options is a blocker.                                                          |
-| S-RFR  | src/tools/refactor.md                    | escalate the ambiguity to the user                                     | `blocker` | Several matching reports stop the run.                                                                                           |
-| S-DCP  | src/tools/docs.md                        | header: Doc plan                                                       | `fixed`   | Yes.                                                                                                                             |
-| S-DVAL | src/tools/docs.md                        | ask the user for the missing value only when a required line is absent | `blocker` | A missing or contradictory category line stops the run.                                                                          |
-| S-DSLG | src/tools/docs.md                        | clarify replacement or a new slug with the user                        | `scored`  | Options: replace the existing file, new slug.                                                                                    |
-| S-DASM | src/tools/docs.md                        | Ask about or mark as an assumption                                     | `fixed`   | Mark it as an assumption.                                                                                                        |
-| S-PLA  | src/shared/plan-issue-local-source.md    | header: Archive plan                                                   | `blocker` | The local issue source is entered only from the interactive gateway and is unreachable; stop if reached.                         |
-| S-TRK  | src/shared/issue-tracker.md              | header: Tracker                                                        | `blocker` | Unattended planning does not reach the tracker question; stop if reached.                                                        |
-| S-REV  | src/tools/plan.md                        | header: Revision                                                       | `blocker` | Revision mode is unreachable under autopilot; `Abort` is an escape option.                                                       |
-| S-CLR  | src/tools/plan.md                        | Ask the user about every relevant ambiguity.                           | `scored`  | Score each relevant ambiguity that has options; one without options is a blocker.                                                |
-| S-RUL  | src/tools/plan.md                        | ask instead of guessing.                                               | `scored`  | As S-CLR.                                                                                                                        |
-| S-DPR  | src/tools/plan.md                        | header: Plan review                                                    | `fixed`   | Yes; the deep plan review always runs.                                                                                           |
-| S-BAT  | src/shared/planning-batch.md             | every pending point reaches the user in one round                      | `scored`  | Score each pending point as its own question; no batch round.                                                                    |
-| S-DEC  | src/tools/plan-review.md                 | Go through decision-requiring points one by one.                       | `scored`  | Score the domain options; `Decide later` is the escape option; incorporate the winner.                                           |
-| S-RRL  | src/tools/plan-review.md                 | Ask instead of guessing when a decision                                | `scored`  | As S-DEC.                                                                                                                        |
-| S-RTR  | src/tools/plan-review.md                 | ask whether it should be reviewed retrospectively                      | `blocker` | An implemented plan stops the run.                                                                                               |
-| S-JDG  | src/shared/judgment-inline-fallback.md   | Inline fallback:                                                       | `blocker` | No inline judgment under scored mode; an unavailable or failed judgment is a blocker.                                            |
-| S-GATE | src/shared/apply-clarity-gate.md         | **Not passed:**                                                        | `blocker` | A failed clarity gate is a blocker.                                                                                              |
-| S-NUM  | src/shared/plan-reference-routing.md     | `ambiguous`: ask the user which of                                     | `blocker` | An ambiguous plan reference stops the run.                                                                                       |
-| S-IMPL | src/shared/plan-reference-routing.md     | ask the user whether the plan should be implemented again              | `blocker` | An implemented plan stops the run.                                                                                               |
-| S-SPLT | src/shared/apply-source-detection.md     | Ask the user to split the list by target type                          | `blocker` | A mixed source list stops the run.                                                                                               |
-| S-PUB  | src/shared/plan-publication.md           | header: Publish plan                                                   | `fixed`   | Keep local; publication belongs to issue-buddy or the plan-only draft path; hidden mode closes locally instead.                  |
-| S-PAP  | src/shared/plan-approval.md              | header: Approval                                                       | `fixed`   | Not now; the plan or concept stays unapproved and no receipt is written.                                                         |
-| S-CMP  | src/shared/worktree-integration.md       | header: Completion                                                     | `fixed`   | Pull request, from the explicit `pr` + `Draft: requested` directive.                                                             |
-| S-STSH | src/shared/worktree-integration.md       | do not silently stage, stash or overwrite them                         | `blocker` | Foreign uncommitted state, except the run's own plan, stops the run.                                                             |
-| S-LOC  | src/shared/worktree-integration.md       | the current HEAD has relevant uncommitted changes                      | `fixed`   | Continue and leave other changes untouched; an overlapping change or a local commit ahead of the resolved base ref is a blocker. |
-| S-PDCF | src/shared/worktree-integration.md       | explicit user confirmation                                             | `blocker` | A partial-diff selection that needs confirmation stops the run; none is confirmed under scored mode.                             |
-| S-PDAD | src/shared/worktree-integration.md       | any explicitly confirmed additions                                     | `blocker` | As S-PDCF.                                                                                                                       |
-| S-PDSL | src/shared/worktree-integration.md       | must know the files to include or ask                                  | `blocker` | As S-PDCF.                                                                                                                       |
-| S-DCH  | src/shared/build-delegated-run.md        | with origin `delivery-choice`                                          | `fixed`   | `pr`, confirming the explicit completion directive.                                                                              |
-| S-PPR  | src/shared/plan-pr-continuation.md       | header: Plan PR                                                        | `scored`  | A blocker while the caller holds a verified plan pull request; otherwise scored, stop option `Stop`.                             |
-| S-PDF  | src/shared/plan-pr-continuation.md       | header: Plan differs                                                   | `scored`  | A blocker while the caller holds a verified plan pull request; otherwise scored, stop option `Stop`.                             |
-| S-PRR  | src/shared/pr-review-integration.md      | header: PR review                                                      | `fixed`   | No.                                                                                                                              |
-| S-PRWT | src/shared/pr-review-comments.md         | report the still-pending checks and ask the user instead               | `blocker` | Pending checks after the wait stop the run.                                                                                      |
-| S-SEC  | src/shared/security-disclosure-gate.md   | header: Security                                                       | `fixed`   | Keep local; record a `security` blocker.                                                                                         |
-| S-INC  | src/shared/pilot-measurement-workflow.md | header: Incident                                                       | `scored`  | Options: `Retry`, `Leave`.                                                                                                       |
-| S-PRC  | src/shared/pilot-measurement-workflow.md | header: Pilot record                                                   | `scored`  | Options: `Reconcile`, `Keep`.                                                                                                    |
-| S-FUT  | src/shared/execution-profiles.md         | stop and ask whether to capture it as                                  | `blocker` | Independent new work stops the run.                                                                                              |
-| S-ESC  | src/shared/completion-protocol.md        | After 3 failed attempts:                                               | `blocker` | Exhausted delegation retries stop the run.                                                                                       |
-| S-GFIX | src/tools/fix.md                         | On exhaustion, abort and escalate per that completion control.         | `blocker` | Red validation after the bounded repair rounds stops the run.                                                                    |
-| S-GRFC | src/tools/refactor.md                    | escalate to the user if the baseline is still not reached              | `blocker` | Red validation after the bounded repair rounds stops the run.                                                                    |
-| S-GDOC | src/tools/docs.md                        | escalate to the user if validation still reports errors                | `blocker` | Red validation after the bounded repair rounds stops the run.                                                                    |
-| S-GBLD | src/shared/build-delegated-run.md        | escalate to the user if the validator still does not pass              | `blocker` | Red validation after the bounded repair rounds stops the run.                                                                    |
-| S-ADR  | src/shared/project-adr-convention.md     | header: ADR naming                                                     | `scored`  | Options: `Numbered`, `Numberless`, `Inconclusive`.                                                                               |
-| S-DLV  | src/shared/deliver-committed-range.md    | header: Publish                                                        | `blocker` | `deliver` is outside the autopilot chain.                                                                                        |
-| S-HOST | src/tools/pr.md                          | On `AMBIGUOUS_HOST`, ask for `github` or `forgejo`                     | `blocker` | An ambiguous forge host stops the run.                                                                                           |
-| S-DHST | src/tools/deliver.md                     | ask once for `github` or `forgejo`                                     | `blocker` | As S-HOST.                                                                                                                       |
-| S-RHC  | src/shared/remote-helper-contract.md     | `AMBIGUOUS_HOST`: obtain an explicit                                   | `blocker` | As S-HOST.                                                                                                                       |
-| S-CTYP | src/tools/pr.md                          | briefly ask the user for the type                                      | `fixed`   | The routed workflow's type (`feat`, `fix`, `refactor`, `docs`); `docs` on the plan-only draft path.                              |
-| S-ACC  | src/shared/top-level-gate-run.md         | header: Acceptance                                                     | `blocker` | The long-gate acceptance run needs the user's own invoking line and is unreachable under autopilot; stop if reached.             |
+| Site   | File                                     | Anchor                                                                 | Kind      | Outcome                                                                                                                                                                                           |
+| ------ | ---------------------------------------- | ---------------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S-INT  | src/tools/build.md                       | header: Intent                                                         | `fixed`   | The intent of the workflow the Automation caller routed to; any other result is a blocker.                                                                                                        |
+| S-APR  | src/tools/build.md                       | header: Approval                                                       | `fixed`   | Yes.                                                                                                                                                                                              |
+| S-RST  | src/tools/build.md                       | On missing information ask the user and restart planning.              | `blocker` | Autopilot always passes a reviewed plan; reaching Phase 1 planning is a blocker.                                                                                                                  |
+| S-FXP  | src/tools/fix.md                         | header: Fix plan                                                       | `fixed`   | Yes.                                                                                                                                                                                              |
+| S-FXR  | src/tools/fix.md                         | ask only when the file                                                 | `scored`  | Score the candidate routes of the ambiguous file.                                                                                                                                                 |
+| S-RFA  | src/tools/refactor.md                    | header: Approval                                                       | `fixed`   | Yes.                                                                                                                                                                                              |
+| S-RFQ  | src/tools/refactor.md                    | Clarify open questions directly with the user:                         | `scored`  | Score each question that has options; one without options is a blocker.                                                                                                                           |
+| S-RFR  | src/tools/refactor.md                    | escalate the ambiguity to the user                                     | `blocker` | Several matching reports stop the run.                                                                                                                                                            |
+| S-DCP  | src/tools/docs.md                        | header: Doc plan                                                       | `fixed`   | Yes.                                                                                                                                                                                              |
+| S-DVAL | src/tools/docs.md                        | ask the user for the missing value only when a required line is absent | `blocker` | A missing or contradictory category line stops the run.                                                                                                                                           |
+| S-DSLG | src/tools/docs.md                        | clarify replacement or a new slug with the user                        | `scored`  | Options: replace the existing file, new slug.                                                                                                                                                     |
+| S-DASM | src/tools/docs.md                        | Ask about or mark as an assumption                                     | `fixed`   | Mark it as an assumption.                                                                                                                                                                         |
+| S-PLA  | src/shared/plan-issue-local-source.md    | header: Archive plan                                                   | `blocker` | The local issue source is entered only from the interactive gateway and is unreachable; stop if reached.                                                                                          |
+| S-TRK  | src/shared/issue-tracker.md              | header: Tracker                                                        | `blocker` | Unattended planning does not reach the tracker question; stop if reached.                                                                                                                         |
+| S-REV  | src/tools/plan.md                        | header: Revision                                                       | `blocker` | Revision mode is unreachable under autopilot; `Abort` is an escape option.                                                                                                                        |
+| S-CLR  | src/tools/plan.md                        | Ask the user about every relevant ambiguity.                           | `scored`  | Score each relevant ambiguity that has options; one without options is a blocker.                                                                                                                 |
+| S-RUL  | src/tools/plan.md                        | ask instead of guessing.                                               | `scored`  | As S-CLR.                                                                                                                                                                                         |
+| S-DPR  | src/tools/plan.md                        | header: Plan review                                                    | `fixed`   | Yes; the deep plan review always runs, except in the one case row P-DPR of `unattended-planning` names.                                                                                           |
+| S-BAT  | src/shared/planning-batch.md             | every pending point reaches the user in one round                      | `scored`  | Score each pending point as its own question; no batch round.                                                                                                                                     |
+| S-DEC  | src/tools/plan-review.md                 | Go through decision-requiring points one by one.                       | `scored`  | Score the domain options; `Decide later` is the escape option; incorporate the winner.                                                                                                            |
+| S-RRL  | src/tools/plan-review.md                 | Ask instead of guessing when a decision                                | `scored`  | As S-DEC.                                                                                                                                                                                         |
+| S-RTR  | src/tools/plan-review.md                 | ask whether it should be reviewed retrospectively                      | `blocker` | An implemented plan stops the run.                                                                                                                                                                |
+| S-JDG  | src/shared/judgment-inline-fallback.md   | Inline fallback:                                                       | `blocker` | No inline judgment under scored mode; an unavailable or failed judgment is a blocker.                                                                                                             |
+| S-GATE | src/shared/apply-clarity-gate.md         | **Not passed:**                                                        | `blocker` | A failed clarity gate is a blocker.                                                                                                                                                               |
+| S-NUM  | src/shared/plan-reference-routing.md     | `ambiguous`: ask the user which of                                     | `blocker` | An ambiguous plan reference stops the run.                                                                                                                                                        |
+| S-IMPL | src/shared/plan-reference-routing.md     | ask the user whether the plan should be implemented again              | `blocker` | An implemented plan stops the run.                                                                                                                                                                |
+| S-SPLT | src/shared/apply-source-detection.md     | Ask the user to split the list by target type                          | `blocker` | A mixed source list stops the run.                                                                                                                                                                |
+| S-PUB  | src/shared/plan-publication.md           | header: Publish plan                                                   | `fixed`   | Keep local; publication belongs to issue-buddy or the plan-only draft path; hidden mode closes locally instead.                                                                                   |
+| S-PAP  | src/shared/plan-approval.md              | header: Approval                                                       | `fixed`   | Not now; the plan or concept stays unapproved and no receipt is written.                                                                                                                          |
+| S-CMP  | src/shared/worktree-integration.md       | header: Completion                                                     | `fixed`   | Pull request, from the explicit `pr` + `Draft: requested` directive; in a concept run `Branch only`.                                                                                              |
+| S-STSH | src/shared/worktree-integration.md       | do not silently stage, stash or overwrite them                         | `blocker` | Foreign uncommitted state, except the run's own plan, stops the run.                                                                                                                              |
+| S-LOC  | src/shared/worktree-integration.md       | the current HEAD has relevant uncommitted changes                      | `fixed`   | Continue and leave other changes untouched; an overlapping change or a local commit ahead of the resolved base ref is a blocker; `concept-run-rules` "Implementation checkout" admits one commit. |
+| S-PDCF | src/shared/worktree-integration.md       | explicit user confirmation                                             | `blocker` | A partial-diff selection that needs confirmation stops the run; none is confirmed under scored mode.                                                                                              |
+| S-PDAD | src/shared/worktree-integration.md       | any explicitly confirmed additions                                     | `blocker` | As S-PDCF.                                                                                                                                                                                        |
+| S-PDSL | src/shared/worktree-integration.md       | must know the files to include or ask                                  | `blocker` | As S-PDCF.                                                                                                                                                                                        |
+| S-DCH  | src/shared/build-delegated-run.md        | with origin `delivery-choice`                                          | `fixed`   | `pr`, confirming the explicit completion directive; in a concept run `branch`.                                                                                                                    |
+| S-PPR  | src/shared/plan-pr-continuation.md       | header: Plan PR                                                        | `scored`  | A blocker while the caller holds a verified plan pull request; otherwise scored, stop option `Stop`.                                                                                              |
+| S-PDF  | src/shared/plan-pr-continuation.md       | header: Plan differs                                                   | `scored`  | A blocker while the caller holds a verified plan pull request; otherwise scored, stop option `Stop`.                                                                                              |
+| S-PRR  | src/shared/pr-review-integration.md      | header: PR review                                                      | `fixed`   | No.                                                                                                                                                                                               |
+| S-PRWT | src/shared/pr-review-comments.md         | report the still-pending checks and ask the user instead               | `blocker` | Pending checks after the wait stop the run.                                                                                                                                                       |
+| S-SEC  | src/shared/security-disclosure-gate.md   | header: Security                                                       | `fixed`   | Keep local; record a `security` blocker.                                                                                                                                                          |
+| S-INC  | src/shared/pilot-measurement-workflow.md | header: Incident                                                       | `scored`  | Options: `Retry`, `Leave`.                                                                                                                                                                        |
+| S-PRC  | src/shared/pilot-measurement-workflow.md | header: Pilot record                                                   | `scored`  | Options: `Reconcile`, `Keep`.                                                                                                                                                                     |
+| S-FUT  | src/shared/execution-profiles.md         | stop and ask whether to capture it as                                  | `blocker` | Independent new work stops the run.                                                                                                                                                               |
+| S-ESC  | src/shared/completion-protocol.md        | After 3 failed attempts:                                               | `blocker` | Exhausted delegation retries stop the run.                                                                                                                                                        |
+| S-GFIX | src/tools/fix.md                         | On exhaustion, abort and escalate per that completion control.         | `blocker` | Red validation after the bounded repair rounds stops the run.                                                                                                                                     |
+| S-GRFC | src/tools/refactor.md                    | escalate to the user if the baseline is still not reached              | `blocker` | Red validation after the bounded repair rounds stops the run.                                                                                                                                     |
+| S-GDOC | src/tools/docs.md                        | escalate to the user if validation still reports errors                | `blocker` | Red validation after the bounded repair rounds stops the run.                                                                                                                                     |
+| S-GBLD | src/shared/build-delegated-run.md        | escalate to the user if the validator still does not pass              | `blocker` | Red validation after the bounded repair rounds stops the run.                                                                                                                                     |
+| S-ADR  | src/shared/project-adr-convention.md     | header: ADR naming                                                     | `scored`  | Options: `Numbered`, `Numberless`, `Inconclusive`.                                                                                                                                                |
+| S-DLV  | src/shared/deliver-committed-range.md    | header: Publish                                                        | `blocker` | `deliver` is outside the autopilot chain.                                                                                                                                                         |
+| S-HOST | src/tools/pr.md                          | On `AMBIGUOUS_HOST`, ask for `github` or `forgejo`                     | `blocker` | An ambiguous forge host stops the run.                                                                                                                                                            |
+| S-DHST | src/tools/deliver.md                     | ask once for `github` or `forgejo`                                     | `blocker` | As S-HOST.                                                                                                                                                                                        |
+| S-RHC  | src/shared/remote-helper-contract.md     | `AMBIGUOUS_HOST`: obtain an explicit                                   | `blocker` | As S-HOST.                                                                                                                                                                                        |
+| S-CTYP | src/tools/pr.md                          | briefly ask the user for the type                                      | `fixed`   | The routed workflow's type (`feat`, `fix`, `refactor`, `docs`); `docs` on the plan-only draft path.                                                                                               |
+| S-ACC  | src/shared/top-level-gate-run.md         | header: Acceptance                                                     | `blocker` | The long-gate acceptance run needs the user's own invoking line and is unreachable under autopilot; stop if reached.                                                                              |
+| S-CRD  | src/shared/concept-run-rules.md          | an unnamed new required dependency without a workable alternative      | `scored`  | Concept runs only. Options: the workable ways within the effect limits; the decision is marked.                                                                                                   |
+| S-CRC  | src/shared/concept-run-rules.md          | a question that asks for the user's agreement and has no row           | `scored`  | As S-CRD; also a decision without its own site to add code with an outside effect.                                                                                                                |

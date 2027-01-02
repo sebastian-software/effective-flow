@@ -505,6 +505,12 @@ that item, including a named thread it left out as already addressed – so the 
 based on the free-text instructions on the diff of the current branch against the base branch
 and commits locally, without pushing or commenting.
 
+**Pull request of a concept run** (not of a single plan you implemented yourself): `iterate` can change a decision of the run by its ID, for example
+`iterate <PR> "3-D5: use <option>"`, and only after your approval. It also has extra stops there, so
+that it does not collide with the run and does not change a recorded requirement without an approved
+plan. See [Changing a decision](tools-automation.md#changing-a-decision) and
+[Troubleshooting](troubleshooting.md#iterate-stops-on-the-pull-request-of-a-concept-run).
+
 **Setting findings aside at the approval:** The approval offers `Yes`, `Adjust` and `Set aside`.
 `Set aside` names the listed items to leave without a code change; every other actionable item is
 implemented and delivered as before. A set-aside item gets no implementation, reply or resolution,

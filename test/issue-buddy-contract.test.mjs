@@ -30,7 +30,13 @@ const flatPlanning = readFileSync(
 );
 
 test('flat Phase 4 assigns every reachable unattended spawn site', () => {
-  const visited = new Set();
+  // Phase 4 always sends the issue form of the planning envelope, so the fragment that `plan` loads
+  // only for a `Concept package:` line, and the site behind it, stay out of its reach.
+  assert.match(
+    readFileSync(new URL('../src/tools/plan.md', import.meta.url), 'utf8'),
+    /```lazy-include\nunattended-planning-package\nwhen: [^\n]*`Concept package:` line\n```/,
+  );
+  const visited = new Set(['shared/unattended-planning-package.md']);
   const reachable = [];
   const visit = (file) => {
     if (visited.has(file)) return;
@@ -65,7 +71,7 @@ test('flat Phase 4 owns the repeated judgments, scored phases and one join per d
   );
   assert.match(
     contract,
-    /One score-payload retry and one duplicate-rescore retry are the only retries/,
+    /One score-payload retry, one duplicate-rescore retry and the second attempt of the weakness check are the only retries/,
   );
   assert.match(contract, /join only that task on its wake/);
   assert.match(contract, /sole write is its exact assigned, helper-guarded findings file/);
@@ -269,7 +275,7 @@ test('Issue Buddy passes no forge text, lets the helper derive it, and preserves
   assert.match(prose, /Never copy plan\/issue\/title\/comment prose into a call/);
   assert.match(
     prose,
-    /remote: "origin", baseBranch, languageGit, languageForge, expectedBaseOid: collect\.baseOid, expectedBlobOid: <metadata blobOid>\}/,
+    /runtimeRoot: RUNTIME_STATE_ROOT, passId, checkedBlobOid: <checked blobOid>, formatted, remote: "origin", baseBranch, languageGit, languageForge, expectedBaseOid: collect\.baseOid, expectedBlobOid: <metadata blobOid>\}/,
   );
   assert.match(
     prose,
@@ -476,7 +482,7 @@ test('Issue Buddy forwards the scored control lines only when supplied', () => {
   assert.match(callerProse, /The consent line is never forwarded/);
   assert.match(
     callerProse,
-    /Without the scored lines the envelope stays exactly the five-line form plus its `Execution root:` line/,
+    /Without the scored lines the envelope stays exactly the six-line form plus its `Execution root:` line/,
   );
   assert.match(callerProse, /never reads the plan's "Decided by score" machine block/);
 });
@@ -595,7 +601,7 @@ test('Issue Buddy classifies a planner abort from its own helpers and never publ
   );
   assert.match(
     prose,
-    /With exactly one verified new plan, run `publication-metadata` as below and `plan-publication\.mjs scan` with `\{cwd, runState: "unattended", planFile: <relative plan path>\}`, reading only its finding ids/,
+    /With exactly one verified new plan, run `publication-metadata` as below, then the planning check, and unless it returns `stopped` `plan-publication\.mjs scan` with `\{cwd, runState: "unattended", planFile: <relative plan path>\}`, reading only its finding ids/,
   );
   assert.match(
     prose,
@@ -615,10 +621,10 @@ test('Issue Buddy classifies a planner abort from its own helpers and never publ
     prose,
     /preserve the plan as Phase 5 preserves an unpublished one, and skip Phase 5\. Without a new plan, item 5 applies and nothing is preserved/,
   );
-  // The extra scan is the only helper call admitted beside publication-metadata.
+  // The scan and the planning check are the only helper calls admitted beside publication-metadata.
   assert.match(
     prose,
-    /Besides that abort path's one `scan`, call only `plan-lint\.mjs publication-metadata` with/,
+    /Besides that abort path's one `scan` and the planning check, call only `plan-lint\.mjs publication-metadata` with/,
   );
   // The nested-spawn abort keeps its own whole-pass stop.
   assert.match(
@@ -690,7 +696,7 @@ test('the base-move fragment re-publishes once on the assessed base and flags a 
   assert.match(baseMoveProse, /it pushes nothing and writes no forge object/i);
   assert.match(
     baseMoveProse,
-    /call `publish --apply` once, with the unchanged input plus `expectedBaseOid: <toBaseOid>` and `allowNewerBase: true`/,
+    /call `publish --apply` once, with the unchanged input plus `expectedBaseOid: <toBaseOid>` and `allowNewerBase: true`\. `passId`, `checkedBlobOid` and `formatted` stay as first sent/,
   );
   assert.equal(
     (baseMoveProse.match(/allowNewerBase: true/g) ?? []).length,
@@ -758,7 +764,7 @@ test('the base-move fragment re-publishes on republish: true, flags an unresolve
   );
   assert.match(
     baseMoveProse,
-    /an `overlap` or `undecidable` verdict also passes `baseMove: \{fromBaseOid, toBaseOid, verdict, reason, commitCount, overlappingPaths\}` from the envelope, rendered as the fixed "Unresolved base move" flag/,
+    /An `overlap` or `undecidable` verdict also passes `baseMove: \{fromBaseOid, toBaseOid, verdict, reason, commitCount, overlappingPaths\}` from the envelope, rendered as the fixed "Unresolved base move" flag/,
   );
   assert.match(baseMoveProse, /A flagged PR is a normal `published` outcome; review reconciles it/);
   assert.match(

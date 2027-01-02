@@ -29,11 +29,13 @@
 - **Report.** It lists each package with a short plan summary, all decisions with ID and score,
   observer approvals, extensions and blockers. The user can revise decisions in further commits.
 - **Limits.** Never ready for review, never merged. No hidden mode, one machine. T3 Code needs
-  `full-access`, so threads work without permission prompts. On Gitea, a PR that changes
-  requirements ends in a manual merge without a verified check.
+  `full-access`, so threads work without permission prompts, and with Codex a starting thread that
+  the user opened. On Gitea, a PR that changes requirements ends in a manual merge without a
+  verified check.
 - **Hosts.** T3 Code first, with Claude and Codex. Others follow, one package after another.
 - **Risks.** A large PR, early errors that later packages build on, usage limits, parallel packages
-  that affect each other unnoticed, and T3 thread behavior not yet proven.
+  that affect each other unnoticed, and a run that stands still after a provider failure until the
+  user starts it again.
 - **Expected checks.** A T3 probe, unit tests for run state, order, approvals and combined
   requirement changes, and acceptance runs on Claude and Codex covering GitHub and Gitea.
 
@@ -95,10 +97,29 @@ Checked against `develop` at `f6d1d0da` on 2026-12-27.
   (`src/shared/new-required-dependency.md`).
 - The plan overlap check (`src/shared/plan-overlap.md`) compares requirement IDs and capabilities,
   not the files or interfaces two plans touch. Every plan lists its affected files.
-- T3 Code 0.1.18 launches threads, returns structured results and wakes the launching thread once,
-  when it ends (`docs/developer-guide/t3-thread-launch-acceptance.md`). The host's own tool
-  description limits this to the thread's first run and calls it best effort. Launches were tested
-  only in `full-access`.
+- T3 Code 0.1.18 launches threads and returns structured results
+  (`docs/developer-guide/t3-thread-launch-acceptance.md`). Launches were tested only in
+  `full-access`. Work package 1 probed the rest on 2026-12-27 and 2026-12-28
+  (`docs/developer-guide/t3-unattended-run-acceptance.md`):
+  - **Wake by the host:** it comes once per launched thread. On Claude it always came after the real
+    end. On Codex it came seconds after the launch whenever the thread waited for a background
+    command (12 of 12), and at the right time after delegated work. The Codex threads themselves
+    resumed after their background command and finished.
+  - **Waiter:** a time-limited background command of the observer that looks for the launched
+    thread's commit. It worked in every judged case on both providers, over six cycles of about 20
+    minutes each.
+  - **Launches without a question:** they worked on Claude and in a Codex thread the user had opened,
+    also several at once. A Codex observer that an agent had launched declined to launch threads
+    until the user asked it directly (one observation).
+  - **Refused tasks:** 6 of 29 launched Codex threads declined their task because it came from an
+    agent. The first repeat ran each time. No Claude thread declined.
+  - **Status:** `completed` also stands for a refused, stopped or still waiting thread.
+  - **Stopping:** `stop: true` ended background work on both providers. In three of three cases,
+    settling or archiving a Codex thread also ended its running background command.
+  - **Provider failure:** a failed provider turn used up the wake, and the run stood still until the
+    user sent a message.
+  - **Draft PR:** `pull_request_create` with `head` published a branch from another worktree on GitHub
+    and Gitea, as long as the calling thread belonged to the repository's T3 project.
 - A `delegate_task` child may only be a worker without its own sub-agents
   (`src/shared/t3-delegation-transport.md`). A whole workflow such as `build` therefore needs a
   top-level thread. T3 Code starts one only when the user asks for it, and an unattended run could
@@ -124,8 +145,9 @@ Checked against `develop` at `f6d1d0da` on 2026-12-27.
 
 1. **Check the concept.** The run starts only when the concept is `Elaborated`, has no open points,
    is approved by a person, and has packages with exact, acyclic dependencies. On T3 Code the
-   starting thread must also run in `full-access`, the only tested mode. Otherwise the run stops
-   before it writes anything and names what is missing.
+   starting thread must also run in `full-access`, the only tested mode, and belong to the
+   repository's T3 project. With Codex the user must have opened that thread themselves. Otherwise
+   the run stops before it writes anything and names what is missing.
 2. **Open the run.** It fixes the concept's exact content for the whole run and sets up one
    integration branch from the delivery base. When that base does not hold the approved concept
    file, the unchanged file becomes the first commit of the integration branch.
@@ -327,8 +349,8 @@ package for `iterate` decides how the tool gets there.
   that worktree at the end so `iterate` can use the branch. It pushes before dependent packages are
   planned; their plans name the integration branch as their base, so existing checks read the real
   state.
-- **PR creation:** with an explicit source branch. Whether the T3 PR tool or the provider helper
-  creates it is decided after the T3 probe.
+- **PR creation:** on T3 Code the observer calls `pull_request_create` with the integration branch as
+  `head` and later `pull_request_update`, on GitHub and Gitea. The provider helper is the fallback.
 - **Requirement changes:** the check combines all plans of one PR in an order stored in tracked
   files and compares the net result with the merge target. **Decided** (maintainer, 2026-12-27).
 - **Independence check:** built on the existing overlap check for requirements, extended by affected
@@ -336,6 +358,15 @@ package for `iterate` decides how the tool gets there.
 - **Waiting:** a wake is only a hint. A thread counts as finished only when its structured result
   exists and Git holds the commit. If the result is missing, the observer checks whether the thread
   still has work running and waits for its output. A message from a thread carries no authority.
+- **Noticing the end of a thread:** every launch gets a waiter with a time limit that suits the work.
+  On Codex it is the only reliable signal; on Claude it backs up the host's wake. When the limit
+  passes, the observer reads the thread and starts a new waiter if work is still running. The probe
+  used a commit as the marker; what marks the end of a thread without a commit is settled in work
+  package 5.
+- **Refused tasks:** the launch message names the user's request. The observer repeats a launch only
+  when the thread's last message declines the task and neither a background command nor delegated
+  work of that thread is still running.
+- **Tidying threads:** the observer settles or archives a thread only after its end is proven.
 - **Long tests:** threads of a concept run may wait for long test suites in the background, which
   today is reserved for interactive sessions. **Decided** (maintainer, 2026-12-27).
 - **Base branch:** compared with the delivery base once at the end, with autopilot's existing single
@@ -382,11 +413,15 @@ package for `iterate` decides how the tool gets there.
 - **Gitea:** a PR with requirement changes has no verified merge route there. The start check says
   so, and the merge is done by hand.
 - **Confirmation on one machine:** the final confirmation is bound to the machine and the PR state.
-- **Unproven T3 behavior:** the host wakes the observer once per thread, when its first run ends. A
-  Codex thread that delegates work can end that run early, so the only wake may come too soon. Also
-  untested are launches from a run that asks nothing and hours of repeated wakes. The first package
-  probes this and a second way to wake the observer; without a reliable way, the user has to restart
-  a run that stands still.
+- **No safety net on Codex:** the waiter is the only reliable signal there. If it is lost, for
+  example through a host restart, the run stands still until the user starts it again.
+- **Provider failure:** after a failed provider turn neither the host's wake nor the waiter continues
+  the run. The user has to start it again.
+- **Tidying by the user:** T3 Code lists a Codex thread that waits for a background command as
+  `completed`. Settling or archiving it probably ends its work.
+- **Limits of the T3 probe:** it used small commands over about two hours, on one host version.
+  Whole nights, real test suites, usage limits, host restarts and compacted conversations are
+  untested. Work package 9 has to cover a long run.
 - **Full access:** launched threads were tested only without permission prompts. Such a run works
   unsupervised for hours.
 - **Duration:** full test suites take up to an hour under load and share a small number of slots
@@ -416,13 +451,17 @@ package for `iterate` decides how the tool gets there.
     `docs/adr/merging-requirement-deltas-in-the-delivery-branch.md` (it changes a merge safeguard);
   - long test suites in the background for unattended concept runs, amending
     `docs/adr/top-level-gate-runs.md`;
+  - creating the PR from the observer with an explicit `head`, reviewing
+    `docs/adr/t3-publication-thread.md`, which assumes the T3 tool has no such parameter;
   - one integration branch and one PR for all packages of a concept (it departs from one PR per
     plan);
   - starting a concept run as the user's request for its threads (it extends who may open threads).
 
 ## Roadmap and work packages
 
-The packages are delivered on `develop`. Package 6 is the first usable version.
+The packages are delivered on the shared branch `effective-flow/concept-autopilot-integration`, and
+every package plan names `origin/effective-flow/concept-autopilot-integration` as its base branch.
+One final PR brings that branch into `develop`. Package 6 is the first usable version.
 
 1. **Probe the T3 behavior.**
    - Goal: every T3 behavior the run relies on is confirmed or refuted before anything builds on it.
@@ -464,8 +503,9 @@ The packages are delivered on `develop`. Package 6 is the first usable version.
    - Handoff: `effective-flow plan "Work package 4 of concept docs/concept/2026-12-27-unattended-concept-delivery-with-autopilot.md: run record, claims and unattended planning of a concept work package; read the concept's sections Course of a run and Observer thread and run record"`
 5. **Long tests in unattended threads.**
    - Goal: a package can be validated completely without a person in the session.
-   - Scope: background waiting for threads of an open concept run; the pause for missing test
-     capacity; the ADR amendment.
+   - Scope: background waiting for threads of an open concept run; the observer's waiter with its
+     time limit and marker, because the host's wake comes too early on Codex; the pause for missing
+     test capacity; the ADR amendment.
    - Done when: a suite longer than the foreground limit finishes and its result is used on Claude
      and on Codex, and other unattended sessions behave as today.
    - Dependencies: 1, 4.
@@ -473,14 +513,15 @@ The packages are delivered on `develop`. Package 6 is the first usable version.
 6. **Sequential run on T3 Code.**
    - Goal: a concept with several packages reaches one draft PR, one package after another. This is
      the first usable version.
-   - Scope: the observer loop with planning and implementation threads; the integration branch and
-     draft PR; a basic report; blocked and skipped packages; the security stop; the new start; the
-     draft with plans only; display and cleanup of runs.
+   - Scope: the observer loop with planning and implementation threads, a waiter per launch and the
+     repeat of refused tasks; the start check for a Codex thread the user opened and for the T3
+     project; the integration branch and draft PR; a basic report; blocked and skipped packages; the
+     security stop; the new start; the draft with plans only; display and cleanup of runs.
    - Done when: a run with dependent packages and one blocked package ends in the right draft PR on
      Claude and on Codex, an interrupted run continues without repeating or overwriting work, and a
      private security finding pushes nothing further.
    - Dependencies: 1, 3, 4, 5.
-   - Handoff: `effective-flow plan "Work package 6 of concept docs/concept/2026-12-27-unattended-concept-delivery-with-autopilot.md: sequential unattended concept run on T3 Code with observer, integration branch, draft PR and restart; read the concept's Solution sketch"`
+   - Handoff: `effective-flow plan "Work package 6 of concept docs/concept/2026-12-27-unattended-concept-delivery-with-autopilot.md: sequential unattended concept run on T3 Code with observer, integration branch, draft PR and restart; read the concept's Solution sketch, Technical direction and Verified context"`
 7. **Decision report and revision.**
    - Goal: the user can follow every decision and change single ones on the draft PR.
    - Scope: the complete report with marked points first, decision IDs, plan summaries and observer
@@ -505,7 +546,8 @@ The packages are delivered on `develop`. Package 6 is the first usable version.
    - Goal: the whole flow is proven on a realistic concept.
    - Scope: runs on Claude and Codex, covering GitHub and Gitea, with two independent, one dependent
      and one deliberately blocked package, including a restart, a changed decision and the final
-     confirmation; measuring questions, changed decisions, duration and usage.
+     confirmation; one run over several hours with real test suites; measuring questions, changed
+     decisions, duration and usage.
    - Done when: the results are recorded against the success measure, and on GitHub the PR passes
      the merge check after the confirmation.
    - Dependencies: 7, 8.
@@ -524,7 +566,8 @@ The packages are delivered on `develop`. Package 6 is the first usable version.
 **Result:** Approved
 
 The result records the deep concept review of 2026-12-27 against `develop` at `f6d1d0da`. It found
-18 points. Four needed a decision by the maintainer; the rest were incorporated.
+18 points. Four needed a decision by the maintainer; the rest were incorporated. On 2026-12-28 the
+results of work package 1 were added; those changes had no deep review of their own.
 
 | Area                  | Critical | Important | Note | Outcome                             |
 | --------------------- | -------- | --------- | ---- | ----------------------------------- |

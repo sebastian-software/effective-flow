@@ -220,6 +220,8 @@ detail, which the forge supplies and an attacker may control.
 The `plan` open-points row applies whenever Phase 7 requires clarification, including after a
 declined deep review. With zero final open points and no `Revision required` result, the
 `plan | deep review declined` row can offer `apply <plan-file>`, which re-checks plan clarity.
+A run approval is recorded when this run printed `Run approval: approved`. The concept-run hosts are T3
+Code, native Claude Code and native Codex: on another host take the next concept row and never offer `autopilot <concept-file>`.
 A new project is not yet founded while its configuration carries `structure.initialization |
 greenfield` and `<system.dir>/index.md` does not exist.
 
@@ -229,6 +231,7 @@ greenfield` and `<system.dir>/index.md` does not exist.
 | ------------- | ------------------------------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------------------- |
 | concept       | deep review declined                                                            | {{SKILL:review}} <concept-file>               | —                                                          |
 | concept       | deep review done, ready, new project not yet founded                            | {{SKILL:foundation}} <concept-file>           | {{SKILL:review}} <concept-file>                            |
+| concept       | deep review done, ready, run approval recorded, on a concept-run host           | {{SKILL:autopilot}} <concept-file>            | {{SKILL:plan}} <work package>                              |
 | concept       | deep review done, ready                                                         | {{SKILL:plan}} <work package>                 | {{SKILL:review}} <concept-file>                            |
 | concept       | deep review done, open points remain                                            | {{SKILL:review}} <concept-file>               | —                                                          |
 | foundation    | first plan written or found                                                     | {{SKILL:review}} <first plan>                 | {{SKILL:build}} <first plan>                               |
@@ -291,6 +294,7 @@ greenfield` and `<system.dir>/index.md` does not exist.
 | review        | plan file mode, ready                                                           | {{SKILL:apply}} <plan-file>                   | —                                                          |
 | review        | plan file mode, open points remain                                              | {{SKILL:review}} <plan-file>                  | {{SKILL:plan}} <plan-file>                                 |
 | review        | concept file mode, ready, new project not yet founded                           | {{SKILL:foundation}} <concept-file>           | {{SKILL:plan}} <work package>                              |
+| review        | concept file mode, ready, run approval recorded, on a concept-run host          | {{SKILL:autopilot}} <concept-file>            | {{SKILL:plan}} <work package>                              |
 | review        | concept file mode, ready                                                        | {{SKILL:plan}} <work package>                 | —                                                          |
 | review        | concept file mode, open points remain                                           | {{SKILL:review}} <concept-file>               | —                                                          |
 | review        | pull-request mode, at least one published `incomplete` criterion                | {{SKILL:iterate}} <PR> own-review findings    | {{SKILL:merge-gate}} <PR>                                  |
@@ -298,6 +302,7 @@ greenfield` and `<system.dir>/index.md` does not exist.
 | deliver       | PR opened                                                                       | {{SKILL:merge-gate}} <PR>                     | {{SKILL:review}} <PR>                                      |
 | deliver       | merged locally                                                                  | {{SKILL:overview}}                            | —                                                          |
 | deliver       | local merge stopped, branch retained                                            | {{SKILL:deliver}}                             | —                                                          |
+| autopilot     | concept run paused or ended with unfinished packages                            | {{SKILL:autopilot}} <concept-file>            | {{SKILL:review}} <PR>                                      |
 | autopilot     | draft PR opened, no blocker                                                     | {{SKILL:review}} <PR>                         | {{SKILL:merge-gate}} <PR>                                  |
 | autopilot     | plan-stage blocker, except a public security blocker                            | {{SKILL:review}} <plan-file>                  | {{SKILL:plan}} <plan-file>                                 |
 | autopilot     | implementation-stage blocker recorded in a draft PR                             | {{SKILL:apply}} <plan-file>                   | —                                                          |

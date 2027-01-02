@@ -22,8 +22,8 @@ keep the order of `files`. Every file entry carries all of these keys:
 
 - `path`: relative to `cwd`, with POSIX separators.
 - `status`: `open`, `implemented`, or `unclear`. `statusReason` is `missing`, `duplicate`,
-  `invalid-value`, or `mixed-key-value` for `unclear`, and `null` otherwise. A value counts only
-  with exactly one space after the label.
+  `outside-header` (one line, behind the first heading of level 2 or deeper), `invalid-value`, or `mixed-key-value`
+  for `unclear`, and `null` otherwise. A value counts only with exactly one space after the label.
 - `language`: `de`, `en`, `mixed`, or `unknown` (no contract label found).
 - `openPoints`: the number of non-blank lines in the open-points section other than the canonical
   empty item (a wrapped item counts once per line), so `0` for the canonical empty state, or

@@ -17,4 +17,5 @@ comments, the verification-evidence record, and text handed back under
 
 **Lanes.** On the PR lane, where a pull request exists or this run opens one, the run continues with
 that limited evidence and the pull request's CI runs the full suite. On every other lane the run
-reports the blocked prerequisite and stops.
+reports the blocked prerequisite and stops. Exception: in a concept run no lane continues;
+`concept-run-rules` "Long checks" decides.

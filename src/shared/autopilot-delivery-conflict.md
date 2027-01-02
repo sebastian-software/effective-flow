@@ -124,7 +124,9 @@ path-resolve` and `worktree path-prepare` give for purpose `delivery` and `sessi
 
 **Wait exit and re-entry.** Bind `autopilot` to the actual attempt checkout and its owning
 session with gate `delivery-base-resolution` or `delivery-base-verification`. Retain the verifier
-handoff and resolver record locally, with the base and head OIDs; skip steps 9–11 and withdrawal,
+handoff and resolver record locally, with the base and head OIDs. In a concept run first take the
+capacity hold of `concept-run-rules` "Long checks", which repeats the recorded step 7 or 8; the rest
+of this paragraph is its capacity exit. Then skip steps 9–11 and withdrawal,
 including `git merge --abort`. After explicit resume, apply the shared identity checks before
 any action, require the original merge parents and authority, and re-enter only the recorded
 stage using the existing step 7 or 8 dispatch. After verified success, continue through review
@@ -141,3 +143,27 @@ From here the remaining pre-delivery steps and the workflow's final head OID use
 the merge commit after `resolved`, otherwise `<head-oid>`. After `resolved`, `delivery-confirm`
 refuses a pushed head that does not contain the merge commit (`MERGE_NOT_DELIVERED`), a
 `post-branch-failure` blocker.
+
+## Observer of a concept run
+
+The observer (`autopilot-concept-end` "Final check") makes the same one attempt at the end of its run, on the
+integration branch. Steps 5 to 10 apply with these substitutions; steps 1, 2, 4 and 11, the wait exit and
+the withdrawal do not.
+
+- **Mode.** Step 3 as written; `off` makes no attempt: integration `base-record` with `{result: "unresolved"}`.
+- **Checkout and refs.** The integration checkout on the integration branch, clean at the pushed head, which is
+  `<head-oid>`; `baseOid` and the conflicted paths from integration `base-check`; its setup as
+  `autopilot-concept-integration` "Validate" step 1 has it.
+- **Validation** is always `full`; there is no ceiling call and no quick marker.
+- **Gates.** The observer binding of `top-level-gate-run` replaces "not eligible": resolver and validator may get a
+  `Deferred gate:` line or, in a local run on native Codex, both get the `Long command:` line.
+- **Success.** Commit as in step 10, then integration `validation-record` with the merge commit, "Push" of
+  `autopilot-concept-integration`, and only after the push `base-record` with `{result: "resolved"}`.
+  It is about the base commit you merged, also when the push already saw a newer one. `BASE_NOT_MERGED`: the
+  merge never reached the remote, so `rollback` and start "Final check" step 1 again; the attempt is unused.
+- **Failure,** a failed review, a push refused for its content ("Check: every other code") and a merge that never
+  started included: integration `rollback`, then `base-record` with `{result: "unresolved"}`. The branch stays
+  without the base; pull request and final message name the conflict. Every other refusal of the push follows the table of "Push", without a `base-record`. A lost worker
+  is no failure: "A lost worker" of `autopilot-concept-run`.
+- **Capacity** after the run's retries: integration `rollback`, then `base-record` with `{result: "capacity"}`. The
+  attempt stays unused, no merge is kept, and the run pauses.

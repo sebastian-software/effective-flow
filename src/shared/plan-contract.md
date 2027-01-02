@@ -93,8 +93,9 @@ written by `{{SKILL:foundation}}` and linking its concept; a concept has at most
 The optional Concept package field stands after the doc fields and before Base branch and Issue.
 Its value `<concept file name without .md>#<N>` names the one work package the plan was started
 from, never a path; further packages the plan covers stay in its prose. Its label is the same in
-both languages and contributes no language evidence. Only `{{SKILL:plan}}` writes the field, as its
-helper returned it; any other rewrite of a plan preserves an existing line.
+both languages and contributes no language evidence. Only `{{SKILL:plan}}` writes the field, as
+`concept-facts.mjs` or, for a package of a concept run, `concept-run.mjs package-context` returned
+it, and `{{SKILL:iterate}}` copies it into the follow-up plan of a changed decision; any other rewrite of a plan preserves an existing line.
 
 - A writer must not combine fields or sections from both columns. A mixed plan is unclear and is
   not automatically rewritten. A requested translation converts the complete plan contract.

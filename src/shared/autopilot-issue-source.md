@@ -132,7 +132,9 @@ report, the successful `pass-report` envelope of this same-session pass, never b
   comments the plan never saw. Under `Autopilot run:` the pass grants no recovery, so
   `pullRequestsRecovered` stays empty; a recovered pull request for `#<N>`, should one appear, is
   the `open-pull-request` stop below, never a continuation.
-- **Verdict `not-ready` or `failed`** for `#<N>`: stop, no pull request.
+- **Verdict `not-ready` or `failed`** for `#<N>`: stop, no pull request. When Issue Buddy recorded a
+  `security` blocker in this run's ledger, take "Security stop while planning the issue" of
+  `autopilot-blockers`, also under `outcome: failed`.
 - **Skip `plan-on-base`:** continue under "Plan on the base".
 - **Skip `open-pull-request`:** stop with the reason and no pull request. This run never plans or
   implements an issue that already has an open pull request that covers it, a plan pull request

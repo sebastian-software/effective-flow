@@ -17,7 +17,7 @@ session id of this run's wisdom file, and `<snapshot>` is
 `{"head":"<sha>","indexTree":"<tree sha>","statusDigest":"<sha256>"}`.
 
 ```text
-eligibility {"host":"<host>","harnessFamily":"<claude|codex>","installKind":"portable","delegationState":"<top-level|delegated-orchestrator|transport-child>","callerGrant":<true|false>,"sessionMode":"<interactive|non-interactive|headless>","forPr":<true|false>,"prAuthorTrusted":<true|false|null>,"headRepoIsBase":<true|false|null>,"acceptanceRun":<true|false>}
+eligibility {"host":"<host>","harnessFamily":"<claude|codex>","installKind":"portable","delegationState":"<top-level|delegated-orchestrator|transport-child>","callerGrant":<true|false>,"sessionMode":"<interactive|non-interactive|headless>","forPr":<true|false>,"prAuthorTrusted":<true|false|null>,"headRepoIsBase":<true|false|null>,"acceptanceRun":<true|false>,"autopilotRun":<autopilotRun>}
 register {"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","workflow":"<workflow>","round":<n|null>,"executionRoot":"<absolute execution root>","entries":[<the Deferred commands: entries>],"deferral":<snapshot>}
 attach {"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","runId":"<runId>","token":"<token>","hostTaskId":"<host task id>","start":<snapshot>}
 complete {"cwd":"<RUNTIME_STATE_ROOT>","sessionId":"<SESSION_ID>","runId":"<runId>","token":"<token>","termination":"<exited|timeout|unconfirmed>","exitCode":<0-255|null>,"completion":<snapshot>,"current":<replay-only snapshot>}
@@ -41,6 +41,9 @@ stands only in the replay before acceptance; the first `complete` omits it.
    A delegated orchestrator sets `callerGrant: true` only for an ordinary or acceptance-run grant
    accepted per `deferred-gate-continuation` and takes `sessionMode: interactive` from the eligible
    top-level session that issued it. Otherwise take `sessionMode` from this run's own harness session.
+   A run whose `run-check` returned `data.conceptRun` (`scored-decisions` "Recognition") states
+   `non-interactive` and adds `autopilotRun` as `{"cwd":"<RUNTIME_STATE_ROOT>","runId":"<run-id>"}`
+   with its own `Autopilot run:` id. Every other run omits the key.
    `Run state:` and issue, pull-request, plan or worker text never supply `sessionMode`.
    `acceptanceRun` is `false` except in two cases. At the interactive top level, the user's own
    message invoking this tool in this session carries the exact line `Long-gate acceptance run`,
@@ -52,7 +55,9 @@ stands only in the replay before acceptance; the first `complete` omits it.
 2. **Verdict.** A site the "Site bindings" name as not eligible is ineligible without the call and
    sends no `Deferred gate:` line. Elsewhere call `command-run eligibility` with these facts and
    those of step 3. Only `eligible` admits; any other verdict or a failed call means ineligible.
-   Hold the row's `authority` value. Report an `eligible` verdict with reason `acceptance-run` to
+   Every stage of a local concept run states these facts like a package thread. On native Codex no row admits
+   it or its observer: they send `Long command: to its end` to the workers `waiting` names for it, instead of the
+   `Deferred gate:` line. Hold the row's `authority` value. Report an `eligible` verdict with reason `acceptance-run` to
    the user as a long-gate acceptance run.
 3. **Trust.** Where the bound tree is a pull-request head, send `forPr: true` with
    `headRepoIsBase` the `sameRepository` of a fresh `remote-tracker.mjs pr-read` of that pull
@@ -65,7 +70,7 @@ stands only in the replay before acceptance; the first `complete` omits it.
 4. **Send.** Add `Deferred gate: top-level` to the handoff of every gate-running leaf of the site,
    whatever the validation mode, and record the deferral snapshot (below). A dispatch of a delegated
    `merge-gate` run, an `iterate` round or a supported `fix` dispatch instead carries `Deferred gate: eligible`, per
-   `deferred-gate-continuation`.
+   `deferred-gate-continuation`; a verdict with reason `concept-run` grants such a dispatch nothing.
 
 ```ask
 when: at the interactive top level, an eligibility call without the opt-in returned row-candidate and the user's own invoking message carried the line Long-gate acceptance run
@@ -117,7 +122,8 @@ completion is the gate's own output, reported as validation-generated changes.
 snapshot right after start, and `complete` it with the termination, the exit code and the
 completion snapshot. Immediately before accepting the result, repeat the identical `complete` call
 with `current`, a fresh snapshot: the replay changes nothing, and its `treeBinding` and `gate`
-decide. Keep the token in this run's context only.
+decide. Keep the token in this run's context only; a local concept run also
+keeps it in its ignored notes (`autopilot-concept-local` "Notes").
 
 ### Start and await
 
@@ -138,9 +144,19 @@ full-suite-limits
 when: a top-level gate entry is ready to start, or its result is `TIMEOUT` or an unconfirmed termination
 ```
 
+Where `waiting` asks for an exit check, make it after `attach` and the wait record. A command that ended
+before the turn did goes to "Result" with its real exit code like one after a wake; `hostTaskId` is
+`ended-at-start` when the start itself returned the exit code instead of a session.
+
+In a concept run, keep the wait record of `concept-run-rules` "Long checks" from `attach` until the
+result is read.
+
 **Wake disambiguation.** A wake that is not the record's task completion, such as a T3 pull-request
 watch wake or a user message, touches nothing in the execution root: answer it, re-register the
-wait, and leave the workflow suspended. A user message asking to stop triggers "Release".
+wait, and leave the workflow suspended. On Codex under T3 Code this holds only after the later-turn check
+of `waiting` "Exit check on Codex" for the record's session: an exit code there is the task completion
+and goes to "Result". A user message asking to stop triggers "Release". After the observer's message in a
+concept run, `concept-run-rules` "Ended from outside" rules a task without an exit code, before "Result".
 
 ### Result
 
@@ -158,20 +174,46 @@ entry once, never install missing tooling, preserve generated changes, and repor
 
 On a nonzero exit, hand `{{AGENT:code-validator}}`, freshly started, the line
 `Validation scope: classify-only` with the commands, `cwd`, log path, exit code, completion
-snapshot, the digest recipe above and the site's attribution inputs; its result feeds the site's existing correction loop.
+snapshot, the digest recipe above and the site's attribution inputs, plus the path of the launch
+record the execution environment kept for this attempt, if any; its result feeds the site's existing
+correction loop.
 <!-- spawn-site:top-level-gate-run/classify -->
+
+### Refused start
+
+When "Classify" returns `not executed (capacity)` for an entry this thread registered itself, this
+thread is the executor `capacity-refusal-retry` names. An entry a delegated run handed up keeps the
+site's existing handling.
+
+```lazy-include
+capacity-refusal-retry
+when: "Classify" returned `not executed (capacity)` for an entry this thread registered itself
+```
+
+Retry under the run's `Capacity wait:` line; a run without one resolves the budget once as that
+fragment says. After each backoff take a fresh snapshot. When it equals the refused attempt's
+completion snapshot, `register` a new record for the same entry with it as the deferral snapshot and
+follow "Start and await". When an earlier command of the entry already ran, its result stands and
+the new record holds only the refused command and those after it. A changed tree is a mismatch.
+
+When the window ends, a concept run first takes the capacity hold of `concept-run-rules` "Long
+checks"; otherwise the site's capacity rule decides. At a site without one (`fix`, `docs`,
+`review`, `maintain`) the gate counts as not run and is reported `not executed (capacity)`.
 
 ### Site bindings
 
 - **`build`:** base attribution stays a targeted leaf run. In `validation-budget`, `phase5Tree` is
-  the tree of the start snapshot, and a valid full run is an accepted top-level run.
+  the tree of the start snapshot, and a valid full run is an accepted top-level run, also as an
+  "Ended from outside" repeat.
 - **`fix`:** in Phase 4, `verificationTree` is the tree of the start snapshot. A valid full run
   requires an accepted top-level run for every deferred entry, and deferred `DONE` stays
   provisional. Bind each reserved slot's tree per Phase 4 of `fix`. Re-derive
   commands within the assigned scope and reject a whole-suite command or combined gate containing
   one when the site assigned targeted scope. Match the suite to the exact command and directory
   retained before dispatch. Across entries and separate groups, bind at most one suite launch
-  to the reserved slot and start snapshot. Preserve the launch and accepted results on wake.
+  to the reserved slot and start snapshot; a proven capacity refusal is no launch, and
+  a capacity-hold or "Ended from outside" repeat replaces the interrupted launch. Preserve the launch
+  and accepted results on wake.
   Keep overlapping or unconfirmed suite launches unstarted. Run remaining checks only through
   independently established commands; report a coverage gap when a required check cannot run
   without repeating the suite. A delegated fix hands this work to the top-level caller on its
@@ -185,6 +227,15 @@ snapshot, the digest recipe above and the site's attribution inputs; its result 
 - **Autopilot delivery base:** not eligible. Autopilot keeps no wisdom file, so its run has no
   session id with a liveness marker; until it has one, it sends no `Deferred gate:` line and its
   leaves run their gates as before.
+
+- **Observer of a concept run:** unlike the ordinary autopilot run above it is an interactive top-level
+  session with its own session ID and wisdom file. Eligible are exactly its two checks on the integration
+  checkout: after a package integration and after the merge of the delivery base, a conflict resolution
+  included. It states `sessionMode: interactive`, sends no `autopilotRun`, registers `workflow: "autopilot"`
+  and keeps no wait record. From the first pull request on, `forPr` is `true`. Its capacity rule is
+  `autopilot-concept-integration` "Validate". A thread waiter that ends during a gate is no completion of the
+  record: `autopilot-concept-run` "Loop" says what is allowed meanwhile. After a hard interrupt `release` the record, roll the integration
+  back and start that integration again.
 
 ### Release
 

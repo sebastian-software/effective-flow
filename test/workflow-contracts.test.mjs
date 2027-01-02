@@ -441,8 +441,8 @@ test('no forge route delivers affected deltas without historical target proof', 
     '`affected-deltas-unqualified-provider`',
     '`hidden-deltas-unqualified-provider`',
     'hands back at condition 13 before any merge preview or mutation',
-    'this forge has no verified merge route for approved requirement deltas',
-    'a manual forge merge stays unverified',
+    'the report carries the Gitea notice',
+    'have no verified merge route on Gitea, so the merge is done by hand and stays unverified',
     'In Hidden Mode name the local-merge handover above (`pending-record`, `pending-merge`)',
   );
   assert.doesNotMatch(route, /follow-up issue|tier 2|tier-2/i, 'no follow-up is promised');
@@ -549,6 +549,24 @@ test('merge gate resolves report before the completion question on unsupported f
   );
 });
 
+// Invariant: `forge-squash-merge` takes the exact checked title; the pinned ` (#N)` subject belongs
+// to `pr-merge` and `pending-merge` alone.
+test('each squash route states its own merge subject', () => {
+  const phase5 = section(mergeGateSource(), '### Phase 5: Merge');
+  const verbatim = /`forge-squash-merge`[^]{0,300}?nothing added[^]{0,30}?removed/;
+  for (const text of [source('src/shared/requirement-deltas.md'), phase5]) {
+    assert.match(prose(text), verbatim);
+  }
+  const pinned = phase5
+    .split('\n\n')
+    .map(prose)
+    .filter((paragraph) => paragraph.includes('pinned subject'));
+  assert.equal(pinned.length, 1);
+  assert.match(pinned[0], /\(#<PR number>\)/);
+  assert.match(pinned[0], /`pr-merge`/);
+  assert.match(pinned[0], /`pending-merge`/);
+});
+
 // Invariant: every lazy-include pointer to `requirement-deltas` triggers on the provider-neutral
 // route, so a Gitea run loads the contract wherever a GitHub run does.
 test('no requirement-deltas lazy-include trigger is limited to GitHub', () => {
@@ -595,6 +613,211 @@ test('GitHub squash admits an approved affected delta after a clean prospective 
   assert.match(contract, /(?:Gitea|Forgejo)/i);
   assert.match(contract, /(?:other|remaining|unqualified)[^.]*(?:method|route)/i);
   assert.match(contract, /(?:unaffected|`data\.affected: false`)/i);
+});
+
+// The prose of one `###` section of the fragment that owns the delivery of a concept run.
+function conceptDeliverySection(title) {
+  return prose(section(source('src/shared/concept-delivery.md'), `### ${title}\n`));
+}
+
+// Invariant: evidence for a push never becomes evidence for a merge. `iterate` asks the push
+// question with its pull request, and condition 13 neither asks it nor takes its result.
+test('publication evidence allows a push and is refused at condition 13', () => {
+  const evidence = conceptDeliverySection('Publication evidence');
+  assert.match(evidence, /A result that passes carries `data\.authority: "publication"`/);
+  assert.match(
+    evidence,
+    /no merge evaluation sends `publication`, and condition 13 of `\{\{SKILL:merge-gate\}\}`, the squash check and every other merge boundary refuse a result with `data\.authority`/,
+  );
+  assert.match(evidence, /never retry with another number or with `\{\}`/);
+  assert.match(evidence, /A person's approval of the plan cannot replace it/);
+  assert.match(
+    prose(section(source('src/shared/requirement-deltas.md'), '### Merge-time check')),
+    /The optional input `publication` and a result with `data\.authority` belong only to a push of such plans, never to a merge boundary/,
+  );
+  assert.match(
+    prose(section(source('src/tools/iterate.md'), '### Phase 5: Delivery back')),
+    /apply "Publication recheck" against the PR's actual base with `mode: pr` and `route: forge`, and with `publication: \{"pullRequest":<PR number>\}`/,
+  );
+});
+
+// Invariant: a missing confirmation never hides other work and never costs a needless question: it
+// is the last gap, after the threads, the other questions and the one base sync.
+test('a confirmation gap waits for every other condition and for one base sync', () => {
+  const gap = conceptDeliverySection('The confirmation gap');
+  assert.match(
+    gap,
+    /when the only entry in the `failures` of the `forge-squash-precheck` is `delivery-confirmation-missing` or `delivery-confirmation-stale`/,
+  );
+  assert.match(gap, /Any other or further failure is an ordinary failure of condition 13/);
+  assert.match(gap, /The gap never admits a ready step or a merge/);
+  assert.match(
+    gap,
+    /That report alone is enough for one base merge per gate run, by trigger \(a\) and before any question/,
+  );
+  // A head the forge would refuse is never put to the person, and a confirmed one is not moved.
+  assert.match(gap, /for the decisions on repair and loop exit unless the forge reports `BEHIND`/);
+  assert.match(gap, /a later `BEHIND` ends the run without the question/);
+  assert.match(
+    gap,
+    /`BEHIND` after a valid confirmation stays the policy stop of "Qualified forge squash", without a base merge/,
+  );
+  assert.match(
+    gap,
+    /After either stop the report names the remedy: merge the base into the branch, run the gate again and confirm the new head/,
+  );
+  assert.match(gap, /neither stops the run first nor starts an ancestry return/);
+  assert.match(gap, /open threads and verdicts return to Phase 3/);
+  assert.match(gap, /only pending checks leave unmet starts a counted Phase-2 round/);
+  const run = prose(mergeGateDelegatedRun(repositoryRoot));
+  assert.match(
+    run,
+    /with the exceptions condition 11 states for itself, the counted Phase-2 round beside a confirmation gap \(`concept-delivery`\)/,
+  );
+  assert.match(
+    run,
+    /Decide the condition-13 stop or pinned ancestry return before the other Phase-4 returns and before the draft-ready path, including a new batch after marking ready; only a confirmation gap \(`concept-delivery`\) waits/,
+  );
+  assert.match(
+    prose(source('src/shared/requirement-deltas.md')),
+    /with one exception: when the final confirmation of a concept run is the only failure, `concept-delivery` "The confirmation gap" admits one base sync/,
+  );
+});
+
+// Invariant: the question comes before a draft is marked ready, asks again for a new head without a
+// second ready step, and is never posed where nobody can answer or nothing would be merged.
+test('delivery-confirmation is posed last, before the ready step, and only where it can be answered', () => {
+  const question = conceptDeliverySection('The `delivery-confirmation` question');
+  assert.match(question, /once per state digest, with the head equal to `VERIFIED_HEAD_SHA`/);
+  assert.match(question, /after condition 9 and `plan-closeout` and before `ready-for-review`/);
+  assert.match(
+    question,
+    /already ready, when every other Phase-4 condition holds\. After the confirmation the run continues to the merge, without a second ready step/,
+  );
+  assert.match(
+    question,
+    /A non-interactive run, one in `report` mode and one that received `Relayed answer: none` ask nothing: the report names the missing or outdated confirmation/,
+  );
+  assert.match(question, /With `offer: blocked` pose nothing/);
+  assert.match(
+    prose(source('src/tools/merge-gate.md')),
+    /`confirmation=<digest>` of the view for `delivery-confirmation`/,
+  );
+  const ready = prose(source('src/shared/merge-gate-draft-ready.md'));
+  ordered(
+    ready,
+    'A confirmation gap of condition 13 (`concept-delivery`) counts as holding through step 4',
+    '4. Condition 9',
+    'With a confirmation gap, `delivery-confirmation` comes last here',
+    '5. Ask.',
+    '6. Ready step',
+  );
+  // Without this half the draft fragment would never load beside the gap.
+  assert.match(
+    mergeGateDelegatedRun(repositoryRoot),
+    /```lazy-include\nmerge-gate-draft-ready\nwhen: [^\n]*all conditions other than 3, 9 and 12 hold, a confirmation gap of condition 13 counting as held/,
+  );
+});
+
+// Invariant: an answer merges nothing; only the stored record does, written by the top-level
+// session. A failed write ends in the real cause instead of an endless question.
+test('only the stored confirmation counts, for relayed, inline and failed writes', () => {
+  assert.match(
+    prose(runStatesSection(mergeGateCore(repositoryRoot))),
+    /Phase 4 condition 13 has no relayed answer or merge override: `delivery-confirmation` only leads to a stored record that the fresh check reads\./,
+  );
+  const question = conceptDeliverySection('The `delivery-confirmation` question');
+  assert.match(question, /A relayed `Confirm` is never consumed as an answer and never meets/);
+  assert.match(
+    question,
+    /inline in the top-level interactive session shows the content, poses the question below and calls `confirmation-write` itself/,
+  );
+  assert.match(question, /After a written record it starts a new Phase-4 batch/);
+  assert.match(
+    question,
+    /Where the gap persists at the same state digest, the run ends with it and asks no second time/,
+  );
+  const caller = conceptDeliverySection('Asking for a relayed run');
+  ordered(
+    caller,
+    'Outside the top-level interactive session, ask and write nothing',
+    'Run `confirmation-view` itself',
+    'On `Confirm`, call `confirmation-write`. Only after `written: true` dispatch again',
+    'relayed or inline, is reported with its code',
+    'After `DIGEST_MISMATCH` or `WITHDRAWALS_CHANGED`, run `confirmation-view` again: with `offer: ready` show the new view and ask again before any dispatch',
+    'After `pull-request-changed`, also as the reason of `CONFIRMATION_NOT_OFFERABLE` or of a blocked view, tell the user to run the gate again for the new head',
+    'After every other failure than `DIGEST_MISMATCH` and `WITHDRAWALS_CHANGED`, or when the new view is blocked',
+    'the caller dispatches again with `Relayed answer: none` and an inline run ends with condition 13 unmet',
+  );
+  ordered(
+    conceptDeliverySection('Report'),
+    'the confirmation state with its failure code',
+    'why no question was posed or its answer',
+    'a received relayed `Confirm`',
+    "an inline write's failure code",
+    'the base merge made before the question',
+    'the remedy of a withdrawal or a `BEHIND` stop',
+    'A caller reports the code of its own failed write beside the relayed report',
+  );
+});
+
+// Invariant: Gitea never gets a confirmation it cannot use; its notice stands in one place, which an
+// ordinary Gitea pull request loads anyway, and the report of the gate carries it.
+test('the Gitea notice is stated once and reported instead of an offer', () => {
+  const notice =
+    'Approved requirement changes have no verified merge route on Gitea, so the merge is done by hand and stays unverified.';
+  const holders = ['src/tools', 'src/shared', 'src/agents'].flatMap((directory) =>
+    readdirSync(new URL(`${directory}/`, repositoryRoot))
+      .filter((file) => file.endsWith('.md'))
+      .map((file) => `${directory}/${file}`)
+      .filter((file) => prose(source(file)).includes(notice)),
+  );
+  assert.deepEqual(holders, ['src/shared/requirement-deltas.md']);
+  assert.match(
+    conceptDeliverySection('Gitea'),
+    /No confirmation is offered there\. The Gitea notice of `requirement-deltas` "Qualified forge squash"/,
+  );
+  assert.match(
+    prose(mergeGateDelegatedRun(repositoryRoot)),
+    /a Gitea delta block carries the Gitea notice of that section, and a loaded `concept-delivery` adds its "Report" items/,
+  );
+});
+
+// Invariant: every run that meets a delivery order loads its rules, and an ordinary pull request does
+// not: all consumers share one predicate over the result fields and codes of the helper.
+test('the concept-delivery pointers share one load predicate', () => {
+  const predicate =
+    'a merge check or squash precheck returns `data.deliveryOrder` (also `null`), a plan approval with source `final-confirmation`, or a `delta-order-*`, `delta-publication-refused` or `delivery-confirmation-*` code';
+  const triggers = (text) =>
+    [...text.matchAll(/```lazy-include\nconcept-delivery\nwhen: ([^\n]*)\n```/g)].map(
+      (match) => match[1],
+    );
+  assert.deepEqual(triggers(mergeGateDelegatedRun(repositoryRoot)), [predicate, predicate]);
+  assert.deepEqual(triggers(source('src/tools/iterate.md')), [predicate]);
+  assert.deepEqual(triggers(source('src/tools/merge-gate.md')), [
+    'a dispatch returned `BLOCKED-USER delivery-confirmation`, before this caller shows, asks or writes anything for it',
+  ]);
+  assert.ok(flat(source('src/shared/requirement-deltas.md')).includes(predicate));
+});
+
+// Invariant: a person never confirms past an objection unknowingly, and a withdrawal after the
+// confirmation stops the merge until it is settled.
+test('withdrawals are shown before the question and a withdrawn confirmation is no gap', () => {
+  ordered(
+    conceptDeliverySection('The `delivery-confirmation` question'),
+    'First, set apart as an objection, every entry of `plans[].withdrawals` with its plan, author and time, `author: null` as unattributed',
+    'Then pull request, target and head',
+  );
+  const confirmation = conceptDeliverySection('Final confirmation');
+  assert.match(confirmation, /"confirmedWithdrawals":"<withdrawalsDigest>"/);
+  assert.match(
+    confirmation,
+    /takes the view's values, its full `digest` and its `withdrawalsDigest`/,
+  );
+  assert.match(
+    conceptDeliverySection('The confirmation gap'),
+    /A withdrawn confirmation is no gap: `delta-approval-mismatch` with `approval-withdrawn` stops the run.*settle the objection first/,
+  );
 });
 
 test('hidden kept deliveries keep private plan text out of the ref and bind before publication', () => {
@@ -18057,7 +18280,12 @@ test('the plan-archival fragment states its detection, states and cleanup', () =
   const opening = fragment.slice(0, fragment.indexOf('### Inputs'));
   assert.match(
     opening,
-    /`\{\{SKILL:iterate\}\}`, `\{\{SKILL:maintain\}\}` and `\{\{SKILL:merge-gate\}\}` keep no plan\s+file and carry no pointer/,
+    /`\{\{SKILL:maintain\}\}` and `\{\{SKILL:merge-gate\}\}` keep no plan\s+file and carry no pointer/,
+  );
+  // `iterate` archives one kind of plan only, and there a stop must also stop the commit.
+  assert.match(
+    prose(opening),
+    /`\{\{SKILL:iterate\}\}` names it for the follow-up plan of a changed decision, .* there a stop also stops the item's commit/,
   );
 });
 
@@ -18083,7 +18311,6 @@ test('every workflow that keeps a plan file defers plan-archival, and every exem
   // fragment that its own `worktree-integration` pointer co-loads, so the assertion follows the
   // text there rather than being satisfied vacuously by the tool body it left.
   const exemptions = new Map([
-    ['iterate', /keeps no plan file[\s\S]{0,200}no deferred pointer to `plan-archival`/],
     ['maintain', /keeps no plan file[\s\S]{0,200}no deferred pointer to `plan-archival`/],
     ['merge-gate', /no deferred pointer to `plan-archival`/],
   ]);
@@ -28592,6 +28819,8 @@ test('reviewer-assigned-change is conditional on a diff path and names no runtim
     'a reviewer assesses only its routed bucket; other hunks are context',
   );
   assert.match(text, /Without a diff path, review the assigned files as before/);
+  // Invariant: a documented duty of the caller never hides a weakness the change reaches.
+  assert.match(text, /leaves the check to the caller settles no security finding/);
 });
 
 // --- Plan publication before implementation, and its continuation ---
@@ -30109,6 +30338,7 @@ const RELAYED_QUESTION_IDS = [
   'conflict-resolution',
   'set-aside',
   'plan-closeout',
+  'delivery-confirmation',
   'ready-for-review',
   'issue-tick-done',
   'issue-done',
@@ -30270,6 +30500,7 @@ test('the relayed question table carries the option labels of each owning ask fe
     ['conflict-resolution', source('src/shared/merge-gate-conflict-resolution.md'), 'Conflict'],
     ['set-aside', configuredReviewerRoute(), 'Findings'],
     ['plan-closeout', source('src/shared/merge-gate-plan-closeout.md'), 'Close-out'],
+    ['delivery-confirmation', source('src/shared/concept-delivery.md'), 'Delivery'],
     ['ready-for-review', source('src/shared/merge-gate-draft-ready.md'), 'Ready'],
     ['issue-tick-done', source('src/shared/merge-gate-issue-tick-offer.md'), 'Tick & close'],
     ['issue-done', source('src/shared/merge-gate-issue-observation.md'), 'Issue done'],
@@ -30300,6 +30531,7 @@ test('every relayed gate returns its own question id, and no source names an id 
     [source('src/shared/merge-gate-conflict-resolution.md'), 'conflict-resolution'],
     [configuredReviewerRoute(), 'set-aside'],
     [source('src/shared/merge-gate-plan-closeout.md'), 'plan-closeout'],
+    [source('src/shared/concept-delivery.md'), 'delivery-confirmation'],
     [source('src/shared/merge-gate-draft-ready.md'), 'ready-for-review'],
     [source('src/shared/merge-gate-issue-tick-offer.md'), 'issue-tick-done'],
     [source('src/shared/merge-gate-issue-observation.md'), 'issue-done'],
@@ -31817,6 +32049,7 @@ test('a relayed stopping answer ends the run at Entry and once-per-run records f
       'check-list-waiver',
       'set-aside',
       'plan-closeout',
+      'delivery-confirmation',
     ],
     'Report only': ['conflict-resolution'],
   };
@@ -33447,7 +33680,7 @@ test('fix builds the record from the last Phase 4 reviewTree before the diff bas
   ordered(
     fix,
     'Then render the diff baseline, retain its `currentTree` as `reviewTree`',
-    'first build the verification record per `verification-evidence` from the last Phase 4 `reviewTree`',
+    'build the verification record per `verification-evidence` from the last Phase 4 `reviewTree`',
     'discard the diff baseline.',
     'perform the handback per "Delivery and worktree integration"',
   );

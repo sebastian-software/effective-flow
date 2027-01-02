@@ -173,10 +173,14 @@ address actual unfinished reconciliation. A parent intentionally kept open for l
 not qualify by itself. The general merged row is omitted when there is no open local plan to list;
 that does not suppress a valid candidate from the associated plan or issue.
 
+A concept-run host is T3 Code, Claude Code or Codex without T3 Code; see
+[Concept runs](tools-automation.md#concept-runs).
+
 | Tool            | Condition                                                                       | Then                                                  | Or                                                                 |
 | --------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------ |
 | `concept`       | deep review declined                                                            | `/effective-flow review <concept-file>`               | —                                                                  |
 | `concept`       | deep review done, ready, new project not yet founded                            | `/effective-flow foundation <concept-file>`           | `/effective-flow review <concept-file>`                            |
+| `concept`       | deep review done, ready, run approval recorded, on a concept-run host           | `/effective-flow autopilot <concept-file>`            | `/effective-flow plan <work package>`                              |
 | `concept`       | deep review done, ready                                                         | `/effective-flow plan <work package>`                 | `/effective-flow review <concept-file>`                            |
 | `concept`       | deep review done, open points remain                                            | `/effective-flow review <concept-file>`               | —                                                                  |
 | `foundation`    | first plan written or found                                                     | `/effective-flow review <first plan>`                 | `/effective-flow build <first plan>`                               |
@@ -239,6 +243,7 @@ that does not suppress a valid candidate from the associated plan or issue.
 | `review`        | plan file mode, ready                                                           | `/effective-flow apply <plan-file>`                   | —                                                                  |
 | `review`        | plan file mode, open points remain                                              | `/effective-flow review <plan-file>`                  | `/effective-flow plan <plan-file>`                                 |
 | `review`        | concept file mode, ready, new project not yet founded                           | `/effective-flow foundation <concept-file>`           | `/effective-flow plan <work package>`                              |
+| `review`        | concept file mode, ready, run approval recorded, on a concept-run host          | `/effective-flow autopilot <concept-file>`            | `/effective-flow plan <work package>`                              |
 | `review`        | concept file mode, ready                                                        | `/effective-flow plan <work package>`                 | —                                                                  |
 | `review`        | concept file mode, open points remain                                           | `/effective-flow review <concept-file>`               | —                                                                  |
 | `review`        | pull-request mode, at least one published `incomplete` criterion                | `/effective-flow iterate <PR> own-review findings`    | `/effective-flow merge-gate <PR>`                                  |
@@ -246,6 +251,7 @@ that does not suppress a valid candidate from the associated plan or issue.
 | `deliver`       | PR opened                                                                       | `/effective-flow merge-gate <PR>`                     | `/effective-flow review <PR>`                                      |
 | `deliver`       | merged locally                                                                  | `/effective-flow overview`                            | —                                                                  |
 | `deliver`       | local merge stopped, branch retained                                            | `/effective-flow deliver`                             | —                                                                  |
+| `autopilot`     | concept run paused or ended with unfinished packages                            | `/effective-flow autopilot <concept-file>`            | `/effective-flow review <PR>`                                      |
 | `autopilot`     | draft PR opened, no blocker                                                     | `/effective-flow review <PR>`                         | `/effective-flow merge-gate <PR>`                                  |
 | `autopilot`     | plan-stage blocker, except a public security blocker                            | `/effective-flow review <plan-file>`                  | `/effective-flow plan <plan-file>`                                 |
 | `autopilot`     | implementation-stage blocker recorded in a draft PR                             | `/effective-flow apply <plan-file>`                   | —                                                                  |

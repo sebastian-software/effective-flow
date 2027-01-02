@@ -81,7 +81,7 @@ the group is absent, no source may emit.
 - **Persistence.** The run ledger lives under
   `<RUNTIME_STATE_ROOT>/.effective-flow/autopilot/<run-id>/`. Autopilot alone writes it, through
   `autopilot.mjs` and the runtime-state guard. Unattended planning sub-runs may not write runtime
-  state. They write each applied decision into a marker-delimited "Decided by score" machine block
+  state, apart from the weakness-check record of an issue plan (Amendment 2026-12-30). They write each applied decision into a marker-delimited "Decided by score" machine block
   of their plan, and autopilot extracts and validates it.
 - **Pre-commit security classification.** Under scored mode, the implementing workflow classifies
   its residual review findings before its handback commit. A local-only finding stops the run
@@ -108,7 +108,8 @@ the group is absent, no source may emit.
   verified, the run records the unchanged draft. The only runs without a pull request are a
   security blocker on a public repository, an Issue Buddy stop or pass failure (including a base
   move with a stopping reason (a rewritten base, or a plan of the same issue in the range that is
-  there or may be), or a re-publish that stopped), a preflight failure, an appendix that its scan
+  there or may be), or a re-publish that stopped), a security stop while Issue Buddy planned the
+  issue (Amendment 2026-12-30), a preflight failure, an appendix that its scan
   blocks, which is never published, and a failed publication step (plan-only draft or `pr`). A
   delivery conflict with the base never adds to these end states; the delivery base step's own
   failures (a failed fetch, a helper `GIT_FAILED` or `INVARIANT_FAILED`, a failed `merge --abort`,
@@ -196,6 +197,96 @@ delivery pull request. They write only the owned role labels and one status comm
 what the plan file and the pull request already state, they grant no publication, and a failed write
 is reported without changing the run. The implementation claim itself stays local. See
 [plans only in files](file-only-plans-issue-state-sync.md).
+
+### Amendment 2026-12-27: rules of a concept run
+
+A concept run implements the work packages of one approved concept file unattended
+([concept](../concept/2026-12-27-unattended-concept-delivery-with-autopilot.md)).
+[`concept-run-rules`](../../src/shared/concept-run-rules.md) is the only full statement of its
+rules: the fixed concept copy, the boundary of the concept, effects outside the repository, unclear
+consent, the smallest-change scoring rule, material changes, consent by starting and the observer
+approval. `autopilot <concept-file>` leads such a run.
+
+For a concept run only, they narrow these sentences above:
+
+- "Autopilot implements a plan only while a person's intent approval verifies": the observer
+  approval takes its place ([human intent approval](human-intent-approval.md)).
+- "resolve questions through scores": this also covers questions that ask for the user's
+  agreement and have no site of their own, unnamed new required dependencies without an alternative,
+  and code with an effect outside the repository. The decision carries the mark `needsUserDecision`,
+  and the pull-request appendix lists it first.
+- "the pull request lists every blocker that no score resolved": the new blocker kind
+  `concept-boundary` is a gate stop that writes nothing to the forge. The observer reports it in the
+  concept run's one draft pull request.
+
+Outside a concept run one thing changes: a decision record may carry the mark. It adds visibility
+and permits nothing.
+
+### Amendment 2026-12-28: autopilot leads a concept run
+
+`autopilot <concept-file>` on T3 Code takes an approved concept through its work packages, one after
+another, to one draft pull request
+([one integration branch per concept](one-integration-branch-per-concept.md)). The thread that runs
+it is the observer and keeps no run ledger of its own; the
+[concept run record](concept-run-record.md) holds its state. The guardrails above hold, and for a
+concept run only:
+
+- a package thread ends in a local branch, without a pull request, a push, an architecture check or a
+  pull-request appendix;
+- a security blocker stops the whole run on every repository, public or private: nothing further is
+  pushed, the pull request stays untouched and no public text mentions the finding;
+- the decision record reaches the pull request as the run's report, with the points marked
+  `needsUserDecision` first, instead of one appendix per run;
+- the one delivery-conflict attempt is made once per run, by the observer at the end, and is recorded
+  in the run record;
+- a run without a finished package publishes its approved plans and the report as the draft, and a
+  run without an approved plan opens no pull request.
+
+The mechanics are in the lazy fragments `autopilot-concept-{run,integration,restart,end,security-stop}`.
+
+### Amendment 2026-12-30: security stop while planning an issue
+
+Unattended planning of a single issue, by Issue Buddy alone or started by `autopilot <issue>`, stops
+on the weakness that stops a concept run
+([plan-only unattended publication](plan-only-unattended-publication.md)). Unlike a concept run, only
+the affected issue ends. Issue Buddy records the `security` blocker in the adopted run's ledger as a
+report path and finding ID, and autopilot closes with `no-pull-request` and no appendix on every
+repository visibility, a private one included: nothing of the issue was published, so there is
+nothing to attach it to. Plans given to `autopilot` as a file or plan pull request are unchanged.
+The mechanics are in [`issue-weakness-check`](../../src/shared/issue-weakness-check.md) and
+[`issue-buddy-security-stop`](../../src/shared/issue-buddy-security-stop.md).
+
+### Amendment 2026-12-31: hosts of a concept run
+
+`autopilot <concept-file>` also runs in native Claude Code and native Codex, not only on T3 Code
+(Amendment 2026-12-28). There the session in which the user starts it is the observer and runs the
+packages itself, one at a time, to the same draft pull request with the same record, rules and report.
+A package stage then ends in its closed ledger instead of a thread; the other bullets of that amendment
+hold unchanged.
+
+- **One session does everything.** It plans and implements each package, and a separate read-only
+  reviewer still compares each plan with the concept. Planning in a sub-agent was rejected, because it
+  makes two different flows and needs nested sub-agents. Both stages in sub-agents were rejected,
+  because suites over ten minutes would block on Claude Code.
+- **Permission mode.** A session that visibly asks for permissions or is restricted is refused. When
+  it cannot tell its mode, the run starts and names the mode it needs. A headless session is refused
+  where the host gives a reliable signal for it (Claude Code); Codex gives none.
+- **T3 Code is unchanged.** A session inside T3 Code never takes the local way.
+
+Parallel packages without T3 Code, headless sessions and moving an open run to another host are out of
+scope. The mechanics are in
+[`autopilot-concept-local`](../../src/shared/autopilot-concept-local.md), which only a local run loads;
+the record side is in the [concept run record](concept-run-record.md).
+
+### Amendment 2027-01-01: what counts as a weakness
+
+One wrong classification ended whole concept runs: reports named defects that gave nobody anything they
+did not already have. A weakness in existing code now stops planning, of a concept package and of a single
+issue alike, only when its report names the attacker, the way in and the gain beyond the rights the attacker
+already has, and only on the path of the planned change. An unclear reach still stops, and the stop stays
+final. The recipient of a report never weighs it; it only asks once for a missing part. In a concept run
+any other defect stays as a note, and a weakness beside the path goes into a local report. The definition is
+[`existing-weakness-definition`](../../src/shared/existing-weakness-definition.md).
 
 ## Consequences
 

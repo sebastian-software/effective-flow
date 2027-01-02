@@ -170,6 +170,8 @@ const NO_CLOBBER_PREFIX = '.planning-claim-';
 const TEMPORARY_PATTERN = /^\.planning-claim-[0-9a-f]{16}\.tmp$/;
 // The per-issue guard directory (`.<ISSUE_KEY>.guard`, next to the record); `list` skips it.
 const GUARD_PATTERN = /^\.issue-[a-z0-9._-]+\.guard$/;
+// Bounds the walk over a process tree that changes meanwhile.
+const MAX_ANCESTORS = 64;
 const MAX_PASS_RECORD_BYTES = 1024 * 1024;
 const MAX_LEDGER_BYTES = 1024 * 1024;
 
@@ -317,19 +319,28 @@ function validStartTime(value) {
   return Number.isSafeInteger(value) && value >= 0;
 }
 
-// The fields of `/proc/<pid>/stat` after the parenthesized command name (field 3 onward), or null
-// when the process has no readable stat. `deps.readProcStat(pid)` replaces the procfs read.
-export function procStatFields(pid, deps = {}) {
+// The command name of `/proc/<pid>/stat` and the fields after it (field 3 onward), or null when the
+// process has no readable stat. `deps.readProcStat(pid)` replaces the procfs read.
+function procStat(pid, deps) {
   try {
     const stat = (deps.readProcStat ?? ((value) => readFileSync(`/proc/${value}/stat`, 'utf8')))(
       pid,
     );
     if (typeof stat !== 'string') return null;
     const close = stat.lastIndexOf(')');
-    return close < 0 ? null : stat.slice(close + 2).split(' ');
+    if (close < 0) return null;
+    return {
+      name: stat.slice(stat.indexOf('(') + 1, close),
+      fields: stat.slice(close + 2).split(' '),
+    };
   } catch {
     return null;
   }
+}
+
+// The fields of `/proc/<pid>/stat` after the parenthesized command name (field 3 onward), or null.
+export function procStatFields(pid, deps = {}) {
+  return procStat(pid, deps)?.fields ?? null;
 }
 
 // The start time of process `pid` in clock ticks since boot (`/proc/<pid>/stat` field 22), or null
@@ -381,6 +392,49 @@ export async function sessionOwner(context, deps = {}) {
 // The session process pid alone (`sessionOwner`).
 export async function sessionPid(context, deps = {}) {
   return (await sessionOwner(context, deps)).pid;
+}
+
+// The parent and the command name of one process, from `/proc` or, without it, from `ps`, which on some
+// systems names the whole path; null when neither answers.
+async function parentAndName(context, pid, deps) {
+  const stat = procStat(pid, deps);
+  if (stat !== null) return { parent: Number(stat.fields[1]), name: stat.name };
+  try {
+    const result = await context.runner({
+      executable: 'ps',
+      args: ['-o', 'ppid=', '-o', 'comm=', '-p', String(pid)],
+      timeoutMs: 5000,
+    });
+    const line = /^\s*(\d+)\s+(\S.*?)\s*$/.exec(
+      result?.status === 0 ? String(result.stdout ?? '') : '',
+    );
+    return line === null ? null : { parent: Number(line[1]), name: path.posix.basename(line[2]) };
+  } catch {
+    return null;
+  }
+}
+
+// The ancestors of this helper as `{ pid, pidStartTime, name }`, the nearest first, as far as this process
+// view shows them. `context` needs only `runner`; `deps.parentPid` replaces the first one.
+export async function processAncestors(context, deps = {}) {
+  const found = [];
+  let pid = deps.parentPid ?? process.ppid;
+  while (validPid(pid) && found.length < MAX_ANCESTORS) {
+    const facts = await parentAndName(context, pid, deps);
+    if (facts === null) break;
+    found.push({ pid, pidStartTime: processStartTime(pid, deps), name: facts.name });
+    pid = facts.parent;
+  }
+  return found;
+}
+
+// Whether a recorded `{ pid, pidStartTime }` is one of these ancestors. A start time that is not known on
+// both sides decides nothing.
+export function isAncestorProcess(owner, ancestors) {
+  const found = ancestors.find(({ pid }) => pid === owner.pid);
+  if (found === undefined) return false;
+  const times = [owner.pidStartTime, found.pidStartTime];
+  return times.some((time) => !validStartTime(time)) || times[0] === times[1];
 }
 
 // `alive`, `dead` or `unknown` for a valid record on this host (see the header): `dead` only when
@@ -520,8 +574,8 @@ async function unlinkClaim(context, target) {
 
 // Runs `fn` while holding the guard directory of one issue's record. `targetDirectory` must exist.
 // `fn`'s own result or error is returned; a guard that cannot be removed afterwards is left in place
-// and reported by the next call that waits for it.
-async function withClaimGuard(
+// and reported by the next call that waits for it. Exported for the claims of `concept-run-core.mjs`.
+export async function withClaimGuard(
   context,
   targetDirectory,
   issueKey,

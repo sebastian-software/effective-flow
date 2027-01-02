@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// One JSON input, one constant-safe output. write-findings is a worker-only operation;
+// One JSON input, one constant-safe output. write-findings is a worker-only operation, which also
+// records a weakness in existing code before it stores the result;
 // the authority holder calls open/next/bind/accept/close/prune and never reads the checkpoint.
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

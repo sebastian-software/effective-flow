@@ -36,6 +36,9 @@ import {
   APPENDIX_END,
   ATTEMPTS_DIR,
   AUTOPILOT_DIR,
+  CONCEPT_RUN_SITES,
+  GATE_STOP_KINDS,
+  LIMITS,
   DECISION_CAP,
   DELIVERY_BASE_RESULTS,
   DELIVERY_BASE_UNRESOLVED_REASONS,
@@ -45,6 +48,14 @@ import {
   MACHINE_BLOCK_END,
   MAX_ATTEMPTS,
   MAX_ATTEMPT_CANDIDATES,
+  MAX_HOLD_MS,
+  MAX_WAIT_MINUTES,
+  RUN_OUTCOMES,
+  WAITING_FOR,
+  WAIT_KINDS,
+  WAIT_RESERVE_MS,
+  readPackageLedger,
+  settlePackageLedger,
   classifyDecision,
   executeOperation,
   extractDecisions,
@@ -58,6 +69,13 @@ import {
   validateAppendixMarkers,
 } from '../src/scripts/autopilot-core.mjs';
 import { main } from '../src/scripts/autopilot.mjs';
+import { executeOperation as conceptRunApproval } from '../src/scripts/concept-run-approval-core.mjs';
+import {
+  approvalDigest,
+  executeOperation as planApproval,
+  gitContext,
+  repositoryIdentity,
+} from '../src/scripts/plan-approval-core.mjs';
 import {
   extractAppendixBlocks,
   neutralizeAppendix,
@@ -68,7 +86,9 @@ import {
   planningClaimKey,
   planningClaimRelease,
 } from '../src/scripts/effective-flow-state-planning-claim-core.mjs';
+import { executeOperation as conceptDecisions } from '../src/scripts/concept-decisions-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
+import * as packageRun from './support/concept-run-fixtures.mjs';
 
 const GIT_ENV = {
   ...process.env,
@@ -1505,6 +1525,35 @@ test('a security blocker on a public or unknown repository withholds the appendi
     });
     const withheld = await op('pr-appendix', { cwd: root, runId });
     assert.deepEqual(withheld.data, { status: 'withheld', reason: 'public-security-blocker' });
+  }
+});
+
+// Invariant: the stop of an issue plan reaches the adopted run's ledger as Issue Buddy passes it,
+// with the absolute report path, or the review directory and `R-0000000` when no report could be
+// written, and the run closes without a pull request on every visibility.
+test('a security stop of an issue plan closes the run with no-pull-request', async (t) => {
+  for (const visibility of ['public', 'private', 'unknown']) {
+    const root = repository(t);
+    const review = join(root, '.effective-flow', 'review');
+    for (const localOnly of [
+      {
+        reportPath: join(review, 'review-report-2026-10-29-security.md'),
+        findingId: 'R-0000001',
+      },
+      { reportPath: `${review}/`, findingId: 'R-0000000' },
+    ]) {
+      const runId = await init(root, { visibility });
+      const blocked = await op('blocker-record', {
+        cwd: root,
+        runId,
+        kind: 'security',
+        localOnly,
+      });
+      assert.equal(blocked.ok, true, JSON.stringify(blocked));
+      const closed = await op('run-close', { cwd: root, runId, outcome: 'no-pull-request' });
+      assert.equal(closed.ok, true, JSON.stringify(closed));
+      assert.deepEqual(ledger(root, runId).blockers[0].localOnly, localOnly, visibility);
+    }
   }
 });
 
@@ -4792,6 +4841,25 @@ test('intent-gate stops an unapproved plan through the real verify', async (t) =
   assert.match(stopped.data.line, /^Intent approval: absent /);
 });
 
+// Invariant: a gate call refused for its fields writes nothing, so the corrected call is accepted.
+test('intent-gate without checkout writes nothing and accepts the corrected call', async (t) => {
+  const root = repository(t);
+  git(root, 'remote', 'add', 'origin', `https://${REPOSITORY}.git`);
+  mkdirSync(join(root, 'docs/plan'), { recursive: true });
+  const planPath = 'docs/plan/2026-12-08-real.md';
+  writeFileSync(join(root, planPath), '# Real\n\n**Plan status:** Not implemented\n');
+  const runId = await init(root, {
+    source: { kind: 'plan', planPath, planSha256: SHA, repository: REPOSITORY },
+  });
+  const target = join(root, AUTOPILOT_DIR, runId, 'run.json');
+  const before = readFileSync(target, 'utf8');
+  const refused = await op('intent-gate', { cwd: root, runId, gate: 'entry' });
+  assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify(refused));
+  assert.equal(readFileSync(target, 'utf8'), before);
+  const corrected = await op('intent-gate', { cwd: root, runId, gate: 'entry', checkout: root });
+  assert.equal(corrected.ok, true, JSON.stringify(corrected));
+});
+
 // Invariant: a gated run renders its appendix for delivery only after the entry approval: without
 // a blocker and without `intentApproval` it is withheld, while a blocker path still renders.
 test('pr-appendix withholds a gated delivery appendix before the entry approval', async (t) => {
@@ -5952,4 +6020,1877 @@ test('run-init refuses a malformed plan pull request source before it creates a 
   }
   assert.deepEqual(listing(), before);
   assert.deepEqual(implementationClaimFiles(root), [], 'no refused input takes a claim');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Concept run: the observer branch of the gates, the decision mark and `concept-boundary`.
+
+const CONCEPT_NAME = '2026-12-20-fixture-concept';
+const CONCEPT_RUN_ID = 'cr-20261117T080000Z-0000abcd';
+const PACKAGE_PLAN = 'docs/plan/2026-12-21-package.md';
+const PACKAGE_ARCHIVE = 'docs/plan/archive/2026-12-21-package.md';
+const OBSERVER_DIGEST = 'd'.repeat(64);
+
+const conceptText = () => {
+  const item = (number, dependencies) =>
+    [
+      `${number}. **Package ${number}.**`,
+      `   - Goal: do ${number}.`,
+      `   - Dependencies: ${dependencies}.`,
+      `   - Handoff: \`effective-flow plan "Work package ${number} of concept docs/concept/${CONCEPT_NAME}.md: do it"\``,
+    ].join('\n');
+  return `# Fixture concept\n\n**Concept status:** Elaborated\n\n## Roadmap and work packages\n\n${item(1, 'none')}\n${item(2, '1')}\n`;
+};
+
+const packagePlanText = ({ view = '**Intent:** Ship it.', body = 'Build it.' } = {}) =>
+  [
+    '# Package one',
+    '',
+    '**Plan status:** Not implemented',
+    `**Concept package:** ${CONCEPT_NAME}#1`,
+    '',
+    '## Approval view',
+    '',
+    view,
+    '',
+    '## Requirement',
+    '',
+    body,
+    '',
+    '## Plan review',
+    '',
+    '**Result:** Approved',
+    '',
+    '## Open points',
+    '',
+    '- No open points.',
+    '',
+  ].join('\n');
+
+function editLedger(root, runId, edit) {
+  const stored = ledger(root, runId);
+  edit(stored);
+  writeFileSync(
+    join(root, AUTOPILOT_DIR, runId, 'run.json'),
+    `${JSON.stringify(stored, null, 2)}\n`,
+  );
+}
+
+const conceptRunDirectory = (root) => join(root, '.effective-flow/concept-runs', CONCEPT_RUN_ID);
+
+function setConceptRunStatus(root, status) {
+  const target = join(conceptRunDirectory(root), 'run.json');
+  const record = JSON.parse(readFileSync(target, 'utf8'));
+  writeFileSync(target, JSON.stringify({ ...record, status }));
+}
+
+// The run record package 4 will write, with the fixed concept copy, for this checkout.
+async function openConceptRun(root) {
+  const copy = conceptText();
+  const contentSha256 = digest(copy);
+  const directory = conceptRunDirectory(root);
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, 'concept.md'), copy);
+  writeFileSync(
+    join(directory, 'run.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      conceptRunId: CONCEPT_RUN_ID,
+      status: 'open',
+      repository: await repositoryIdentity(gitContext(createProcessRunner()), root, {
+        kind: 'run-concept',
+      }),
+      concept: {
+        artifactId: CONCEPT_NAME,
+        approvalDigest: approvalDigest({ kind: 'run-concept', contentSha256 }),
+        approvedAt: '2026-11-17T08:00:00.000Z',
+        contentSha256,
+        contentPath: 'concept.md',
+      },
+    }),
+  );
+}
+
+// The observer's real approval of the package plan as it stands in the checkout.
+async function observerApprove(root) {
+  const envelope = await conceptRunApproval(
+    'approve',
+    {
+      role: 'observer',
+      runtimeRoot: root,
+      cwd: root,
+      conceptRunId: CONCEPT_RUN_ID,
+      package: 1,
+      artifactDir: 'docs/plan',
+      file: PACKAGE_PLAN,
+      verdict: 'within-concept',
+      reason: 'The plan stays inside the concept.',
+    },
+    { runner: createProcessRunner(), now: () => INSTANT },
+  );
+  assert.equal(envelope.ok, true, JSON.stringify(envelope));
+}
+
+// A plan-source run of work package 1 whose ledger names the concept run, as package 4 will set it
+// (`run-init` accepts no such input), with a real observer approval unless `approve: false`.
+async function conceptRun(t, { approve = true, language = 'en' } = {}) {
+  const root = repository(t);
+  mkdirSync(join(root, 'docs/plan'), { recursive: true });
+  writeFileSync(join(root, PACKAGE_PLAN), packagePlanText());
+  commitAll(root, 'plan');
+  await openConceptRun(root);
+  const runId = await init(root, {
+    source: {
+      kind: 'plan',
+      planPath: PACKAGE_PLAN,
+      planSha256: digest(packagePlanText()),
+      repository: REPOSITORY,
+    },
+    language,
+  });
+  editLedger(root, runId, (stored) => {
+    stored.conceptRun = { conceptRunId: CONCEPT_RUN_ID, package: 1 };
+  });
+  if (approve) await observerApprove(root);
+  return { root, runId };
+}
+
+const entryGate = (root, runId, extra = {}, options = {}) =>
+  executeOperation(
+    'intent-gate',
+    { cwd: root, runId, gate: 'entry', checkout: root, ...extra },
+    deps(options),
+  );
+
+// Archives the plan with its decision record in a delivery commit, optionally with changed content.
+async function deliveryCommit(root, runId, text) {
+  git(root, 'checkout', '-q', '-b', `concept-delivery-${(branches += 1)}`);
+  mkdirSync(join(root, 'docs/plan/archive'), { recursive: true });
+  git(root, 'mv', PACKAGE_PLAN, PACKAGE_ARCHIVE);
+  if (text !== undefined) writeFileSync(join(root, PACKAGE_ARCHIVE), text);
+  const recorded = await conceptDecisions(
+    'record',
+    { runtimeRoot: root, cwd: root, runId, planPath: PACKAGE_ARCHIVE },
+    { runner: createProcessRunner() },
+  );
+  assert.equal(recorded.ok, true, JSON.stringify(recorded));
+  commitAll(root, 'deliver');
+  return git(root, 'rev-parse', 'HEAD');
+}
+
+const preDeliveryGate = (root, runId, deliveryHeadOid, options = {}) =>
+  executeOperation(
+    'intent-gate',
+    { cwd: root, runId, gate: 'pre-delivery', file: PACKAGE_ARCHIVE, deliveryHeadOid },
+    deps(options),
+  );
+
+// Invariant (acceptance "observer approval in force"): the real `concept-run-approval verify`
+// carries a concept run through entry gate, appendix, pre-delivery gate and delivery; every line
+// names the observer, none is an intent approval, and the person's verify never accepts it.
+test('a concept run passes both gates and delivery on a real observer approval', async (t) => {
+  const { root, runId } = await conceptRun(t);
+  const outputs = [];
+  const keep = (envelope) => {
+    assert.equal(envelope.ok, true, JSON.stringify(envelope));
+    outputs.push(JSON.stringify(envelope));
+    return envelope.data;
+  };
+  const noPerson = {
+    verifyApproval: async () => assert.fail('a concept run never reads the person approval'),
+  };
+  assert.equal(keep(await op('run-check', { cwd: root, runId })).observerApproval, null);
+  const entry = keep(await entryGate(root, runId, {}, noPerson));
+  assert.equal(entry.result, 'continue', JSON.stringify(entry));
+  assert.match(
+    entry.line,
+    new RegExp(`^Observer approval: approved \\(${CONCEPT_RUN_ID}#1, [0-9a-f]{12}\\)$`),
+  );
+  const stored = ledger(root, runId);
+  assert.equal(stored.intentApproval, undefined);
+  assert.deepEqual(stored.observerApproval, {
+    approver: 'observer',
+    conceptRunId: CONCEPT_RUN_ID,
+    package: 1,
+    digest: entry.digest,
+    recordedAt: AT_INSTANT,
+  });
+  const checked = keep(await op('run-check', { cwd: root, runId }));
+  assert.equal(checked.intentApproval, null);
+  assert.deepEqual(checked.conceptRun, { conceptRunId: CONCEPT_RUN_ID, package: 1 });
+  assert.deepEqual(checked.observerApproval, {
+    approver: 'observer',
+    conceptRunId: CONCEPT_RUN_ID,
+    package: 1,
+    digest: entry.digest,
+  });
+
+  keep(await op('plan-reviewed', { cwd: root, runId, sourceRoot: root }));
+  const headOid = await deliveryCommit(root, runId);
+  keep(await op('delivery-record', { cwd: root, runId, archivePath: PACKAGE_ARCHIVE }));
+  const rendered = keep(await op('pr-appendix', { cwd: root, runId }));
+  assert.equal(rendered.status, 'rendered', JSON.stringify(rendered));
+  assert.match(rendered.appendix, /^Observer approval: approved \(/m);
+  const passed = keep(await preDeliveryGate(root, runId, headOid, noPerson));
+  assert.equal(passed.result, 'continue', JSON.stringify(passed));
+  assert.match(passed.line, /^Observer approval: approved /);
+  keep(await op('delivery-confirm', { cwd: root, runId, headOid }));
+  keep(await closeRun(root, runId, 'pull-request', { pullRequest: 5 }));
+  for (const output of outputs) assert.doesNotMatch(output, /Intent approval:/);
+
+  const person = await planApproval(
+    'verify',
+    {
+      cwd: root,
+      kind: 'plan',
+      artifactDir: 'docs/plan',
+      file: PACKAGE_ARCHIVE,
+      runtimeRoot: root,
+    },
+    { runner: createProcessRunner() },
+  );
+  assert.notEqual(person.data?.state, 'approved', JSON.stringify(person));
+});
+
+// Invariant: `run-check` names the concept run only for a ledger that has one, so its result for an
+// ordinary run keeps its exact key set.
+test('run-check adds the concept fields only for a concept run', async (t) => {
+  const root = repository(t);
+  const ordinary = await op('run-check', { cwd: root, runId: await init(root) });
+  const keys = ['delegationRoute', 'intentApproval', 'runId', 'source', 'status'];
+  assert.deepEqual(Object.keys(ordinary.data).sort(), keys);
+  const concept = await conceptRun(t, { approve: false });
+  const checked = await op('run-check', { cwd: concept.root, runId: concept.runId });
+  assert.deepEqual(
+    Object.keys(checked.data).sort(),
+    [...keys, 'conceptRun', 'observerApproval'].sort(),
+  );
+  assert.equal(checked.data.observerApproval, null);
+});
+
+// Invariant: only the stage of a local run is told its checkout, the one `run-init` proved. A thread of
+// T3 Code already stands in it.
+test('run-check names the checkout only for a stage of a local run', async (t) => {
+  for (const [host, local] of [
+    ['t3-code', false],
+    ['claude-code', true],
+    ['codex', true],
+  ]) {
+    const world = await packageRun.createWorld(t, { host });
+    await world.openRun();
+    const { runId, checkout } = await world.launched(await world.startThread(1));
+    const { data } = await runCheck(world, runId);
+    assert.deepEqual(data.localStage, local ? { checkout } : undefined, host);
+    assert.equal('localStage' in data, local, host);
+  }
+});
+
+// Invariant: a malformed `conceptRun`, an issue or plan pull request source and hidden mode are
+// LEDGER_INVALID, so no operation works on such a ledger.
+test('a ledger naming a concept run it cannot belong to is invalid', async (t) => {
+  const { root, runId } = await conceptRun(t, { approve: false });
+  const original = ledger(root, runId);
+  const good = original.conceptRun;
+  const cases = [
+    ['null', { conceptRun: null }],
+    ['string', { conceptRun: CONCEPT_RUN_ID }],
+    ['empty object', { conceptRun: {} }],
+    ['no package', { conceptRun: { conceptRunId: CONCEPT_RUN_ID } }],
+    ['extra key', { conceptRun: { ...good, extra: 1 } }],
+    ['bad run id', { conceptRun: { ...good, conceptRunId: '../escape' } }],
+    ['string package', { conceptRun: { ...good, package: '1' } }],
+    ['negative package', { conceptRun: { ...good, package: -1 } }],
+    ['fractional package', { conceptRun: { ...good, package: 1.5 } }],
+    ['issue source', { source: { kind: 'issue', issue: 42, repository: REPOSITORY } }],
+    ['plan pull request source', { source: prSource('a'.repeat(40)) }],
+    ['hidden mode', { source: { ...original.source, repository: `local:${'a'.repeat(32)}` } }],
+  ];
+  for (const [label, patch] of cases) {
+    editLedger(root, runId, (stored) => Object.assign(stored, original, patch));
+    const checked = await op('run-check', { cwd: root, runId });
+    assert.equal(checked.error?.code, 'LEDGER_INVALID', `${label}: ${JSON.stringify(checked)}`);
+    const gated = await entryGate(root, runId);
+    assert.equal(gated.error?.code, 'LEDGER_INVALID', label);
+  }
+});
+
+// Invariant: `conceptRun` is never a `run-init` input, neither beside nor inside the source.
+test('run-init rejects a conceptRun input', async (t) => {
+  const root = repository(t);
+  const conceptRunInput = { conceptRunId: CONCEPT_RUN_ID, package: 1 };
+  const source = { kind: 'plan', planPath: PACKAGE_PLAN, planSha256: SHA, repository: REPOSITORY };
+  for (const input of [
+    { source, conceptRun: conceptRunInput },
+    { source: { ...source, conceptRun: conceptRunInput } },
+  ]) {
+    const refused = await op('run-init', {
+      cwd: root,
+      visibility: 'private',
+      language: 'en',
+      ...input,
+    });
+    assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify(refused));
+  }
+  assert.equal(existsSync(join(root, AUTOPILOT_DIR)), false);
+});
+
+// Invariant: every ledger with `conceptRun` is gated. Without a forge repository, a held claim or
+// an observer approval of exactly its package it renders no appendix and confirms no delivery, with
+// or without a blocker, and a person's approval in the ledger does not stand in.
+test('a concept run lacking repository, claim or observer approval delivers nothing', async (t) => {
+  const lacking = {
+    repository: (stored) => delete stored.source.repository,
+    claim: (stored) => delete stored.implementationClaim,
+    'observer approval': (stored) => delete stored.observerApproval,
+    'approval of another package': (stored) => (stored.observerApproval.package = 2),
+    'approval of another run': (stored) =>
+      (stored.observerApproval.conceptRunId = 'cr-20261117T080000Z-0000abce'),
+    'only a person approval': (stored) => {
+      delete stored.observerApproval;
+      stored.intentApproval = { digest: OBSERVER_DIGEST, source: 'receipt' };
+    },
+  };
+  for (const [label, remove] of Object.entries(lacking)) {
+    for (const blocked of [false, true]) {
+      const { root, runId } = await conceptRun(t);
+      assert.equal((await entryGate(root, runId)).data.result, 'continue', label);
+      editLedger(root, runId, (stored) => {
+        remove(stored);
+        if (blocked) stored.blockers.push({ kind: 'validation-red', summary: 'Red.' });
+        // A recorded pre-delivery continue must not carry such a ledger either.
+        stored.intentGate = { gate: 'pre-delivery' };
+      });
+      const rendered = await op('pr-appendix', { cwd: root, runId });
+      assert.deepEqual(
+        rendered.data,
+        { status: 'withheld', reason: 'intent-not-verified' },
+        `${label}, blocked ${blocked}: ${JSON.stringify(rendered)}`,
+      );
+      const confirmed = await op('delivery-confirm', { cwd: root, runId, headOid: 'c'.repeat(40) });
+      assert.equal(
+        confirmed.error?.code,
+        'INVALID_STATE',
+        `${label}: ${JSON.stringify(confirmed)}`,
+      );
+      const closed = await closeRun(root, runId, 'pull-request', { pullRequest: 5 });
+      assert.equal(closed.error?.code, 'INVALID_STATE', label);
+    }
+  }
+});
+
+test('the gates of a concept run need a forge repository and a held claim', async (t) => {
+  for (const remove of [
+    (stored) => delete stored.source.repository,
+    (stored) => delete stored.implementationClaim,
+  ]) {
+    const { root, runId } = await conceptRun(t);
+    editLedger(root, runId, remove);
+    const gated = await entryGate(root, runId);
+    assert.equal(gated.error?.code, 'INVALID_STATE', JSON.stringify(gated));
+  }
+});
+
+const observed = (extra = {}) => ({
+  state: 'approved',
+  approver: 'observer',
+  conceptRunId: CONCEPT_RUN_ID,
+  package: 1,
+  artifactId: '2026-12-21-package',
+  gate: 'entry',
+  digest: OBSERVER_DIGEST,
+  ...extra,
+});
+const observerStub = (data) => ({
+  verifyObserverApproval: async () => ({ ok: true, operation: 'verify', data }),
+});
+
+// Invariant: the gate binds the observer decision to concept run, package, plan, gate and, at
+// pre-delivery, commit; a wrong or, on `approved`, missing field stops as `intent-not-approved`.
+test('each binding mismatch of an observer decision stops the gate', async (t) => {
+  const head = 'e'.repeat(40);
+  const other = 'cr-20261117T080000Z-0000abce';
+  const wrong = {
+    conceptRunId: other,
+    package: 2,
+    artifactId: '2026-12-21-other',
+    gate: 'pre-delivery',
+  };
+  const entryCases = [
+    ...Object.entries(wrong).map(([field, value]) => [field, { [field]: value }]),
+    ...['artifactId', 'gate'].map((field) => [`missing ${field}`, { [field]: undefined }]),
+  ];
+  for (const [label, patch] of entryCases) {
+    const { root, runId } = await conceptRun(t, { approve: false });
+    const data = Object.fromEntries(
+      Object.entries(observed(patch)).filter(([, value]) => value !== undefined),
+    );
+    const stopped = await entryGate(root, runId, {}, observerStub(data));
+    assert.equal(
+      stopped.data?.blocker,
+      'intent-not-approved',
+      `${label}: ${JSON.stringify(stopped)}`,
+    );
+    assert.equal(stopped.data.approvalBlocker, 'decision-binding-mismatch', label);
+    assert.equal(ledger(root, runId).observerApproval, undefined, label);
+  }
+  const preCases = [
+    ['commit', { commit: 'f'.repeat(40) }],
+    ['missing commit', {}],
+    ['gate', { gate: 'entry', commit: head }],
+    ['package', { package: 2, commit: head }],
+    ['conceptRunId', { conceptRunId: other, commit: head }],
+    ['artifactId', { artifactId: '2026-12-21-other', commit: head }],
+  ];
+  for (const [label, patch] of preCases) {
+    const { root, runId } = await conceptRun(t, { approve: false });
+    assert.equal(
+      (await entryGate(root, runId, {}, observerStub(observed()))).data.result,
+      'continue',
+    );
+    const stopped = await preDeliveryGate(
+      root,
+      runId,
+      head,
+      observerStub(observed({ gate: 'pre-delivery', ...patch })),
+    );
+    assert.equal(
+      stopped.data?.blocker,
+      'intent-not-approved',
+      `${label}: ${JSON.stringify(stopped)}`,
+    );
+    assert.equal(stopped.data.approvalBlocker, 'decision-binding-mismatch', label);
+  }
+});
+
+// Invariant: a person's decision (it carries a `source` and no observer) is refused in a concept
+// run, and an observer decision is refused in an ordinary run.
+test('person and observer decisions are refused in the other kind of run', async (t) => {
+  const concept = await conceptRun(t, { approve: false });
+  for (const data of [approved(OBSERVER_DIGEST), observed({ source: 'receipt' })]) {
+    const refused = await entryGate(concept.root, concept.runId, {}, observerStub(data));
+    assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify(refused));
+  }
+  const notObserver = await entryGate(
+    concept.root,
+    concept.runId,
+    {},
+    observerStub(observed({ approver: 'user' })),
+  );
+  assert.equal(notObserver.error?.code, 'INVALID_INPUT');
+  assert.equal(ledger(concept.root, concept.runId).blockers.length, 0);
+
+  const { root, creationOid } = planPullRequestRepository(t);
+  const { runId } = (await prInit(root, creationOid)).data;
+  const refused = await gate(root, runId, 'entry', observed(), { headOid: creationOid });
+  assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify(refused));
+  assert.equal(ledger(root, runId).observerApproval, undefined);
+});
+
+// Invariant: a concept run closed between the gates says nothing about the plan's content, so it
+// stops as `intent-not-approved` naming `run-not-open`, never as `material-change`.
+test('a concept run closed between the gates stops as intent-not-approved', async (t) => {
+  const { root, runId } = await conceptRun(t);
+  assert.equal((await entryGate(root, runId)).data.result, 'continue');
+  const head = await deliveryCommit(root, runId);
+  setConceptRunStatus(root, 'closed');
+  const stopped = await preDeliveryGate(root, runId, head);
+  assert.equal(stopped.data?.blocker, 'intent-not-approved', JSON.stringify(stopped));
+  assert.equal(stopped.data.approvalState, 'blocked');
+  assert.equal(stopped.data.approvalBlocker, 'run-not-open');
+});
+
+// Invariant: pre-delivery compares the view digest at the delivery commit; a changed view is a
+// material change, while a change outside the view (the completion section) still continues. The
+// entry gate compares the whole file.
+test('a changed view is a material change and only the entry gate compares the whole file', async (t) => {
+  const changed = await conceptRun(t);
+  assert.equal((await entryGate(changed.root, changed.runId)).data.result, 'continue');
+  const head = await deliveryCommit(
+    changed.root,
+    changed.runId,
+    packagePlanText({ view: '**Intent:** Ship more.' }),
+  );
+  const stopped = await preDeliveryGate(changed.root, changed.runId, head);
+  assert.equal(stopped.data?.blocker, 'material-change', JSON.stringify(stopped));
+  assert.equal(stopped.data.approvalState, 'stale');
+
+  const completed = await conceptRun(t);
+  assert.equal((await entryGate(completed.root, completed.runId)).data.result, 'continue');
+  const next = await deliveryCommit(
+    completed.root,
+    completed.runId,
+    packagePlanText({ body: 'Done.' }),
+  );
+  await op('delivery-record', {
+    cwd: completed.root,
+    runId: completed.runId,
+    archivePath: PACKAGE_ARCHIVE,
+  });
+  const passed = await preDeliveryGate(completed.root, completed.runId, next);
+  assert.equal(passed.data?.result, 'continue', JSON.stringify(passed));
+
+  const edited = await conceptRun(t);
+  writeFileSync(join(edited.root, PACKAGE_PLAN), packagePlanText({ body: 'Edited.' }));
+  const refused = await entryGate(edited.root, edited.runId);
+  assert.equal(refused.data?.blocker, 'intent-not-approved', JSON.stringify(refused));
+  assert.equal(refused.data.approvalState, 'stale');
+});
+
+// Invariant: a renewed observer approval of changed content does not carry the run past the entry
+// gate's digest: `approved` with another digest at pre-delivery is a material change.
+test('a re-approved changed view still stops pre-delivery as a material change', async (t) => {
+  const { root, runId } = await conceptRun(t);
+  const entry = (await entryGate(root, runId)).data;
+  assert.equal(entry.result, 'continue', JSON.stringify(entry));
+  writeFileSync(join(root, PACKAGE_PLAN), packagePlanText({ view: '**Intent:** Ship more.' }));
+  await observerApprove(root);
+  const head = await deliveryCommit(root, runId);
+  const stopped = await preDeliveryGate(root, runId, head);
+  assert.equal(stopped.data?.blocker, 'material-change', JSON.stringify(stopped));
+  assert.equal(stopped.data.approvalState, 'approved');
+  assert.match(stopped.data.line, /^Observer approval: approved /);
+  assert.ok(!stopped.data.line.includes(entry.digest.slice(0, 12)), 'a new digest was verified');
+  assert.equal(ledger(root, runId).observerApproval.digest, entry.digest);
+});
+
+// Invariant: a failed observer read says nothing about the plan's content, so it stops as
+// `intent-not-approved` with `verify-failed`, never as `material-change`.
+test('a failed observer read at pre-delivery stops as verify-failed', async (t) => {
+  const { root, runId } = await conceptRun(t);
+  assert.equal((await entryGate(root, runId)).data.result, 'continue');
+  const stopped = await preDeliveryGate(root, runId, 'e'.repeat(40), {
+    verifyObserverApproval: async () => ({ ok: false, error: { code: 'COMMIT_NOT_FOUND' } }),
+  });
+  assert.equal(stopped.data?.blocker, 'intent-not-approved', JSON.stringify(stopped));
+  assert.equal(stopped.data.approvalBlocker, 'verify-failed');
+  assert.equal(stopped.data.verifyError, 'COMMIT_NOT_FOUND');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Decision mark
+
+const MARK = 'The concept does not say whether this may be added.';
+const marked = (scores, extra = {}) => decision(scores, { needsUserDecision: MARK, ...extra });
+const classify = (record, budgetRemaining = 5) =>
+  executeOperation('decision-classify', { decision: record, budgetRemaining });
+
+test('a marked decision keeps its strongest alternative in every run', async () => {
+  const clear = (
+    await classify(
+      marked([
+        ['A', 9],
+        ['B', 3],
+        ['C', 4],
+      ]),
+    )
+  ).data;
+  assert.equal(clear.classification, 'silent');
+  assert.deepEqual(
+    clear.alternatives.map(({ label }) => label),
+    ['C'],
+  );
+  assert.equal(clear.needsUserDecision, MARK);
+  const unmarked = (
+    await classify(
+      decision([
+        ['A', 9],
+        ['B', 3],
+      ]),
+    )
+  ).data;
+  assert.deepEqual(unmarked.alternatives, []);
+  assert.equal(Object.hasOwn(unmarked, 'needsUserDecision'), false);
+  const close = (
+    await classify(
+      marked([
+        ['A', 7],
+        ['B', 6],
+        ['C', 5],
+      ]),
+    )
+  ).data;
+  assert.equal(close.alternatives.length, 2);
+  const single = (await classify(marked([['A', 8]]))).data;
+  assert.equal(single.outcome, 'decided');
+  assert.deepEqual(single.alternatives, []);
+});
+
+test('the mark reason is one bounded text', async () => {
+  const scores = [
+    ['A', 9],
+    ['B', 3],
+  ];
+  const atLimit = await classify(marked(scores, { needsUserDecision: 'x'.repeat(LIMITS.reason) }));
+  assert.equal(atLimit.ok, true, JSON.stringify(atLimit));
+  for (const bad of ['x'.repeat(LIMITS.reason + 1), '', '  ', true, 7, null]) {
+    const refused = await classify(marked(scores, { needsUserDecision: bad }));
+    assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify(bad));
+  }
+});
+
+// Invariant: the mark only adds visibility; floor, stop option, tie and cap hold unchanged.
+test('the mark lifts no floor, stop option, tie or cap', async () => {
+  const floor = (
+    await classify(
+      marked([
+        ['A', 2],
+        ['B', 1],
+      ]),
+    )
+  ).data;
+  assert.equal(floor.outcome, 'blocker');
+  assert.equal(floor.blocker, 'floor');
+  const stop = (
+    await classify(
+      marked(
+        [
+          ['Stop', 9],
+          ['B', 3],
+        ],
+        { stop: ['Stop'] },
+      ),
+    )
+  ).data;
+  assert.equal(stop.blocker, 'stop-option');
+  const tie = (
+    await classify(
+      marked([
+        ['A', 6],
+        ['B', 6],
+      ]),
+    )
+  ).data;
+  assert.equal(tie.outcome, 'tie');
+  const cap = (await classify(marked([['A', 9]]), 0)).data;
+  assert.equal(cap.blocker, 'decision-cap');
+});
+
+test('decision-extract carries the mark of a machine-block record', async () => {
+  const record = marked([
+    ['A', 9],
+    ['B', 3],
+  ]);
+  const extracted = extractDecisions(planWith(blockOf([record])));
+  assert.equal(extracted.status, 'valid', JSON.stringify(extracted));
+  assert.equal(extracted.records[0].result.needsUserDecision, MARK);
+  assert.equal(extracted.records[0].result.alternatives.length, 1);
+});
+
+// Invariant: a marked decision is listed once and first, with choice, score, reason, strongest
+// alternative or "no alternative" and the mark's reason, counted apart from the automatic ones, in
+// ordinary runs too.
+test('the appendix lists marked decisions first and only once, in English and German', async (t) => {
+  const copy = {
+    en: {
+      heading: '### Needs your decision',
+      chosen: 'chosen',
+      alternative: 'Alternative',
+      none: 'no alternative',
+      reason: 'Reason',
+      close: '### Close decisions',
+      tie: 'tie re-scored',
+    },
+    de: {
+      heading: '### Nutzerentscheidung nötig',
+      chosen: 'gewählt',
+      alternative: 'Alternative',
+      none: 'keine Alternative',
+      reason: 'Grund',
+      close: '### Knappe Entscheidungen',
+      tie: 'Gleichstand neu bewertet',
+    },
+  };
+  for (const [language, words] of Object.entries(copy)) {
+    const root = repository(t);
+    const runId = await init(root, { language });
+    const records = [
+      decision([
+        ['Keep', 8],
+        ['Split', 6],
+      ]),
+      marked(
+        [
+          ['Redis', 9],
+          ['Memory', 3],
+        ],
+        { question: 'Which cache?' },
+      ),
+      marked([['Only', 8]], { question: 'Add the hook?' }),
+      marked(
+        [
+          ['Sync', 6],
+          ['Async', 6],
+        ],
+        {
+          question: 'Which flush?',
+          tieScores: [
+            { label: 'Sync', score: 8, reason: 'Sync deeper' },
+            { label: 'Async', score: 5, reason: 'Async deeper' },
+          ],
+        },
+      ),
+    ];
+    for (const record of records) {
+      const stored = await op('decision-record', { cwd: root, runId, record });
+      assert.equal(stored.ok, true, JSON.stringify(stored));
+    }
+    assert.equal(ledger(root, runId).decisions[1].needsUserDecision, MARK);
+    const { appendix } = (await op('pr-appendix', { cwd: root, runId })).data;
+    const start = appendix.indexOf(words.heading);
+    const close = appendix.indexOf(words.close);
+    assert.ok(start !== -1 && start < close, appendix);
+    const section = appendix.slice(start, close);
+    assert.ok(
+      section.includes(`- **Which cache?** — ${words.chosen}: **Redis** (9/10 — Redis reason)`),
+      section,
+    );
+    assert.ok(section.includes(`  - ${words.alternative}: Memory (3/10 — Memory reason)`), section);
+    assert.ok(section.includes(`  - ${words.alternative}: ${words.none}`), section);
+    assert.equal(section.split(`  - ${words.reason}: ${MARK}`).length, 4, section);
+    // A marked decision resolved by a tie round shows the tie line between its alternative and the
+    // mark's reason; the other marked entries have none.
+    const tied = section.slice(section.indexOf('- **Which flush?**')).split('\n').slice(0, 4);
+    assert.ok(tied[1].startsWith(`  - ${words.alternative}: Async `), section);
+    assert.equal(
+      tied[2],
+      `  - ${words.tie}: Sync 6/10 → 8/10 — Sync deeper; Async 6/10 → 5/10 — Async deeper`,
+      section,
+    );
+    assert.equal(tied[3], `  - ${words.reason}: ${MARK}`, section);
+    assert.equal(section.split(`  - ${words.tie}:`).length, 2, section);
+    for (const question of ['Which cache?', 'Add the hook?', 'Which flush?']) {
+      assert.equal(appendix.split(question).length, 2, `${question} listed once`);
+    }
+    assert.match(
+      appendix,
+      language === 'en' ? /0 decisions were taken automatically/ : /0 Entscheidungen/,
+    );
+    const closed = await closeRun(root, runId);
+    const counted = closed.data.counts ?? closed.data;
+    assert.equal(counted.needsUserDecision, 3, JSON.stringify(closed.data));
+    assert.equal(counted.silent, 0);
+    assert.equal(counted.documented, 1);
+    assert.equal(counted.tieResolved, 0);
+    assert.equal(counted.decisions, 4);
+  }
+});
+
+test('the mark reason passes the free-text sanitizing', () => {
+  const record = marked(
+    [
+      ['A', 9],
+      ['B', 3],
+    ],
+    { needsUserDecision: 'Closes #12 and asks @someone to look.' },
+  );
+  const { appendix } = renderAppendix(
+    ledgerFixture({
+      decisions: [{ ...recorded(record), needsUserDecision: record.needsUserDecision }],
+    }),
+  );
+  assert.doesNotMatch(appendix, /Closes #12/);
+  assert.equal(hasResidualMention(appendix), false, appendix);
+});
+
+// Invariant: a local-only record refuses the mark, and the appendix gives no hint or count of a
+// marked decision when only local-only ones exist, since a public count signals a finding.
+test('a local-only record refuses the mark and leaves no hint', async (t) => {
+  const root = repository(t);
+  const runId = await init(root, { visibility: 'public' });
+  const record = {
+    site: 'S-SEC',
+    localOnly: { reportPath: '.effective-flow/review/r.md', findingId: 'R-0000001' },
+    classification: 'documented',
+  };
+  const refused = await op('decision-record', {
+    cwd: root,
+    runId,
+    record: { ...record, needsUserDecision: MARK },
+  });
+  assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify(refused));
+  assert.deepEqual(ledger(root, runId).decisions, []);
+  assert.equal((await op('decision-record', { cwd: root, runId, record })).ok, true);
+  const { appendix } = (await op('pr-appendix', { cwd: root, runId })).data;
+  assert.doesNotMatch(appendix, /Needs your decision|needsUserDecision|R-0000001/);
+  const closed = await closeRun(root, runId);
+  assert.equal(Object.hasOwn(closed.data.counts ?? closed.data, 'needsUserDecision'), false);
+});
+
+// Invariant: the two concept-run sites record only with the mark and only in a concept run.
+test('a concept-run site needs the mark and a concept run', async (t) => {
+  const concept = await conceptRun(t, { approve: false });
+  const root = repository(t);
+  const ordinary = await init(root);
+  const scores = [
+    ['A', 8],
+    ['B', 3],
+  ];
+  for (const site of CONCEPT_RUN_SITES) {
+    const unmarked = await op('decision-record', {
+      cwd: concept.root,
+      runId: concept.runId,
+      record: decision(scores, { site }),
+    });
+    assert.equal(unmarked.error?.code, 'INVALID_INPUT', `${site}: ${JSON.stringify(unmarked)}`);
+    const localOnly = await op('decision-record', {
+      cwd: concept.root,
+      runId: concept.runId,
+      record: {
+        site,
+        localOnly: { reportPath: '.effective-flow/review/r.md', findingId: 'R-0000001' },
+        classification: 'documented',
+      },
+    });
+    assert.equal(localOnly.error?.code, 'INVALID_INPUT', site);
+    const outside = await op('decision-record', {
+      cwd: root,
+      runId: ordinary,
+      record: marked(scores, { site }),
+    });
+    assert.equal(outside.error?.code, 'INVALID_STATE', `${site}: ${JSON.stringify(outside)}`);
+    const inside = await op('decision-record', {
+      cwd: concept.root,
+      runId: concept.runId,
+      record: marked(scores, { site }),
+    });
+    assert.equal(inside.ok, true, `${site}: ${JSON.stringify(inside)}`);
+  }
+  assert.deepEqual(ledger(root, ordinary).decisions, []);
+});
+
+// ---------------------------------------------------------------------------------------------
+// concept-boundary
+
+test('concept-boundary is refused without conceptRun', async (t) => {
+  const root = repository(t);
+  const runId = await init(root);
+  const refused = await op('blocker-record', {
+    cwd: root,
+    runId,
+    kind: 'concept-boundary',
+    summary: 'Outside the concept.',
+  });
+  assert.equal(refused.error?.code, 'INVALID_STATE', JSON.stringify(refused));
+  assert.deepEqual(ledger(root, runId).blockers, []);
+});
+
+// Invariant: `concept-boundary` needs no site and is a gate stop: no appendix is rendered or
+// merged and the run closes only without a pull request.
+test('concept-boundary is a siteless gate stop that writes nothing to the forge', async (t) => {
+  assert.ok(GATE_STOP_KINDS.includes('concept-boundary'));
+  for (const approve of [true, false]) {
+    const { root, runId } = await conceptRun(t, { approve });
+    let rendered;
+    if (approve) {
+      assert.equal((await entryGate(root, runId)).data.result, 'continue');
+      rendered = (await op('pr-appendix', { cwd: root, runId })).data;
+      assert.equal(rendered.status, 'rendered', JSON.stringify(rendered));
+    }
+    const stored = await op('blocker-record', {
+      cwd: root,
+      runId,
+      kind: 'concept-boundary',
+      summary: 'The package needs a non-goal.',
+    });
+    assert.equal(stored.ok, true, JSON.stringify(stored));
+    const withheld = await op('pr-appendix', { cwd: root, runId });
+    assert.deepEqual(withheld.data, { status: 'withheld', reason: 'concept-boundary' });
+    if (rendered !== undefined) {
+      editLedger(root, runId, (value) => (value.appendixSha256 = rendered.sha256));
+      const merged = await op('appendix-merge', {
+        cwd: root,
+        runId,
+        appendixSha256: rendered.sha256,
+        body: '',
+      });
+      assert.equal(merged.error?.code, 'APPENDIX_WITHHELD', JSON.stringify(merged));
+    }
+    const delivered = await closeRun(root, runId, 'pull-request', { pullRequest: 5 });
+    assert.equal(delivered.ok, false);
+    const closed = await closeRun(root, runId);
+    assert.equal(closed.data?.gateStop, 'concept-boundary', JSON.stringify(closed));
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Concept packages: the planning run of one work package, its one-time dispatch, the plan record,
+// the two closing outcomes and the retention of its ledger while the concept run is open. The run
+// record, the dispatch and the receipt are the real ones of `concept-run-core.mjs`.
+
+async function openPackageRun(t) {
+  const world = await packageRun.createWorld(t);
+  await world.openRun();
+  return world;
+}
+
+const runCheck = (world, runId) => world.autopilot('run-check', { cwd: world.repo, runId });
+const recordPlan = (world, thread, plan, overrides) =>
+  world.autopilot('package-plan-record', world.recordInput(thread, plan, overrides));
+const planSource = (plan) => ({
+  kind: 'plan',
+  planPath: plan.planPath,
+  planSha256: plan.planSha256,
+  repository: packageRun.REPOSITORY,
+});
+const claimFilesOf = (world) => implementationClaimFiles(world.repo);
+
+// Package 1 planned and collected, with an implement dispatch and a fresh checkout for it.
+async function implementDispatch(t) {
+  const world = await openPackageRun(t);
+  const planning = await world.planThread(1);
+  await world.ok(world.collect(planning));
+  const { dispatchId, baseCommit } = await world.ok(world.dispatch(1, 'implement'));
+  return { world, planning, dispatchId, checkout: world.worktree(baseCommit) };
+}
+
+test('run-init of a concept package consumes the dispatch and sets the concept fields', async (t) => {
+  const world = await openPackageRun(t);
+  const thread = await world.startThread(1);
+  const conceptRun = { conceptRunId: world.conceptRunId, package: 1 };
+  const stored = world.ledger(thread.runId);
+  assert.deepEqual(stored.source, {
+    kind: 'concept-package',
+    repository: packageRun.REPOSITORY,
+  });
+  assert.deepEqual(stored.conceptRun, conceptRun);
+  assert.deepEqual(stored.conceptDispatch, {
+    dispatchId: thread.dispatchId,
+    checkout: thread.checkout,
+  });
+  assert.equal(stored.planningClaim, undefined);
+  assert.equal(stored.implementationClaim, undefined);
+  assert.deepEqual(claimFilesOf(world), []);
+  assert.equal(world.receipt(thread.dispatchId).autopilotRunId, thread.runId);
+  const checked = await world.ok(runCheck(world, thread.runId));
+  assert.deepEqual(checked.conceptRun, conceptRun);
+});
+
+test('run-init refuses a caller conceptRun and a malformed conceptDispatch', async (t) => {
+  const world = await openPackageRun(t);
+  const { dispatchId } = await world.ok(world.dispatch(1));
+  const checkout = world.worktree();
+  const good = world.initInput({ checkout, dispatchId });
+  const { conceptDispatch, ...bare } = good;
+  const cases = {
+    'caller conceptRun': { ...good, conceptRun: { conceptRunId: world.conceptRunId, package: 1 } },
+    'no conceptDispatch': bare,
+    'issue source': {
+      ...good,
+      source: { kind: 'issue', issue: 42, repository: packageRun.REPOSITORY },
+    },
+    'plan path in the source': {
+      ...good,
+      source: { ...good.source, planPath: 'docs/plan/x.md' },
+    },
+    'no repository': { ...good, source: { kind: 'concept-package' } },
+    'extra dispatch key': { ...good, conceptDispatch: { ...conceptDispatch, stage: 'plan' } },
+    'no checkout': { ...good, conceptDispatch: { ...conceptDispatch, checkout: undefined } },
+    'relative checkout': { ...good, conceptDispatch: { ...conceptDispatch, checkout: 'x' } },
+  };
+  for (const [label, input] of Object.entries(cases)) {
+    const refused = await world.autopilot('run-init', input);
+    assert.equal(refused.error?.code, 'INVALID_INPUT', `${label}: ${JSON.stringify(refused)}`);
+  }
+  const foreign = await world.autopilot('run-init', {
+    ...good,
+    source: { kind: 'concept-package', repository: 'github.com/other/project' },
+  });
+  assert.equal(foreign.error?.code, 'DISPATCH_INVALID', JSON.stringify(foreign));
+  assert.deepEqual(world.ledgers(), []);
+  assert.equal(world.receipt(dispatchId), null);
+});
+
+test('run-init with a wrong cwd or language leaves the dispatch for a corrected call', async (t) => {
+  const world = await openPackageRun(t);
+  const { dispatchId } = await world.ok(world.dispatch(1));
+  const checkout = world.worktree();
+  const good = world.initInput({ checkout, dispatchId });
+  for (const [change, code] of [
+    [{ cwd: checkout }, 'UNSAFE_TARGET'],
+    [{ language: { forge: 'en' } }, 'INVALID_INPUT'],
+  ]) {
+    const refused = await world.autopilot('run-init', { ...good, ...change });
+    assert.equal(refused.error?.code, code, JSON.stringify(refused));
+    assert.equal(world.receipt(dispatchId), null);
+  }
+  await world.ok(world.autopilot('run-init', good));
+});
+
+test('run-check is RUN_NOT_OPEN once the concept run no longer accepts the ledger', async (t) => {
+  for (const [label, end] of [
+    ['closed run', (world) => world.ok(world.observe('close'))],
+    ['lost dispatch', (world, thread) => world.ok(world.collect(thread, { threadEnded: true }))],
+    ['unreadable record', (world) => writeFileSync(world.recordPath(), '{ broken')],
+    ['missing record', (world) => rmSync(world.recordPath())],
+  ]) {
+    const world = await openPackageRun(t);
+    const thread = await world.launched(await world.startThread(1));
+    const plan = world.writePlan(thread);
+    await end(world, thread);
+    const checked = await runCheck(world, thread.runId);
+    assert.equal(checked.error?.code, 'RUN_NOT_OPEN', `${label}: ${JSON.stringify(checked)}`);
+    const recorded = await recordPlan(world, thread, plan);
+    // The collection closed the ledger of the lost dispatch itself.
+    const lost = label === 'lost dispatch';
+    const code = lost ? 'RUN_CLOSED' : 'RUN_NOT_OPEN';
+    assert.equal(recorded.error?.code, code, `${label}: ${JSON.stringify(recorded)}`);
+    if (!lost) await world.ok(world.close(thread.runId, 'no-pull-request'));
+    assert.equal(world.ledger(thread.runId).status, 'closed', label);
+  }
+});
+
+test('package-plan-record stores the plan it read with the reviewer verdict', async (t) => {
+  for (const verdict of ['within-concept', 'extension-unavoidable']) {
+    const world = await openPackageRun(t);
+    const thread = await world.startThread(1);
+    const plan = world.writePlan(thread);
+    await world.ok(recordPlan(world, thread, plan, { verdict }));
+    const { packagePlan } = world.ledger(thread.runId);
+    assert.equal(packagePlan.path, plan.planPath);
+    assert.equal(packagePlan.sha256, plan.planSha256);
+    assert.equal(packagePlan.verdict, verdict);
+    assert.equal(packagePlan.reason, 'The plan stays inside the package.');
+  }
+});
+
+test('package-plan-record refuses an unfit plan, verdict, checkout or changed file', async (t) => {
+  const world = await openPackageRun(t);
+  const thread = await world.startThread(1);
+  const base = { number: 1 };
+  const variants = {
+    'no package header': { concept: null },
+    'other package': { concept: `${packageRun.CONCEPT}#2` },
+    'other concept': { concept: '2026-12-20-other-concept#1' },
+    'no base header': { base: null },
+    'other base': { base: 'origin/main' },
+    'implemented plan': { status: '**Plan status:** Implemented' },
+    'open points': { openPoints: ['## Open points', '', '- Who pays?'] },
+    'not approved': { review: '**Result:** Revision required' },
+    'no review': { review: null },
+    'no approval view': { view: null },
+    'malformed deltas': { extra: ['## Requirement deltas', '', '### modify BILL-001', ''] },
+  };
+  const refuse = async (label, plan, overrides) => {
+    const refused = await recordPlan(world, thread, plan, overrides);
+    assert.equal(refused.ok, false, label);
+    assert.equal(world.ledger(thread.runId).packagePlan, undefined, label);
+    return refused.error.code;
+  };
+  for (const [label, change] of Object.entries(variants)) {
+    const plan = world.writePlan(thread, { text: packageRun.planText({ ...base, ...change }) });
+    assert.equal(await refuse(label, plan), 'PLAN_REFUSED', label);
+  }
+  const plan = world.writePlan(thread);
+  for (const verdict of ['beyond-concept', 'contradicts-non-goal', 'approved']) {
+    await refuse(verdict, plan, { verdict });
+  }
+  // A planning run cannot end without the reviewer's answer, nor past a found weakness.
+  for (const existingWeakness of [undefined, 'found', 'unclear', null]) {
+    const label = `existingWeakness ${existingWeakness}`;
+    assert.equal(await refuse(label, plan, { existingWeakness }), 'INVALID_INPUT', label);
+  }
+  const other = world.worktree();
+  mkdirSync(join(other, packageRun.PLAN_DIR), { recursive: true });
+  writeFileSync(join(other, plan.planPath), packageRun.planText());
+  assert.equal(await refuse('other checkout', plan, { checkout: other }), 'CHECKOUT_INVALID');
+  writeFileSync(join(thread.checkout, plan.planPath), packageRun.planText({ body: 'Later.' }));
+  assert.equal(await refuse('changed after its hash', plan), 'PLAN_CHANGED');
+
+  // None of the refusals lets the run close as planned.
+  const closed = await world.close(thread.runId, 'package-planned');
+  assert.equal(closed.ok, false, JSON.stringify(closed));
+  assert.equal(world.ledger(thread.runId).status, 'open');
+});
+
+test('package-plan-record records a plan with well-formed requirement deltas', async (t) => {
+  const world = await openPackageRun(t);
+  const thread = await world.startThread(1);
+  const extra = ['## Requirement deltas', '', '### remove EXP-001', '', `Base: ${SHA}`, ''];
+  const plan = world.writePlan(thread, { text: packageRun.planText({ extra }) });
+  await world.ok(recordPlan(world, thread, plan));
+});
+
+// Invariant: a plan whose scored decision block cannot be read is never recorded as planned, with
+// the reader's own message; a readable block and no block are recorded.
+test('package-plan-record refuses an unreadable decision block and records the others', async (t) => {
+  const world = await openPackageRun(t);
+  const thread = await world.startThread(1);
+  const block = blockOf([
+    decision([
+      ['A', 9],
+      ['B', 4],
+    ]),
+  ]);
+  const withBlock = (heading, body) =>
+    packageRun.planText({ extra: [heading, '', '### Decided by score', '', body, ''] });
+  const heading = '## Assumptions and open points';
+  const refused = {
+    misplaced: withBlock('## Assumptions', block),
+    malformed: withBlock(heading, block.replace('```json', '```')),
+  };
+  const target = join(world.repo, AUTOPILOT_DIR, thread.runId, 'run.json');
+  for (const [label, text] of Object.entries(refused)) {
+    let reason;
+    assert.throws(
+      () => extractDecisions(text),
+      (error) => Boolean((reason = error.message)),
+    );
+    const plan = world.writePlan(thread, { text });
+    const before = readFileSync(target, 'utf8');
+    const result = await recordPlan(world, thread, plan);
+    assert.equal(result.error?.code, 'PLAN_REFUSED', `${label}: ${JSON.stringify(result)}`);
+    assert.equal(result.error.details.blocker, 'decision-block-invalid', label);
+    assert.ok(JSON.stringify(result.error).includes(JSON.stringify(reason).slice(1, -1)), label);
+    assert.equal(readFileSync(target, 'utf8'), before, label);
+  }
+  for (const text of [withBlock(heading, block), packageRun.planText()]) {
+    await world.ok(recordPlan(world, thread, world.writePlan(thread, { text })));
+    assert.ok(world.ledger(thread.runId).packagePlan);
+  }
+});
+
+test('a concept-package source closes only with its two outcomes and without a number', async (t) => {
+  const world = await openPackageRun(t);
+  const thread = await world.startThread(1);
+  await world.ok(recordPlan(world, thread, world.writePlan(thread)));
+  const others = RUN_OUTCOMES.filter(
+    (outcome) => !['package-planned', 'no-pull-request'].includes(outcome),
+  );
+  assert.ok(others.length > 0);
+  for (const outcome of others) {
+    const refused = await world.close(thread.runId, outcome, { pullRequest: 5 });
+    assert.equal(refused.ok, false, outcome);
+  }
+  const numbered = await world.close(thread.runId, 'package-planned', { pullRequest: 5 });
+  assert.equal(numbered.error?.code, 'INVALID_INPUT', JSON.stringify(numbered));
+  await world.ok(world.close(thread.runId, 'package-planned'));
+  const stored = world.ledger(thread.runId);
+  assert.equal(stored.outcome, 'package-planned');
+  assert.equal(Object.hasOwn(stored, 'pullRequest'), false);
+  assert.deepEqual(ledgerRemoval(stored, undefined), {
+    removable: true,
+    reason: 'package-planned',
+  });
+  for (const [label, change] of [
+    ['with a number', { pullRequest: 5 }],
+    ['without a plan', { packagePlan: undefined }],
+    ['with a blocker', { blockers: [{ kind: 'concept-boundary' }] }],
+    ['other source', { source: { kind: 'issue', issue: 1 } }],
+    ['delivered package', { outcome: 'pull-request', pullRequest: 5 }],
+  ]) {
+    assert.equal(ledgerRemoval({ ...stored, ...change }, 'merged').reason, 'ledger-invalid', label);
+  }
+});
+
+test('package-planned is refused with a blocker and for every other source', async (t) => {
+  const world = await openPackageRun(t);
+  const thread = await world.startThread(1);
+  await world.ok(recordPlan(world, thread, world.writePlan(thread)));
+  await world.ok(
+    world.autopilot('blocker-record', {
+      cwd: world.repo,
+      runId: thread.runId,
+      kind: 'concept-boundary',
+      summary: 'Outside the concept.',
+    }),
+  );
+  const blocked = await world.close(thread.runId, 'package-planned');
+  assert.equal(blocked.ok, false, JSON.stringify(blocked));
+  await world.ok(world.close(thread.runId, 'no-pull-request'));
+
+  const root = repository(t);
+  const issue = await init(root);
+  const plan = await init(root, {
+    source: { kind: 'plan', planPath: 'docs/plan/x.md', planSha256: SHA },
+  });
+  for (const runId of [issue, plan]) {
+    const refused = await closeRun(root, runId, 'package-planned');
+    assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify(refused));
+    const record = await op('package-plan-record', {
+      cwd: root,
+      runId,
+      checkout: root,
+      planPath: 'docs/plan/x.md',
+      planSha256: SHA,
+      existingWeakness: 'none',
+      verdict: 'within-concept',
+      reason: 'x',
+    });
+    assert.equal(record.error?.code, 'INVALID_INPUT', JSON.stringify(record));
+  }
+});
+
+test('an implement dispatch starts only a plan run of the collected plan', async (t) => {
+  const { world, planning, dispatchId, checkout } = await implementDispatch(t);
+  const start = (source) =>
+    world.autopilot('run-init', world.initInput({ checkout, dispatchId, source }));
+  const refusals = {
+    'other plan path': planSource({ ...planning, planPath: 'docs/plan/2026-12-28-other.md' }),
+    'other plan hash': planSource({ ...planning, planSha256: SHA }),
+    'planning source': { kind: 'concept-package', repository: packageRun.REPOSITORY },
+    'issue source': { kind: 'issue', issue: 42, repository: packageRun.REPOSITORY },
+  };
+  for (const [label, source] of Object.entries(refusals)) {
+    const refused = await start(source);
+    assert.equal(refused.ok, false, label);
+    assert.equal(world.receipt(dispatchId), null, label);
+    assert.deepEqual(claimFilesOf(world), [], label);
+    assert.equal(world.ledgers().length, 1, label);
+  }
+  const data = await world.ok(start(planSource(planning)));
+  assert.deepEqual(data.conceptRun, { conceptRunId: world.conceptRunId, package: 1 });
+  assert.equal(claimFilesOf(world).length, 1);
+  assert.equal(world.receipt(dispatchId).autopilotRunId, data.runId);
+  const checked = await world.ok(runCheck(world, data.runId));
+  assert.deepEqual(checked.conceptRun, data.conceptRun);
+
+  // A plan dispatch does not start an implementation.
+  const second = await world.ok(world.dispatch(3));
+  const wrongStage = await world.autopilot(
+    'run-init',
+    world.initInput({
+      checkout: world.worktree(),
+      number: 3,
+      dispatchId: second.dispatchId,
+      source: planSource(planning),
+    }),
+  );
+  assert.equal(wrongStage.error?.code, 'DISPATCH_INVALID', JSON.stringify(wrongStage));
+  assert.equal(world.receipt(second.dispatchId), null);
+});
+
+test('a held implementation claim leaves the dispatch unused', async (t) => {
+  const { world, planning, dispatchId, checkout } = await implementDispatch(t);
+  await init(world.repo, { source: planSource(planning) });
+  const held = await world.autopilot(
+    'run-init',
+    world.initInput({ checkout, dispatchId, source: planSource(planning) }),
+  );
+  assert.equal(held.error?.code, 'IMPLEMENTATION_CLAIMED', JSON.stringify(held));
+  assert.equal(world.receipt(dispatchId), null);
+});
+
+test('a dispatch refused after the claim releases that claim again', async (t) => {
+  const { world, planning, dispatchId, checkout } = await implementDispatch(t);
+  const ledgers = world.ledgers().length;
+  let raced = false;
+  // The observer gives the dispatch up after the check and after the claim: the clock is read
+  // once more right before the receipt is created.
+  const now = () => {
+    if (!raced && claimFilesOf(world).length > 0) {
+      raced = true;
+      mkdirSync(dirname(world.receiptPath(dispatchId)), { recursive: true });
+      writeFileSync(
+        world.receiptPath(dispatchId),
+        `${JSON.stringify({
+          schemaVersion: 1,
+          dispatchId,
+          state: 'revoked',
+          time: '2026-12-28T09:00:00.000Z',
+        })}\n`,
+      );
+    }
+    return world.clock;
+  };
+  const refused = await world.autopilot(
+    'run-init',
+    world.initInput({ checkout, dispatchId, source: planSource(planning) }),
+    { now },
+  );
+  assert.equal(raced, true);
+  assert.equal(refused.error?.code, 'DISPATCH_USED', JSON.stringify(refused));
+  assert.deepEqual(claimFilesOf(world), []);
+  assert.equal(world.ledgers().length, ledgers);
+});
+
+test('run-init and the observer lost call leave one receipt and one valid outcome', async (t) => {
+  for (const delayMs of [0, 0, 5, 20, 60]) {
+    const world = await openPackageRun(t);
+    const { dispatchId } = await world.launched(await world.ok(world.dispatch(1)));
+    const input = world.initInput({ checkout: world.worktree(), dispatchId });
+    const [started, collected] = await Promise.all([
+      world.autopilot('run-init', input),
+      new Promise((resolve) => setTimeout(resolve, delayMs)).then(() =>
+        world.collect({ number: 1, dispatchId }, { threadEnded: true }),
+      ),
+    ]);
+    const label = `${delayMs}: ${JSON.stringify([started, collected])}`;
+    assert.equal(collected.ok, true, label);
+    assert.equal(collected.data.result, 'lost', label);
+    assert.deepEqual(readdirSync(dirname(world.receiptPath(dispatchId))), [`${dispatchId}.json`]);
+    const receipt = world.receipt(dispatchId);
+    if (started.ok) {
+      assert.equal(receipt.state, 'used', label);
+      assert.equal(receipt.autopilotRunId, started.data.runId, label);
+      assert.equal((await runCheck(world, started.data.runId)).error?.code, 'RUN_NOT_OPEN', label);
+    } else {
+      assert.equal(started.error.code, 'DISPATCH_USED', label);
+      assert.equal(receipt.state, 'revoked', label);
+      assert.deepEqual(world.ledgers(), [], label);
+    }
+  }
+});
+
+test('ledger-prune keeps a package ledger until run-prune removed its concept run', async (t) => {
+  const world = await openPackageRun(t);
+  const planned = await world.planThread(1);
+  const failed = await world.startThread(3);
+  await world.ok(world.close(failed.runId, 'no-pull-request'));
+  const runs = [{ runId: planned.runId }, { runId: failed.runId }];
+  const retained = async (label, reason = 'concept-run-open') => {
+    const listed = await world.ok(world.autopilot('ledger-list', { cwd: world.repo }));
+    assert.deepEqual(
+      listed.runs.map((run) => run.removal),
+      [reason, reason],
+      label,
+    );
+    const pruned = await world.ok(world.autopilot('ledger-prune', { cwd: world.repo, runs }));
+    assert.deepEqual(
+      pruned.items.map(({ result, reason }) => [result, reason]),
+      [
+        ['retained', reason],
+        ['retained', reason],
+      ],
+      label,
+    );
+  };
+  await retained('open run');
+  const record = readFileSync(world.recordPath(), 'utf8');
+  writeFileSync(world.recordPath(), '{ broken');
+  await retained('unreadable record');
+  writeFileSync(world.recordPath(), record);
+  await world.ok(world.observe('close'));
+  // The report of the run, and of a run that continues it, still reads these ledgers.
+  await retained('closed run', 'concept-run-kept');
+  assert.equal((await world.ok(world.run('run-prune'))).result, 'removed');
+  const pruned = await world.ok(world.autopilot('ledger-prune', { cwd: world.repo, runs }));
+  assert.deepEqual(
+    pruned.items.map(({ result, reason }) => [result, reason]),
+    [
+      ['removed', 'package-planned'],
+      ['removed', 'no-pull-request'],
+    ],
+  );
+});
+
+// ---------------------------------------------------------------------------------------------
+// The result of a concept run's implementation, and the end of a dead thread
+
+const clearDecision = () =>
+  decision([
+    ['A', 9],
+    ['B', 4],
+    ['C', 3],
+  ]);
+
+async function implementing(t) {
+  const world = await openPackageRun(t);
+  await world.plannedPackage(1);
+  return { world, thread: await world.startImplementation(1) };
+}
+
+test('package-result-record needs the gate, the archived plan and the verified head', async (t) => {
+  const { world, thread } = await implementing(t);
+  const headOid = 'a'.repeat(40);
+  const early = await world.recordResult({ ...thread, headOid });
+  assert.equal(early.error?.code, 'INVALID_STATE', JSON.stringify(early));
+  const delivered = await world.deliverImplementation(thread);
+  const other = await world.recordResult({ ...delivered, headOid });
+  assert.equal(other.error?.code, 'HEAD_NOT_VERIFIED', JSON.stringify(other));
+  for (const overrides of [
+    { notes: Array.from({ length: 21 }, () => 'x') },
+    { notes: ['x'.repeat(501)] },
+    { notes: [' '] },
+    { branch: '-bad' },
+    { headOid: 'short' },
+  ]) {
+    const refused = await world.recordResult(delivered, overrides);
+    assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify([overrides, refused]));
+  }
+  assert.equal(world.ledger(thread.runId).packageResult, undefined);
+  const unrecorded = await world.close(thread.runId, 'package-implemented');
+  assert.equal(unrecorded.error?.code, 'INVALID_INPUT', JSON.stringify(unrecorded));
+
+  const notes = Array.from({ length: 20 }, () => 'x'.repeat(500));
+  await world.ok(world.recordResult(delivered, { notes: ['First.'] }));
+  await world.ok(world.recordResult(delivered, { notes }));
+  const read = await readPackageLedger({ cwd: world.repo, runId: thread.runId }, world.deps());
+  assert.deepEqual(read.result, { branch: thread.branch, headOid: delivered.headOid, notes });
+  assert.deepEqual(read.decisions, []);
+  assert.equal(read.securityStop, null);
+});
+
+const recordDecision = (world, runId, record) =>
+  world.ok(world.autopilot('decision-record', { cwd: world.repo, runId, record }));
+
+// Invariant: a missing or wrong decision record is refused before the pre-delivery gate fixes a head,
+// without a trace in the ledger, so one more commit of the archived plan still delivers the package.
+// Once the gate continued, no other head passes.
+test('the pre-delivery gate refuses an unrecorded decision before it fixes the head', async (t) => {
+  const cases = [
+    { label: 'no decision', before: 0, after: 0, details: { reason: 'record-missing' } },
+    { label: 'record missing', before: 1, after: 0, details: { reason: 'record-missing' } },
+    {
+      label: 'record outdated',
+      record: true,
+      before: 1,
+      after: 1,
+      details: { reason: 'different', missing: ['1-D2'], unexpected: [], different: [] },
+    },
+  ];
+  for (const { label, record = false, before, after, details } of cases) {
+    const { world, thread } = await implementing(t);
+    const { checkout, runId } = thread;
+    for (let count = 0; count < before; count += 1) {
+      await recordDecision(world, runId, clearDecision());
+    }
+    const bare = await world.archiveImplementation(thread, undefined, { record });
+    for (let count = 0; count < after; count += 1) {
+      await recordDecision(world, runId, clearDecision());
+    }
+    const stored = JSON.stringify(world.ledger(runId));
+    const refused = await world.preDeliveryGate(bare);
+    assert.equal(
+      refused.error?.code,
+      'DECISIONS_NOT_RECORDED',
+      `${label}: ${refused.data?.result}`,
+    );
+    assert.deepEqual(refused.error.details, { archivePath: bare.archivePath, ...details }, label);
+    assert.equal(JSON.stringify(world.ledger(runId)), stored, label);
+
+    await world.ok(world.recordDecisions(thread, bare.archivePath));
+    git(checkout, 'commit', '-q', '-m', 'record decisions', '--', bare.archivePath);
+    const repaired = { ...bare, headOid: git(checkout, 'rev-parse', 'HEAD') };
+    assert.equal((await world.ok(world.preDeliveryGate(repaired))).result, 'continue', label);
+    const other = await world.preDeliveryGate(bare);
+    assert.equal(other.error?.code, 'INVALID_STATE', label);
+    assert.equal(
+      (await world.recordResult(bare)).error?.code,
+      'HEAD_NOT_VERIFIED',
+      `${label}: the refused head stays undelivered`,
+    );
+    await world.ok(world.recordResult(repaired));
+    await world.ok(world.close(runId, 'package-implemented'));
+  }
+});
+
+// Invariant: the gate reads the decision record from the archived plan, so without a recorded archive
+// path it fixes no head.
+test('the pre-delivery gate of a concept run needs the archived plan of delivery-record', async (t) => {
+  const { root, runId } = await conceptRun(t);
+  assert.equal((await entryGate(root, runId)).data.result, 'continue');
+  const head = await deliveryCommit(root, runId);
+  const early = await preDeliveryGate(root, runId, head);
+  assert.equal(early.error?.code, 'INVALID_STATE', JSON.stringify(early));
+  assert.equal(ledger(root, runId).intentGate, undefined);
+  await op('delivery-record', { cwd: root, runId, archivePath: PACKAGE_ARCHIVE });
+  assert.equal((await preDeliveryGate(root, runId, head)).data?.result, 'continue');
+});
+
+// Invariant: a finished package never misses a later decision: it takes the result back, and only
+// bookkeeping, which has no ID, leaves it.
+test('a later decision with an ID removes the recorded package result', async (t) => {
+  const { world, thread } = await implementing(t);
+  await recordDecision(world, thread.runId, clearDecision());
+  const done = await world.deliverImplementation(thread);
+  await world.ok(world.recordResult(done));
+  await recordDecision(world, thread.runId, { ...clearDecision(), site: 'S-INC' });
+  assert.equal(world.ledger(thread.runId).packageResult.headOid, done.headOid);
+  await world.ok(world.recordResult(done));
+
+  await recordDecision(world, thread.runId, clearDecision());
+  assert.equal(world.ledger(thread.runId).packageResult, undefined);
+  const late = await world.recordResult(done);
+  assert.equal(late.error?.code, 'DECISIONS_NOT_RECORDED', JSON.stringify(late));
+  assert.equal(late.error.details.reason, 'different');
+  assert.deepEqual(late.error.details.missing, ['1-D2']);
+});
+
+// Invariant: only a concept run keeps more of a clear decision, so ledger and appendix of every other
+// run stay as they were.
+test('a concept run keeps all options and the strongest alternative of a clear decision', async (t) => {
+  const { world, thread } = await implementing(t);
+  await recordDecision(world, thread.runId, clearDecision());
+  const [kept] = world.ledger(thread.runId).decisions;
+  assert.equal(kept.classification, 'silent');
+  assert.deepEqual(kept.options, [
+    { label: 'A', score: 9 },
+    { label: 'B', score: 4 },
+    { label: 'C', score: 3 },
+  ]);
+  assert.deepEqual(kept.alternatives, [{ label: 'B', score: 4, reason: 'B reason' }]);
+
+  const root = repository(t);
+  const runId = await init(root);
+  const answer = await op('decision-record', { cwd: root, runId, record: clearDecision() });
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  assert.equal(Object.hasOwn(answer.data, 'options'), false);
+  const ledger = JSON.parse(readFileSync(join(root, AUTOPILOT_DIR, runId, 'run.json'), 'utf8'));
+  const { recordedAt: _recordedAt, ...ordinary } = ledger.decisions[0];
+  assert.equal(
+    JSON.stringify(ordinary),
+    JSON.stringify({
+      site: 'S-CLR',
+      question: 'Which storage layout should the cache use?',
+      classification: 'silent',
+      tieResolved: false,
+      winner: { label: 'A', score: 9, reason: 'A reason' },
+      alternatives: [],
+    }),
+  );
+});
+
+test('kept options put the winner of a tie first and show its second round', () => {
+  const { options } = classifyDecision(
+    {
+      ...decision([
+        ['A', 7],
+        ['B', 7],
+        ['C', 2],
+      ]),
+      tieScores: [
+        { label: 'A', score: 5, reason: 'x' },
+        { label: 'B', score: 6, reason: 'y' },
+      ],
+    },
+    DECISION_CAP,
+    { keepOptions: true },
+  );
+  assert.deepEqual(options, [
+    { label: 'B', score: 7, rescore: 6 },
+    { label: 'A', score: 7, rescore: 5 },
+    { label: 'C', score: 2 },
+  ]);
+});
+
+test('package-result-record belongs to the implementation of a concept run only', async (t) => {
+  const world = await openPackageRun(t);
+  const planning = await world.startThread(1);
+  const result = { branch: 'x', headOid: world.head };
+  const refused = await world.recordResult({ runId: planning.runId, ...result });
+  assert.equal(refused.error?.code, 'INVALID_STATE', JSON.stringify(refused));
+  const root = repository(t);
+  const plain = await op('package-result-record', {
+    cwd: root,
+    runId: await init(root),
+    ...result,
+    notes: [],
+  });
+  assert.equal(plain.error?.code, 'INVALID_STATE', JSON.stringify(plain));
+});
+
+test('a dispatched implementation closes as implemented or without a pull request', async (t) => {
+  const { world, thread } = await implementing(t);
+  const refusedClose = async (outcome, extra) => {
+    const refused = await world.close(thread.runId, outcome, extra);
+    assert.equal(refused.error?.code, 'INVALID_INPUT', `${outcome}: ${JSON.stringify(refused)}`);
+  };
+  await refusedClose('package-planned');
+  await refusedClose('package-lost');
+  await refusedClose('pull-request', { pullRequest: 5 });
+  await world.ok(world.recordResult(await world.deliverImplementation(thread)));
+  await refusedClose('package-implemented', { pullRequest: 5 });
+  await world.ok(world.close(thread.runId, 'package-implemented'));
+  assert.deepEqual(claimFilesOf(world), []);
+
+  const root = repository(t);
+  const runId = await init(root);
+  for (const outcome of ['package-implemented', 'package-lost']) {
+    const refused = await closeRun(root, runId, outcome);
+    assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify(refused));
+  }
+});
+
+test('a blocker after the recorded result keeps the package from closing as implemented', async (t) => {
+  const { world, thread } = await implementing(t);
+  await world.ok(world.recordResult(await world.deliverImplementation(thread)));
+  await world.ok(
+    world.autopilot('blocker-record', {
+      cwd: world.repo,
+      runId: thread.runId,
+      kind: 'concept-boundary',
+      summary: 'It needs a non-goal.',
+    }),
+  );
+  const refused = await world.close(thread.runId, 'package-implemented');
+  assert.equal(refused.ok, false, JSON.stringify(refused));
+  await world.ok(world.close(thread.runId, 'no-pull-request'));
+});
+
+test('readPackageLedger keeps local-only text back and names a security stop first', async (t) => {
+  const { world, thread } = await implementing(t);
+  const localOnly = { reportPath: '.effective-flow/private.md', findingId: 'S1' };
+  const block = (kind, extra) =>
+    world.ok(
+      world.autopilot('blocker-record', { cwd: world.repo, runId: thread.runId, kind, ...extra }),
+    );
+  await block('security', { localOnly });
+  await block('concept-boundary', { summary: 'Later.' });
+  const read = () => readPackageLedger({ cwd: world.repo, runId: thread.runId }, world.deps());
+  const { securityStop, blocker } = await read();
+  assert.deepEqual(securityStop, { localOnly });
+  assert.deepEqual(blocker, {
+    kind: 'security',
+    summary: 'The implementation run stopped: security.',
+  });
+  // A closed ledger that contradicts itself still stops the run.
+  await world.ok(world.close(thread.runId, 'no-pull-request'));
+  const target = join(world.ledgerDir, thread.runId, 'run.json');
+  writeFileSync(
+    target,
+    JSON.stringify({ ...world.ledger(thread.runId), outcome: 'package-implemented' }),
+  );
+  assert.deepEqual(await read(), { state: 'invalid', securityStop: { localOnly } });
+});
+
+test('settlePackageLedger closes only the ledger of its dispatch and repeats itself', async (t) => {
+  const { world, thread } = await implementing(t);
+  const input = {
+    cwd: world.repo,
+    conceptRunId: world.conceptRunId,
+    package: 1,
+    dispatchId: thread.dispatchId,
+    runId: thread.runId,
+    repository: packageRun.REPOSITORY,
+    planPath: thread.planPath,
+    since: '2026-12-28T00:00:00.000Z',
+  };
+  const settle = (extra = {}) => settlePackageLedger({ ...input, ...extra }, world.deps());
+  // A receipt that names the ledger of another dispatch frees nothing of that one.
+  const foreign = await settle({ dispatchId: 'pd-00000000000000aa', runId: undefined });
+  assert.equal(foreign.claim, 'other-run');
+  assert.equal(world.ledger(thread.runId).status, 'open');
+  assert.deepEqual(await settle(), { ledger: 'closed', claim: 'released', securityStop: null });
+  const closed = readFileSync(join(world.ledgerDir, thread.runId, 'run.json'), 'utf8');
+  assert.equal(world.ledger(thread.runId).outcome, 'package-lost');
+  assert.deepEqual(await settle(), { ledger: 'closed', claim: 'none', securityStop: null });
+  assert.equal(readFileSync(join(world.ledgerDir, thread.runId, 'run.json'), 'utf8'), closed);
+  // The lost ledger is a consistent closed one, so `cleanup` can judge it.
+  const { state, outcome } = await readPackageLedger(
+    { cwd: world.repo, runId: thread.runId },
+    world.deps(),
+  );
+  assert.deepEqual([state, outcome], ['closed', 'package-lost']);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Wait record of a concept run thread
+
+const waitRecord = (world, runId, input) =>
+  world.autopilot('wait-record', { cwd: world.repo, runId, ...input });
+const packageLedgerOf = (world, runId) =>
+  readPackageLedger({ cwd: world.repo, runId }, world.deps());
+const isoAt = (ms) => new Date(ms).toISOString();
+
+async function waitingThread(t) {
+  const world = await openPackageRun(t);
+  const thread = await world.startThread(1);
+  return { world, thread };
+}
+
+test('the wait constants keep ten minutes of reserve and twelve hours of holds', () => {
+  assert.deepEqual([...WAIT_KINDS], ['gate', 'capacity', 'none']);
+  assert.deepEqual([...WAITING_FOR], ['capacity']);
+  assert.equal(MAX_WAIT_MINUTES, 120);
+  assert.equal(WAIT_RESERVE_MS, 10 * 60 * 1000);
+  assert.equal(MAX_HOLD_MS, 12 * 60 * 60 * 1000);
+});
+
+// Invariant: the recorded wait ends ten minutes after its stated length, the next call replaces it
+// and `none` removes it, so a waking thread never looks ended and an old wait never stays.
+test('wait-record stores, replaces and removes the wait with its reserve', async (t) => {
+  const { world, thread } = await waitingThread(t);
+  const empty = await packageLedgerOf(world, thread.runId);
+  assert.deepEqual([empty.wait, empty.heldSince, empty.waitingFor], [null, null, null]);
+
+  const start = world.clock;
+  const gateWait = await world.ok(waitRecord(world, thread.runId, { kind: 'gate', minutes: 35 }));
+  assert.deepEqual(gateWait, {
+    recorded: true,
+    wait: { kind: 'gate', since: isoAt(start), until: isoAt(start + 45 * 60 * 1000) },
+    heldSince: null,
+  });
+  assert.deepEqual(world.ledger(thread.runId).wait, gateWait.wait);
+  assert.deepEqual((await packageLedgerOf(world, thread.runId)).wait, gateWait.wait);
+
+  world.clock += 60 * 1000;
+  const held = await world.ok(waitRecord(world, thread.runId, { kind: 'capacity', minutes: 30 }));
+  assert.deepEqual(held.wait, {
+    kind: 'capacity',
+    since: isoAt(world.clock),
+    until: isoAt(world.clock + 40 * 60 * 1000),
+  });
+  assert.equal(held.heldSince, isoAt(world.clock));
+  assert.deepEqual(world.ledger(thread.runId).wait, held.wait);
+
+  const ended = await world.ok(waitRecord(world, thread.runId, { kind: 'none' }));
+  assert.deepEqual(ended, { recorded: true, wait: null, heldSince: held.heldSince });
+  assert.equal(Object.hasOwn(world.ledger(thread.runId), 'wait'), false);
+  assert.equal((await packageLedgerOf(world, thread.runId)).heldSince, held.heldSince);
+});
+
+test('wait-record takes a whole number of minutes from 1 to 120, and none for no wait', async (t) => {
+  const { world, thread } = await waitingThread(t);
+  for (const minutes of [1, 120]) {
+    const data = await world.ok(waitRecord(world, thread.runId, { kind: 'gate', minutes }));
+    assert.equal(
+      Date.parse(data.wait.until) - Date.parse(data.wait.since),
+      minutes * 60 * 1000 + WAIT_RESERVE_MS,
+    );
+  }
+  const before = world.snapshot();
+  const refused = [];
+  for (const kind of ['gate', 'capacity']) {
+    for (const minutes of [undefined, 0, 121, 1.5, -1, '30', null]) {
+      refused.push({ kind, ...(minutes === undefined ? {} : { minutes }) });
+    }
+  }
+  refused.push(
+    { kind: 'none', minutes: 30 },
+    { kind: 'sleep', minutes: 30 },
+    { minutes: 30 },
+    { kind: 'gate', minutes: 30, extra: 1 },
+  );
+  for (const input of refused) {
+    const envelope = await waitRecord(world, thread.runId, input);
+    assert.equal(envelope.error?.code, 'INVALID_INPUT', JSON.stringify([input, envelope]));
+    assert.equal(exitCodeFor(envelope), 2);
+  }
+  assert.deepEqual(world.snapshot(), before);
+});
+
+// Invariant: only the thread of an open concept run records a wait, in its own open ledger.
+test('wait-record is refused without an open concept run', async (t) => {
+  const { world, thread } = await waitingThread(t);
+  const assertCode = async (runId, code, exit, label) => {
+    const before = world.snapshot();
+    for (const input of [{ kind: 'gate', minutes: 5 }, { kind: 'none' }]) {
+      const envelope = await waitRecord(world, runId, input);
+      assert.equal(envelope.error?.code, code, `${label}: ${JSON.stringify(envelope)}`);
+      assert.equal(exitCodeFor(envelope), exit, label);
+    }
+    assert.deepEqual(world.snapshot(), before, label);
+  };
+  const { runId: ordinary } = await world.ok(
+    world.autopilot('run-init', {
+      cwd: world.repo,
+      source: { kind: 'issue', issue: 42, repository: packageRun.REPOSITORY },
+      visibility: 'private',
+      language: 'en',
+    }),
+  );
+  await assertCode(ordinary, 'INVALID_STATE', 1, 'ledger without conceptRun');
+  await assertCode('ap-20261228T090000Z-00000000', 'RUN_NOT_OPEN', 2, 'missing run');
+  await assertCode('../escape', 'RUN_NOT_OPEN', 2, 'bad run id');
+  const second = await world.startThread(3);
+  await world.ok(world.close(second.runId, 'no-pull-request'));
+  await assertCode(second.runId, 'RUN_NOT_OPEN', 2, 'closed ledger');
+  await world.ok(world.observe('close'));
+  await assertCode(thread.runId, 'RUN_NOT_OPEN', 2, 'closed concept run');
+});
+
+// Invariant: the twelve hours count from the run's first hold and nothing resets them.
+test('heldSince never changes and a hold more than twelve hours later is HOLD_LIMIT', async (t) => {
+  const { world, thread } = await waitingThread(t);
+  const first = world.clock;
+  const hold = () => waitRecord(world, thread.runId, { kind: 'capacity', minutes: 30 });
+  assert.equal((await world.ok(hold())).heldSince, isoAt(first));
+  for (const input of [{ kind: 'gate', minutes: 60 }, { kind: 'none' }]) {
+    world.clock += 60 * 1000;
+    assert.equal((await world.ok(waitRecord(world, thread.runId, input))).heldSince, isoAt(first));
+  }
+  world.clock = first + MAX_HOLD_MS;
+  const last = await world.ok(hold());
+  assert.equal(last.heldSince, isoAt(first), 'exactly twelve hours after the first hold');
+
+  world.clock = first + MAX_HOLD_MS + 1;
+  const before = world.snapshot();
+  const refused = await hold();
+  assert.equal(refused.error?.code, 'HOLD_LIMIT', JSON.stringify(refused));
+  assert.equal(refused.error.details.heldSince, isoAt(first));
+  assert.equal(exitCodeFor(refused), 1);
+  assert.deepEqual(world.snapshot(), before, 'nothing is recorded');
+
+  // The limit binds holds only; the thread still records a check and its end.
+  const late = await world.ok(waitRecord(world, thread.runId, { kind: 'gate', minutes: 5 }));
+  assert.equal(late.heldSince, isoAt(first));
+  await world.ok(waitRecord(world, thread.runId, { kind: 'none' }));
+  assert.equal((await hold()).error?.code, 'HOLD_LIMIT');
+});
+
+test('a ledger with a malformed wait field is refused', async (t) => {
+  const { world, thread } = await waitingThread(t);
+  await world.ok(waitRecord(world, thread.runId, { kind: 'gate', minutes: 5 }));
+  const target = join(world.ledgerDir, thread.runId, 'run.json');
+  const good = world.ledger(thread.runId);
+  for (const [label, change] of Object.entries({
+    kind: { wait: { ...good.wait, kind: 'none' } },
+    since: { wait: { ...good.wait, since: 'soon' } },
+    until: { wait: { ...good.wait, until: undefined } },
+    heldSince: { heldSince: 5 },
+    waitingFor: { waitingFor: 'capacity' },
+  })) {
+    writeFileSync(target, JSON.stringify({ ...good, ...change }));
+    const checked = await runCheck(world, thread.runId);
+    assert.equal(checked.error?.code, 'LEDGER_INVALID', `${label}: ${JSON.stringify(checked)}`);
+    assert.equal((await packageLedgerOf(world, thread.runId)).state, 'invalid', label);
+  }
+});
+
+// Invariant: a closed ledger waits for nothing, keeps when it first held, and says that it closed for
+// missing capacity, which only a concept run's thread without a pull request may say.
+test('run-close removes the wait and records waitingFor only for a concept run', async (t) => {
+  const { world, thread } = await waitingThread(t);
+  const { heldSince } = await world.ok(
+    waitRecord(world, thread.runId, { kind: 'capacity', minutes: 30 }),
+  );
+  const closeWith = (runId, outcome, extra) =>
+    world.autopilot('run-close', { cwd: world.repo, runId, outcome, ...extra });
+  // With a recorded plan `package-planned` would close without the guard.
+  const plan = world.writePlan(thread);
+  await world.ok(recordPlan(world, thread, plan));
+  const before = world.snapshot();
+  for (const [outcome, extra, message] of [
+    ['package-planned', {}, /waitingFor is allowed only with no-pull-request/],
+    ['pull-request', { pullRequest: 7 }, /waitingFor is allowed only with no-pull-request/],
+    ['no-pull-request', { waitingFor: 'time' }, /waitingFor/],
+    ['no-pull-request', { waitingFor: null }, /waitingFor/],
+  ]) {
+    const refused = await closeWith(thread.runId, outcome, { waitingFor: 'capacity', ...extra });
+    const label = JSON.stringify([outcome, extra, refused]);
+    assert.equal(refused.error?.code, 'INVALID_INPUT', label);
+    assert.match(refused.error.message, message, label);
+  }
+  assert.deepEqual(world.snapshot(), before, 'nothing closed');
+
+  const closed = await world.ok(
+    closeWith(thread.runId, 'no-pull-request', { waitingFor: 'capacity' }),
+  );
+  assert.equal(closed.waitingFor, 'capacity');
+  assert.equal(Object.hasOwn(world.ledger(thread.runId), 'wait'), false);
+  const read = await packageLedgerOf(world, thread.runId);
+  assert.deepEqual(
+    [read.state, read.wait, read.heldSince, read.waitingFor],
+    ['closed', null, heldSince, 'capacity'],
+  );
+
+  const plain = await world.startThread(3);
+  await world.ok(waitRecord(world, plain.runId, { kind: 'gate', minutes: 30 }));
+  const without = await world.ok(closeWith(plain.runId, 'no-pull-request'));
+  assert.equal(Object.hasOwn(without, 'waitingFor'), false);
+  const plainRead = await packageLedgerOf(world, plain.runId);
+  assert.deepEqual([plainRead.wait, plainRead.waitingFor], [null, null]);
+
+  const { runId: ordinary } = await world.ok(
+    world.autopilot('run-init', {
+      cwd: world.repo,
+      source: { kind: 'issue', issue: 42, repository: packageRun.REPOSITORY },
+      visibility: 'private',
+      language: 'en',
+    }),
+  );
+  const refused = await closeWith(ordinary, 'no-pull-request', { waitingFor: 'capacity' });
+  assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify(refused));
+  assert.match(refused.error.message, /waitingFor is allowed only in a concept run/);
+  assert.equal(world.ledger(ordinary).status, 'open');
 });

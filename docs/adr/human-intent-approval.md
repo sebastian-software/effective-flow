@@ -95,6 +95,84 @@ machine sees `absent`. The approval is independent of the agent's `Elaborated` s
 but cannot be approved until `concept-review` adds it. Package 10 (foundation) reads the decision
 through `verify` with `kind: "concept"` and admits only `approved`.
 
+### Amendment 2026-12-27: run approval and observer approval
+
+An unattended concept run
+([concept](../concept/2026-12-27-unattended-concept-delivery-with-autopilot.md)) implements the work
+packages of one approved concept file. It adds two records beside the intent approval.
+[`concept-run-rules`](../../src/shared/concept-run-rules.md) is the only full statement of the run
+rules.
+
+- **Run approval.** `plan-approval.mjs` gains the kind `run-concept`, a person's approval of a whole
+  concept file, work packages included, bound to its raw bytes. It is a local receipt with the same
+  guard as every receipt. This narrows two sentences above: "The helper takes
+  `kind: plan | concept`", and the formatting rule of the view digest, because a formatter run over
+  the file voids a run approval. The concept approval still covers only the view, and neither
+  approval satisfies the other.
+- **Observer approval.** `concept-run-approval.mjs` records that the observer, the session that
+  leads the run, approved one package's plan under its own name. It lives in the run's directory,
+  never among the receipts, and is never reported or accepted as a person's approval. In a concept
+  run it takes the person's place at autopilot's entry and pre-delivery gates. This narrows
+  "Package 2 calls `verify` at autopilot's entry and before delivery and continues only on
+  `approved`". "No unattended run writes a receipt" stays true, since an observer approval is no
+  receipt.
+- **The question for the run approval.** `concept` and `review <concept>` offer it, after the concept
+  file is formatted, as a third answer in their existing question: approve the view; approve the view
+  and the whole file for an unattended run; or not now. The third answer writes the concept receipt
+  and then the run approval. It is offered only when both views are `ready` and never in hidden mode.
+  An unattended run never writes it.
+
+### Amendment 2026-12-28: final confirmation of a concept run
+
+In a concept run several plans of one pull request may change recorded requirements. A person accepts
+them with one **final confirmation**: one approval of all these plans at one exact pull request head,
+bound also to the pull request, its target, the delivery order and each plan's view digest.
+[`concept-delivery`](../../src/shared/concept-delivery.md) is the only full statement of its rules.
+
+- **A person's approval, not a receipt.** `concept-delivery.mjs` writes it into the run's directory
+  only for a top-level interactive call and only after the person's `Confirm`; the guard is
+  cooperative, like the receipt guard. It writes no receipt, and an ordinary receipt never replaces
+  it. It counts for this pull request only, and any later commit needs a new one. This narrows
+  "**Two evidence routes.**": at the squash merge of such a pull request neither route is accepted.
+  It also narrows "**A person's approval is a separate state, bound to the approval view**": this
+  approval is bound to the pull request's head as well, so a change outside the views voids it.
+- **An observer approval never replaces it.** An observer approval permits a push to the run's pull
+  request and never a merge
+  ([merge decision](merging-requirement-deltas-in-the-delivery-branch.md)).
+
+### Amendment 2026-12-30: a person approves a follow-up plan
+
+A person may change a decision of a delivered package that affects a recorded requirement. `iterate`
+then writes a short follow-up plan with the changed requirement.
+
+- **The person's receipt is the evidence.** The observer cannot approve after its run is closed, and
+  the change is not its work. The ordinary local receipt for the plan's digest is the only approval
+  that admits such a plan; the offer runs in an interactive top-level `iterate` on the machine of the
+  run, before any code is written. This extends the offer sites named above. Package plans still need
+  the observer approval, and neither record replaces the other.
+- **The delivery order only selects the rule.** Its entry names the changed decision in the optional
+  field `revises`. The field proves nothing.
+- **Withdrawals are read for a commit that is not pushed yet.** The publication check reads the
+  withdrawal comments of the recorded pull request itself and requires only that its head is contained
+  in the candidate. The read of the final confirmation requires an equal head, and `verify` refuses a
+  pull request without a plan marker, so neither fits. A withdrawal or an unreadable forge refuses the
+  push. This does not add a forge route for the approval itself: a follow-up plan has no plan pull
+  request.
+- **The final confirmation stays required.** At the merge it shows such a plan with the person's
+  approval and the decision ID, in place of a missing observer approval.
+
+### Amendment 2026-12-31: one session plans and approves
+
+In a local concept run, led by a native Claude Code or Codex session without threads, the observer
+plans each package itself and then records the observer approval of that plan. This narrows the
+observer approval above, which on T3 Code comes from a session other than the planning thread.
+
+The separation that remains is the reviewer: a separate read-only reviewer compares the plan with the
+concept, and only its verdict, never the session's own judgment, permits the approval. Planning in a
+sub-agent to keep two sessions apart was rejected ([hosts](automation-tool-category.md#amendment-2026-12-31-hosts-of-a-concept-run)).
+The observer approval stays what it was: no person's approval, no receipt, and no permission to merge.
+The residual risk is that the approving session wrote the plan it approves.
+
 ## Consequences
 
 - **Documented limit.** An agent that calls a forge CLI directly with the maintainer's credential

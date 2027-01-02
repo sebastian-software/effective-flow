@@ -29,6 +29,7 @@ export const LINE_OWNERS = Object.freeze({
   'SUSPENDED deferred-gate': 'deferred-gate-continuation',
   'Deferred gate result:': 'deferred-gate-continuation',
   'Validation scope: classify-only': 'classify-only-validation',
+  'Long command: to its end': 'waiting',
 });
 
 const WORKER_WHEN = 'the handoff carries `Deferred gate: top-level`';
@@ -81,6 +82,7 @@ export const ADOPTION_SITES = Object.freeze([
     source: 'shared/merge-gate-conflict-resolution.md',
     sections: ['#### Resolving a conflict with the base'],
   },
+  { source: 'shared/autopilot-concept-integration.md', sections: ['### Validate'] },
 ]);
 
 const LAZY_INCLUDE = /^```lazy-include\n([^\n]+)\nwhen: ([^\n]+)\n```$/gm;
@@ -459,6 +461,29 @@ test('fix corrects a failed replay and verifies the edited tree before completio
     /Each further deferral uses "Suspend" with the original dispatch, `before` and leg bound, and the latest completed record and token as `previous`, even when that record passed before the edit/,
   );
   assert.match(continuation, /A `not-run` result ends with `ABORT`/);
+});
+
+// Invariant: a stage of a local concept run gets a gate the way a package thread does, and on native Codex,
+// which no row admits, its validator and its conflict resolver get the one line that lets them wait for a long suite themselves.
+test('a local concept run defers on Claude Code and hands Codex validators the long-command line', () => {
+  const eligibility = prose(readSource('shared', 'top-level-gate-run.md'));
+  assert.match(
+    eligibility,
+    /Every stage of a local concept run states these facts like a package thread. On native Codex no row admits it or its observer: they send `Long command: to its end` to the workers `waiting` names for it, instead of the `Deferred gate:` line\./,
+  );
+  const waiting = prose(readSource('shared', 'waiting.md'));
+  assert.match(
+    waiting,
+    /Only a stage or the observer of a local concept run on native Codex sends this line, and only in the handoff of its validating worker or of the conflict resolver of its delivery-base attempt\./,
+  );
+  assert.match(waiting, /`not executed \(time\)`; never replay the command\./);
+  for (const worker of ['code-validator.md', 'merge-conflict-resolver.md']) {
+    const [line] = lazyIncludes(readSource('agents', worker)).filter(
+      ({ name }) => name === 'waiting',
+    );
+    assert.match(line.when, /^the handoff carries the line `Long command: to its end`/, worker);
+  }
+  assert.ok(readSource('shared', 'full-suite-limits.md').includes('`Long command: to its end`'));
 });
 
 // Invariant: autopilot keeps no wisdom file, so its run has no session id with a liveness marker
@@ -945,5 +970,78 @@ test('iterate reads the deferred-gate lines and Host only above the delimiter', 
   assert.match(
     prose(phase0),
     /These three lines, like `Authorized scope:`, are read only above a body delimiter; without one, or below it, each is ordinary body text and never aborts the run/,
+  );
+});
+
+const gateRun = readFileSync(
+  new URL('../src/shared/top-level-gate-run.md', import.meta.url),
+  'utf8',
+).replace(/\s+/g, ' ');
+
+// Invariant: only a run whose ledger proved a concept run states the unattended fact; every other
+// run keeps today's eligibility input, and the verdict grants a delegated dispatch nothing.
+test('only a proven concept run sends autopilotRun', () => {
+  assert.match(
+    gateRun,
+    /eligibility \{[^}]*"acceptanceRun":<true\|false>,"autopilotRun":<autopilotRun>\}/,
+  );
+  assert.match(
+    gateRun,
+    /A run whose `run-check` returned `data\.conceptRun` \(`scored-decisions` "Recognition"\) states `non-interactive` and adds `autopilotRun` as `\{"cwd":"<RUNTIME_STATE_ROOT>","runId":"<run-id>"\}` with its own `Autopilot run:` id\. Every other run omits the key\./,
+  );
+  assert.match(gateRun, /a verdict with reason `concept-run` grants such a dispatch nothing/);
+  assert.match(
+    gateRun,
+    /In a concept run, keep the wait record of `concept-run-rules` "Long checks" from `attach` until the result is read/,
+  );
+});
+
+// Invariant: a package thread that ends during a gate of the observer neither ends that gate nor touches the
+// checkout it validates.
+test('a thread waiter that ends during a gate of the observer leaves the gate alone', () => {
+  const observer = gateRun.slice(gateRun.indexOf('**Observer of a concept run:**'));
+  assert.match(
+    observer,
+    /A thread waiter that ends during a gate is no completion of the record: `autopilot-concept-run` "Loop" says what is allowed meanwhile/,
+  );
+  assert.match(gateRun, /\*\*Wake disambiguation\.\*\*[^.]*touches nothing in the execution root/);
+});
+
+// Invariant: the top-level thread retries the proven refusal of an entry it registered, on the
+// unchanged tree and with a new record; a handed-up entry keeps the site's handling.
+test('a refused start is retried by the thread that registered the entry', () => {
+  const start = gateRun.indexOf('### Refused start');
+  assert.notEqual(start, -1);
+  const refused = gateRun.slice(start, gateRun.indexOf('### Site bindings'));
+  for (const rule of [
+    /When "Classify" returns `not executed \(capacity\)` for an entry this thread registered itself, this thread is the executor `capacity-refusal-retry` names/,
+    /An entry a delegated run handed up keeps the site's existing handling/,
+    /a run without one resolves the budget once/,
+    /After each backoff take a fresh snapshot\. When it equals the refused attempt's completion snapshot, `register` a new record for the same entry/,
+    /A changed tree is a mismatch/,
+    /At a site without one \(`fix`, `docs`, `review`, `maintain`\) the gate counts as not run and is reported `not executed \(capacity\)`/,
+  ]) {
+    assert.match(refused, rule);
+  }
+  assert.match(gateRun, /a proven capacity refusal is no launch/);
+});
+
+// Invariant: the classifier gets the environment's launch record, the only proof of a non-start.
+test('the classify handoff carries the launch record of the attempt', () => {
+  assert.match(
+    gateRun,
+    /plus the path of the launch record the execution environment kept for this attempt, if any/,
+  );
+});
+
+// Invariant: a concept run holds for capacity before any site rule may give the gate up.
+test('a refused start in a concept run takes the capacity hold first', () => {
+  const refused = gateRun.slice(
+    gateRun.indexOf('### Refused start'),
+    gateRun.indexOf('### Site bindings'),
+  );
+  assert.match(
+    refused,
+    /concept run[^.]{0,160}hold[^.]{0,120}(first|before)|concept run[^.]{0,80}(first|before)[^.]{0,120}hold/i,
   );
 });

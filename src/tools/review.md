@@ -1,7 +1,7 @@
 ---
 description: "Orchestrates a comprehensive code review, or a deep interactive plan review when a plan-file argument is given: scope determination, design-decision detection, technical validation, domain review, and report generation."
 catalogHint: "Checks code for quality and findings – or, more deeply, an existing plan."
-contextBudget: 924
+contextBudget: 929
 ---
 
 # Effective Flow Review
@@ -342,6 +342,11 @@ the ref check of `review-scope` "Reading the argument" also runs before a match 
   ambiguous — a full path names its directory, and a bare four-digit value stays a legacy plan
   reference.
 
+**Archived follow-up plan.** A plan match in `<plan.dir>/archive/` whose Source is exactly
+`effective-flow iterate` is only approved again, and its file is never written: of the steps below
+skip 2, 3 and the issue mirror, and run step 4's offer without a plan-review result. Then end; the
+next step is the command that stopped for the missing approval.
+
 For an unambiguous plan match:
 
 1. Do not load any code-review configuration, tracker mode, memory file,
@@ -401,11 +406,13 @@ If exactly one concept file is found:
 2. Read the internal instruction `{{SKILL:concept-review}}`.
 3. Run it with the resolved concept file and the literal line `Next steps: suppressed`.
 4. **Intent approval.** Only in an interactive run of the top-level session, run the concept offer
-   of the pointer below on the concept file once `concept-review` returns, its abort option
-   included, whatever the status or review result. This branch changes only the one concept file
+   of the pointer below on the concept file once `concept-review` returns, a skipped review
+   included, whatever the status or review result. Format only that file before the offer if a formatter
+   for Markdown is clearly configured. This branch changes only the one concept file
    and, on `Approve`, the one receipt
-   `<RUNTIME_STATE_ROOT>/.effective-flow/plan-approvals/concept-<artifactId>.json`. Report its
-   `Intent approval:` line.
+   `<RUNTIME_STATE_ROOT>/.effective-flow/plan-approvals/concept-<artifactId>.json`. Only
+   `Approve for an unattended run` adds `run-concept-<artifactId>.json` in the same directory. Report its
+   `Intent approval:` line and, after that answer, the `Run approval:` line.
 5. Emit the next-step block per `next-steps` for the returned state, then end this `review`
    workflow; do not start a code review.
 

@@ -94,6 +94,19 @@ rules are verified. A scheduled pass may implement an intent-approved plan pull 
 pass and never one it published itself, accepting that an agent step holding the runner's
 credential could post an approval meanwhile.
 
+**Exception: security stop while planning an issue.** When unattended planning meets a weakness in
+existing code that outside input can reach, or whose reach is unclear, and that the issue does not
+itself describe and its plan remove in the code, the issue ends without a pull request, comment,
+label or status write. Only that issue fails, with a general planning code; the finding stays in a
+local security report. `plan-publication publish` itself refuses a plan without a passed check, so
+this does not rest on instructions alone. The check covers only code on the path of the planned
+change; a weakness elsewhere would otherwise stop every issue of a repository. It counts only what somebody
+without the rights of the code can cause and gains something from: the argument of a local command or a link that only a
+server account can create stops nothing and is not reported. A plan for a weakness
+the issue describes may be published, also in a public repository, but says no more about the attack
+than the issue does; that this makes the weakness more visible is accepted, as is that other plans of
+the pass are published while it is open.
+
 ## Scope boundary
 
 This decision adds no new runtime family. `issue-buddy` owns the workflow edge, while the existing

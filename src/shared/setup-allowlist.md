@@ -86,7 +86,7 @@ directory. `planning-claim key` only computes a claim key; `planning-claim acqui
 claim record below `.effective-flow/planning-claims/`, no-clobber, at most 4 KiB and never over
 another run's claim; `planning-claim release` removes only the record whose `claimId` matches;
 `planning-claim list` only reads and never returns a `claimId`. `command-run eligibility` only
-reads the shipped table; `command-run register` creates one record below
+reads the shipped table and, for an `autopilotRun`, that run's ledger and concept run records; `command-run register` creates one record below
 `.effective-flow/command-runs/`, no-clobber and at most 16 KiB; `attach`, `complete` and `release`
 rewrite only the record whose token and session match, `complete` also capping that run's own log;
 `command-run show` and `command-run list` only read and never return a token. `pr-wake list` only
@@ -95,6 +95,9 @@ the shipped record. `lock break`, `harness allow-rules`
 and the destructive `worktree remove` and `cleanup apply` never get a rule, nor do `presence prune`, `merge-gate run-record prune`,
 `merge-gate prune-temporary`, `planning-claim prune`, `command-run prune` and `pr-wake prune`, which
 remove other runs' markers, claims, records, temporary files and wake results.
+No `issue-buddy.mjs` operation gets a rule either, `planning-check-record`, `planning-check-read` and
+`planning-check-discard` included: the first writes the pass record and a local security report, the last
+deletes the plan of a stopped issue.
 Only the helper writes the settings file; never edit it in prose.
 
 ### `setup allowlist`

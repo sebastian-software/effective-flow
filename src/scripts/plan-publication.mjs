@@ -4,14 +4,17 @@
 //   node plan-publication.mjs <operation> [--apply]   (one JSON object on stdin)
 // Operations: scan, branch-name, assert-changeset, publish, complete-branch, inspect-branch,
 // assess-base-move. `inspect-branch` is read-only and may bind its result to `expectedBaseOid`;
-// `publish` accepts `expectedBaseOid`, `expectedBlobOid` and an optional `baseMove` (an unresolved
-// assessed move, rendered as a fixed flag paragraph in the body) and an optional `allowNewerBase`
-// (publish on the assessed `expectedBaseOid` behind a newer tip, flagged and reported as
+// `publish` requires `expectedBlobOid` and accepts `expectedBaseOid`, an optional `baseMove` (an
+// unresolved assessed move, rendered as a fixed flag paragraph in the body) and an optional
+// `allowNewerBase` (publish on the assessed `expectedBaseOid` behind a newer tip, flagged and reported as
 // `furtherBaseMove`), while `complete-branch` accepts `expectedBaseOid` and `expectedTipOid`.
+// `publish` requires the planning check of an open Issue Buddy pass: `runtimeRoot`, `passId`,
+// `checkedBlobOid` and `formatted`; it refuses with `PLANNING_CHECK_MISSING` or `PLANNING_STOPPED`.
 // `assess-base-move` is read-only apart from its base fetch: `{cwd, issue, planDir, planFile,
 // remote, baseBranch, fromBaseOid, expectedBlobOid}` in, `{state: "assessed", fromBaseOid,
 // toBaseOid, verdict: fits|overlap|undecidable, reason, republish, commitCount, changedPathCount,
 // citedPathCount, citedPaths, overlappingPaths}` out, both path lists bounded to 20 entries.
+// `scan` judges `planFile` with its publication texts, or alone a `conceptFile` or a `report` text.
 // `publish` and `complete-branch` stay a dry run unless `--apply` is passed. Writes exactly one
 // JSON envelope line to stdout and exits non-zero on failure. Input never travels as command-line
 // arguments; only the operation name and `--apply` do.

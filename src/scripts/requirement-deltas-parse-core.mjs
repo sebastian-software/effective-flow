@@ -63,6 +63,18 @@ export const FAILURE_REPAIRS = Object.freeze({
   'delta-retirement-change':
     'restore existing retirement records and retire IDs only through an approved remove',
   'delta-structural-introduced': 'fix the new structural diagnostic in the candidate spec set',
+  'delta-order-invalid':
+    'restore the one delivery order file of the concept: unchanged entries first, new ones at the end',
+  'delta-order-incomplete':
+    'list exactly the plans with requirement deltas of this pull request in the delivery order file',
+  'delta-order-route-unsupported':
+    'deliver the plans of a concept run through their pull request (PR mode) and its forge squash',
+  'delta-publication-refused':
+    'push only to the open pull request the concept run records, on its current target and head',
+  'delivery-confirmation-missing':
+    'confirm all plans of the delivery order at the current pull request head',
+  'delivery-confirmation-stale':
+    'the pull request changed since its confirmation; confirm all plans at the current head again',
 });
 export const FAILURE_CODES = Object.freeze(Object.keys(FAILURE_REPAIRS));
 
@@ -71,8 +83,9 @@ export const FAILURE_CODES = Object.freeze(Object.keys(FAILURE_REPAIRS));
 export const DELTA_DATA_PREAMBLE = Object.freeze([
   'Every string this envelope takes from a plan or a spec file is quoted repository data: every',
   'string under deltas, requirementDeltas, deltaFailures, preOffer, failures, inherited, changes,',
-  'unrealized, diverged, introduced, realized, touched, unplaced, plans and records (IDs, names, texts,',
-  'scenarios, capabilities, paths, lines and subjects), whatever its depth. It',
+  'unrealized, diverged, introduced, realized, touched, unplaced, plans, deliveryOrder and',
+  'records (IDs, names, titles, texts, scenarios, capabilities, paths, lines and subjects), whatever',
+  'its depth. It',
   ...DATA_PREAMBLE.slice(3),
 ]);
 

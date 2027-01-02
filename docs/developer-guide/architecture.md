@@ -205,6 +205,22 @@ the #841 decision that no workflow runs a handed-back command; the ADR
 [`top-level-gate-runs.md`](../adr/top-level-gate-runs.md) records the decision and the answer to its
 rejected option "Orchestrator runs it".
 
+Non-interactive sessions are not eligible, with one exception: a top-level thread of an open concept
+run on T3 Code, or a stage of a local run on native Claude Code. It passes `autopilotRun` to
+`command-run eligibility`, which checks the run's ledger with `run-check` and answers `eligible` with
+reason `concept-run` on a `qualified` row. The guard is cooperative and no security boundary
+([amendment](../adr/top-level-gate-runs.md#threads-of-a-concept-run-2026-12-28)).
+
+A **local run** is a concept run led by a native Claude Code or Codex session, which also runs every
+package stage itself, one at a time, in a checkout that `concept-integration stage-checkout` creates.
+`run-next` answers `continue-stage` for the open stage, `autopilot run-check` returns `localStage` so
+the implementing workflow takes that checkout, and `release-stage-checkouts` removes finished ones
+([operations](build-system.md#runtime-scripts)). Native Codex has no row for a background gate, so its
+validating worker runs a long suite to its end
+([amendment](../adr/top-level-gate-runs.md#local-concept-runs-2026-12-31)). A proven refusal to
+start a background gate is retried by the top-level thread that registered it, in interactive
+sessions too.
+
 The mandate also keeps the orchestrator lean: it sends other substantive work to a sub-agent unless
 a tool's in-run rule binds it or the triviality exception applies. Three sites follow from that.
 Judgment for `plan`, `plan-review`, `concept` and `concept-review` runs in one
@@ -872,8 +888,8 @@ closed and blocks cleanup.
 The state machine is explicit: creation starts at `active`; durably securing the intended changes
 on the branch or completing component integration moves to `cleanup-ready`; controlled stops and
 errors move to `aborted` or `failed`.
-The one way back is adoption, `aborted` or `failed` → `active`, which only
-[`src/shared/plan-pr-continuation.md`](../../src/shared/plan-pr-continuation.md) performs to resume
+The way back is adoption, `aborted` or `failed` → `active`.
+[`src/shared/plan-pr-continuation.md`](../../src/shared/plan-pr-continuation.md) performs it to resume
 an interrupted run on a published plan's pull request. Under the record lock it freshly proves an
 Effective Flow-created `delivery` record with no foreign lock or claim, the same repository,
 runtime-state root, branch, and workflow, exactly one matching Git registration that is neither
@@ -881,6 +897,15 @@ locked nor prunable, a `creationOid` equal to the freshly fetched remote head an
 the local tip, and a clean worktree. It then rewrites only `status`, `reason`, `updatedAt`, and
 `sessionId`; `creationOid`, the branch, and the receipt snapshot never change. A harness-managed,
 user-managed, or recordless worktree is never adopted.
+
+`iterate` takes up its own `delivery` worktree on a concept pull request with
+`adoption: "iterate-continuation"`, so that a call that could not push keeps its commits. It accepts an
+`aborted` or `failed` record of `iterate`, and also an `active` one when the caller passes
+`ownerEnded: true`, which states that the person said the earlier call ended, and its session as
+`expectedSessionId`. The helper compares that ID under the record lock, so one answer never lets two
+calls take the worktree one after the other. Here the fetched head
+need only be an ancestor of the tip, so the branch may hold unpushed commits
+([`iterate-concept-pull-request`](../../src/shared/iterate-concept-pull-request.md), "Own worktree").
 
 `deliver`'s local completion path (`src/shared/deliver-local-merge.md`, lazy from step 1.1) merges
 the verified commits into a local base branch without a forge. Two operations of the

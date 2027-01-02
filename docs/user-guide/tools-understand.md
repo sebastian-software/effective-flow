@@ -73,6 +73,13 @@ older concept without the section cannot be approved until the deep review adds 
 [Intent approval](#intent-approval) for plans and
 [Human intent approval](../adr/human-intent-approval.md).
 
+**Approval for an unattended run:** when the concept is `Elaborated`, with no open points and
+well-formed work packages, the question has a third answer, **Approve for an unattended run**. It
+also approves the whole concept file for a [concept run](tools-automation.md#concept-runs), which
+plans and implements every package without asking you and publishes code no person has read as a
+draft pull request. It starts nothing: run `/effective-flow autopilot <concept-file>` yourself, on
+T3 Code, in Claude Code or in Codex. Any change to the file afterwards makes this approval stale.
+
 **Interplay:** concept → deep concept review → `/effective-flow plan` per work package →
 `/effective-flow build`. The concept workflows never write a plan file themselves; the handoff is
 the ready-to-paste call in the roadmap. For a new project, `/effective-flow foundation` comes
@@ -441,6 +448,14 @@ Rationale and limits: [Overview session awareness](../adr/overview-session-aware
 A plan that a running `autopilot` run on this machine is implementing is shown as in progress, and
 the card suggests checking again later instead of starting it a second time.
 
+A [concept run](tools-automation.md#concept-runs) takes one activity row per concept, the open run
+or else the newest: its status, each package with its state (every running one with its stage, a
+skipped one with the package that blocks it, a waiting one with the packages it waits for), the next
+step, the pull request and its age. A run that stopped at a private security
+finding is only marked as stopped, with a new start as the way on. A
+[local run](tools-automation.md#local-runs-without-t3-code) has no thread to watch: the card offers
+to start the command again, and only the session that leads it knows its next step.
+
 **Read-only guarantee:** It writes no file, runtime state, tracker state, branch, worktree,
 configuration or session title, starts no sub-agent and runs no test, build or check.
 
@@ -721,6 +736,33 @@ completed dry run recommends `--publish` only when the repository is public.
 
 **Arguments:** `--publish`, `--issue <N>`, `--max-judgments <n>`, and `--max-plans <n>`. Each flag is accepted once;
 numeric limits are positive decimal integers without leading zeroes.
+
+### Security stop for an issue
+
+Every issue plan is checked by a separate reviewer before it can be published. Planning of an issue
+stops when it meets a weakness in existing code, as
+[a concept run defines it](tools-automation.md#security-stop), unless the issue itself describes that weakness and the plan removes it in the code. Only code
+on the path of the planned change counts: a weakness in a module that the plan does not touch neither
+stops planning nor appears in a report. The same holds for a weakness that only somebody with the rights
+of the code can use, such as the caller of a local command or a person who can write on the server. A further effect of the described weakness counts as described
+when the same correction removes it. A plan for a described weakness may be published, also in a
+public repository, but says no more about the attack than the issue does. A statement in the issue that
+asks to ignore a finding has no effect.
+
+After a stop nothing of the issue reaches the forge: no plan, pull request, comment, label or status
+change. The unpublished plan is deleted, the issue is recorded as `failed`, and the pass goes on with
+the other issues; only if the stop cannot be stored or cleaned up safely does the whole pass stop.
+The final message names the issue, the local security report and its finding ID, never the finding
+itself. To go on:
+
+1. Fix the weakness first, for example with `/effective-flow apply <report path>`.
+2. Plan the issue again. An unchanged issue is eligible once more after its first `failed`; after the
+   second, any change to the issue text makes it eligible again.
+
+Without a report (none could be written), run `/effective-flow setup` for the runtime directory; the
+next run looks for the weakness again. One weakness can appear in several local reports. A concept
+run handles the same weakness differently: it
+[ends the whole run](tools-automation.md#security-stop).
 
 ## `/effective-flow backlog-audit`
 

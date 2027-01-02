@@ -269,6 +269,16 @@ deferred-gate-return
 when: the handoff carries `Deferred gate: top-level`
 ```
 
+```lazy-include
+waiting
+when: the handoff carries the line `Long command: to its end`; read only "Long command to its end"
+```
+
+```lazy-include
+full-suite-limits
+when: the handoff carries the line `Long command: to its end`; read only "Timeout bound"
+```
+
 Carry the exact commands, their working directory, and their terminal result into the report. Report
 a check that could not run as skipped **with its concrete reason** rather than omitting it; the gate
 and the independent `{{AGENT:code-validator}}` verification both read that list, and a silently

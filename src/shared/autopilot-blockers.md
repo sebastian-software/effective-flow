@@ -7,8 +7,9 @@ clarity gate, the decision cap, a local-only security finding), a plan that did 
 `Approved` with zero open points (`plan-not-approved`), an appendix scan finding
 (`appendix-scan`), a failure after branch creation (`post-branch-failure`) and a worktree path a
 loaded instruction forbids (`worktree-location-conflict`, `worktree-conflict-stop`), and the gate
-stops below. Record each one with `blocker-record` as `scored-decisions` "Records" defines, unless
-the helper already recorded it.
+stops below. In a concept run, a blocking open point of the plan or a planning `ABORT` that names
+`concept-boundary` is recorded as that kind instead of `plan-not-approved`. Record each one with `blocker-record` as `scored-decisions` "Records" defines, unless
+the helper or Issue Buddy already recorded it.
 
 ```lazy-include
 pr-automation-lines
@@ -33,9 +34,9 @@ choose exactly one ending below.
 
 ### Gate stop
 
-`intent-not-approved`, `moved-head`, `material-change` and `implementation-claimed` write nothing
-to the forge, whatever else stands: no push, no appendix, no description update and no plan-only
-draft. `pr-appendix` returns `withheld` and `appendix-merge` refuses with `APPENDIX_WITHHELD`. A stop
+`intent-not-approved`, `moved-head`, `material-change`, `implementation-claimed` and, in a concept
+run only, `concept-boundary` (`concept-run-rules`) write nothing to the forge, whatever else
+stands: no push, no appendix, no description update and no plan-only draft. `pr-appendix` returns `withheld` and `appendix-merge` refuses with `APPENDIX_WITHHELD`. A stop
 before any implementation write (the entry gate, the plan-on-base claim) withdraws the run-owned
 worktree with one `worktree remove` call, so a rerun after approval provisions again: the delivery
 worktree, whose `retain` policy keeps the branch, or the plan-on-base worktree as "Plan on the
@@ -44,6 +45,15 @@ with `plan-pull-request-unchanged` and its number on a plan pull-request source,
 `no-pull-request`; `run-close` refuses any other outcome. Report as `autopilot-intent-gates`
 "Reporting" says; `implementation-claimed` names the holder, and `{{SKILL:cleanup}}` prunes the
 claim of a dead holder or closed ledger.
+
+### Package thread of a concept run
+
+On a `concept-package` source, and on every source whose `run-check` returned `data.conceptRun`, this
+ending replaces every other one, whatever the kind. Record the blocker, then make no `pr-appendix`
+call, no plan-only draft with its `pr-list`, no push and no other forge write, and leave the checkout
+with its branch and files as it is. Close with `no-pull-request`. That call still
+works after the concept run was closed or gave the dispatch up as lost, when `run-check` already
+returns `RUN_NOT_OPEN`; a blocker that cannot be recorded never keeps the ledger open.
 
 ### Worktree location conflict
 
@@ -55,6 +65,14 @@ the computed path and the forbidding instruction appear only there. Close with
 `outcome: "no-pull-request"`, or, on an issue source with a plan pull request or a plan
 pull-request source, with `plan-pull-request-unchanged` and that pull request's number;
 `run-close` refuses any other outcome.
+
+### Security stop while planning the issue
+
+Issue Buddy recorded the `security` blocker itself before it published anything, so no plan pull request of
+this run exists. On every repository visibility, a private one included, make no appendix, no plan-only
+draft and no other forge write, and close with `outcome: "no-pull-request"`. Report the path and finding
+ID from the ledger only, never finding text; `R-0000000` means that no report could be written, and the
+path is then the review directory. Name the way on as `issue-buddy-security-stop` "Chat" does.
 
 ### Security blocker on a public repository
 

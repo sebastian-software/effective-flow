@@ -50,7 +50,11 @@ tool's scope boundary admits exactly this state.
 
 The offer runs only in an interactive run of the top-level session: in `plan` Phase 7 and in the
 plan-file branch of `review <plan>`, after the final write, and there only for a settled plan: zero
-final `plan-lint` `openPoints` and no `Revision required` result. For a concept it runs in
+final `plan-lint` `openPoints` and no `Revision required` result. {{SKILL:iterate}} offers the
+follow-up plan of a changed decision the same way (`iterate-concept-decisions`); it has no plan pull
+request, so the lookup and step 5 are skipped, and `Not now` drops the plan. Once archived, that plan is
+approved again with `review <archived plan path>`, for example after a withdrawal: `review` skips the plan
+review, the lookup and step 5 stay skipped, no file is written, and `Not now` changes nothing. For a concept it runs in
 `concept` Phase 6 and in the concept branch of `review <concept>` ("Concept approval").
 `plan-review` and `concept-review` never offer it. A
 delegated or non-interactive run never asks, never writes a receipt and treats no answer as
@@ -76,6 +80,7 @@ when: `view` reports `requirementDeltas`, `deltaFailures` or a `preOffer[]` entr
 
 2. Ask whether the person approves this view, naming the digest prefix. For a concept ask once
    per digest. For a plan use the plan offer checkpoint's display and reconfirmation rules.
+   When a run approval can be offered ("Run approval"), its question replaces this one.
 
 ```ask
 header: Approval
@@ -115,7 +120,7 @@ A concept's view is `concept-contract` "Approval view"; its digest covers only t
 receipt is `<RUNTIME_STATE_ROOT>/.effective-flow/plan-approvals/concept-<artifactId>.json`.
 
 - **Offer sites:** `concept` Phase 6 and the concept branch of `review <concept>` after
-  `concept-review` returns, its abort option included, each only in an interactive run of the
+  `concept-review` returns, a skipped review included, each only in an interactive run of the
   top-level session. The offer runs whenever `view` reports `ready`, whatever the concept status
   or the deep review's result. `concept-review` never offers it and never runs `view`,
   `receipt-write` or `verify`.
@@ -153,6 +158,55 @@ The migration PR uses the marker from `buildMigrationPrMarkerLine({ recordPath, 
 `decideForgeEvidence` checks the same-repository PR and marker and applies the forge attribution
 rules below. The caller supplies `migrationDigestAt(commit)` to verify the candidate identified
 by the marker at the approving commit and recompute its approval digest.
+
+### Run approval
+
+A run approval, `kind: "run-concept"`, is a person's approval of one whole concept file for an
+unattended concept run. Its digest covers the raw file bytes (`concept-file/v1`), so any later byte
+change, a formatter's included, makes it `stale`. It and the concept approval above never satisfy
+each other. Only an interactive top-level run can write it.
+
+`view`, `receipt-write` and `verify` take the keys of `kind: "concept"`; `offer-check`,
+`pullRequest`, `commit`, `remote` and `hiddenMode: true` are refused with `INVALID_INPUT`. The
+identity is the local repository ID, and the receipt is
+`<RUNTIME_STATE_ROOT>/.effective-flow/plan-approvals/run-concept-<artifactId>.json`. `view` reports
+`ready` only for an `Elaborated` concept with a valid view, no open points and no package problems.
+
+**Offer.** It is the third answer of the concept offer and has no other site. After step 1 showed the
+view of a `ready` concept, call `view` again with `kind: "run-concept"`, never in hidden mode. Only its
+`offer: ready` admits the question below; with `blocked` name its `blocker` in one line and ask step 2's
+question. A formatter runs before both `view` calls, never between them and the receipts.
+
+```ask
+when: both `view` calls of an interactive top-level concept offer report `ready`
+header: Approval
+question: Approve the intent shown in this approval view (digest <digestPrefix>), or also the whole concept file (file digest <run digestPrefix>) for an unattended run?
+options:
+  - label: Approve
+    description: Record the approval of exactly this view on this machine
+  - label: Approve for an unattended run
+    description: Also approve the whole file; a run you start plans and implements every package without asking you and publishes code no person has read as a draft pull request, together with this concept and the package plans
+  - label: Not now
+    description: Leave the concept unapproved; approve it later
+```
+
+`Approve` continues with step 3 for the concept alone. `Approve for an unattended run` writes two
+receipts with step 3's inputs, each with its own `kind` and its own `confirmedDigest`: first the concept
+receipt, then, only after it succeeded, the run approval. A run that ends between them leaves the smaller
+approval, which the person also gave. After both, run step 4 for each kind and print both lines. When
+either write is refused with `DIGEST_MISMATCH` or `APPROVAL_NOT_OFFERABLE`, write nothing further and
+start again at step 1: the old answer covers no new digest.
+
+A run approval starts nothing. Name `autopilot <concept-file>` as the next command; T3 Code, native
+Claude Code and native Codex run it.
+
+A consumer calls `verify` with `file` the concept path and `runtimeRoot` `RUNTIME_STATE_ROOT`. Only
+`approved` admits it, and the line is `Run approval: <state> (<source>, <digest prefix>)`. `verify`
+repeats none of the readiness checks.
+
+An observer approval (`concept-run-rules`) is no intent approval: no operation here reads, writes or
+returns one. The final confirmation of a concept run's pull request (`concept-delivery`) is no receipt
+of a single plan: neither replaces the other.
 
 ### Forge confirmation
 

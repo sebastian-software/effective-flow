@@ -45,10 +45,21 @@
 // `{performed: false, failed: true}` on every outcome of the migration step itself, the
 // precheck's LEGACY_MEMORY_INVALID included; such an outcome reserves nothing and writes no
 // report. An error the migration throws takes the generic error path.
+//
+// `writeSecurityReport` is the same writer for the `review-report-security` name family. It is
+// internal to the helpers (`issue-buddy-core.mjs`) and no operation: it takes the `write-report`
+// input with any memory-lock owner and exactly one finding, and returns the open finding of an
+// existing local report with the same root-cause signature instead of writing a second one.
 
 import nodeFs from 'node:fs';
+import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { MechanicsError, allocateReviewReportLocal } from './dated-name-allocation.mjs';
+import {
+  MechanicsError,
+  REVIEW_REPORT_LOCAL_FAMILY,
+  REVIEW_REPORT_SECURITY_FAMILY,
+  allocateReviewReport,
+} from './dated-name-allocation.mjs';
 import {
   OPERATION_KEYS,
   StateError,
@@ -70,7 +81,9 @@ import {
   reserveMemory,
 } from './effective-flow-state-memory-core.mjs';
 import {
+  LABELS,
   ReportInputError,
+  fenceOpener,
   normaliseReportInput,
   renderReport,
   renderSummary,
@@ -78,6 +91,7 @@ import {
 import {
   RUNTIME_STATE_DIR,
   RuntimeStateError,
+  assertDirectoryChain,
   createNoClobber,
   ensureGuardedDirectory,
   guardTarget,
@@ -114,9 +128,10 @@ function requireRequest(input) {
 
 // The allocation's own refusals keep their meaning: an unsafe report directory is UNSAFE_TARGET,
 // anything else an internal failure.
-function allocate(cwd, deps) {
+function allocate(cwd, deps, family) {
   try {
-    return allocateReviewReportLocal(deps.allocationFs ?? nodeFs, {
+    return allocateReviewReport(deps.allocationFs ?? nodeFs, {
+      family,
       cwdReal: cwd,
       dir: REVIEW_REPORT_DIR,
       now: new Date((deps.now ?? Date.now)()),
@@ -135,17 +150,17 @@ function allocate(cwd, deps) {
 
 // Guards and creates `.effective-flow/review/` and allocates a guarded report path; nothing is
 // reserved. Shared by `open-report` and `write-report`.
-async function prepareReportPath(context, deps) {
+async function prepareReportPath(context, deps, family) {
   const stateDir = path.join(context.cwd, RUNTIME_STATE_DIR);
   const reviewDir = path.join(context.cwd, REVIEW_REPORT_DIR);
   await ensureGuardedDirectory(context, stateDir);
   await ensureGuardedDirectory(context, reviewDir);
   await guardTarget(context, reviewDir);
-  return allocateGuarded(context, deps);
+  return allocateGuarded(context, deps, family);
 }
 
-async function allocateGuarded(context, deps) {
-  const allocation = allocate(context.cwd, deps);
+async function allocateGuarded(context, deps, family) {
+  const allocation = allocate(context.cwd, deps, family);
   const reportPath = path.join(context.cwd, ...allocation.path.split('/'));
   await guardTarget(context, reportPath);
   return { ...allocation, reportPath };
@@ -173,7 +188,7 @@ export async function openReport(input, deps) {
   const pending = await precheckMigration(context);
   if (pending instanceof StateOutcome) return pending;
 
-  const allocation = await prepareReportPath(context, deps);
+  const allocation = await prepareReportPath(context, deps, REVIEW_REPORT_LOCAL_FAMILY);
   const reserved = await reserveMemory(reserveInput(input, owner, input.count), deps);
   if (reserved instanceof StateOutcome) return reserved;
   return {
@@ -187,13 +202,13 @@ export async function openReport(input, deps) {
 // ---------------------------------------------------------------------------------------------
 // review write-report
 
-// Validates the whole input before any Git call: the closed keys, the review owner, the wait, and
-// the report content. A refused content field is INVALID_INPUT carrying `key` and, for a finding
+// Validates the whole input before any Git call: the closed keys, the owner, the wait, and the
+// report content. A refused content field is INVALID_INPUT carrying `key` and, for a finding
 // field, `findingIndex`.
-function requireWriteRequest(input) {
+function requireWriteRequest(input, requireOwner = requireReviewOwner) {
   requireObject(input, 'input');
   requireClosedKeys(input, OPERATION_KEYS['review write-report'], 'input');
-  const owner = requireReviewOwner(input.owner);
+  const owner = requireOwner(input.owner);
   requireWaitSeconds(input.waitSeconds);
   const { cwd: _cwd, owner: _owner, waitSeconds: _wait, ...content } = input;
   try {
@@ -244,7 +259,7 @@ function writeFailed(reserved, failure) {
 // Renders the report and its summary for the reserved IDs and creates the report, re-allocating a
 // taken path. Both are rendered before the create, so nothing can fail once the file exists.
 // Returns the allocation the report was created at and the summary.
-async function createReport(context, deps, report, ids, first) {
+async function createReport(context, deps, family, report, ids, first) {
   let allocation = first;
   for (let attempt = 0; ; attempt += 1) {
     const { content, summary } = await step('render', () => ({
@@ -267,7 +282,7 @@ async function createReport(context, deps, report, ids, first) {
         ),
       );
     }
-    allocation = await step('allocate', () => allocateGuarded(context, deps));
+    allocation = await step('allocate', () => allocateGuarded(context, deps, family));
   }
 }
 
@@ -295,14 +310,95 @@ async function ensureMigrated(context, input, owner, deps) {
 }
 
 export async function writeReport(input, deps) {
-  const { owner, report } = requireWriteRequest(input);
+  return persistReport(input, deps, REVIEW_REPORT_LOCAL_FAMILY, requireWriteRequest(input));
+}
+
+// A local report name the readers glob, and one line that opens a finding block.
+const REPORT_NAME = /^review-report-[A-Za-z0-9._-]+\.md$/;
+const FINDING_HEADING = /^### \[(R-\d{7,})\](?:[ \t]|$)/;
+// The implementation (✅) or publication (🔓) note that closes a finding for `apply`. A line of
+// finding text that starts with one carries a `\` before it.
+const CLOSING_NOTE = /^[-*+>_\s]*(?:✅|🔓)/u;
+const SIGNATURE_PREFIXES = Object.freeze(
+  Object.values(LABELS).map(({ fields }) => `- **${fields.rootCauseSignature}**: `),
+);
+
+// The ID of the first finding of a report's Markdown that carries exactly `signature` and no
+// closing note, or null. Lines inside a fenced code block are finding text and never count; a fence is
+// read without the two spaces the renderer puts before a field's continuation lines.
+export function openFindingWithSignature(markdown, signature) {
+  let fence = null;
+  let block = null;
+  const open = () => (block?.matches && !block.closed ? block.id : null);
+  for (const line of markdown.split(/\r\n|\n|\r/)) {
+    const content = line.replace(/^ {2}/, '');
+    if (fence) {
+      const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(content)?.[1];
+      if (closing && closing[0] === fence[0] && closing.length >= fence.length) fence = null;
+      continue;
+    }
+    fence = fenceOpener(content);
+    if (fence) continue;
+    if (/^#{1,3}[ \t]/.test(line)) {
+      if (open()) return open();
+      const id = FINDING_HEADING.exec(line)?.[1];
+      block = id ? { id, matches: false, closed: /✅|🔓/u.test(line) } : null;
+    } else if (block) {
+      if (CLOSING_NOTE.test(line)) block.closed = true;
+      if (SIGNATURE_PREFIXES.some((prefix) => line.trimEnd() === `${prefix}${signature}`)) {
+        block.matches = true;
+      }
+    }
+  }
+  return open();
+}
+
+// The recorded open finding with this signature, `{reportPath, reportName, ids}`, or null. A
+// report that is no regular file or cannot be read is no match.
+async function recordedFinding(context, signature) {
+  const directory = path.join(context.cwd, REVIEW_REPORT_DIR);
+  if (!(await assertDirectoryChain(context.cwd, directory, { allowMissing: true }))) return null;
+  const entries = await readdir(directory, { withFileTypes: true });
+  const names = entries
+    .filter((entry) => entry.isFile() && REPORT_NAME.test(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+  for (const name of names) {
+    const reportPath = path.join(directory, name);
+    const markdown = await readFile(reportPath, 'utf8').catch(() => '');
+    const id = openFindingWithSignature(markdown, signature);
+    if (id) return { reportPath, reportName: name, ids: [id] };
+  }
+  return null;
+}
+
+// Internal, see the header. The result is that of `write-report` plus `reused: false`, or
+// `{reportPath, reportName, ids, reused: true}` when an open finding already records it.
+export async function writeSecurityReport(input, deps) {
+  const request = requireWriteRequest(input, (value) => requireOwnerInput('memory', value));
+  if (request.report.findings.length !== 1) {
+    fail('INVALID_INPUT', 'a security report takes exactly one finding');
+  }
+  const [{ rootCauseSignature }] = request.report.findings;
+  const result = await persistReport(input, deps, REVIEW_REPORT_SECURITY_FAMILY, request, {
+    recorded: (context) => recordedFinding(context, rootCauseSignature),
+  });
+  return result instanceof StateOutcome ? result : { reused: false, ...result };
+}
+
+// The one report writer. `recorded`, when given, may return an existing record in place of a new
+// report; it runs after the directory migration, which can bring reports in, and before any ID is
+// reserved.
+async function persistReport(input, deps, family, { owner, report }, { recorded } = {}) {
   const context = makeContext(deps);
   await requireRootSyntax(input.cwd);
   await resolveRoot(context, input.cwd);
   const migration = await ensureMigrated(context, input, owner, deps);
   if (migration instanceof StateOutcome) return migration;
+  const existing = await recorded?.(context);
+  if (existing) return { ...existing, reused: true };
 
-  const allocation = await prepareReportPath(context, deps);
+  const allocation = await prepareReportPath(context, deps, family);
   const reserved = await reserveMemory(reserveInput(input, owner, report.findings.length), deps);
   if (reserved instanceof StateOutcome) return withMigration(reserved, migration);
 
@@ -314,6 +410,7 @@ export async function writeReport(input, deps) {
     const { allocation: written, summary } = await createReport(
       context,
       deps,
+      family,
       report,
       ids,
       allocation,

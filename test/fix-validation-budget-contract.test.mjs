@@ -104,3 +104,21 @@ test('fix binds top-level proof to the start snapshot', () => {
   );
   assert.match(fixBinding, /Preserve the launch and accepted results on wake/);
 });
+
+// Invariant: only a suite proven never to have started gives its slot back; a retry keeps the
+// reservation, and every other failed or unknown launch stays spent.
+test('a proven non-start frees the reserved suite slot', () => {
+  assert.match(
+    budget,
+    /A blocked write, unknown launch or result, timeout or deferred handoff never frees a slot\. Only a suite proven `not executed \(capacity\)` does: a retry[^.]{0,60} keeps the reservation, and once none follows, durably write its flag back to `false`/,
+  );
+  assert.match(gate, /a proven capacity refusal is no launch/);
+  assert.match(
+    gate,
+    /Retry under the run's `Capacity wait:` line; a run without one resolves the budget once/,
+  );
+  assert.match(
+    gate,
+    /At a site without one \(`fix`, `docs`, `review`, `maintain`\) the gate counts as not run and is reported `not executed \(capacity\)`/,
+  );
+});

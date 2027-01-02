@@ -20,10 +20,13 @@ literal `autopilot.mjs run-check` call, with the current `digest` of the literal
 plus `hiddenMode: true` in hidden mode. It reads no forge. A different digest is a material change
 that needs a renewed approval. `intentApproval: null` stops before the first implementer: record
 an `intent-not-approved` blocker with `blocker-record`, its summary saying the run carries no entry
-approval. Without `Autopilot run:` nothing is compared.
+approval. When `run-check` returned `data.conceptRun`, `data.observerApproval` takes the place of
+`intentApproval` in both rules, which is always null there. Without `Autopilot run:` nothing is
+compared.
 
 **Stop.** A material change stops before the change is accepted or carried further. Under scored
 decision mode record a `material-change` blocker with `blocker-record`, its summary naming the
 class and sentence; the Automation caller then writes nothing to the forge. Interactively, stop and
 report the class and sentence, so the user revises and re-approves the plan or narrows the
-change. Either way the run's controlled stop keeps the work in its worktree.
+change. Either way the run's controlled stop keeps the work in its worktree. A concept run stops the
+same way and never scores past it; `concept-run-rules` "Material change" says how the package goes on.

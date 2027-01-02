@@ -4,7 +4,8 @@ A plan is implemented only while a person's intent approval verifies (`shared/pl
 "Decision"). The deep plan review ran before the plan was offered for approval, and its result is
 never intent approval. This run never calls `receipt-write` (the helper refuses it with
 `RECEIPT_WRITE_FORBIDDEN`), never prints an `approve-intent` line and reads no text as approval.
-Only the helper decides; never compute a digest or a state by hand.
+Only the helper decides; never compute a digest or a state by hand. In a concept run the observer's
+approval takes the person's place ("Concept run").
 
 ### Gate call
 
@@ -26,7 +27,9 @@ A failed read inside the helper stops as `intent-not-approved` with `approvalBlo
 and its code in `verifyError`; never retry it without the forge. A failed `intent-gate` call
 (nonzero exit or `ok: false`) is a stop as well: record an `intent-not-approved` blocker with
 `blocker-record`, its summary naming the error code, and take the gate stop, so nothing reaches the
-forge.
+forge. Two errors differ: `DECISIONS_NOT_RECORDED` ("Concept run"), and `INVALID_INPUT`, which refuses
+a malformed call before any write. After the latter read the field rules above and of the gate's
+section again, correct the call and repeat it once; a second refusal is a stop as above.
 
 **Re-fetch.** Each gate's and pre-delivery step 4's fetch of `<head-branch>` on a plan
 pull-request source repeats the preflight's non-forced fetch and `rev-parse`. A failed one, which a
@@ -42,7 +45,7 @@ After Phase 3's review check and `plan-reviewed`, before `decision-extract`:
    `git -C <RUNTIME_STATE_ROOT> rev-parse '<fetched head OID>:<P>'`, else record a
    `post-branch-failure` blocker.
 2. Make the gate call with `gate: "entry"`, plus `headOid: <fetched head OID>` on a plan
-   pull-request source.
+   pull-request source, and on every other source outside hidden mode `checkout` ("Gate call").
 
 `continue` records the approved digest, its source and the creation OID; `run-check` returns them
 as `intentApproval`, and the appendix shows the `Intent approval:` line. `stop` is a gate stop.
@@ -81,6 +84,29 @@ as its remedy the manual `{{SKILL:autopilot}} --plan-pr <N>` rerun, or the plan 
 request, which needs no new approval;
 `delivery-confirm` refuses any other pushed head with
 `HEAD_NOT_VERIFIED`, and on a gated run delivery without this `continue` with `INVALID_STATE`.
+
+### Concept run
+
+When `run-check` returned `data.conceptRun`, make both gate calls with the same fields. The helper
+then verifies the observer approval (`concept-run-rules`) instead of the person's and binds it to
+concept run, package, plan and, at pre-delivery, commit:
+
+- `continue` records `observerApproval`, which `run-check` returns; `intentApproval` stays null, and
+  the appendix shows the `Observer approval:` line. It is never reported as a person's approval.
+- The entry gate also compares the whole plan file, so any edit after the approval stops it.
+- The pre-delivery gate follows `delivery-record` directly, on the verified handback head, without a
+  delivery-base step, a rendered appendix or a `{{SKILL:pr}}` call. `package-result-record` needs its
+  `continue` and refuses any other head with `HEAD_NOT_VERIFIED`.
+- Before it fixes the head, the pre-delivery gate checks the decision record of the archived plan. Its
+  error `DECISIONS_NOT_RECORDED` is no stop and records no blocker: `concept-run-rules` "Decision record"
+  says how to repair it.
+- A closed or missing concept run stops as `intent-not-approved` with `approvalBlocker: run-not-open`,
+  never as `material-change`.
+- Every run with `conceptRun` counts as gated: without a forge repository, a held implementation
+  claim and an observer approval it renders no appendix and confirms no delivery.
+- The source is a plan file, never an issue or a plan pull request, and hidden mode is refused.
+- The remedy of a stop is no person's approval of the plan; `concept-run-rules` "Material change"
+  says how the package goes on.
 
 ### Reporting
 

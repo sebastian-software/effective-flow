@@ -1,7 +1,7 @@
 ---
 description: "Runs one bounded, unattended Issue Buddy pass from any checkout of the repository: judges trusted GitHub, Forgejo or Gitea issues, defaults to a local dry run, and with --publish creates only draft plan pull requests, on public repositories or, under an autopilot run's per-run consent, on a private one. It never implements itself; only the operator's per-run Scheduled implementation: approved-plan-prs line lets a completed pass end by starting autopilot --plan-pr <N> for one plan-only draft it did not publish, whose intent gate decides."
 catalogHint: "Checks trusted issues and optionally publishes draft plans."
-contextBudget: 682
+contextBudget: 700
 ---
 
 # Effective Flow Issue Buddy
@@ -108,8 +108,9 @@ No helper retry may create a second PR. Only publication operations below receiv
 Every `issue-buddy.mjs` and `remote-tracker.mjs` call has `cwd: RUNTIME_STATE_ROOT`, the primary
 checkout, wherever the pass was invoked. Every `plan-lint.mjs` and `plan-publication.mjs` call has
 `cwd: PLANNING_ROOT`, the pass's planning worktree.
-Use its six pass operations only: `pass-open`, `pass-close`, `pass-collect`,
-`verdict-record`, `pass-report`, `fingerprint`; `pass-list`, `pass-prune` and `trusted-prune` are
+Use its eight pass operations only: `pass-open`, `pass-close`, `pass-collect`,
+`verdict-record`, `pass-report`, `fingerprint`, `planning-check-read`, `planning-check-discard`;
+`planning-check-record` is the planner's or, through the flat helper, a leaf's; `pass-list`, `pass-prune` and `trusted-prune` are
 `{{SKILL:cleanup}}`'s and never run in a pass. Retain the opaque returned `passId`; derive no
 encoding or repository identity input from it; it is only the planning worktree's `SESSION_ID`.
 Never read/write cache, pass records, `pass.lock`, planning claims, journal or trusted JSON
@@ -346,7 +347,8 @@ identities/types, including ignored/nonregular entries, without bringing content
 Start a foreground built-in general-purpose workflow orchestrator, not a named leaf. Supply the
 verified receipt/roots with `PLANNING_ROOT` as its execution root, concrete languages, authority
 restricted to one new untracked top-level plan in `PLANNING_ROOT`,
-no staging/Git/forge publication/runtime writes, no project build, install, test, formatter or
+no staging/Git/forge publication, no runtime write but the planner's own `planning-check-record` helper
+calls per `unattended-planning`, never a child's, no project build, install, test, formatter or
 generated-output command in `PLANNING_ROOT` (using, besides the plan write, only file reads,
 read-only Git and the skill's own helper scripts), restated as the authority limits of every child
 handoff it starts, outside any control-line payload, and no user questions as its separate brief.
@@ -359,7 +361,7 @@ returns `ABORT: NESTED_SPAWN_UNAVAILABLE` to the parent and stops the whole pass
 verdict/retry. Never plan inline after that refusal. Every child must finish before its parent ends.
 <!-- spawn-site:issue-buddy/nested-spawn-probe -->
 
-After the probe, invoke `plan` with WP2's five required argument control lines, its
+After the probe, invoke `plan` with WP2's six required argument control lines, its
 `Execution root:` line naming `PLANNING_ROOT`, and the delimiter, substituting concrete values; the
 separate brief is not appended inside or after the envelope:
 
@@ -369,6 +371,7 @@ Next steps: suppressed
 Language context: source=<de|en>; documentation.user=<de|en>; documentation.technical=<de|en>; workflow=<de|en>; forge=<de|en>; git=<de|en>
 Issue: #<N>
 Issue text: <absolute trustedTextPath>
+Issue Buddy pass: <passId>
 Execution root: <absolute PLANNING_ROOT>
 --- end of control lines ---
 ```
@@ -390,7 +393,8 @@ the returned summary grants no publication authority and proves no artifact meta
 The delegated orchestrator relays the planner's terminal line verbatim. After any planner `ABORT`
 other than `NESTED_SPAWN_UNAVAILABLE`, still run the verification below, which here also admits
 zero new plans; a mutation or ambiguous identity stays a pass stop. With exactly one verified new
-plan, run `publication-metadata` as below and `plan-publication.mjs scan` with
+plan, run `publication-metadata` as below, then the planning check, and unless it returns `stopped`
+`plan-publication.mjs scan` with
 `{cwd, runState: "unattended", planFile: <relative plan path>}`, reading only its finding ids;
 classify from these two helper results through the ordered mapping, never from the abort text
 (a non-empty `data.blocking` from that `scan` is item 4; a `publication-metadata` refusal is
@@ -401,7 +405,7 @@ and skip Phase 5. Without a new plan, item 5 applies and nothing is preserved.
 Verify no HEAD/index/tracked/unrelated-path mutation or overwrite in `PLANNING_ROOT` and exactly one
 new regular untracked canonical plan directly under its `plan.dir`, associated with this issue;
 any other new ignored or untracked path is an unrelated mutation.
-Besides that abort path's one `scan`, call only
+Besides that abort path's one `scan` and the planning check, call only
 `plan-lint.mjs publication-metadata` with `{cwd, planDir, files: [<relative plan path>],
 expectedLanguage: <resolved language.workflow de|en>}`. Require a constant-safe successful envelope
 whose projection is exactly `{planFile, blobOid, reviewResult: "approved"|"revision-required",
@@ -415,6 +419,24 @@ counts remain publishable. An invalid plan may be an issue failure only under th
 below; unrelated mutation or ambiguous identity is a pass stop. Record creation identity
 independently as file type, device, inode and a link count of 1, never modification time or size;
 a prior snapshot or equal contents does not prove ownership.
+
+**Planning check.** On both routes, after the planner or the flat schedule ended and before any other
+classification, call `planning-check-read` with `{cwd, passId, issue}`, plus `planFile` and the first
+projection's `blobOid` when there is one; keep that `blobOid` as `<checked blobOid>`. Also make the call
+when this verification failed, before the pass stops. `stopped` follows
+`issue-buddy-security-stop` in place of every rule of this phase and Phase 5. After a flat `pass-stop`
+the stop table of `issue-buddy-flat-planning` decides for `clear` and `missing` alike, and nothing is
+published. Otherwise `clear` continues, and `missing` after `DONE` or the flat `complete`, or beside the
+line `ABORT: security-finding`, stops the pass under item 5 with
+`{issue: null, stage: "planning", code: "PLANNING_CHECK_MISSING"}` and keeps the plan: the check or a
+finding was not recorded. One exception: when `publication-metadata` refused the plan after `DONE` or
+`complete`, there is no blob to check, and item 4 decides with the metadata error code as the cause.
+`missing` after any other `ABORT` continues with the classification above.
+
+```lazy-include
+issue-buddy-security-stop
+when: `planning-check-read` returned `state: "stopped"`
+```
 
 **Format.** With no Markdown formatter named (Phase 2), retain the first projection; the plan is
 published as-is. Otherwise, after the first successful `publication-metadata` call, run the
@@ -440,8 +462,10 @@ remain publishable; implementation waits for clarification, which the body's rev
 
 Call `plan-publication.mjs publish --apply` with exactly
 `{cwd, runState: "unattended", visibility: "standard", issue, planDir, planFile, branchPrefix,
+runtimeRoot: RUNTIME_STATE_ROOT, passId, checkedBlobOid: <checked blobOid>, formatted,
 remote: "origin", baseBranch, languageGit, languageForge, expectedBaseOid: collect.baseOid,
-expectedBlobOid: <metadata blobOid>}`. WP4 scans, runs hooks, creates the single-file plumbing
+expectedBlobOid: <metadata blobOid>}`, `formatted` being `true` exactly when Phase 4 ran the formatter.
+WP4 requires the passed planning check of `<checked blobOid>`, scans, runs hooks, creates the single-file plumbing
 commit, compares its actual plan blob before push, pushes create-only and confirms the draft PR.
 Do not implement those mechanics here or retry an ambiguous create. A `BASE_CHANGED` without
 `details.state`, for an issue whose base move this pass has not yet assessed, follows
@@ -490,13 +514,13 @@ Apply this order with operation, phase and safe details, not a code-only allowli
    faults (plan-content scan, issue-header mismatch, invalid structure/encoding or missing/invalid
    review metadata, or any refusal with `details.source: "derived"`, which WP4 raises on forge
    text it derived from the plan) may record `failed`. Prove origin using operation/phase/safe
-   details.
+   details. A security stop takes its verdict from `issue-buddy-security-stop` alone.
    `SCAN_BLOCKED` for a hook-modified commit message is not plan content; `INVALID_CONTENT` with
    `details.reason: blob` is an integrity failure. Neither spends an issue retry.
 5. **Default environment/integrity stop:** base/tip/blob drift (`BASE_CHANGED`, except the first
    pre-mutation one, which `issue-buddy-base-move` assesses for its single assessed re-publish,
    flagged when unresolved or moved again; `TIP_CHANGED`; `BLOB_CHANGED`),
-   Git/forge/network/runtime/journal errors, hook, base-move-flag or input-contract faults, blob
+   a refusal `PLANNING_CHECK_MISSING` or `PLANNING_STOPPED`, Git/forge/network/runtime/journal errors, hook, base-move-flag or input-contract faults, blob
    integrity, `PUSH_REJECTED` without confirmed success, unknown codes or unknown origins stop the
    pass without an issue failure/retry. Do not retry or silently replan.
 6. **Persistence:** never bypass `verdict-record`, its pending intent or reconciliation with a
@@ -543,7 +567,8 @@ report below, its launch after it as the pass's last step.
 Report mode, visibility, limits, counts/skips (the dropped `unreadable-comments` count included), bounded verdict reasons, recovery, initial/final
 leftovers with operator action, a kept planning worktree, each base move as `issue-buddy-base-move`
 states (a flagged PR, also on a base that moved again, as an unresolved base move left to review),
-confirmed PR URLs and report path. Say when a plan was published as-is because the project names
+confirmed PR URLs and report path, and each security stop as `issue-buddy-security-stop` "Chat"
+states. Say when a plan was published as-is because the project names
 no Markdown formatter. A `format` stop's details name only the formatter executable, the
 repository-relative plan path and the exit status, never an absolute host path; its persisted
 failure stays `{issue: null, stage, code}`.

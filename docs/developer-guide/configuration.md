@@ -26,6 +26,9 @@ runtime state such as `memory.json`, `cache.json`, `review/`, `.worktrees/`, `wo
 `runs/<RUN_ID>/diff-baseline/` (a run's [diff baseline](architecture.md#diff-baseline)),
 `runs/<runId>/iterate-scope.json` (the scope a scoped `iterate` run binds in Phase 0 and releases
 in Phase 6),
+`concept-run-commits/` (the commits `iterate` made on a concept pull request and has not pushed,
+[concept run record](../adr/concept-run-record.md)),
+`concept-run-items/` (the files helpers wrote for an unfinished item of such a round),
 `merge-gate/` (the gate's delegation messages, plus `iterate`'s hidden-mode
 `merge-gate/thread-ledger.json`), `model-tiering-pilot/` (local pilot generations and their
 evidence), `pilot-observation-handles/` (the pilot helper's capability files for merge-gate
@@ -175,7 +178,7 @@ it commits only the listed paths and answers `HOOKS_UNTRUSTED` for a fork head o
 configuration, which falls back to a prompting commit. Users must not accept Claude Code's "don't ask again" suggestion for a helper call,
 since it widens the rule to `node <helper> *` or `node *`. The rules live below the main checkout;
 whether Claude Code applies them in a session started inside a linked worktree is unverified.
-The step writes 134 rules in all. `merge-gate delete-temporary` deletes only the calling run's own temporary files below `.effective-flow/`: a wisdom file and its repair checkpoint under a run token that wisdom file holds, a handoff or round-delegation pair under the path and digest its `build` returned, at most 64 items per call, refusing symlinks, multiply linked and changed files. Its proofs guard against wrong targets, not against a local process that reads the runtime directory. `merge-gate prune-temporary` removes other runs' leftovers and never gets a rule. `pr-watch qualification` only reads the shipped T3 PR-watch qualification record. `command-run eligibility` only reads the shipped qualification table, `command-run register` creates one record below `.effective-flow/command-runs/` (no-clobber, at most 16 KiB), `attach`, `complete` and `release` change only the caller's own token-matched record, and `show` and `list` only read and never return a token; `command-run prune` removes other runs' records and logs and never gets a rule. Codex and the portable build outside Claude Code write nothing. Source:
+The step writes 134 rules in all. `merge-gate delete-temporary` deletes only the calling run's own temporary files below `.effective-flow/`: a wisdom file and its repair checkpoint under a run token that wisdom file holds, a handoff or round-delegation pair under the path and digest its `build` returned, at most 64 items per call, refusing symlinks, multiply linked and changed files. Its proofs guard against wrong targets, not against a local process that reads the runtime directory. `merge-gate prune-temporary` removes other runs' leftovers and never gets a rule. `pr-watch qualification` only reads the shipped T3 PR-watch qualification record. `command-run eligibility` only reads the shipped qualification table and, for an `autopilotRun`, that run's ledger, the concept run record and Git's repository facts, `command-run register` creates one record below `.effective-flow/command-runs/` (no-clobber, at most 16 KiB), `attach`, `complete` and `release` change only the caller's own token-matched record, and `show` and `list` only read and never return a token; `command-run prune` removes other runs' records and logs and never gets a rule. Codex and the portable build outside Claude Code write nothing. Source:
 [`src/shared/setup-allowlist.md`](../../src/shared/setup-allowlist.md); the full rule list
 (`RULE_ENTRIES`) is in
 [`src/scripts/claude-settings-core.mjs`](../../src/scripts/claude-settings-core.mjs).
@@ -634,6 +637,12 @@ or starts its own clock. The contract is
 [`capacity-refusal-retry`](../../src/shared/capacity-refusal-retry.md); the helper is described under
 "Capacity-wait" in the [build system guide](./build-system.md). Setup asks the key in Guided advanced
 block 11 and accepts it as a Targeted change.
+
+In a concept run the window does not end the run. `build`, `fix`, `refactor`, `docs` and autopilot's
+delivery-base attempt then take a capacity hold: the thread keeps its run open and makes one attempt
+every 30 minutes, with further holds starting at most 12 hours after the first one. `0` means no
+retry and no hold. The rule is
+[`concept-run-rules`](../../src/shared/concept-run-rules.md), "Long checks".
 
 ### Tracker label roles (`tracker.labels.*`)
 

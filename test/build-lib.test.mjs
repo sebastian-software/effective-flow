@@ -4063,6 +4063,7 @@ test('portable route dependencies reach Autopilot classification and setup owner
     'analysis',
     'score',
     'tie-rescore',
+    'weakness-check',
   ].map((id) => ({ id: `${owner}/${id}`, clauses: [] }));
   const sources = [
     { context: 'tools/autopilot.md', text: '{{PORTABLE_ROUTE:autopilot-preflight}}' },

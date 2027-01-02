@@ -273,7 +273,8 @@ run's one full-suite point:
    this run's `validation.capacityWaitBudgetMinutes`. A check reported `not executed (capacity)` is
    read first, before the environment result, the run's validity, attribution and step 3's repair:
    it follows `capacity-refusal-retry`, invalidates no full run, spends no slot below and goes to no
-   implementer. A run that ends waiting returns `ABORT: waiting for capacity` and runs no later
+   implementer. In a concept run every capacity stop of this workflow first takes the capacity hold
+   of `concept-run-rules` "Long checks". A run that ends waiting returns `ABORT: waiting for capacity` and runs no later
    phase. A resume reruns the interrupted Phase 5 step 1 or Phase 7 step 1; on drift it
    revalidates from Phase 5 step 1 through Phase 7.
 
@@ -482,9 +483,11 @@ when: this phase reserves, starts or defers a full suite, decides a second full 
    this render first. While it holds, its scope over the cumulative path list replaces the scope
    selection above and no second full run applies; record `final-validation` as `deferred-ci` and the
    lane `pr` per `build-run-contract`. When it fails, the switch to `full` runs the first full run
-   here, and `candidate-first-full-result` then overrides the budget state. An environment result still takes the lane below.
+   here, and `candidate-first-full-result` then overrides the budget state. An environment
+   result still takes the lane below.
 
-   **Environment lane.** When this final validation reports the suite as
+   **Environment lane.** In a concept run a required suite without an accepted result takes no lane:
+   `concept-run-rules` "Long checks" decides. Otherwise, when this final validation reports the suite as
    `SKIPPED (environment: <prerequisite id>)`, reports a check with an environment signature or a
    host-tool timeout, or follows a Phase 5 one on the cumulative path, record `final-validation` as
    `limited` with that prerequisite id and decide here, before `prepare-completion` and the
@@ -554,7 +557,7 @@ Rules for the findings report:
   English plan instead of the tables.
 - If no reviewers were started in Phase 6 (e.g. because the change required no review): write a short note with justification in the section instead.
 
-4. Persist the bounded required gate evidence per `build-run-contract`; keep wisdom until step 5 succeeds.
+4. In a concept run first write the decision record (`concept-run-rules` "Decision record"). Persist the bounded required gate evidence per `build-run-contract`; keep wisdom until step 5 succeeds.
 5. Render the diff baseline and, if a formatter is configured, hand the path list to it per "Diff baseline". For delegated execution retain the exact before/after path digests. For delegated execution only, if product bytes changed, use `{{AGENT:code-validator}}` for the bounded independent formatting-only check required by `build-run-contract`, passing just those changed paths and the retained basis; its judgment must name each exact digest and its actual independent handle. If this reveals a semantic correction, use the existing affected review/validation path and fresh receipts instead of preserving an old pass. Pure plan completion needs only the deterministic preservation proof. When step 6 will run a handback, build the verification record per `verification-evidence` from the step 1 render and only the checks this run observed; a step 1 repair without a fresh render before the passing validator run builds none. Then discard the diff baseline.
    <!-- spawn-site:build-delegated-run/completion-transform-check -->
    The formatting-only validator also shares the capacity line. If it leaves a check refused,

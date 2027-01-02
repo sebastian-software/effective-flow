@@ -145,7 +145,8 @@ export const ALLOWLISTED_OPERATIONS = Object.freeze([
   'planning-claim release',
   'planning-claim list',
   // The owned-run records of deferred gates: `command-run eligibility` only reads the shipped
-  // qualification table, `register` creates one record (at most MAX_RECORD_BYTES) no-clobber below
+  // qualification table and, for a thread of a concept run, its autopilot ledger, the concept run
+  // record and Git's repository facts, `register` creates one record (at most MAX_RECORD_BYTES) no-clobber below
   // `.effective-flow/command-runs/`, `attach`, `complete` and `release` rewrite only the record whose
   // token and session match (`complete` also caps that run's own log below `logs/`), and `show` (the
   // owner's token-checked read of a completed record) and `list` only read and never return a token

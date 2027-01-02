@@ -1,7 +1,7 @@
 ---
 description: "Feeds review notes from an existing pull request (bots like Greptile and human reviewers) as well as additional free-text instructions back into the same PR as new commits – a mini build on an already delivered change. Classifies each item and delegates to {{SKILL:fix}}, {{SKILL:refactor}}, {{SKILL:build}}, or {{SKILL:docs}}, replies to and resolves the addressed review threads. Without a PR it iterates locally on the latest branch change."
 catalogHint: "Feeds PR review notes and instructions back into an existing PR as new commits."
-contextBudget: 2036
+contextBudget: 2052
 ---
 
 <!-- progress-context-receiver:1 -->
@@ -135,9 +135,13 @@ when: Phase 3 step 3 selects an item's pre-commit reviewers or judges their verd
 worktree-record-obligation
 ```
 
-This workflow keeps no plan file — it feeds review notes back into an existing pull request — so
-it carries no deferred pointer to `plan-archival` and performs no plan-file status switch and no
-archiving.
+This workflow keeps no plan file and archives none, with one exception: the follow-up plan of a
+changed decision (`iterate-concept-decisions`).
+
+```lazy-include
+plan-archival
+when: the implemented follow-up plan of a changed decision is about to be archived in-place in this run's execution root, before its item is committed
+```
 
 ```include
 pr-review-comments
@@ -628,6 +632,13 @@ when: Phase 0 step 10 read `Deferred gate: eligible` or `Deferred gate result:` 
   Stop locally if either is unavailable or the helper returns no valid envelope. On
   `delivery-replaced`, take the terminal local handback.
 
+  **Concept pull request.** Outside hidden mode, before any checkout is created or changed and before
+  Phase 4 on a `Capacity resume:`, fetch base and head and run
+  `node <skill-root>/scripts/concept-decisions.mjs pull-request-check <<< '{"runtimeRoot":"<RUNTIME_STATE_ROOT>","cwd":"<RUNTIME_STATE_ROOT>","repository":"<lower-case host/owner/name>","pullRequest":<PR number>,"base":"<base SHA>","head":"<head SHA>","artifactDir":"<plan.dir>"}'`.
+  `<host>` has no port, as every helper names it. The branch decides, never a marker in the body. A failed call ends the run before any change.
+  `concept: false` changes nothing below. With `concept: true` the loaded fragments add their steps to
+  Phases 1, 2, 2.5, 3 and 5, and the first one's "Before the round" precedes the checkout.
+
   Take the free-text instructions in as additional items.
   Fetch the PR head branch (update via fetch/pull without rebase or force). When the invocation
   checkout is clean and already on the head branch, work in place: no worktree, no record.
@@ -643,6 +654,16 @@ when: Phase 0 step 10 read `Deferred gate: eligible` or `Deferred gate result:` 
   with one `worktree remove` call (denial fallback: `cleanup-ready`); a controlled stop sets
   `aborted`, an error `failed`, both through `worktree transition` and retaining worktree and
   branch.
+
+```lazy-include
+iterate-concept-pull-request
+when: `pull-request-check` returned `concept: true`
+```
+
+```lazy-include
+iterate-concept-decisions
+when: `pull-request-check` returned `concept: true` and a free-text instruction or a review comment that enters classification contains a decision ID such as `3-D5`
+```
 
 ```lazy-include
 requirement-deltas
@@ -842,7 +863,8 @@ unavailable.
 
 Show the classified items (actionable, skipped, deferred questions) and obtain an
 approval. Without approval **no** externally visible action takes place (no push, no
-comment). The approval is omitted exactly when the run state of Phase 0 step 10 is
+comment). A decision of a concept run changes only after the user answered here (`iterate-concept-decisions`).
+The approval is omitted exactly when the run state of Phase 0 step 10 is
 non-interactive — a `Run state: non-interactive` line, or a delimiter-invoked run that announced
 none; any other run without the line is gated. A caller's `Run state: gated` keeps it, once per delegated run.
 A `relayed` run returns `BLOCKED-USER iterate-approval` in its place, listing each classified item
@@ -1011,7 +1033,8 @@ Per item, after its configured pre-commit checks:
    fetches only the head), and of `git merge-base HEAD <diff base>` with the local-mode diff base
    otherwise. `sameRepository` is the Phase 1 pull-request read's `sameRepository`, `false` when
    absent and `true` in local mode. The orchestrator resolves `worktree`, `hookBase` and
-   `sameRepository` as concrete values.
+   `sameRepository` as concrete values. On a concept pull request, "Every commit" of
+   `iterate-concept-pull-request` runs directly before this call and decides whether it runs.
    `message` is the item's commit message, its newlines JSON-escaped.
 
 3. **Handle the result** (exit 4 carries `outcome.code`):
@@ -1135,7 +1158,7 @@ when: Phase 4 reports the suite as `SKIPPED (environment: <prerequisite id>)` or
 ### Phase 5: Delivery back (PR mode only)
 
 Outside hidden mode, before step 1 apply "Publication recheck" against the PR's actual base with `mode: pr` and
-`route: forge`. On a stop, retain the commits and checkout and report at Phase 6 via the controlled-stop lifecycle.
+`route: forge`, and with `publication: {"pullRequest":<PR number>}`. On a stop, retain the commits and checkout and report at Phase 6 via the controlled-stop lifecycle.
 In hidden mode check the existing PR identity and look up its local attempt under "Hidden delivery".
 For pending deltas prove that the final head contains the recorded delivery and the previous
 verified PR head, on the same source and target. A pending attempt with unproved lineage stops
@@ -1144,8 +1167,14 @@ previous head cannot authorize the new head; create a fresh receipt only with bo
 verdicts at the new head. Check the outgoing commits and every final reply or summary through
 `pending-publication-check` under "Hidden delivery" before its respective write.
 
+```lazy-include
+concept-delivery
+when: a merge check or squash precheck returns `data.deliveryOrder` (also `null`), a plan approval with source `final-confirmation`, or a `delta-order-*`, `delta-publication-refused` or `delivery-confirmation-*` code
+```
+
 1. Push the head branch normally (no force). If the push fails due to diverged remote history:
-   stop, report the conflict, overwrite no history, and resolve no threads.
+   stop, report the conflict, overwrite no history, and resolve no threads. On a concept pull
+   request "The push" of `iterate-concept-pull-request` governs the recheck above and this push.
 2. Reply briefly per addressed thread, preserving the clearly established thread language or
    otherwise using resolved `language.forge`, and resolve it through the remote helper's normalized
    review-thread operations. If resolution is an unsupported provider capability, keep the reply
