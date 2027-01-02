@@ -4841,6 +4841,25 @@ test('intent-gate stops an unapproved plan through the real verify', async (t) =
   assert.match(stopped.data.line, /^Intent approval: absent /);
 });
 
+// Invariant: a gate call refused for its fields writes nothing, so the corrected call is accepted.
+test('intent-gate without checkout writes nothing and accepts the corrected call', async (t) => {
+  const root = repository(t);
+  git(root, 'remote', 'add', 'origin', `https://${REPOSITORY}.git`);
+  mkdirSync(join(root, 'docs/plan'), { recursive: true });
+  const planPath = 'docs/plan/2026-12-08-real.md';
+  writeFileSync(join(root, planPath), '# Real\n\n**Plan status:** Not implemented\n');
+  const runId = await init(root, {
+    source: { kind: 'plan', planPath, planSha256: SHA, repository: REPOSITORY },
+  });
+  const target = join(root, AUTOPILOT_DIR, runId, 'run.json');
+  const before = readFileSync(target, 'utf8');
+  const refused = await op('intent-gate', { cwd: root, runId, gate: 'entry' });
+  assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify(refused));
+  assert.equal(readFileSync(target, 'utf8'), before);
+  const corrected = await op('intent-gate', { cwd: root, runId, gate: 'entry', checkout: root });
+  assert.equal(corrected.ok, true, JSON.stringify(corrected));
+});
+
 // Invariant: a gated run renders its appendix for delivery only after the entry approval: without
 // a blocker and without `intentApproval` it is withheld, while a blocker path still renders.
 test('pr-appendix withholds a gated delivery appendix before the entry approval', async (t) => {

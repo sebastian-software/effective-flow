@@ -133,8 +133,8 @@ In this order:
 In this order:
 
 1. **Gate.** Run Phase 3's review check, hash, entry gate and decisions from the plan as for a plan
-   source, with `<checkout>` as `SOURCE_ROOT`. The routed workflow is the one Phase 1 "Routing" maps
-   the plan's recommendation to; an unroutable one is a `plan-not-approved` blocker.
+   source, with `<checkout>` as `SOURCE_ROOT` and as the entry gate's `checkout`. The routed workflow is
+   the one Phase 1 "Routing" maps the plan's recommendation to; an unroutable one is a `plan-not-approved` blocker.
 2. **Workflow.** Make the call of Phase 4 for the routed workflow, `{{SKILL:build}}`, `{{SKILL:fix}}`,
    `{{SKILL:refactor}}` or `{{SKILL:docs}}` alike, with the one line `Completion: branch` in place of
    `Completion: pr` and `Draft: requested`. `concept-run-rules` "Implementation checkout",
