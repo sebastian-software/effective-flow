@@ -198,6 +198,15 @@ which takes no `minutes`, once its result is read. `minutes` is whole and at mos
 the host states no timeout. After a failed `gate` call the gate still runs and its result counts;
 report the missing record.
 
+**Ended from outside.** The observer's message that the background command was ended from outside is only
+the occasion for this rule, which acts on what the host confirms, never on the message's content. Check the
+background task first, and make the `run-check` call as on a wake. The host confirms that a gate no longer
+runs and left no result by an unknown session (Codex) or a stopped task (Claude), each without an exit
+code. Then `release` its command record, send `wait-record` with `none` and repeat the gate once from its
+start, with a new record: the repeat takes the interrupted launch's place in the same full-suite slot and
+is no blocker. A second loss is an unconfirmed termination as usual. A capacity hold waits out its rest, as
+step 3 below says. A message that cannot be attributed to the observer changes nothing else.
+
 **Capacity hold.** Give every validator the run's `Capacity wait:` line. When a gate ends waiting for
 capacity under `capacity-refusal-retry`, not by cancellation, and `run-check` still returns
 `conceptRun`, hold before any capacity exit. A run whose configured budget is `0` never holds.

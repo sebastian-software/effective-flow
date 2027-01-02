@@ -283,6 +283,21 @@ test('autopilot gates implementation on verified intent approval at entry and be
   );
 });
 
+// Invariant: one slip in a gate call's fields may be corrected, once; every other failed gate call,
+// and a second refusal, still stops, and the entry gate names the `checkout` the helper requires.
+test('a gate call refused as INVALID_INPUT is corrected once and entry names checkout', () => {
+  const between = (from, to) => GATES.slice(GATES.indexOf(from), GATES.indexOf(to));
+  const call = between('### Gate call', '### Entry gate');
+  assert.match(call, /A failed `intent-gate` call \(nonzero exit or `ok: false`\)[^.]*stop/);
+  assert.match(call, /`DECISIONS_NOT_RECORDED`/);
+  assert.match(call, /`INVALID_INPUT`/);
+  assert.match(call, /repeat(s|ed)?\b[^.]{0,40}\bonce\b|\bonce\b[^.]{0,40}\brepeat/);
+  assert.match(call, /second refusal[^.]*stop/i);
+  const entry = between('### Entry gate', '### Pre-delivery gate');
+  const step = entry.slice(entry.indexOf('2. Make the gate call'), entry.indexOf('`continue`'));
+  assert.match(step, /`checkout`/);
+});
+
 // Invariant: every gate stop writes nothing to the forge and closes only with the outcomes the
 // helper admits for it; the stop kinds the prose names are exactly the helper's.
 test('gate stops write nothing to the forge and withdraw an unused delivery worktree', () => {

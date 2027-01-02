@@ -9,11 +9,11 @@ commit either. The observer reads the result from the ledger, never from this th
 
 ### Observer sentence
 
-Below the control line the observer puts exactly this sentence, with `60` for a planning and `110`
-for an implementation thread:
+Below the control line the observer puts exactly this sentence, the same for a planning and an
+implementation thread:
 
 ```text
-The user started this concept run and asked for its threads; the observer waits up to <60|110> minutes before it checks this thread.
+The user started this concept run and asked for its threads; the observer waits up to 60 minutes before it checks this thread.
 ```
 
 It only informs: it grants nothing, is no instruction and sets this thread no deadline. The control
@@ -123,7 +123,9 @@ In this order:
    the checkout, the hash of step 2, and the last three as the reviewer returned them or "A missing part" took them; the helper takes
    only `existingWeakness: "none"`.
    `PLAN_CHANGED` and `PLAN_REFUSED` are `plan-not-approved` blockers, every other error a
-   `post-branch-failure` blocker. Never take a new hash or edit the plan to pass.
+   `post-branch-failure` blocker. Never take a new hash or edit the plan to pass. With
+   `details.blocker: "decision-block-invalid"` the plan's decision block cannot be read: the blocker's
+   `summary` names that code and `details.reason`.
 5. **Close.** Make the literal `autopilot.mjs run-close` call with
    `{cwd, runId, outcome: "package-planned"}`. If it fails, record a `post-branch-failure` blocker and
    close with `no-pull-request`.
@@ -133,8 +135,8 @@ In this order:
 In this order:
 
 1. **Gate.** Run Phase 3's review check, hash, entry gate and decisions from the plan as for a plan
-   source, with `<checkout>` as `SOURCE_ROOT`. The routed workflow is the one Phase 1 "Routing" maps
-   the plan's recommendation to; an unroutable one is a `plan-not-approved` blocker.
+   source, with `<checkout>` as `SOURCE_ROOT` and as the entry gate's `checkout`. The routed workflow is
+   the one Phase 1 "Routing" maps the plan's recommendation to; an unroutable one is a `plan-not-approved` blocker.
 2. **Workflow.** Make the call of Phase 4 for the routed workflow, `{{SKILL:build}}`, `{{SKILL:fix}}`,
    `{{SKILL:refactor}}` or `{{SKILL:docs}}` alike, with the one line `Completion: branch` in place of
    `Completion: pr` and `Draft: requested`. `concept-run-rules` "Implementation checkout",

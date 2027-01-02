@@ -237,9 +237,10 @@ P-DPR stays Yes, so the deep review always runs, except in the one case its row 
   judgment `ABORT`, is a blocker: record its blocking re-entry open point, note
   `scored judgment unavailable`, and complete with `Revision required`.
 - **Records:** call only `decision-classify`; besides the planner's `planning-check-record` in the
-  issue form this run writes no runtime state. Write every applied
-  decision into the plan's one "Decided by score" machine block in the format `scored-decisions`
-  defines. A blocker never enters the block: it stays a blocking open point with a re-entry note.
+  issue form this run writes no runtime state. The one further call is the read-only `decision-extract`
+  of "Completion" step 1. Write every applied decision into the plan's one "Decided by score" machine
+  block in the format `scored-decisions` defines. A blocker never enters the block: it stays a
+  blocking open point with a re-entry note.
 - **Forwarding:** P-DPR's file-review handoff copies the received scored control lines verbatim,
   except `Decision budget:`, which is reduced by the decisions this run has written.
 
@@ -321,6 +322,17 @@ delegation and the `plan-review` autopilot file review. Before reporting success
    forbidden publication strings by description (for example "the co-author trailer", "an
    attribution footer", "an agent session link"), never literally, and reword any literal the scan
    blocks.
+
+   Scored decision mode only, before step 2 and after the last edit of this step (after the final lint
+   and, in the `plan` entry, after the scan and every correction it caused): read the
+   decision block back with the read-only `decision-extract`,
+   `node <skill-root>/scripts/autopilot.mjs decision-extract <<< '{"planPath":"<absolute plan path>"}'`.
+   A plan whose run applied decisions but which has no block (`status: "absent"`) counts as refused.
+   Correct a refusal in one correction round: move the block below its heading, repair its form or
+   write the missing block, keeping labels, scores and choices; then repeat formatting, final lint,
+   scan and this call. What is still refused returns
+   `ABORT: unattended decision block refused: <error code, or absent>`.
+
 2. Run `node <skill-root>/scripts/plan-lint.mjs publication-metadata` with
    `{cwd: <retained verified EXECUTION_ROOT>, planDir: <resolved plan.dir, relative to EXECUTION_ROOT>, files: [<plan path relative to EXECUTION_ROOT>], expectedLanguage: <workflow= value of the received Language context: control line>}`.
 3. Normalize `Review result` from step 2's `reviewResult` (`approved` → `Approved`,

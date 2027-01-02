@@ -6,25 +6,24 @@ wait, the registration names every waiter that still runs. A waiter only reads, 
 envelope with exit 0:
 
 ```sh
-node <skill-root>/scripts/concept-run.mjs thread-wait <<< '{"runtimeRoot":"<RUNTIME_STATE_ROOT>","cwd":"<checkout>","conceptRunId":"<conceptRunId>","dispatchId":"<dispatchId>","limitMinutes":<60|110>}'
+node <skill-root>/scripts/concept-run.mjs thread-wait <<< '{"runtimeRoot":"<RUNTIME_STATE_ROOT>","cwd":"<checkout>","conceptRunId":"<conceptRunId>","dispatchId":"<dispatchId>","limitMinutes":60}'
 ```
 
-`limitMinutes` is 60 for a planning thread and 110 for an implementation thread. State a background
-timeout five minutes above it, 65 or 115 minutes.
+`limitMinutes` is 60 for both stages. State a background timeout five minutes above it, 65 minutes.
 
 Every wake is only a hint. While a waiter still runs, keep waiting for its thread. Read a result only from the
 waiter's envelope and the helpers, never from the thread's message. A thread that waits for test capacity
 keeps its place: it has not ended, and nothing is launched in its stead.
 
-| `result`      | Meaning                                                             | Next step                                                                   |
-| ------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `security`    | The ledger, open or closed, holds a private security finding.       | `package-collect` at once: it records the stop of the whole run.            |
-| `run-closed`  | The concept run is closed.                                          | Start no further waiter.                                                    |
-| `resolved`    | The dispatch already has a result, or was given up (`lost`).        | Use its `dispatchResult`.                                                   |
-| `closed`      | The thread's ledger is closed: outcome, blocker and `waitingFor`.   | `package-collect`: its answer is the result.                                |
-| `invalid`     | Record, receipt or ledger stayed unreadable, or the ledger is gone. | "Reading the thread".                                                       |
-| `not-started` | No receipt 15 minutes after the waiter started.                     | "Reading the thread".                                                       |
-| `limit`       | The limit passed; `wait` is the thread's recorded wait or `null`.   | `wait` with `overdue: false`: a new waiter. Otherwise "Reading the thread". |
+| `result`      | Meaning                                                                                         | Next step                                                                                                     |
+| ------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `security`    | The ledger, open or closed, holds a private security finding.                                   | `package-collect` at once: it records the stop of the whole run.                                              |
+| `run-closed`  | The concept run is closed.                                                                      | Start no further waiter.                                                                                      |
+| `resolved`    | The dispatch already has a result, or was given up (`lost`).                                    | Use its `dispatchResult`.                                                                                     |
+| `closed`      | The thread's ledger is closed: outcome, blocker and `waitingFor`.                               | `package-collect`: its answer is the result.                                                                  |
+| `invalid`     | Record, receipt or ledger stayed unreadable, or the ledger is gone.                             | "Reading the thread".                                                                                         |
+| `not-started` | No receipt 15 minutes after the waiter started.                                                 | "Reading the thread".                                                                                         |
+| `limit`       | The limit passed or the recorded wait ran out (`overdue: true`); `wait` is that wait or `null`. | `wait` with `overdue: false`: "A wait ended from outside", then a new waiter. Otherwise "Reading the thread". |
 
 ### Collecting
 
@@ -50,7 +49,7 @@ helper's error and start no further waiter for this dispatch until the cause is 
 A closed ledger is the only proof of a result. Whether a thread without one still works is read in
 this order:
 
-1. **Ledger.** A current wait in it means unsettled work.
+1. **Ledger.** A current wait in it means unsettled work; "A wait ended from outside" below is checked first.
 2. **`t3_thread_read`.** A non-empty `pendingBackgroundTasks` is unsettled work, whatever the thread's
    status or `t3_thread_wait` says.
 3. **`t3_thread_wait`** with `untilDelegatedWorkSettled`; it can prove only that work is still unsettled,
@@ -64,6 +63,30 @@ Pass `threadEnded: true` to `package-collect` only when all three hold: no turn 
 unsettled, and the ledger has no current wait. When the host cannot say whether work is unsettled,
 wait one more limit first. `WAIT_CURRENT` is the helper's refusal while the ledger holds a current
 wait: the thread still works and gets a new waiter.
+
+### A wait ended from outside
+
+This is the one exception to step 1 of "Reading the thread". Check it at every `limit`, and for every open
+dispatch of a restarted command, before the new waiter starts. It is proven only for Codex and Claude threads;
+any other provider's thread just gets its new waiter. The wait was ended from outside when all of these hold:
+
+- The ledger is open and holds a current wait: `package-collect` says `pending` with `ledger-open` and a `wait`
+  with `overdue: false`.
+- `t3_thread_read` succeeds, no turn runs and `pendingBackgroundTasks` is empty or absent.
+- The thread was settled or archived after the wait began: `settledAt` in `t3_thread_read`, or the `archivedAt` that
+  only `t3_thread_list` with `archived: true` shows, is later than `wait.since`. A missing time proves nothing.
+
+Then read the thread's own messages since `wait.since`: one wait never gets a second message, also after a
+restart. When the fixed text below is already there, or the messages cannot be read, the observer sends nothing.
+Otherwise send exactly this text with `t3_thread_send`; an archived thread refuses it, so `unarchive` it first
+with `t3_thread_organize`:
+
+```text
+Your background command was ended from outside. Check its state and go on.
+```
+
+A new waiter follows in every case, also after a failed send. The recorded wait keeps protecting a thread that
+did not go on; once it is over, "Reading the thread" applies unchanged.
 
 ### Finding a thread without an ID
 

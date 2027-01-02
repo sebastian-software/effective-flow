@@ -559,6 +559,9 @@ every check passed. The refusal names the reason:
   background command ends in the last seconds of the turn that started it. Send any message to the observer
   thread, or run `/effective-flow autopilot <concept-file>` again. Only the command also releases
   blocked and paused packages.
+- **You settled or archived a working package thread.** This ends its background command. On Codex and
+  Claude the observer notices it within about an hour, or when you start the command again, and sends
+  the thread one message so that it continues. To end a run, stop it in the observer's thread.
 - **"The run is open and stopped".** A forge, remote or T3 could not be reached, or a step failed.
   Nothing is lost and no package is blocked by that. Fix the cause named in the message and run the
   same command again. Package threads that still work are left alone and named; the next start

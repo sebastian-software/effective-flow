@@ -1837,7 +1837,8 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
     the plan commit as its base (`BASE_NOT_PLAN_COMMIT`), and `dispatch-launched` adds the thread ID or, with
     `declinedThreadId`, takes out a thread that declined because another one holds the dispatch.
     `package-collect` reads the thread's ledger through the dispatch receipt, verifies a reported implementation against Git and is the only writer of
-    knowledge notes; for a dead thread it closes the open ledger as `package-lost` and releases the
+    knowledge notes. Its `pending` answer for an open ledger with a wait carries `wait` with `overdue`.
+    For a dead thread it closes the open ledger as `package-lost` and releases the
     implementation claim. For a used dispatch without a recorded thread it does so only with
     `threadGone: true`; `threadEnded` alone answers `pending` with the reason `thread-unknown`.
     `package-dispatch` also refuses with `THREAD_LIMIT`, `PACKAGE_LIMIT`, `PACKAGE_MUST_WAIT`,
@@ -1863,7 +1864,8 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
     reason. From the archived plans of the integration branch it also returns `changedDecisions`,
     `followUpPlans` and `unreadablePlans`, which take precedence over those notes (`BASE_NOT_FOUND`
     when the branch is not fetched). `thread-wait` (`dispatchId`, `limitMinutes` from 1 to 110; reads only) is the observer's
-    background waiter. It reads every 30 seconds and exits 0 with `result` `security`, `run-closed`,
+    background waiter. A recorded wait that it saw as current and that runs out ends it early with
+    `limit`. It reads every 30 seconds and exits 0 with `result` `security`, `run-closed`,
     `resolved`, `closed`, `invalid`, `not-started` or `limit`. Its caller contract is
     [`concept-run-thread-wait`](../../src/shared/concept-run-thread-wait.md).
   - **Inventory and end.** `run-read` returns the record, `run-list` every run of the repository with
@@ -2119,6 +2121,8 @@ Plan …` in German) cut to the 72-UTF-16-code-unit subject limit commitlint cou
   adapter: `requirement-deltas-forge-squash-github-core.mjs` (historical target proof from the
   `MergedEvent`) and `requirement-deltas-forge-squash-forgejo-core.mjs` (Gitea, named after the
   tracker provider `forgejo`; it reuses the tracker's transport and verifies by reachability).
+  `forge-squash-merge` takes the current title as `mergeSubject`; a `forge-policy` refusal for a
+  different subject alone carries `cause: "subject-differs-from-title"`.
   `requirement-deltas-forge-attempt-core.mjs` holds the PR-scoped attempt and verdict across
   sessions: schema 1 records GitHub attempts, schema 2 Gitea attempts. The
   `plan-approval.mjs` entry injects the core's precheck into `view`. `canonical-json-core.mjs` is
@@ -2586,7 +2590,8 @@ verify` itself on the plan the ledger records (entry: a plan pull request at its
   [`unattended-planning-package`](../../src/shared/unattended-planning-package.md), checks the plan
   with [`concept-plan-check`](../../src/shared/concept-plan-check.md) and records it with
   `package-plan-record` (`{cwd, runId, checkout, planPath, planSha256, existingWeakness, verdict, reason}`,
-  accepted only with the reviewer's `existingWeakness` `none`). Such a
+  accepted only with the reviewer's `existingWeakness` `none`, and refused as `PLAN_REFUSED` with
+  `decision-block-invalid` when `decision-extract` could not read the plan's decision block). Such a
   source closes only with `package-planned`, which needs the recorded plan and no blocker, or
   `no-pull-request`, and writes nothing to the forge. `run-check` is `RUN_NOT_OPEN` once the concept
   run is closed or unreadable or the dispatch was closed as lost, and `ledger-list` and
@@ -2603,8 +2608,8 @@ verify` itself on the plan the ledger records (entry: a plan pull request at its
   `wait` (`{kind, since, until}`, `until` ten minutes past the stated length) is replaced by the next
   call and removed by `none` and `run-close`. `heldSince` marks the first capacity hold and is never
   reset; a `capacity` call more than 12 hours after it is `HOLD_LIMIT`. `run-close` takes
-  `waitingFor: capacity` only with `no-pull-request` in a concept run; `thread-wait` reads these
-  ledger fields. The blocker kind
+  `waitingFor: capacity` only with `no-pull-request` in a concept run; `thread-wait` and
+  `package-collect` read these ledger fields. The blocker kind
   `concept-boundary` (a gate stop) and the decision sites `S-CRD` and `S-CRC` (`CONCEPT_RUN_SITES`,
   always with the mark) are refused without `conceptRun`. A decision of any run may carry the mark
   `needsUserDecision`, one sentence: it keeps the strongest alternative, and the appendix lists such

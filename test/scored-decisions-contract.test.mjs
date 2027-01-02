@@ -563,6 +563,34 @@ test('planning sub-runs classify only, write the machine block and scope the dia
   assert.match(entry, /In-place revision of exactly that file is allowed/);
 });
 
+// Invariant: planning reads its own decision block after its last edit, corrects a refused one at
+// most once and never ends in success with an unreadable or missing block.
+test('unattended completion reads the decision block back before it succeeds', () => {
+  const planning = flat(read('shared/unattended-planning.md'));
+  const completion = planning.slice(
+    planning.indexOf('### Completion'),
+    planning.indexOf('plan-lint.mjs publication-metadata'),
+  );
+  const start = completion.indexOf('`decision-extract`');
+  assert.notEqual(start, -1, 'step 1 of Completion calls `decision-extract`');
+  assert.match(completion, /after the last edit/);
+  const check = completion.slice(Math.max(0, start - 300));
+  assert.match(check, /one correction round[^]*`ABORT/);
+  assert.match(check, /applied decisions[^.]{0,80}\bno\b[^.]{0,40}block[^.]{0,80}refused/);
+
+  const records = planning.slice(
+    planning.indexOf('**Records:**'),
+    planning.indexOf('**Forwarding:**'),
+  );
+  assert.match(records, /`decision-extract`[^]*read-only|read-only[^]*`decision-extract`/);
+  const fragment = flat(FRAGMENT);
+  const subRun = fragment.slice(
+    fragment.indexOf('**Planning sub-run**'),
+    fragment.indexOf('**Same-session step**'),
+  );
+  assert.match(subRun, /read-only/);
+});
+
 // Invariant: the deep plan review is mandatory in unattended runs, scored or not.
 test('the deep review is mandatory in unattended runs', () => {
   const unattended = read('shared/unattended-planning.md');

@@ -246,8 +246,8 @@ function giteaFixture(t, options = {}) {
     mergeOnServer,
     store,
     check: () => executeForgeSquash('forge-squash-precheck', mergeInput, deps),
-    merge: () =>
-      executeForgeSquash('forge-squash-merge', { ...mergeInput, mergeSubject: SUBJECT }, deps),
+    merge: (mergeSubject = SUBJECT) =>
+      executeForgeSquash('forge-squash-merge', { ...mergeInput, mergeSubject }, deps),
     verify: () => executeForgeSquash('forge-squash-verify', verifyInput, deps),
     eligibility: () => executeForgeSquash('forge-squash-eligibility', verifyInput, deps),
   };
@@ -523,12 +523,20 @@ test('a draft or unmergeable Gitea PR is blocked by the policy predicate before 
   await t.test('draft field', async (t) => {
     const f = giteaFixture(t);
     f.pr.draft = true;
+    // No `cause`: the subject is the title.
     assert.deepEqual(await f.merge(), {
       status: 'blocked',
       reason: 'forge-policy',
       mergeable: true,
       draft: true,
     });
+    assert.equal(f.state.calls, 0);
+  });
+  await t.test('a subject that differs from the title names the cause', async (t) => {
+    const f = giteaFixture(t);
+    const refused = await f.merge(`${SUBJECT} (#7)`);
+    assert.equal(refused.reason, 'forge-policy', JSON.stringify(refused));
+    assert.equal(refused.cause, 'subject-differs-from-title');
     assert.equal(f.state.calls, 0);
   });
   await t.test('work-in-progress title prefix', async (t) => {

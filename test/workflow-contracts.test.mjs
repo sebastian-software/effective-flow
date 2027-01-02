@@ -549,6 +549,24 @@ test('merge gate resolves report before the completion question on unsupported f
   );
 });
 
+// Invariant: `forge-squash-merge` takes the exact checked title; the pinned ` (#N)` subject belongs
+// to `pr-merge` and `pending-merge` alone.
+test('each squash route states its own merge subject', () => {
+  const phase5 = section(mergeGateSource(), '### Phase 5: Merge');
+  const verbatim = /`forge-squash-merge`[^]{0,300}?nothing added[^]{0,30}?removed/;
+  for (const text of [source('src/shared/requirement-deltas.md'), phase5]) {
+    assert.match(prose(text), verbatim);
+  }
+  const pinned = phase5
+    .split('\n\n')
+    .map(prose)
+    .filter((paragraph) => paragraph.includes('pinned subject'));
+  assert.equal(pinned.length, 1);
+  assert.match(pinned[0], /\(#<PR number>\)/);
+  assert.match(pinned[0], /`pr-merge`/);
+  assert.match(pinned[0], /`pending-merge`/);
+});
+
 // Invariant: every lazy-include pointer to `requirement-deltas` triggers on the provider-neutral
 // route, so a Gitea run loads the contract wherever a GitHub run does.
 test('no requirement-deltas lazy-include trigger is limited to GitHub', () => {

@@ -132,13 +132,12 @@ test('the waiter and the hold name a background timeout above their duration', (
     waiting,
     /State a background timeout above the command's own duration with every background command/,
   );
-  const waiter =
-    /`limitMinutes` is (\d+) for a planning thread and (\d+) for an implementation thread\. State a background timeout five minutes above it, (\d+) or (\d+) minutes/.exec(
-      threadWait,
-    );
-  assert.ok(waiter, 'waiter limits and timeouts');
-  const [, planning, implementing, planningTimeout, implementingTimeout] = waiter.map(Number);
-  assert.ok(planningTimeout > planning && implementingTimeout > implementing);
+  assert.match(threadWait, /"limitMinutes":60\}/);
+  assert.match(
+    threadWait,
+    /`limitMinutes` is 60 for both stages\b.{0,120}?background timeout\b[^.]{0,60}?\b65 minutes/,
+  );
+  assert.doesNotMatch(threadWait, /\b(110|115)\b/);
   const hold = /start one background `sleep (\d+)` .*?background timeout of (\d+) minutes/.exec(
     concept,
   );
@@ -162,10 +161,11 @@ test('the thread waiter reads every result and stops only its own task', () => {
   for (const result of ['run-closed', 'resolved', 'closed', 'invalid', 'not-started', 'limit']) {
     assert.match(threadWait, new RegExp(`\\| \`${result}\` \\|`), result);
   }
-  assert.match(
-    threadWait,
-    /`wait` with `overdue: false`: a new waiter\. Otherwise "Reading the thread"/,
-  );
+  // A current wait alone no longer earns a new waiter: the thread may have been ended from outside.
+  const [limitRow] = /\| `limit` \|[^|]*\|[^|]*\|/.exec(threadWait);
+  assert.match(limitRow, /`overdue: false`/);
+  assert.match(limitRow, /ended from outside/);
+  assert.match(limitRow, /new waiter/);
   assert.match(
     threadWait,
     /Stop a waiter that is no longer needed by its own task handle, never by a label/,
@@ -174,6 +174,37 @@ test('the thread waiter reads every result and stops only its own task', () => {
     threadWait,
     /Tidy a thread only when its ledger is closed and its last turn has ended/,
   );
+});
+
+// Invariant: only a thread that was demonstrably settled or archived during its wait, with nothing left
+// running, is continued, so no running check is doubled, and no wait gets a second message.
+test('a wait ended from outside is recognised narrowly and continued with one message', () => {
+  for (const meaning of [
+    /[Aa]t every `limit`/,
+    /restarted/,
+    /ledger is open/,
+    /current wait/,
+    /settled or archived after the wait began/,
+    /no turn runs/,
+    /`pendingBackgroundTasks` is empty/,
+    /exception to\b.{0,40}"Reading the thread"/,
+    /`t3_thread_send`/,
+    /fixed (text|message)/,
+    /never (gets )?a second message/,
+    /thread's own messages/,
+    /cannot be read\b.{0,60}\b(sends|send) nothing/,
+    /`unarchive`.{0,40}\bfirst\b/,
+    /new waiter[^.]{0,40}in every case/,
+  ]) {
+    assert.match(threadWait, meaning);
+  }
+  // The observer's ban on messages keeps this one exception and no other.
+  const ban = /Never argue with a thread or send it a message.{0,250}/.exec(
+    flatSource('shared/autopilot-concept-run.md'),
+  );
+  assert.ok(ban, 'the ban on messages');
+  assert.match(ban[0], /\b(except|exception)\b/);
+  assert.match(ban[0], /ended from outside/);
 });
 
 // Invariant: a resolved or closed run has nothing left to collect, and `package-collect` would refuse.

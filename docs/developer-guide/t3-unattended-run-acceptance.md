@@ -889,17 +889,31 @@ providers cannot be compared.
 
 ### Open findings
 
-The maintainer decided to fix these separately later. They are open.
+The maintainer decided to fix these separately later. The fixes are made; none is proven in a new
+acceptance run yet. The fifth finding appeared while merging pull requests [#1138] and [#1140].
 
 1. A gate call without its `checkout` field is refused and final, so the package is lost. The entry gate
-   section does not name the field.
+   section does not name the field. **Fix:** the section names `checkout`, and a gate call refused as
+   `INVALID_INPUT` may be corrected and repeated once.
 2. A scored decision in the wrong plan section ("Assumptions" instead of "Assumptions and open points") passes
-   the plan check and the reviews and is refused only at implementation.
-3. A plan status line outside the header area is accepted.
+   the plan check and the reviews and is refused only at implementation. **Fix:** planning reads its
+   decision block with `decision-extract` before it finishes and corrects it, and `package-plan-record`
+   refuses an unreadable block (`decision-block-invalid`).
+3. A plan status line outside the header area is accepted. **Fix:** `plan-lint` returns `unclear` with
+   `outside-header` for a status line behind the first heading of level 2 or deeper.
 4. A wait ended from outside, for example by settling the thread, is noticed only after its recorded limit
-   plus the waiter's limit: about two hours or more.
+   plus the waiter's limit: about two hours or more. **Fix:** the waiter also ends when a wait that it saw
+   as current runs out, its limit is 60 minutes for both stages, and the observer continues a settled or
+   archived package thread with one fixed message. The recognition rests on the
+   [trial of 2027-01-02](#2027-01-02-trial-ending-a-wait-from-outside); it is proven for Codex and Claude
+   and open for any other provider.
+5. `forge-squash-merge` was called with the title plus ` (#N)` and refused with `forge-policy` without a
+   cause. **Fix:** the texts name the exact title for that operation, and the refusal carries
+   `cause: "subject-differs-from-title"` on GitHub and Gitea.
 
 Seen once, with no decision: the delegated gate worker that ended early (repeat of R2).
+
+[#1138]: https://github.com/sebastian-software/effective-flow/pull/1138
 
 ### Limits of the whole-flow runs
 
@@ -912,3 +926,32 @@ Not reached:
 - three hours of R5 without an intervention.
 
 There was one run per case. That shows that something is possible, not how often it works.
+
+## 2027-01-02 trial: ending a wait from outside
+
+A short trial on T3 Code with one throwaway Codex thread and one throwaway Claude thread, each with a
+running background command. Each thread was settled, and archiving was tried once on each. The models were
+`gpt-6.1-terra` and `claude-sonnet-5-6`; the host version was not recorded. It answers
+[settling or archiving on Claude](#outstanding), which was open before.
+
+| Step                    | Codex                                                                         | Claude                                                                               |
+| ----------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Settle                  | Ends the running command at once; `settledAt` set, no running turn            | Refused while an awaited command runs; works after the turn and command were stopped |
+| Archive                 | Ends the command                                                              | Ends the command                                                                     |
+| Stop, then settle       | not needed                                                                    | The thread then looks like a settled Codex thread                                    |
+| Message to settled      | Starts a new turn and clears the settled state                                | Starts a new turn and clears the settled state                                       |
+| Message to archived     | Refused (`thread_not_sendable`); works after `t3_thread_organize` `unarchive` | The same                                                                             |
+| What the woken one sees | "Unknown process id", no exit code                                            | Task status `stopped`, no exit code, partial output only                             |
+
+- A settled thread has no `pendingBackgroundTasks` left.
+- `settledAt` appears in `t3_thread_read` and `t3_thread_list`. `archivedAt` appears only in
+  `t3_thread_list` with `archived: true`; `t3_thread_read` shows only `archived: true`. Read `archivedAt`
+  before unarchiving.
+
+The observer therefore treats a wait as ended from outside when the ledger is open with a current wait,
+the thread was settled or archived after the wait began, no turn runs and `pendingBackgroundTasks` is
+empty. It sends one fixed neutral message per wait and starts a new waiter
+([`concept-run-thread-wait`](../../src/shared/concept-run-thread-wait.md#a-wait-ended-from-outside)).
+
+Settling as a wish to stop cannot be told from tidying up, so the run continues the thread. Whoever wants
+to end a run stops it in the observer's thread.

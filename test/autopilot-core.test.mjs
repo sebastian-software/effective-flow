@@ -4841,6 +4841,25 @@ test('intent-gate stops an unapproved plan through the real verify', async (t) =
   assert.match(stopped.data.line, /^Intent approval: absent /);
 });
 
+// Invariant: a gate call refused for its fields writes nothing, so the corrected call is accepted.
+test('intent-gate without checkout writes nothing and accepts the corrected call', async (t) => {
+  const root = repository(t);
+  git(root, 'remote', 'add', 'origin', `https://${REPOSITORY}.git`);
+  mkdirSync(join(root, 'docs/plan'), { recursive: true });
+  const planPath = 'docs/plan/2026-12-08-real.md';
+  writeFileSync(join(root, planPath), '# Real\n\n**Plan status:** Not implemented\n');
+  const runId = await init(root, {
+    source: { kind: 'plan', planPath, planSha256: SHA, repository: REPOSITORY },
+  });
+  const target = join(root, AUTOPILOT_DIR, runId, 'run.json');
+  const before = readFileSync(target, 'utf8');
+  const refused = await op('intent-gate', { cwd: root, runId, gate: 'entry' });
+  assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify(refused));
+  assert.equal(readFileSync(target, 'utf8'), before);
+  const corrected = await op('intent-gate', { cwd: root, runId, gate: 'entry', checkout: root });
+  assert.equal(corrected.ok, true, JSON.stringify(corrected));
+});
+
 // Invariant: a gated run renders its appendix for delivery only after the entry approval: without
 // a blocker and without `intentApproval` it is withheld, while a blocker path still renders.
 test('pr-appendix withholds a gated delivery appendix before the entry approval', async (t) => {
@@ -7072,6 +7091,45 @@ test('package-plan-record records a plan with well-formed requirement deltas', a
   const extra = ['## Requirement deltas', '', '### remove EXP-001', '', `Base: ${SHA}`, ''];
   const plan = world.writePlan(thread, { text: packageRun.planText({ extra }) });
   await world.ok(recordPlan(world, thread, plan));
+});
+
+// Invariant: a plan whose scored decision block cannot be read is never recorded as planned, with
+// the reader's own message; a readable block and no block are recorded.
+test('package-plan-record refuses an unreadable decision block and records the others', async (t) => {
+  const world = await openPackageRun(t);
+  const thread = await world.startThread(1);
+  const block = blockOf([
+    decision([
+      ['A', 9],
+      ['B', 4],
+    ]),
+  ]);
+  const withBlock = (heading, body) =>
+    packageRun.planText({ extra: [heading, '', '### Decided by score', '', body, ''] });
+  const heading = '## Assumptions and open points';
+  const refused = {
+    misplaced: withBlock('## Assumptions', block),
+    malformed: withBlock(heading, block.replace('```json', '```')),
+  };
+  const target = join(world.repo, AUTOPILOT_DIR, thread.runId, 'run.json');
+  for (const [label, text] of Object.entries(refused)) {
+    let reason;
+    assert.throws(
+      () => extractDecisions(text),
+      (error) => Boolean((reason = error.message)),
+    );
+    const plan = world.writePlan(thread, { text });
+    const before = readFileSync(target, 'utf8');
+    const result = await recordPlan(world, thread, plan);
+    assert.equal(result.error?.code, 'PLAN_REFUSED', `${label}: ${JSON.stringify(result)}`);
+    assert.equal(result.error.details.blocker, 'decision-block-invalid', label);
+    assert.ok(JSON.stringify(result.error).includes(JSON.stringify(reason).slice(1, -1)), label);
+    assert.equal(readFileSync(target, 'utf8'), before, label);
+  }
+  for (const text of [withBlock(heading, block), packageRun.planText()]) {
+    await world.ok(recordPlan(world, thread, world.writePlan(thread, { text })));
+    assert.ok(world.ledger(thread.runId).packagePlan);
+  }
 });
 
 test('a concept-package source closes only with its two outcomes and without a number', async (t) => {
