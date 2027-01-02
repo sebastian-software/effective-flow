@@ -103,8 +103,9 @@
 //   the observer's `package-collect` and `thread-wait` read of it.
 // - Implementation thread of a concept run: `package-result-record` stores branch, verified head and
 //   knowledge notes after the pre-delivery gate, and `package-implemented` closes the run without a
-//   push. The result is DECISIONS_NOT_RECORDED unless the archived plan at that head records exactly
-//   the ledger's decisions with an ID (`concept-decisions-core.mjs`). For that record a decision of a
+//   push. The gate, before it fixes the head, and the result are DECISIONS_NOT_RECORDED unless the
+//   archived plan at that head records exactly the ledger's decisions with an ID
+//   (`concept-decisions-core.mjs`). For that record a decision of a
 //   concept run keeps `options`, every scored option with its score, and always its strongest
 //   alternative; the ledger of any other run has neither. `settlePackageLedger` is the observer's one write to a package ledger: it closes the open
 //   ledger of a thread that provably ended as `package-lost` and releases its implementation claim.
@@ -2559,10 +2560,13 @@ function packageResultValid(result) {
   );
 }
 
-// The archived plan at `headOid` is the lasting record of the run's decisions, so a result is refused
-// until it holds exactly those with an ID.
-async function requireRecordedDecisions(ctx, ledger, headOid) {
-  const { archivePath } = ledger.delivery;
+// The archived plan at `headOid` is the lasting record of the run's decisions, so the pre-delivery gate
+// fixes no head and `package-result-record` takes no result until it holds exactly those with an ID.
+async function requireRecordedDecisions(ctx, ledger, headOid, operation) {
+  const archivePath = ledger.delivery?.archivePath;
+  if (typeof archivePath !== 'string') {
+    fail('INVALID_STATE', `${operation} needs the archived plan of delivery-record`);
+  }
   let planText = null;
   try {
     const entry = await treeEntry(ctx, ctx.cwd, headOid, archivePath);
@@ -2611,16 +2615,13 @@ async function packageResultRecordOperation(input, deps) {
   if (ledger.blockers.length > 0) {
     fail('INVALID_STATE', 'a package with a blocker has no result');
   }
-  if (typeof ledger.delivery?.archivePath !== 'string') {
-    fail('INVALID_STATE', 'package-result-record needs the archived plan of delivery-record');
-  }
   if (ledger.intentGate.deliveryHeadOid !== headOid) {
     fail('HEAD_NOT_VERIFIED', 'headOid is not the head the pre-delivery gate verified', {
       verifiedHeadOid: ledger.intentGate.deliveryHeadOid,
       headOid,
     });
   }
-  await requireRecordedDecisions(ctx, ledger, headOid);
+  await requireRecordedDecisions(ctx, ledger, headOid, 'package-result-record');
   ledger.packageResult = { branch, headOid, notes, recordedAt: timestamp(deps) };
   await writeLedger(ctx, ledger);
   return { recorded: true, branch, headOid, notes: notes.length };
@@ -4579,7 +4580,10 @@ async function verifyForGate(input, ctx, ledger, planPath, hiddenMode, recorded,
 // (`verifyObserverForGate`), needs a forge repository and a held claim at both gates, binds the
 // decision to concept run, package, plan and delivery head, and records `observerApproval`. At
 // pre-delivery only an `approved` or `stale` result judges the plan's content; any other one, such as
-// a closed run, says nothing about it and stops as `intent-not-approved`, never `material-change`.
+// a closed run, says nothing about it and stops as `intent-not-approved`, never `material-change`. An
+// approved delivery head whose archived plan does not record exactly the run's decisions with an ID is
+// refused with DECISIONS_NOT_RECORDED before anything is written: neither a stop nor a fixed head, so
+// the gate can still pass on a further commit that records them.
 async function intentGateOperation(input, deps) {
   closed(
     input,
@@ -4726,6 +4730,9 @@ async function intentGateOperation(input, deps) {
     };
     withdrawAppendix(ledger);
   } else {
+    if (conceptRun) {
+      await requireRecordedDecisions(ctx, ledger, input.deliveryHeadOid, 'the pre-delivery gate');
+    }
     ledger.intentGate = {
       ...(input.deliveryHeadOid === undefined ? {} : { deliveryHeadOid: input.deliveryHeadOid }),
       verifiedAt: timestamp(deps),

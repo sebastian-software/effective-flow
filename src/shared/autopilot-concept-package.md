@@ -74,21 +74,24 @@ Decision budget: <remaining>
 The plan keeps its decisions in its own machine block. Never extract them into this ledger: they
 count against the package's later implementation ledger.
 
-`ABORT: security-finding`, or `existingWeakness: "found"` of the final check, is a `security` blocker,
+`ABORT: security-finding`, or `existingWeakness: "found"` of the final check as its "Consequences" count it, is a `security` blocker,
 read before every other result. Write the finding with `unresolved-review-report` as an admitted
-`external` finding, or `internal` when nothing untrusted reaches it, under "Classification",
-"Local dedup" and "Local-first persistence" of `security-disclosure-gate`, then record the blocker with `localOnly: {reportPath, findingId}`. When the
+`external` finding under "Classification", "Local dedup" and "Local-first persistence" of `security-disclosure-gate`, then record the blocker with `localOnly: {reportPath, findingId}`. When the
 report cannot be written, record the same blocker with the path and ID it was to have, or `R-0000000`
 without an ID: the run must stop either way. Then give the finding only in this thread's report.
 
+A weakness beside the path that planning named above its result lines is no blocker: write it to a local
+report in the same way, also when planning ends blocked, and name only the report path and finding ID in this
+thread's report. When the report cannot be written, say only that and go on.
+
 ```lazy-include
 unresolved-review-report
-when: planning returned `ABORT: security-finding` or the final check found an existing weakness
+when: planning returned `ABORT: security-finding` or named a weakness beside the path, or the final check found an existing weakness
 ```
 
 ```lazy-include
 security-disclosure-gate
-when: planning returned `ABORT: security-finding` or the final check found an existing weakness
+when: planning returned `ABORT: security-finding` or named a weakness beside the path, or the final check found an existing weakness
 ```
 
 Any other `ABORT`, `Revision required` or a blocking open point is a blocker: `concept-boundary` when the
@@ -117,7 +120,7 @@ In this order:
 
 4. **Record.** Make the literal `autopilot.mjs package-plan-record` call with
    `{cwd, runId, checkout, planPath, planSha256, existingWeakness, verdict, reason}`: `planPath` relative to
-   the checkout, the hash of step 2, and the last three as the reviewer returned them; the helper takes
+   the checkout, the hash of step 2, and the last three as the reviewer returned them or "A missing part" took them; the helper takes
    only `existingWeakness: "none"`.
    `PLAN_CHANGED` and `PLAN_REFUSED` are `plan-not-approved` blockers, every other error a
    `post-branch-failure` blocker. Never take a new hash or edit the plan to pass.
@@ -158,8 +161,9 @@ comparison with the delivery base, no architecture fit, no appendix, no `deliver
 push. In this order:
 
 1. **Head.** `git -C '<checkout>' symbolic-ref --short HEAD` returns `<branch>`,
-   `git -C '<checkout>' rev-parse HEAD` returns the workflow's verified handback commit, or the commit of
-   a late decision directly on it (`concept-run-rules` "Decision record"), as `<head-oid>`, which is not
+   `git -C '<checkout>' rev-parse HEAD` returns the workflow's verified handback commit, or the last
+   commit of the decision record on top of it (`concept-run-rules` "Decision record": "Late decision",
+   "Repair"), as `<head-oid>`, which is not
    `baseCommit`, and
    `git -C '<checkout>' status --porcelain=v1 -z --untracked-files=all` prints nothing. Anything else
    is a `post-branch-failure` blocker; change nothing to make it fit.
@@ -167,6 +171,7 @@ push. In this order:
    reported `unarchived` is a `post-branch-failure` blocker.
 3. **Pre-delivery gate.** Run the pre-delivery gate of `autopilot-intent-gates` with
    `deliveryHeadOid: <head-oid>` and the archive path as `file`. A `stop` has recorded its blocker.
+   `DECISIONS_NOT_RECORDED` is none yet: `concept-run-rules` "Decision record", "Repair", then step 1.
 4. **Result.** Make the literal `autopilot.mjs package-result-record` call with
    `{cwd, runId, branch, headOid, notes}`: `<branch>`, `<head-oid>`, and as `notes` up to 20 texts of
    at most 500 characters with what later packages need to know and cannot read from plan or diff,

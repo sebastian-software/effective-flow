@@ -120,24 +120,34 @@ deletes the new file, and nothing else changes.
 
 **After `DONE`, before the review,** in this order:
 
-1. `plan-archival` with both `EXECUTION_ROOT` and `SOURCE_ROOT` this checkout, shape in-place without
+1. **Record** the completion as one section at the end of the still open plan, in the plan's language
+   `## Build completion` or `## Workflow-Abschluss`; `files-begin` before and `files-wrote` after it, without
+   `sha256`. It holds the decision ID with the old and new choice, the changed files, each targeted check that `DONE` reports
+   with its result, or that none ran, and the sentence that it was written before the last review and
+   validation of the change and does not hold their results. Only repository-relative paths, no command output.
+   Never add a `## Test results` or `## Testergebnisse` section: {{SKILL:merge-gate}} reads one as test
+   evidence. Format the section like the project's other plans, then lint and scan the plan as **Check** above says.
+2. `plan-archival` with both `EXECUTION_ROOT` and `SOURCE_ROOT` this checkout, shape in-place without
    delivery. It applies the requirement deltas under the approved digest. Only after it finished,
    `files-wrote` names the open plan path, which it changed and moved away, the archived plan and every spec file it
    wrote. After a stop half way there is no `files-wrote`, so what it wrote ends in `left`.
-2. `git -C <EXECUTION_ROOT> restore --staged -- ':(literal)<path>'` for what it staged, because
+3. `git -C <EXECUTION_ROOT> restore --staged -- ':(literal)<path>'` for what it staged, because
    `commit create` needs an empty index.
-3. `decisions change` with `followUpPlan` the archived plan.
-4. `delivery order-append-follow-up` with
+4. `decisions change` with `followUpPlan` the archived plan.
+5. `delivery order-append-follow-up` with
    `{runtimeRoot, cwd, artifactDir, pullRequest, file: <archived plan>, revises: <ID>, decisionPlan: <plan of find>}`.
-5. The scan of step 2 again, on the archived plan.
+6. The scan of **Check** again, on the archived plan.
 
 One commit holds the code, the changed specs, both plans and the order file. Here a stop of
-`plan-archival`, a `Requirement deltas: blocked` or `unplaced` line, a scan finding or any refused call means no
+`plan-archival`, a `Requirement deltas: blocked` or `unplaced` line, a remaining lint or scan finding or any refused call means no
 commit: treat the item as an `ABORT` of its delegation; `files-clean` decides what goes.
 
-**A correction pass,** from the item's review or Phase 4, changes code only. Its delegation names the archived path
-as `Plan file:`. After its `DONE`, leave out steps 1 and 2: the plan is archived and its deltas are applied.
-Steps 3 and 4 with the same input answer `unchanged`, which is a pass. In the item's own pass repeat step 5, and
+**A correction pass,** from the item's review or Phase 4: its delegation changes code only and names the archived path
+as `Plan file:`. After its `DONE`, leave out steps 2 and 3: the plan is archived and its deltas are applied.
+Repeat step 1 on the archived plan: it replaces the record with one that names all
+changed files, but only the checks this pass's `DONE` reports, or that none ran. The
+archived plan joins the paths of the pass's commit, so a Phase 4 correction validates the head that holds it.
+Steps 4 and 5 with the same input answer `unchanged`, which is a pass. In every pass repeat step 6, and
 before each commit the checks of "Every commit". A finding that only another requirement text can settle is not
 corrected: it needs a new approval, so the item ends without a commit.
 

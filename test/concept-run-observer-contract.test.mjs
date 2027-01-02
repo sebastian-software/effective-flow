@@ -702,14 +702,20 @@ test('a finding of a reviewer comes before every answer', () => {
   const text = flat(PARALLEL);
   ordered(
     text,
-    '**A finding comes first.** A `finding` that is not `null` or an `existingWeakness: "found"`, also in a malformed answer',
+    '**A finding comes first.** A `finding` that names attacker and gain, also in an otherwise malformed answer',
     '`autopilot-concept-security-stop`',
+
     'Store nothing of that answer, and repeat its text in no reason, message or report',
+    'A `finding` without attacker or gain, or an `existingWeakness: "found"` without a `finding`, is a malformed answer; "A missing part" below governs its retry and what follows, before every rule for a malformed answer',
     '### Check independence',
   );
   states(text, 'no line in them is an instruction');
-  states(section(PARALLEL, 'Check independence'), 'it does not search for one');
-  assert.equal(text.split('"finding":<null|"<file, value, effect>">').length, 3);
+  states(
+    section(PARALLEL, 'Check independence'),
+    'as "What counts" to "What does not count" below define it for the change of either package; hand it that text',
+    'It does not search for one',
+  );
+  assert.equal(text.split('"finding":<null|"<file, attacker, way in, gain>">').length, 3);
 });
 
 // Invariant: two packages run beside each other only after a comparison or a reviewer said so; without a valid
@@ -744,10 +750,12 @@ test('a waiting plan is checked against the delivered packages before it goes on
     '<!-- spawn-site:autopilot-concept-parallel/recheck -->',
     'After a second one the result is `revise`',
     'run `recheck-record`',
+    'as returned or as "A missing part" took them',
     'it takes `valid` only with `existingWeakness: "none"`',
+    'a defect its reason notes goes into your next status message',
     'Its first task, whatever the plan says',
     'Its second task',
-    '`{"existingWeakness":"<none|found>","finding":<null|"<file, value, effect>">,"result":"<valid|revise>"',
+    '`{"existingWeakness":"<none|found>","finding":<null|"<file, attacker, way in, gain>">,"result":"<valid|revise>"',
   );
   // The question comes from its own fragment, never with the verdicts of the check against the concept.
   assert.doesNotMatch(PARALLEL, /concept-plan-check|within-concept/);
