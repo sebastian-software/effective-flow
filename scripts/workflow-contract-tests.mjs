@@ -446,6 +446,7 @@ const MAPPING = {
     ...SCRIPT_SCANS,
     'build-lib',
     'concept-facts-core',
+    'fence-scan-growth',
     'new-required-dependency-contract',
     'plan-lint',
     'planning-batch-contract',

@@ -92,8 +92,11 @@ export const DELTA_DATA_PREAMBLE = Object.freeze([
 const SHA256 = /^[0-9a-f]{64}$/;
 const CAPABILITY_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_SLUG_LENGTH = 64;
-const FIELD_LINE = /^(Capability|Base):[ \t]*(.*?)[ \t]*$/;
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})[ \t]*([^`\s]*)[^`]*$/;
+// Matched against a trimmed line; the value keeps its leading blanks.
+const FIELD_LINE = /^(Capability|Base):(.*)$/;
+// An opening fence: its complete run and the info string, which holds no backtick.
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,}(?!~))([^`]*)$/;
+const FENCE_INFO = /^[ \t]*(\S*)/;
 const RECORD_INFO = new Set(['markdown', 'md']);
 const SYNTHETIC_TITLE = '# Requirement delta';
 const MAX_SUBJECT_LENGTH = 120;
@@ -152,7 +155,7 @@ function scanBlock(lines, offset) {
         break;
       }
       fences.push({
-        info: opener[2].toLowerCase(),
+        info: opener[2].match(FENCE_INFO)[1].toLowerCase(),
         lines: lines.slice(index + 1, close),
         line: offset + index,
       });
@@ -160,7 +163,10 @@ function scanBlock(lines, offset) {
       continue;
     }
     const field = line.trim().match(FIELD_LINE);
-    if (field) fields.push({ key: field[1], value: unquote(field[2]), line: offset + index });
+    if (field) {
+      const value = unquote(field[2].replace(/^[ \t]+/, ''));
+      fields.push({ key: field[1], value, line: offset + index });
+    }
     index += 1;
   }
   return { fields, fences, problems };
