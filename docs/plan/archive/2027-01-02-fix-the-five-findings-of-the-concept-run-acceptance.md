@@ -1,6 +1,6 @@
 # Fix the five findings of the concept run acceptance
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Bugfix (`effective-flow fix`)
 **Base branch:** origin/effective-flow/concept-autopilot-integration

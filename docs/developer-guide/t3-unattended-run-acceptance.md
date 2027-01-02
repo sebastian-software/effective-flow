@@ -889,17 +889,31 @@ providers cannot be compared.
 
 ### Open findings
 
-The maintainer decided to fix these separately later. They are open.
+The maintainer decided to fix these separately later. The fixes are made; none is proven in a new
+acceptance run yet. The fifth finding appeared while merging pull requests [#1138] and [#1140].
 
 1. A gate call without its `checkout` field is refused and final, so the package is lost. The entry gate
-   section does not name the field.
+   section does not name the field. **Fix:** the section names `checkout`, and a gate call refused as
+   `INVALID_INPUT` may be corrected and repeated once.
 2. A scored decision in the wrong plan section ("Assumptions" instead of "Assumptions and open points") passes
-   the plan check and the reviews and is refused only at implementation.
-3. A plan status line outside the header area is accepted.
+   the plan check and the reviews and is refused only at implementation. **Fix:** planning reads its
+   decision block with `decision-extract` before it finishes and corrects it, and `package-plan-record`
+   refuses an unreadable block (`decision-block-invalid`).
+3. A plan status line outside the header area is accepted. **Fix:** `plan-lint` returns `unclear` with
+   `outside-header` for a status line behind the first heading of level 2 or deeper.
 4. A wait ended from outside, for example by settling the thread, is noticed only after its recorded limit
-   plus the waiter's limit: about two hours or more.
+   plus the waiter's limit: about two hours or more. **Fix:** the waiter also ends when a wait that it saw
+   as current runs out, its limit is 60 minutes for both stages, and the observer continues a settled or
+   archived package thread with one fixed message. The recognition rests on the
+   [trial of 2027-01-02](#2027-01-02-trial-ending-a-wait-from-outside); it is proven for Codex and Claude
+   and open for any other provider.
+5. `forge-squash-merge` was called with the title plus ` (#N)` and refused with `forge-policy` without a
+   cause. **Fix:** the texts name the exact title for that operation, and the refusal carries
+   `cause: "subject-differs-from-title"` on GitHub and Gitea.
 
 Seen once, with no decision: the delegated gate worker that ended early (repeat of R2).
+
+[#1138]: https://github.com/sebastian-software/effective-flow/pull/1138
 
 ### Limits of the whole-flow runs
 
