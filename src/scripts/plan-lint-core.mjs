@@ -431,6 +431,13 @@ function sections(inventory, headings) {
 // ---------------------------------------------------------------------------------------------
 // Classification
 
+// The header block of a plan: its lines outside fences (`outside`) before the first heading of
+// level 2 or deeper.
+function headerEntries(outside) {
+  const end = outside.findIndex((entry) => /^ {0,3}#{2,6}(?:[ \t]|$)/.test(entry.text));
+  return end === -1 ? outside : outside.slice(0, end);
+}
+
 function classifyStatus(outside) {
   const statusLines = outside.filter(
     (entry) =>
@@ -440,6 +447,9 @@ function classifyStatus(outside) {
   if (statusLines.length === 0) return { status: 'unclear', statusReason: 'missing' };
   if (statusLines.length > 1) return { status: 'unclear', statusReason: 'duplicate' };
   const [line] = statusLines;
+  if (!headerEntries(outside).includes(line)) {
+    return { status: 'unclear', statusReason: 'outside-header' };
+  }
   const language = line.text.startsWith(STATUS_VALUES.de.label) ? 'de' : 'en';
   const other = language === 'de' ? 'en' : 'de';
   // The label is followed by exactly one space and the value; only trailing whitespace is slack.
@@ -807,13 +817,9 @@ export function readBaseBranchHeader(text) {
 // The one value of an optional header field under any of `labels`, as `parse` returns it (null for
 // an invalid value).
 function readHeaderValue(text, labels, parse) {
-  const lines = inventoryLines(normalizePlanText(text))
-    .filter((entry) => !entry.inFence)
-    .map((entry) => entry.text);
-  const end = lines.findIndex((line) => /^ {0,3}#{2,6}(?:[ \t]|$)/.test(line));
-  const header = end === -1 ? lines : lines.slice(0, end);
+  const outside = inventoryLines(normalizePlanText(text)).filter((entry) => !entry.inFence);
   const values = [];
-  for (const line of header) {
+  for (const { text: line } of headerEntries(outside)) {
     const label = labels.find((candidate) => line.startsWith(candidate));
     if (!label) continue;
     // The lookbehind keeps a long inner blank run linear: a match starts only at the run's start.

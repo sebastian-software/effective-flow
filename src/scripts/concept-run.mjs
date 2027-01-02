@@ -71,7 +71,8 @@
 // `run-list` only read. `run-next` never writes the record; in a local run it takes a recorded process that
 // is not the caller's out of the claim.
 // `thread-wait` runs until the dispatch's thread has ended or `limitMinutes` (1 to 110) have passed and
-// then exits 0 with that `result`; start it in the background. `start-check` returns
+// then exits 0 with that `result`; a recorded wait that runs out while it waits ends it early with
+// `limit`. Start it in the background. `start-check` returns
 // `result: ready` or `blocked` with every blocker; `open` fails with `START_BLOCKED` for the same
 // blockers, with `CONCEPT_CLAIMED` while another thread holds the concept and with `CONTINUE_REQUIRED`
 // while an earlier run has to be continued instead. A write by any thread

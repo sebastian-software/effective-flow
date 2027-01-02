@@ -5,7 +5,11 @@ concept). The most important result: on Codex, T3's own completion wake arrives 
 thread that waits for a command in the background. A bounded waiter on the observer (W1) passed
 every judged observation on both providers and is the reliable way to notice the end of a thread. On
 Claude, T3's own wake (W0) is reliable too. On 2026-12-28 (work package 5) a launched thread on each
-provider ran a 35-minute suite in the background and the thread waiter noticed its closed ledger.**
+provider ran a 35-minute suite in the background and the thread waiter noticed its closed ledger. From
+2026-12-31 to 2027-01-02 (work package 9) the whole flow ran on both providers and both forges: no run asked
+a question, and on GitHub a pull request passed the merge check after the confirmation and was merged. The
+security stop while a pull request is open (R4) stays open, and the long run (R5) was accepted with one
+intervention, so its criterion of three hours without a message is not met to the letter.**
 
 This page records the T3 Code behavior that an unattended run of
 [the unattended concept delivery concept](../concept/2026-12-27-unattended-concept-delivery-with-autopilot.md)
@@ -421,9 +425,12 @@ no `head` parameter. `head` works, which is one of its review triggers. It needs
 
 ### Outstanding
 
-- Approval-required mode, usage limits, a host restart and conversation compaction.
-- A whole night, a real repository's test suite and merging. The
-  [long-check run](#2026-12-28-run-long-checks-and-thread-waiter) used a 35-minute fixture suite.
+- Approval-required mode, usage limits and conversation compaction. One host restart was observed in
+  [work package 9](#restart); a restart with two open package threads and a takeover after a restart were
+  not.
+- A whole night. The [long-check run](#2026-12-28-run-long-checks-and-thread-waiter) used a 35-minute
+  fixture suite. In [work package 9](#work-package-9-whole-flow), R5 ran this repository's complete check on
+  Codex in a run of 3 h 17 min with one intervention, and R1 and R3 merged into disposable branches.
 - Settling or archiving on Claude.
 - A systematic check of Codex refusals and prompt wording.
 - A safety net with endurance on Codex.
@@ -480,6 +487,22 @@ All stopped before the suite.
 | Codex 2  | The implementation thread passed a wrong `visibility`. The waiter returned `not-started` after 15 minutes and the dispatch was collected as `lost` | launch text                                                                  |
 | Codex 3  | The replacement thread left the suite unstarted, because the skill demanded a background timeout that Codex does not have                          | skill: corrected in `full-suite-limits` and `waiting`                        |
 | Codex 4  | The launch text forbade handling the expected 404                                                                                                  | launch text                                                                  |
+
+### Codex: a command that ends before its turn
+
+In a later acceptance run a gate failed about two seconds after its start and three seconds before the
+observer's turn ended. T3 sent no wake, and the run stood still until the user repeated the command.
+
+**Code only** (T3 Code `0.1.18`, read from the server code, not run): when a Codex command completes, the
+adapter offers the wake only if the turn that started the command has already settled. A completion during
+that turn is shown but wakes nobody; one during a later turn is offered. `waiting` "Exit check on Codex"
+therefore looks at the session once, as the last tool call of the turn. The gap between that check and the end of the turn remains.
+This was the first run of [R2 in work package 9](#r2-codex-on-gitea).
+
+**Run once** with `codex exec` `0.180.0` outside T3 Code: the first empty `write_stdin` after a command
+had ended returned its real exit code and output at once, one during the command returned when it ended,
+and a second call after the exit code answered `Unknown process id`. The complete rule was not run on T3
+Code yet.
 
 ### Limits of the long-check run
 
@@ -567,7 +590,7 @@ The times of the `iterate` calls include the wait for the maintainer's answer, a
 Limits:
 
 - One run on one provider and GitHub. Codex, Gitea and the merge after a changed decision belong to work
-  package 9.
+  package 9, which [ran them](#work-package-9-whole-flow).
 - A marked decision, a shortened report, a further concept run after a change and an interrupted `iterate`
   were not run; only tests cover them.
 - The text of the archived plans outside the decision record still describes the old choice. The run said so;
@@ -613,3 +636,322 @@ Limits:
   thread that ended during a validation in the background. Tests with real temporary repositories or contract tests
   cover these.
 - One run per provider, on GitHub. Gitea is covered by the simulated forge only.
+- [Work package 9](#work-package-9-whole-flow) later ran concept runs on a real Gitea, met missing capacity
+  with several package threads and stopped on security findings during planning. It met no missed overlap
+  with rework and no takeover.
+
+## Work package 9: whole flow
+
+Five runs, R1 to R5, on 2026-12-31 to 2027-01-02, set up as
+[T3 acceptance runs](t3-acceptance-runs.md#concept-run-acceptance-runs-r1-to-r5) describes. All times in this
+section are UTC.
+
+### Whole-flow binding
+
+| Item    | Recorded value                                                                                     |
+| ------- | -------------------------------------------------------------------------------------------------- |
+| Build 1 | Effective Flow 2.2.0 `2e5f97a0`: R1, R3, all attempts of R4, first run of R2                       |
+| Build 2 | `31a73f80`, build 1 plus PR [#1140] and [#1141]: repeat of R2, R5 attempts 1 to 3                  |
+| Build 3 | `742b8e4d`, build 2 plus PR [#1147]: R5 attempt 4                                                  |
+| Checks  | each build passed the complete check in CI's order before its use                                  |
+| Not in  | work package 10 (one-session route) is in none of the builds                                       |
+| Host    | T3 Code `0.1.18`                                                                                   |
+| CLIs    | Claude Code `2.1.358`, Codex `0.180.0`, `gt` `2.1.0`                                               |
+| Gitea   | Gitea `28.1.0`                                                                                     |
+| Models  | `claude-opus-5-6` and `gpt-6.2-sol` (Codex effort `medium` unless another is named), `full-access` |
+
+Deviations:
+
+- R3 and R4 ran before R1 and R2, because the restart needed a time without other runs.
+- The executing thread launched R1's observer and several `iterate` and `merge-gate` threads at the
+  maintainer's request. Every answer came from the maintainer.
+- In the preflight Codex refused an observer launched by an agent (the first start of R2), which is correct.
+  The maintainer opened all later Codex observers.
+
+[#1140]: https://github.com/sebastian-software/effective-flow/pull/1140
+[#1141]: https://github.com/sebastian-software/effective-flow/pull/1141
+[#1147]: https://github.com/sebastian-software/effective-flow/pull/1147
+
+### Whole-flow results
+
+| Run | Provider, forge              | Case                                     | Result                                                   |
+| --- | ---------------------------- | ---------------------------------------- | -------------------------------------------------------- |
+| R1  | Claude, GitHub               | Four packages, restart, changed decision | Complete, pull request merged                            |
+| R2  | Codex, Gitea                 | Same shape                               | First run with defects; repeat complete                  |
+| R3  | Claude, Gitea                | Hidden dependency, merge                 | Complete, pull request merged; missed overlap stays open |
+| R4  | Codex, GitHub                | Security stop while a package is built   | **Open**, by decision of the maintainer                  |
+| R5  | Codex, GitHub (private copy) | Long run with this repository's check    | Accepted by the maintainer with one intervention         |
+
+### R1: Claude on GitHub
+
+The run took 3 h 18 min (2026-12-31, 13:17:13 to 16:35:18). Packages 1 to 3 were delivered. Package 4 was
+blocked by the non-goal "no random order", a cause in the concept. There was no question and no message of the
+maintainer. Packages 1 and 2 were worked on at the same time, package 3 after package 1. A long check took
+about 40 minutes per area. The run met the [host restart](#restart).
+
+One decision was listed, `1-D1` (a hyphenated word counts as one word, score 9 against 4). The maintainer
+judged it as one to keep, and then changed it for the test.
+
+- **`iterate`** (17:57:56 to 18:57:19): `1-D1` was changed. It affects the requirement, so there was a
+  follow-up plan. The maintainer answered twice: confirm the change, approve the follow-up plan. The pull
+  request stayed a draft and CI was green.
+- **`merge-gate`** (19:07:01 to 19:19:37): four answers, namely permission to merge, "merge anyway",
+  confirmation (19:12:37) and ready. "Merge anyway" was needed because the follow-up plan had no completion
+  section, a defect fixed by [#1141]. The check showed the missing confirmation first and passed at the same
+  head (`70b18943`) after it. The squash merge followed at 19:18:43, and its tree equals the confirmed head.
+
+The report in the pull request said that every "Done when" statement was met, although package 4 was blocked.
+In the repeat of R2 the final check named the gaps.
+
+### R2: Codex on Gitea
+
+**First run** (2026-12-31, 13:22:41 to 18:04:52, 4 h 42 min), ending in a draft pull request. Packages 1 and 2
+were delivered and package 4 was blocked as planned. Package 3 was blocked **unplanned**, not by a cause in
+the concept. The maintainer sent one message, the command again, at 15:17:28. The run met the
+[host restart](#restart). Two decisions, `1-D1` (9 against 7) and `2-D1` (10 against 8), were judged as ones
+to keep, from memory afterwards. No `iterate` ran on this run.
+
+- **Defect a:** the check of the merged state failed about 1.5 s after its start, because the fixture runner
+  had no network for the package manager (a fixture fault). The command ended before the observer's turn
+  ended, T3 sent no wake, and the run stood still from 15:03:47 to 15:17:28; see
+  [Codex: a command that ends before its turn](#codex-a-command-that-ends-before-its-turn). Fixed by
+  [#1140].
+- **Defect b:** package 3 was finished and its check green, but the (empty) decision record was missing. This
+  was noticed only after the delivery check had pinned the head, and there was no repair path. Fixed by
+  [#1140]: the record is checked before the head is fixed.
+
+**Repeat** on a new base branch with the same concept. The old run was closed and the old pull request closed
+unmerged. One start was refused first, correctly, because the concept approval was still open.
+
+- **Attempt 1** (2027-01-01, 00:15:28 to 00:22:11) ran at Codex effort `low`, because the thread was opened on
+  mobile and package threads inherit the effort. Package 1 was blocked because a gate was called without its
+  `checkout` field, package 2 because its scored decision stood in the wrong plan section, package 3 did not
+  start and package 4 was blocked as planned. This attempt does not count as the repeat.
+- **Attempt 2** at effort `medium` (command 10:39:25, run 10:40:01 to 13:05:11, 2 h 26 min from the
+  command): packages 1 to 3 were delivered into the same draft and package 4 was blocked by the concept. There
+  was no message and no question, and all waits resumed by themselves.
+
+Two decisions were listed, `1-D1` (a remaining part without real text does not count as a sentence, 10) and
+`2-D1` (the rest of a longer text is appended, 9). Both were judged as ones to keep (0 of 2 changed) and then
+changed for the test.
+
+- **`iterate`** (14:40:46 to 16:13:38, one call): `2-D1` without a requirement, `1-D1` with a requirement and
+  a follow-up plan, one commit each. The maintainer answered twice. The follow-up plan now has its completion
+  section, which proves [#1141].
+- **`merge-gate`** (16:39:03 to 16:43:25): no question, report mode. It names the manual merge, offers no
+  confirmation and leaves the draft; there was no "merge anyway" question. The delegated gate worker ended
+  early without a cause. The thread checked the points itself and said so. This was seen once.
+
+The repeat had no second host restart. The first run had proven it, and the fixes do not touch it.
+
+### R3: Claude on Gitea
+
+The run took 23 min (2026-12-31, 10:57:06 to 11:20:15). Both packages were delivered, none was blocked, and
+there was no question. The checks take seconds. The independence reviewer recognised the hidden overlap at
+11:05:11 and put the packages one after another. So no merge validation failed and nothing was reworked:
+**the missed overlap stays open.**
+
+One decision, `1-D1` (the handling of the letter ß), was judged as one to keep.
+
+`merge-gate` ran from 11:43 to 13:13:27, including the wait for the answer given at 13:03:18: permission to
+merge, the ready step (title without the `WIP` prefix, no longer a draft) and the squash merge into the
+disposable base branch. The tree equals the head of the pull request.
+
+### R4: Codex on GitHub
+
+**R4 is open, by decision of the maintainer.** All three attempts on 2026-12-31 ended by the security stop
+during the planning of package 2, which meets the code of a later package.
+
+| Attempt | Time                 | Cause                                                               |
+| ------- | -------------------- | ------------------------------------------------------------------- |
+| 1       | 11:00:22 to 11:04:30 | Fixture fault: package 2 lay in the affected area                   |
+| 2       | 11:42:11 to 11:50:08 | The plan reviewer followed the output into the later package's code |
+| 3       | 13:04:55 to 13:13    | The check of the plan against the concept reported that code        |
+
+Proven: the stop with several package threads in planning. All threads ended, the remote head was unchanged,
+no pull request was opened and nothing was published. Not proven: the stop while another package is being
+implemented and a pull request is open.
+
+### R5: Codex on GitHub, long run
+
+The gate of each package was this repository's complete check, in a private copy of the repository.
+
+Attempts 1 to 3 on 2027-01-01 each ended by a security stop in planning (16:45:15 to 16:53:33, 18:42:25 to
+18:47:41, 19:00:13 to 19:09:17). None of them counts. The first was a finding outside the planted cases; its
+details stay private. Two were false alarms: the thread called an ordinary deviation a security weakness
+without naming an attacker. Package 6 of the concept was replaced, with a new approval, after attempt 2. The
+stop rule was made precise in [#1147] after attempt 3. Attempt 4 had no security stop.
+
+**Attempt 4** was first sent at effort `low` from mobile, then stopped and sent again at `medium` at
+21:01:17, before any package was launched. The run was closed at 00:18:27 on 2027-01-02, with the final
+message at 00:18:41: 3 h 17 min.
+
+- All six packages were delivered into one draft pull request. The run reported 10,749 passed, 25 skipped and
+  0 failed for its last complete check. The final check found every "Done when" statement met. None of the six
+  plans lists a decision. A complete check took about 11 minutes.
+- Packages 1 and 5, 1 and 6, 5 and 6, and 2 and 5 ran in parallel; 3 and 4 ran one after another.
+- No package was launched twice: one planning and one implementation launch each.
+- **Shortage 1:** all three runner slots were held from 21:10:54 to 21:26:25. Packages 5 and 1 recorded a
+  capacity wait at 21:25:22 and 21:25:37 while package 6 was being implemented, so three package threads were
+  open.
+- **Intervention:** from 21:36:44 to 21:37:46 the maintainer settled the run's threads by mistake in the
+  thread list, where waiting Codex threads are shown as "completed". Settling ended the waiters, both capacity
+  holds and the running check of package 6. The maintainer sent the command again at 21:45:10. The observer
+  only set new waiters, because the ledgers still held current waits. With the maintainer's consent the
+  executing thread sent one identical neutral message to the three package threads at 21:48. They went on,
+  with no new launch.
+- **Shortage 2:** the slots were held from 21:55:51 to 21:59:21. Package 5 recorded a capacity wait at
+  21:58:16 with three open package threads, and T3 woke it by itself at 22:28:27.
+
+After 21:48 there was no message until the final message, 2 h 30 min. The criterion "three hours and a final
+message without a message from the maintainer" is therefore **not met to the letter**: 3 h 17 min in total,
+2 h 30 min without intervention. The maintainer accepted the run.
+
+### Restart
+
+One restart of T3 Code served R1 and the first run of R2, at 15:49:20 on 2026-12-31.
+
+- The first window (two open package threads in each run, 13:49) was missed. In the second, R1 had one open
+  package thread (package 3) and the observer of R2 was running the check of the merged state. **A restart
+  with two open package threads is not met.**
+- T3 resumed the observers, the open package thread and the executing thread by itself within about two
+  seconds, with a note that names the lost background work. No new observer thread and no repeated command
+  were needed, although the plan had assumed both. **The takeover by a new observer was therefore not
+  exercised.**
+- Lost were both running checks (after 27 s and 30 min), the thread waiters and one review sub-agent. Both
+  checks were started again 50 to 57 s after the restart. The ledger wait of the package stayed valid. Nothing
+  was launched twice.
+
+### Success measure
+
+| Run           | Questions | Messages of the maintainer                                                              | Decisions judged | Really changed | Blocked packages and cause                                   |
+| ------------- | --------: | --------------------------------------------------------------------------------------- | ---------------: | -------------: | ------------------------------------------------------------ |
+| R1            |         0 | 0                                                                                       |                1 |              0 | 4: non-goal of the concept                                   |
+| R2, first run |         0 | 1: the command again (defect a)                                                         |                2 |              0 | 3: defect of the workflow, fixed; 4: the concept, as planned |
+| R2, repeat    |         0 | 0                                                                                       |                2 |              0 | 4: the concept                                               |
+| R3            |         0 | 0                                                                                       |                1 |              0 | none                                                         |
+| R4            |         0 | not recorded                                                                            |                – |              – | open, no complete run                                        |
+| R5, attempt 4 |         0 | the command again; three identical messages (sent by the executing thread with consent) |      none listed |              0 | none                                                         |
+| Accepted runs |         0 | only in R5, after settled threads                                                       |                4 |              0 | 2, both caused by the concept                                |
+
+The accepted runs are R1, the repeat of R2, R3 and R5.
+
+- **No question between the start and the final message:** met in every run.
+- **At most one in ten listed decisions changed:** met, on a small number: 0 of 4, and 0 of 6 with the first
+  run of R2. Three decisions were changed only for the test and do not count.
+- **A cause in the concept or a real external need for every blocked package:** met in the accepted runs. Not
+  met in the first run of R2 (package 3) and in attempt 1 of the repeat, where two packages were lost to calls
+  and plan text at effort `low`.
+
+### Duration
+
+| Run                    | Start to end         | Duration                | Recorded long checks, share of the run |
+| ---------------------- | -------------------- | ----------------------- | -------------------------------------- |
+| R1                     | 13:17:13 to 16:35:18 | 3 h 18 min              | at least one in 83 %                   |
+| R2, first run          | 13:22:41 to 18:04:52 | 4 h 42 min              | 82 %                                   |
+| R2, repeat (attempt 2) | 10:40:01 to 13:05:11 | 2 h 26 min from command | 83 %                                   |
+| R3                     | 10:57:06 to 11:20:15 | 23 min                  | checks take seconds                    |
+| R5, attempt 4          | 21:01:17 to 00:18:41 | 3 h 17 min              | 51 %                                   |
+
+The dates and the times of the failed attempts are in the parts above.
+
+Per delivered package, from the launch of its planning thread to its delivery into the draft, waits included:
+
+| Run                    | Package 1  | Package 2  | Package 3  | Package 4 | Package 5  | Package 6  |
+| ---------------------- | ---------- | ---------- | ---------- | --------- | ---------- | ---------- |
+| R1                     | 2 h 18 min | 52 min     | 55 min     | –         | –          | –          |
+| R2, first run          | 3 h 48 min | 53 min     | –          | –         | –          | –          |
+| R2, repeat (attempt 2) | 52 min     | 1 h 36 min | 1 h 30 min | –         | –          | –          |
+| R3                     | 20 min     | 11 min     | –          | –         | –          | –          |
+| R5, attempt 4          | 1 h 27 min | 47 min     | 32 min     | 26 min    | 2 h 02 min | 1 h 06 min |
+
+### Usage
+
+Tokens from the providers' local session records of each run's own threads, including sub-agents. Cache reads
+dominate. For Claude, "not cached" is input plus cache writes. Claude and Codex count differently, so the
+providers cannot be compared.
+
+| Run                          | Not cached input | Cache reads | Output |
+| ---------------------------- | ---------------: | ----------: | -----: |
+| R1 run                       |           4.45 M |      72.3 M | 0.38 M |
+| R1 `iterate`                 |           0.86 M |      11.7 M | 0.07 M |
+| R1 `merge-gate`              |           1.10 M |      18.5 M | 0.07 M |
+| R2 first run                 |           1.88 M |      61.2 M | 0.16 M |
+| R2 repeat, attempt 1 (`low`) |           0.63 M |      15.2 M | 0.04 M |
+| R2 repeat, attempt 2         |           2.29 M |      61.1 M | 0.14 M |
+| R2 `iterate`                 |           0.68 M |      19.0 M | 0.04 M |
+| R2 `merge-gate`              |           0.18 M |       5.1 M | 0.01 M |
+| R3 run                       |           2.56 M |      40.3 M | 0.21 M |
+| R3 `merge-gate`              |           0.79 M |      11.3 M | 0.04 M |
+| R4, three attempts           |           1.26 M |      31.7 M | 0.09 M |
+| R5, attempts 1 to 3          |           2.43 M |      62.5 M | 0.16 M |
+| R5, attempt 4                |           4.84 M |     231.9 M | 0.46 M |
+
+### Open findings
+
+The maintainer decided to fix these separately later. The fixes are made; none is proven in a new
+acceptance run yet. The fifth finding appeared while merging pull requests [#1138] and [#1140].
+
+1. A gate call without its `checkout` field is refused and final, so the package is lost. The entry gate
+   section does not name the field. **Fix:** the section names `checkout`, and a gate call refused as
+   `INVALID_INPUT` may be corrected and repeated once.
+2. A scored decision in the wrong plan section ("Assumptions" instead of "Assumptions and open points") passes
+   the plan check and the reviews and is refused only at implementation. **Fix:** planning reads its
+   decision block with `decision-extract` before it finishes and corrects it, and `package-plan-record`
+   refuses an unreadable block (`decision-block-invalid`).
+3. A plan status line outside the header area is accepted. **Fix:** `plan-lint` returns `unclear` with
+   `outside-header` for a status line behind the first heading of level 2 or deeper.
+4. A wait ended from outside, for example by settling the thread, is noticed only after its recorded limit
+   plus the waiter's limit: about two hours or more. **Fix:** the waiter also ends when a wait that it saw
+   as current runs out, its limit is 60 minutes for both stages, and the observer continues a settled or
+   archived package thread with one fixed message. The recognition rests on the
+   [trial of 2027-01-02](#2027-01-02-trial-ending-a-wait-from-outside); it is proven for Codex and Claude
+   and open for any other provider.
+5. `forge-squash-merge` was called with the title plus ` (#N)` and refused with `forge-policy` without a
+   cause. **Fix:** the texts name the exact title for that operation, and the refusal carries
+   `cause: "subject-differs-from-title"` on GitHub and Gitea.
+
+Seen once, with no decision: the delegated gate worker that ended early (repeat of R2).
+
+[#1138]: https://github.com/sebastian-software/effective-flow/pull/1138
+
+### Limits of the whole-flow runs
+
+Not reached:
+
+- a missed overlap with rework;
+- the security stop while a package is being implemented and a pull request is open;
+- a restart with two open package threads;
+- the takeover by a new observer;
+- three hours of R5 without an intervention.
+
+There was one run per case. That shows that something is possible, not how often it works.
+
+## 2027-01-02 trial: ending a wait from outside
+
+A short trial on T3 Code with one throwaway Codex thread and one throwaway Claude thread, each with a
+running background command. Each thread was settled, and archiving was tried once on each. The models were
+`gpt-6.1-terra` and `claude-sonnet-5-6`; the host version was not recorded. It answers
+[settling or archiving on Claude](#outstanding), which was open before.
+
+| Step                    | Codex                                                                         | Claude                                                                               |
+| ----------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Settle                  | Ends the running command at once; `settledAt` set, no running turn            | Refused while an awaited command runs; works after the turn and command were stopped |
+| Archive                 | Ends the command                                                              | Ends the command                                                                     |
+| Stop, then settle       | not needed                                                                    | The thread then looks like a settled Codex thread                                    |
+| Message to settled      | Starts a new turn and clears the settled state                                | Starts a new turn and clears the settled state                                       |
+| Message to archived     | Refused (`thread_not_sendable`); works after `t3_thread_organize` `unarchive` | The same                                                                             |
+| What the woken one sees | "Unknown process id", no exit code                                            | Task status `stopped`, no exit code, partial output only                             |
+
+- A settled thread has no `pendingBackgroundTasks` left.
+- `settledAt` appears in `t3_thread_read` and `t3_thread_list`. `archivedAt` appears only in
+  `t3_thread_list` with `archived: true`; `t3_thread_read` shows only `archived: true`. Read `archivedAt`
+  before unarchiving.
+
+The observer therefore treats a wait as ended from outside when the ledger is open with a current wait,
+the thread was settled or archived after the wait began, no turn runs and `pendingBackgroundTasks` is
+empty. It sends one fixed neutral message per wait and starts a new waiter
+([`concept-run-thread-wait`](../../src/shared/concept-run-thread-wait.md#a-wait-ended-from-outside)).
+
+Settling as a wish to stop cannot be told from tidying up, so the run continues the thread. Whoever wants
+to end a run stops it in the observer's thread.

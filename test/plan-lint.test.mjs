@@ -4,6 +4,8 @@ import { spawnSync } from 'node:child_process';
 import nodeFs, {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -179,6 +181,47 @@ test('a status line duplicated in the same language is unclear/duplicate', () =>
   );
   assert.equal(result.status, 'unclear');
   assert.equal(result.statusReason, 'duplicate');
+});
+
+// Invariant: the plan status counts only in the header, before the first heading of level 2 or
+// deeper; a single line behind it leaves the status unclear and is never read as open or completed.
+test('a single status line behind a level-2 or level-3 heading is unclear/outside-header', () => {
+  const line = '**Plan status:** Not implemented';
+  for (const heading of ['## Requirement', '### Requirement']) {
+    const result = classifyPlanText(`# Plan\n\n${heading}\n\n${line}\n`);
+    assert.equal(result.status, 'unclear', heading);
+    assert.equal(result.statusReason, 'outside-header', heading);
+  }
+  const header = `# Plan\n\n**Source:** effective-flow plan\n${line}\n**Issue:** #42\n`;
+  assert.equal(classifyPlanText(`${header}\n## Requirement\n`).status, 'open');
+  assert.equal(
+    classifyPlanText(`${header}\n## Requirement\n\n${line}\n`).statusReason,
+    'duplicate',
+  );
+  const fenced = `${header}\n## Requirement\n\n\`\`\`markdown\n${line}\n\`\`\`\n`;
+  assert.equal(classifyPlanText(fenced).status, 'open');
+});
+
+// Invariant: the header rule makes no plan of this repository unclear.
+test('no plan of this repository has its status line outside the header', () => {
+  const cwd = fileURLToPath(new URL('..', import.meta.url));
+  const files = ['docs/plan', 'docs/plan/archive'].flatMap((directory) =>
+    readdirSync(join(cwd, directory))
+      .filter((name) => name.endsWith('.md'))
+      .map((name) => `${directory}/${name}`),
+  );
+  const outside = lintPlans({ cwd, planDir: 'docs/plan', files }).files.filter(
+    (file) => file.statusReason === 'outside-header',
+  );
+  assert.deepEqual(outside, []);
+});
+
+// Invariant: the fragments that describe the status rule and the lint result name the reason.
+test('the plan status and plan-lint fragments name outside-header', () => {
+  for (const fragment of ['plan-status', 'plan-lint']) {
+    const text = readFileSync(new URL(`../src/shared/${fragment}.md`, import.meta.url), 'utf8');
+    assert.match(text, /`outside-header`/, fragment);
+  }
 });
 
 test('status lines in both languages are unclear/duplicate and mixed', () => {

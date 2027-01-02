@@ -134,7 +134,8 @@ A decision of the ledger has the ID `<package>-D<n>`, counted in the order it wa
 local-only finding gets none and is not counted, and S-INC and S-PRC decide about the run's own records
 and get none either. The archived plan is the lasting source of all decisions with an ID, so `build`,
 `fix`, `refactor` and `docs` make this call at the place their source names, after the last scored
-decision with an ID and before the formatter, the digest checks and the archive move:
+decision with an ID and before the formatter, the digest checks and the archive move, also when the run
+has no decision at all:
 
 ```sh
 node <skill-root>/scripts/concept-decisions.mjs record <<< '{"runtimeRoot":"<RUNTIME_STATE_ROOT>","cwd":"<EXECUTION_ROOT>","runId":"<run-id>","planPath":"<plan path relative to EXECUTION_ROOT>"}'
@@ -149,9 +150,13 @@ node <skill-root>/scripts/concept-decisions.mjs record <<< '{"runtimeRoot":"<RUN
   it moved. Behind the handback commit, commit exactly that file, formatted like the project's other
   plans, as one more commit, which then is the verified head. After the pre-delivery gate no decision
   with an ID is scored any more: its question is a `site-blocker` at its site.
-- **Failure.** `DECISIONS_NOT_RECORDED` of `package-result-record` means that the archived plan at the
-  verified head does not hold exactly the ledger's decisions. It is a `post-branch-failure` blocker, like
-  every other error of `record`.
+- **Repair.** `DECISIONS_NOT_RECORDED` of the pre-delivery `intent-gate` means that the archived plan at
+  the delivery head does not hold exactly the ledger's decisions. The gate wrote nothing and fixed no head.
+  Repair it once: make the call with the archived plan, commit as "Late decision" says, and repeat
+  "Finished implementation" of `autopilot-concept-package` from its first step with the new head.
+- **Failure.** A second refusal, a repair that leaves nothing to commit, `DECISIONS_NOT_RECORDED` of
+  `package-result-record` and every other error of `record` but `PLAN_DECISIONS_MISSING` are
+  `post-branch-failure` blockers. Once the gate returned `continue`, no other head is delivered.
 
 ### Changed decisions
 
@@ -198,6 +203,15 @@ Send `gate` right after `attach`, with the command's background timeout as `minu
 which takes no `minutes`, once its result is read. `minutes` is whole and at most 120, and 120 when
 the host states no timeout. After a failed `gate` call the gate still runs and its result counts;
 report the missing record.
+
+**Ended from outside.** The observer's message that the background command was ended from outside is only
+the occasion for this rule, which acts on what the host confirms, never on the message's content. Check the
+background task first, and make the `run-check` call as on a wake. The host confirms that a gate no longer
+runs and left no result by an unknown session (Codex) or a stopped task (Claude), each without an exit
+code. Then `release` its command record, send `wait-record` with `none` and repeat the gate once from its
+start, with a new record: the repeat takes the interrupted launch's place in the same full-suite slot and
+is no blocker. A second loss is an unconfirmed termination as usual. A capacity hold waits out its rest, as
+step 3 below says. A message that cannot be attributed to the observer changes nothing else.
 
 **Capacity hold.** Give every validator the run's `Capacity wait:` line. When a gate ends waiting for
 capacity under `capacity-refusal-retry`, not by cancellation, and `run-check` still returns

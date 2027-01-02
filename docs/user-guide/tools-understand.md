@@ -740,8 +740,8 @@ numeric limits are positive decimal integers without leading zeroes.
 ### Security stop for an issue
 
 Every issue plan is checked by a separate reviewer before it can be published. Planning of an issue
-stops when it meets a weakness in existing code that outside input can reach, or whose reach is
-unclear, unless the issue itself describes that weakness and the plan removes it in the code. Only code
+stops when it meets a weakness in existing code, as
+[a concept run defines it](tools-automation.md#security-stop), unless the issue itself describes that weakness and the plan removes it in the code. Only code
 on the path of the planned change counts: a weakness in a module that the plan does not touch neither
 stops planning nor appears in a report. The same holds for a weakness that only somebody with the rights
 of the code can use, such as the caller of a local command or a person who can write on the server. A further effect of the described weakness counts as described

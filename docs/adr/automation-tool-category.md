@@ -278,6 +278,16 @@ scope. The mechanics are in
 [`autopilot-concept-local`](../../src/shared/autopilot-concept-local.md), which only a local run loads;
 the record side is in the [concept run record](concept-run-record.md).
 
+### Amendment 2027-01-01: what counts as a weakness
+
+One wrong classification ended whole concept runs: reports named defects that gave nobody anything they
+did not already have. A weakness in existing code now stops planning, of a concept package and of a single
+issue alike, only when its report names the attacker, the way in and the gain beyond the rights the attacker
+already has, and only on the path of the planned change. An unclear reach still stops, and the stop stays
+final. The recipient of a report never weighs it; it only asks once for a missing part. In a concept run
+any other defect stays as a note, and a weakness beside the path goes into a local report. The definition is
+[`existing-weakness-definition`](../../src/shared/existing-weakness-definition.md).
+
 ## Consequences
 
 - The earlier decisions keep their rules for every tool outside the category. Each one carries

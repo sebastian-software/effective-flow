@@ -1599,8 +1599,9 @@ repairs, any conflict resolution and its pushed merge commit, any bot trigger Ph
 the delegated `{{SKILL:iterate}}` rounds of the earlier phases have already happened, and the run
 ends by reporting whether the pull request is merge-ready and what a merge run would still need.
 
-For the qualified route, run `forge-squash-merge` then `forge-squash-verify` under "Qualified forge
-squash". Retain both results for Phase 6, including a failure before a claim. Only a verified
+For the qualified route, run `forge-squash-merge`, whose `mergeSubject` is the title condition 9
+checked, verbatim with nothing added and nothing removed, then `forge-squash-verify` under "Qualified
+forge squash". Retain both results for Phase 6, including a failure before a claim. Only a verified
 outcome continues to Phase 5.5. Any other outcome ends at Phase 6, with no fallthrough or duplicate
 request. Report a definitive policy refusal as policy, even when the verifier reports no delivery.
 

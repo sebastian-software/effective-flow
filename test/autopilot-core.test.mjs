@@ -86,6 +86,7 @@ import {
   planningClaimKey,
   planningClaimRelease,
 } from '../src/scripts/effective-flow-state-planning-claim-core.mjs';
+import { executeOperation as conceptDecisions } from '../src/scripts/concept-decisions-core.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
 import * as packageRun from './support/concept-run-fixtures.mjs';
 
@@ -4840,6 +4841,25 @@ test('intent-gate stops an unapproved plan through the real verify', async (t) =
   assert.match(stopped.data.line, /^Intent approval: absent /);
 });
 
+// Invariant: a gate call refused for its fields writes nothing, so the corrected call is accepted.
+test('intent-gate without checkout writes nothing and accepts the corrected call', async (t) => {
+  const root = repository(t);
+  git(root, 'remote', 'add', 'origin', `https://${REPOSITORY}.git`);
+  mkdirSync(join(root, 'docs/plan'), { recursive: true });
+  const planPath = 'docs/plan/2026-12-08-real.md';
+  writeFileSync(join(root, planPath), '# Real\n\n**Plan status:** Not implemented\n');
+  const runId = await init(root, {
+    source: { kind: 'plan', planPath, planSha256: SHA, repository: REPOSITORY },
+  });
+  const target = join(root, AUTOPILOT_DIR, runId, 'run.json');
+  const before = readFileSync(target, 'utf8');
+  const refused = await op('intent-gate', { cwd: root, runId, gate: 'entry' });
+  assert.equal(refused.error?.code, 'INVALID_INPUT', JSON.stringify(refused));
+  assert.equal(readFileSync(target, 'utf8'), before);
+  const corrected = await op('intent-gate', { cwd: root, runId, gate: 'entry', checkout: root });
+  assert.equal(corrected.ok, true, JSON.stringify(corrected));
+});
+
 // Invariant: a gated run renders its appendix for delivery only after the entry approval: without
 // a blocker and without `intentApproval` it is withheld, while a blocker path still renders.
 test('pr-appendix withholds a gated delivery appendix before the entry approval', async (t) => {
@@ -6142,12 +6162,18 @@ const entryGate = (root, runId, extra = {}, options = {}) =>
     deps(options),
   );
 
-// Archives the plan in a delivery commit, optionally with changed content.
-function deliveryCommit(root, text) {
+// Archives the plan with its decision record in a delivery commit, optionally with changed content.
+async function deliveryCommit(root, runId, text) {
   git(root, 'checkout', '-q', '-b', `concept-delivery-${(branches += 1)}`);
   mkdirSync(join(root, 'docs/plan/archive'), { recursive: true });
   git(root, 'mv', PACKAGE_PLAN, PACKAGE_ARCHIVE);
   if (text !== undefined) writeFileSync(join(root, PACKAGE_ARCHIVE), text);
+  const recorded = await conceptDecisions(
+    'record',
+    { runtimeRoot: root, cwd: root, runId, planPath: PACKAGE_ARCHIVE },
+    { runner: createProcessRunner() },
+  );
+  assert.equal(recorded.ok, true, JSON.stringify(recorded));
   commitAll(root, 'deliver');
   return git(root, 'rev-parse', 'HEAD');
 }
@@ -6200,7 +6226,7 @@ test('a concept run passes both gates and delivery on a real observer approval',
   });
 
   keep(await op('plan-reviewed', { cwd: root, runId, sourceRoot: root }));
-  const headOid = deliveryCommit(root);
+  const headOid = await deliveryCommit(root, runId);
   keep(await op('delivery-record', { cwd: root, runId, archivePath: PACKAGE_ARCHIVE }));
   const rendered = keep(await op('pr-appendix', { cwd: root, runId }));
   assert.equal(rendered.status, 'rendered', JSON.stringify(rendered));
@@ -6465,7 +6491,7 @@ test('person and observer decisions are refused in the other kind of run', async
 test('a concept run closed between the gates stops as intent-not-approved', async (t) => {
   const { root, runId } = await conceptRun(t);
   assert.equal((await entryGate(root, runId)).data.result, 'continue');
-  const head = deliveryCommit(root);
+  const head = await deliveryCommit(root, runId);
   setConceptRunStatus(root, 'closed');
   const stopped = await preDeliveryGate(root, runId, head);
   assert.equal(stopped.data?.blocker, 'intent-not-approved', JSON.stringify(stopped));
@@ -6479,14 +6505,27 @@ test('a concept run closed between the gates stops as intent-not-approved', asyn
 test('a changed view is a material change and only the entry gate compares the whole file', async (t) => {
   const changed = await conceptRun(t);
   assert.equal((await entryGate(changed.root, changed.runId)).data.result, 'continue');
-  const head = deliveryCommit(changed.root, packagePlanText({ view: '**Intent:** Ship more.' }));
+  const head = await deliveryCommit(
+    changed.root,
+    changed.runId,
+    packagePlanText({ view: '**Intent:** Ship more.' }),
+  );
   const stopped = await preDeliveryGate(changed.root, changed.runId, head);
   assert.equal(stopped.data?.blocker, 'material-change', JSON.stringify(stopped));
   assert.equal(stopped.data.approvalState, 'stale');
 
   const completed = await conceptRun(t);
   assert.equal((await entryGate(completed.root, completed.runId)).data.result, 'continue');
-  const next = deliveryCommit(completed.root, packagePlanText({ body: 'Done.' }));
+  const next = await deliveryCommit(
+    completed.root,
+    completed.runId,
+    packagePlanText({ body: 'Done.' }),
+  );
+  await op('delivery-record', {
+    cwd: completed.root,
+    runId: completed.runId,
+    archivePath: PACKAGE_ARCHIVE,
+  });
   const passed = await preDeliveryGate(completed.root, completed.runId, next);
   assert.equal(passed.data?.result, 'continue', JSON.stringify(passed));
 
@@ -6505,7 +6544,7 @@ test('a re-approved changed view still stops pre-delivery as a material change',
   assert.equal(entry.result, 'continue', JSON.stringify(entry));
   writeFileSync(join(root, PACKAGE_PLAN), packagePlanText({ view: '**Intent:** Ship more.' }));
   await observerApprove(root);
-  const head = deliveryCommit(root);
+  const head = await deliveryCommit(root, runId);
   const stopped = await preDeliveryGate(root, runId, head);
   assert.equal(stopped.data?.blocker, 'material-change', JSON.stringify(stopped));
   assert.equal(stopped.data.approvalState, 'approved');
@@ -7071,6 +7110,45 @@ test('package-plan-record records a plan with well-formed requirement deltas', a
   await world.ok(recordPlan(world, thread, plan));
 });
 
+// Invariant: a plan whose scored decision block cannot be read is never recorded as planned, with
+// the reader's own message; a readable block and no block are recorded.
+test('package-plan-record refuses an unreadable decision block and records the others', async (t) => {
+  const world = await openPackageRun(t);
+  const thread = await world.startThread(1);
+  const block = blockOf([
+    decision([
+      ['A', 9],
+      ['B', 4],
+    ]),
+  ]);
+  const withBlock = (heading, body) =>
+    packageRun.planText({ extra: [heading, '', '### Decided by score', '', body, ''] });
+  const heading = '## Assumptions and open points';
+  const refused = {
+    misplaced: withBlock('## Assumptions', block),
+    malformed: withBlock(heading, block.replace('```json', '```')),
+  };
+  const target = join(world.repo, AUTOPILOT_DIR, thread.runId, 'run.json');
+  for (const [label, text] of Object.entries(refused)) {
+    let reason;
+    assert.throws(
+      () => extractDecisions(text),
+      (error) => Boolean((reason = error.message)),
+    );
+    const plan = world.writePlan(thread, { text });
+    const before = readFileSync(target, 'utf8');
+    const result = await recordPlan(world, thread, plan);
+    assert.equal(result.error?.code, 'PLAN_REFUSED', `${label}: ${JSON.stringify(result)}`);
+    assert.equal(result.error.details.blocker, 'decision-block-invalid', label);
+    assert.ok(JSON.stringify(result.error).includes(JSON.stringify(reason).slice(1, -1)), label);
+    assert.equal(readFileSync(target, 'utf8'), before, label);
+  }
+  for (const text of [withBlock(heading, block), packageRun.planText()]) {
+    await world.ok(recordPlan(world, thread, world.writePlan(thread, { text })));
+    assert.ok(world.ledger(thread.runId).packagePlan);
+  }
+});
+
 test('a concept-package source closes only with its two outcomes and without a number', async (t) => {
   const world = await openPackageRun(t);
   const thread = await world.startThread(1);
@@ -7345,18 +7423,68 @@ test('package-result-record needs the gate, the archived plan and the verified h
 const recordDecision = (world, runId, record) =>
   world.ok(world.autopilot('decision-record', { cwd: world.repo, runId, record }));
 
-// Invariant: a package is finished only with every decision that has an ID in its archived plan.
-test('package-result-record refuses an archived plan without exactly the decisions of the ledger', async (t) => {
-  const { world, thread } = await implementing(t);
-  await recordDecision(world, thread.runId, clearDecision());
-  const bare = await world.deliverImplementation(thread, undefined, { record: false });
-  const refused = await world.recordResult(bare);
-  assert.equal(refused.error?.code, 'DECISIONS_NOT_RECORDED', JSON.stringify(refused));
-  assert.deepEqual(refused.error.details, {
-    archivePath: bare.archivePath,
-    reason: 'record-missing',
-  });
-  assert.equal(world.ledger(thread.runId).packageResult, undefined);
+// Invariant: a missing or wrong decision record is refused before the pre-delivery gate fixes a head,
+// without a trace in the ledger, so one more commit of the archived plan still delivers the package.
+// Once the gate continued, no other head passes.
+test('the pre-delivery gate refuses an unrecorded decision before it fixes the head', async (t) => {
+  const cases = [
+    { label: 'no decision', before: 0, after: 0, details: { reason: 'record-missing' } },
+    { label: 'record missing', before: 1, after: 0, details: { reason: 'record-missing' } },
+    {
+      label: 'record outdated',
+      record: true,
+      before: 1,
+      after: 1,
+      details: { reason: 'different', missing: ['1-D2'], unexpected: [], different: [] },
+    },
+  ];
+  for (const { label, record = false, before, after, details } of cases) {
+    const { world, thread } = await implementing(t);
+    const { checkout, runId } = thread;
+    for (let count = 0; count < before; count += 1) {
+      await recordDecision(world, runId, clearDecision());
+    }
+    const bare = await world.archiveImplementation(thread, undefined, { record });
+    for (let count = 0; count < after; count += 1) {
+      await recordDecision(world, runId, clearDecision());
+    }
+    const stored = JSON.stringify(world.ledger(runId));
+    const refused = await world.preDeliveryGate(bare);
+    assert.equal(
+      refused.error?.code,
+      'DECISIONS_NOT_RECORDED',
+      `${label}: ${refused.data?.result}`,
+    );
+    assert.deepEqual(refused.error.details, { archivePath: bare.archivePath, ...details }, label);
+    assert.equal(JSON.stringify(world.ledger(runId)), stored, label);
+
+    await world.ok(world.recordDecisions(thread, bare.archivePath));
+    git(checkout, 'commit', '-q', '-m', 'record decisions', '--', bare.archivePath);
+    const repaired = { ...bare, headOid: git(checkout, 'rev-parse', 'HEAD') };
+    assert.equal((await world.ok(world.preDeliveryGate(repaired))).result, 'continue', label);
+    const other = await world.preDeliveryGate(bare);
+    assert.equal(other.error?.code, 'INVALID_STATE', label);
+    assert.equal(
+      (await world.recordResult(bare)).error?.code,
+      'HEAD_NOT_VERIFIED',
+      `${label}: the refused head stays undelivered`,
+    );
+    await world.ok(world.recordResult(repaired));
+    await world.ok(world.close(runId, 'package-implemented'));
+  }
+});
+
+// Invariant: the gate reads the decision record from the archived plan, so without a recorded archive
+// path it fixes no head.
+test('the pre-delivery gate of a concept run needs the archived plan of delivery-record', async (t) => {
+  const { root, runId } = await conceptRun(t);
+  assert.equal((await entryGate(root, runId)).data.result, 'continue');
+  const head = await deliveryCommit(root, runId);
+  const early = await preDeliveryGate(root, runId, head);
+  assert.equal(early.error?.code, 'INVALID_STATE', JSON.stringify(early));
+  assert.equal(ledger(root, runId).intentGate, undefined);
+  await op('delivery-record', { cwd: root, runId, archivePath: PACKAGE_ARCHIVE });
+  assert.equal((await preDeliveryGate(root, runId, head)).data?.result, 'continue');
 });
 
 // Invariant: a finished package never misses a later decision: it takes the result back, and only

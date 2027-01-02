@@ -11,7 +11,7 @@ loop, poll an output file or a log, or replace a missing supported wait with a b
 | Capacity backoff             | Any position admitted by the site   | Any                                                       | One foreground wait under "Foreground waits", only within the existing retry budget.                                                                                                                 |
 | Post-merge issue observation | Any position admitted by the site   | Any                                                       | Use the bounded foreground grace period in `issue-post-merge-observation`.                                                                                                                           |
 | Long command                 | Top level                           | T3 Code, Claude driver                                    | Start a host background command and await its task with `t3_background_wait`.                                                                                                                        |
-| Long command                 | Top level                           | T3 Code, Codex driver                                     | Start a background command as "Codex under T3 Code" says and end the turn. T3 resumes the run when it exits.                                                                                         |
+| Long command                 | Top level                           | T3 Code, Codex driver                                     | Start a background command, make its exit check and end the turn, as "Codex under T3 Code" says. T3 resumes the run when it exits.                                                                   |
 | Long command                 | Top level                           | Native Claude Code                                        | Start a background Bash command and end the turn. Its completion notification wakes the run.                                                                                                         |
 | Long command                 | Top level                           | Native Codex or a host without a verified completion wait | Leave it unstarted and hand back to the user as not run.                                                                                                                                             |
 | Long command                 | Delegated orchestrator              | Any                                                       | Leave it unstarted. Hand it up only at a site admitted by `deferred-gate-continuation`; otherwise report it as not run.                                                                              |
@@ -29,10 +29,30 @@ loop, poll an output file or a log, or replace a missing supported wait with a b
 form. In a foreground wait, and in every leaf or delegated orchestrator, continuing the same session
 after its yield is the same foreground call. The background command is an ordinary `exec_command` call with a short
 `yield_time_ms`: when it returns a session ID while the command still runs, that session is the
-background command. There is no separate tool and no `t3_background_wait`. End the turn without
-polling the session through `write_stdin`. The host sets no time limit on that session and the call
-takes none, so every rule that asks for a background timeout is met without one and never leaves the
-command unstarted; the command's own limit, such as a runner's `--timeout`, still applies.
+background command. There is no separate tool and no `t3_background_wait`. The host sets no time limit
+on that session and the call takes none, so every rule that asks for a background timeout is met without
+one and never leaves the command unstarted; the command's own limit, such as a runner's `--timeout`,
+still applies.
+
+**Exit check on Codex.** T3 wakes the thread only for a command that ends after the turn that started it.
+One that ends earlier wakes nobody, so every wait in this form (a gate, a thread waiter, a capacity hold,
+a pull-request wake) needs this check:
+
+1. Finish everything else of the turn first: the record calls of the command, further launches and any
+   longer text. Until the check is made, never report the command as running.
+2. As the last tool calls of the turn make one `write_stdin` call with empty `chars` for each session
+   started in this turn, a gate last: `yield_time_ms: 30000` for one session, `5000` each for several. It
+   returns early when the command ends.
+3. An exit code, here or already from `exec_command`, means finished: go on in this turn with that code and
+   the output, as after a wake. Before the turn then ends, check what still runs again.
+4. A session that still runs is the background command: end the turn at once with one short sentence,
+   without a further check.
+5. An unknown session proves no result: a thread waiter gets a new one, a gate is an unconfirmed
+   termination, a pull-request wake is a lost one, and a capacity hold waits out its rest in the same form.
+
+A command that ends between its check and the end of the turn still wakes nobody. The check cannot close
+that gap: a few seconds, and up to 5 more for each session checked after it. So when a later turn starts for
+any reason, first check each session whose result was never read once with `5000`; steps 3 and 5 apply.
 
 State a background timeout above the command's own duration with every background command: Claude
 Code otherwise ends it after 30 minutes.

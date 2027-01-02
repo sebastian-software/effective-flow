@@ -132,13 +132,12 @@ test('the waiter and the hold name a background timeout above their duration', (
     waiting,
     /State a background timeout above the command's own duration with every background command/,
   );
-  const waiter =
-    /`limitMinutes` is (\d+) for a planning thread and (\d+) for an implementation thread\. State a background timeout five minutes above it, (\d+) or (\d+) minutes/.exec(
-      threadWait,
-    );
-  assert.ok(waiter, 'waiter limits and timeouts');
-  const [, planning, implementing, planningTimeout, implementingTimeout] = waiter.map(Number);
-  assert.ok(planningTimeout > planning && implementingTimeout > implementing);
+  assert.match(threadWait, /"limitMinutes":60\}/);
+  assert.match(
+    threadWait,
+    /`limitMinutes` is 60 for both stages\b.{0,120}?background timeout\b[^.]{0,60}?\b65 minutes/,
+  );
+  assert.doesNotMatch(threadWait, /\b(110|115)\b/);
   const hold = /start one background `sleep (\d+)` .*?background timeout of (\d+) minutes/.exec(
     concept,
   );
@@ -162,10 +161,11 @@ test('the thread waiter reads every result and stops only its own task', () => {
   for (const result of ['run-closed', 'resolved', 'closed', 'invalid', 'not-started', 'limit']) {
     assert.match(threadWait, new RegExp(`\\| \`${result}\` \\|`), result);
   }
-  assert.match(
-    threadWait,
-    /`wait` with `overdue: false`: a new waiter\. Otherwise "Reading the thread"/,
-  );
+  // A current wait alone no longer earns a new waiter: the thread may have been ended from outside.
+  const [limitRow] = /\| `limit` \|[^|]*\|[^|]*\|/.exec(threadWait);
+  assert.match(limitRow, /`overdue: false`/);
+  assert.match(limitRow, /ended from outside/);
+  assert.match(limitRow, /new waiter/);
   assert.match(
     threadWait,
     /Stop a waiter that is no longer needed by its own task handle, never by a label/,
@@ -174,6 +174,37 @@ test('the thread waiter reads every result and stops only its own task', () => {
     threadWait,
     /Tidy a thread only when its ledger is closed and its last turn has ended/,
   );
+});
+
+// Invariant: only a thread that was demonstrably settled or archived during its wait, with nothing left
+// running, is continued, so no running check is doubled, and no wait gets a second message.
+test('a wait ended from outside is recognised narrowly and continued with one message', () => {
+  for (const meaning of [
+    /[Aa]t every `limit`/,
+    /restarted/,
+    /ledger is open/,
+    /current wait/,
+    /settled or archived after the wait began/,
+    /no turn runs/,
+    /`pendingBackgroundTasks` is empty/,
+    /exception to\b.{0,40}"Reading the thread"/,
+    /`t3_thread_send`/,
+    /fixed (text|message)/,
+    /never (gets )?a second message/,
+    /thread's own messages/,
+    /cannot be read\b.{0,60}\b(sends|send) nothing/,
+    /`unarchive`.{0,40}\bfirst\b/,
+    /new waiter[^.]{0,40}in every case/,
+  ]) {
+    assert.match(threadWait, meaning);
+  }
+  // The observer's ban on messages keeps this one exception and no other.
+  const ban = /Never argue with a thread or send it a message.{0,250}/.exec(
+    flatSource('shared/autopilot-concept-run.md'),
+  );
+  assert.ok(ban, 'the ban on messages');
+  assert.match(ban[0], /\b(except|exception)\b/);
+  assert.match(ban[0], /ended from outside/);
 });
 
 // Invariant: a resolved or closed run has nothing left to collect, and `package-collect` would refuse.
@@ -212,6 +243,40 @@ test('Codex under T3 Code starts a background command without a timeout', () => 
   ]) {
     assert.match(codex, meaning);
   }
+});
+
+// Invariant: T3 wakes a Codex thread only for a command that outlives its turn, so an earlier end is
+// noticed in that turn with its real exit code, in every wait of this form, and by one check, no loop.
+test('Codex under T3 Code checks once whether the command ended before the turn', () => {
+  const start = waiting.indexOf('**Exit check on Codex.**');
+  assert.notEqual(start, -1);
+  const check = waiting.slice(start, waiting.indexOf('State a background timeout', start));
+  for (const meaning of [
+    /wakes the thread only for a command that ends after the turn that started it/,
+    /\(a gate, a thread waiter, a capacity hold, a pull-request wake\)/,
+    /As the last tool calls of the turn make one `write_stdin` call with empty `chars` for each session/,
+    /An exit code[^.]*means finished: go on in this turn with that code/,
+    /end the turn at once with one short sentence, without a further check/,
+    /An unknown session proves no result/,
+    /when a later turn starts for any reason, first check each session whose result was never read/,
+    /ends between its check and the end of the turn still wakes nobody/,
+  ]) {
+    assert.match(check, meaning);
+  }
+  assert.doesNotMatch(waiting, /without polling the session/);
+  assert.match(
+    flatSource('shared/top-level-gate-run.md'),
+    /make it after `attach` and the wait record\. A command that ended before the turn did goes to "Result" with its real exit code/,
+  );
+  // A gate that ended in the remaining gap leaves an active record; no other wake may keep it suspended.
+  assert.match(
+    flatSource('shared/top-level-gate-run.md'),
+    /leave the workflow suspended\. On Codex under T3 Code this holds only after the later-turn check of `waiting` "Exit check on Codex"[^.]*an exit code there is the task completion/,
+  );
+  assert.match(
+    flatSource('shared/autopilot-concept-restart.md'),
+    /for a gate after the check of `top-level-gate-run` "Wake disambiguation"/,
+  );
 });
 
 // Invariant: an observer never closes a Codex thread as lost while its suite still runs.

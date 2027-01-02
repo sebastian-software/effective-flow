@@ -82,12 +82,10 @@ export function githubForgeAdapter(input, deps, origin) {
     // A behind head by itself does not prove strict branch policy. The direct merge endpoint
     // enforces the actual branch rules.
     async admit(latest, subject) {
-      if (
-        latest.draft !== false ||
-        latest.title !== subject ||
-        !MERGE_STATES.includes(latest.mergeState)
-      )
+      if (latest.draft !== false || !MERGE_STATES.includes(latest.mergeState))
         return { blocked: { mergeState: latest.mergeState ?? null } };
+      if (latest.title !== subject)
+        return { blocked: { mergeState: latest.mergeState, cause: 'subject-differs-from-title' } };
       return { pr: latest };
     },
     refusalContext: (latest) => ({ mergeState: latest.mergeState }),

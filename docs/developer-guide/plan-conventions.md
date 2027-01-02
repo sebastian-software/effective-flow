@@ -78,7 +78,8 @@ Every plan carries exactly one canonical status line in the header area:
 Accepted values are `Nicht umgesetzt`/`Umgesetzt` (German) or `Not implemented`/`Implemented`
 (English). When the status switches to completed, the plan language is preserved. Only this
 canonical status line counts as the status—other occurrences of the terms in running text or
-review findings are irrelevant.
+review findings are irrelevant. The header ends before the first heading of level 2 or deeper; a
+single status line behind it makes the status unclear (`outside-header`).
 
 The remaining canonical fields and sections use the complete mapping in
 [`terminology.md`](terminology.md#canonical-artifact-fields-must-match-exactly), including

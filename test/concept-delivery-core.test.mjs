@@ -41,12 +41,14 @@ import {
 import { main as cli } from '../src/scripts/concept-delivery.mjs';
 import { executeOperation as observer } from '../src/scripts/concept-run-approval-core.mjs';
 import {
+  approvalViewFromText,
   approvalDigest,
   executeOperation as approval,
   localApprovalRepositoryId,
 } from '../src/scripts/plan-approval-core.mjs';
 import { main as approvalCli } from '../src/scripts/plan-approval.mjs';
 import { createProcessRunner } from '../src/scripts/process-runner.mjs';
+import { executeOperation as tracker } from '../src/scripts/remote-tracker-core.mjs';
 import {
   checkForgeSquashIntegration,
   executeOperation as deltas,
@@ -2232,6 +2234,82 @@ test('the requirement check accepts an ordinary change and one of a decision rec
   assert.equal((await f.check({ mode: 'local' })).passed, true);
   assert.equal(f.git('for-each-ref'), refs);
   assert.equal(f.git('rev-parse', 'HEAD'), f.head);
+});
+
+// Invariant: a completion record in the follow-up plan changes neither its approval nor its delivery,
+// also when a correction pass replaces it, and it closes the plan out.
+test('a completion record keeps a follow-up plan approved and delivered and closes it out', async (t) => {
+  for (const heading of ['## Build completion', '## Workflow-Abschluss']) {
+    const f = await deliveredWorld(t);
+    const openPath = `${PLAN_DIR}/${FOLLOW_UP}`;
+    const read = (file) => readFileSync(join(f.root, file), 'utf8');
+    const item = { runtimeRoot: f.root, cwd: f.root, owner: 'run-1', item: '1-D1' };
+    const note = async (operation, paths) => {
+      const envelope = await decisions(operation, { ...item, paths }, { runner: realRunner });
+      const expected = operation === 'files-begin' ? 'ready' : 'recorded';
+      assert.equal(envelope.data?.result, expected, JSON.stringify(envelope));
+    };
+    const writeNoted = async (file, content) => {
+      await note('files-begin', [file]);
+      f.write(file, content);
+      await note('files-wrote', [file]);
+    };
+    const digestOf = (text) => approvalViewFromText(text, { kind: 'plan' }).digest;
+    const commitChecked = async (message) => {
+      f.git('add', '-A');
+      const check = await f.check();
+      assert.equal(check.passed, true, `${heading}: ${JSON.stringify(check)}`);
+      return f.commit(message);
+    };
+
+    await note('files-begin', [openPath, FOLLOW_UP_PATH]);
+    const plan = await f.offer(modify(THIRD, hashOf(CHANGED)));
+    await note('files-wrote', [openPath]);
+    assert.equal(plan.view.offer, 'ready', JSON.stringify(plan.view));
+    assert.equal((await plan.receipt()).ok, true);
+    assert.equal(digestOf(plan.text), plan.view.digest);
+
+    const record = `\n${heading}\n\n1-D1: Plain, now Marked. Written before the last review.\n`;
+    await writeNoted(openPath, `${plan.text}${record}`);
+    assert.equal(digestOf(read(openPath)), plan.view.digest, heading);
+    await f.apply(plan.file, plan.view.digest);
+    f.archive({ ...plan, text: read(openPath) });
+    await note('files-wrote', [openPath, FOLLOW_UP_PATH]);
+    assert.equal((await f.change(plan)).data?.result, 'written');
+    const appended = await f.appendFollowUp(plan);
+    assert.equal(appended.data?.status, 'appended', JSON.stringify(appended));
+    // The item's own correction pass, before the commit.
+    const own = read(FOLLOW_UP_PATH).replace('1-D1: Plain', '1-D1: plain');
+    await writeNoted(FOLLOW_UP_PATH, own);
+    await commitChecked('change a decision');
+    const cleaned = await decisions('files-clean', item, { runner: realRunner });
+    assert.equal(cleaned.data?.result, 'clean', JSON.stringify(cleaned));
+
+    // A correction after the commit starts from the plan as HEAD holds it.
+    const first = read(FOLLOW_UP_PATH);
+    const replaced = first.replace('before the last review.', 'before the last validation.');
+    assert.notEqual(replaced, first);
+    await writeNoted(FOLLOW_UP_PATH, replaced);
+    assert.equal(digestOf(read(FOLLOW_UP_PATH)), plan.view.digest, heading);
+    assert.equal((await f.appendFollowUp(plan)).data?.status, 'unchanged');
+    const corrected = await commitChecked('correct the change');
+
+    // The pull request's base is the pushed head the change started from.
+    f.git('update-ref', 'refs/remotes/origin/integration', f.head);
+    const reasons = async (headSha) => {
+      const envelope = await tracker(
+        'plan-closeout-check',
+        { cwd: f.root, planDir: PLAN_DIR, headSha, baseRef: 'integration', textTrusted: true },
+        { runner: realRunner, skipProbe: true },
+      );
+      assert.equal(envelope.ok, true, JSON.stringify(envelope.error));
+      return envelope.data.plans.find(({ path }) => path === FOLLOW_UP_PATH)?.reasons;
+    };
+    assert.deepEqual(await reasons(corrected), [], heading);
+    const without = replaced.slice(0, replaced.indexOf(`\n${heading}\n`));
+    f.write(FOLLOW_UP_PATH, without);
+    assert.deepEqual(await reasons(f.commit('without the record')), ['no-completion-record']);
+  }
 });
 
 test('the requirement check refuses every uncovered change of a requirement or of deltas', async (t) => {

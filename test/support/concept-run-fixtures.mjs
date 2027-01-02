@@ -505,9 +505,19 @@ export async function createWorld(
       { runtimeRoot: repo, cwd: checkout, runId, planPath: file },
       world.deps(),
     );
-  // Commits the change with the archived plan and passes both gates; returns the verified head. The
-  // plan gets its decision record unless `record` is false. `beforeArchive` works on the open plan.
-  world.deliverImplementation = async (thread, edit, { record = true, beforeArchive } = {}) => {
+  // The pre-delivery gate of a finished implementation at `headOid`.
+  world.preDeliveryGate = ({ runId, archivePath, headOid }) =>
+    world.autopilot('intent-gate', {
+      cwd: repo,
+      runId,
+      gate: 'pre-delivery',
+      file: archivePath,
+      deliveryHeadOid: headOid,
+    });
+  // Commits the change with the archived plan up to its delivery record; returns the new head, which no
+  // gate verified yet. The plan gets its decision record unless `record` is false. `beforeArchive` works
+  // on the open plan.
+  world.archiveImplementation = async (thread, edit, { record = true, beforeArchive } = {}) => {
     const { checkout, runId, planPath, number } = thread;
     const run = { cwd: repo, runId };
     await world.ok(world.autopilot('intent-gate', { ...run, gate: 'entry', checkout }));
@@ -522,9 +532,14 @@ export async function createWorld(
     git(checkout, 'commit', '-q', '-m', 'implement');
     const headOid = git(checkout, 'rev-parse', 'HEAD');
     await world.ok(world.autopilot('delivery-record', { ...run, archivePath }));
-    const gate = { ...run, gate: 'pre-delivery', file: archivePath, deliveryHeadOid: headOid };
-    await world.ok(world.autopilot('intent-gate', gate));
     return { ...thread, archivePath, headOid };
+  };
+  // The same with the passed pre-delivery gate; returns the verified head.
+  world.deliverImplementation = async (thread, edit, options) => {
+    const delivered = await world.archiveImplementation(thread, edit, options);
+    const gate = await world.ok(world.preDeliveryGate(delivered));
+    assert.equal(gate.result, 'continue', JSON.stringify(gate));
+    return delivered;
   };
   world.recordResult = ({ runId, branch, headOid }, overrides = {}) =>
     world.autopilot('package-result-record', {

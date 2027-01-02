@@ -787,6 +787,11 @@ const expectedPaths = {
   'src/shared/harness-branch-reuse.md': [...sharedScans],
   'src/shared/goal-completion.md': [...sharedScans, 'build-lib', 'execution-profile-rendering'],
   'src/shared/host-pr-watch.md': [...sharedScans, 'capture-contract'],
+  'src/shared/existing-weakness-definition.md': [
+    ...sharedScans,
+    'concept-package-planning-contract',
+    'issue-security-stop-contract',
+  ],
   'src/shared/existing-weakness-question.md': [
     ...sharedScans,
     'concept-package-planning-contract',

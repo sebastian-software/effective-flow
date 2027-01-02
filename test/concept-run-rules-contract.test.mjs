@@ -613,7 +613,13 @@ test('rule: the decision record is written before the plan is formatted, checked
     'with the archived plan as `planPath` once it moved',
     'as one more commit, which then is the verified head',
     'After the pre-delivery gate no decision with an ID is scored any more',
+    'also when the run has no decision at all',
+    '`DECISIONS_NOT_RECORDED` of the pre-delivery `intent-gate`',
+    'The gate wrote nothing and fixed no head',
+    'Repair it once: make the call with the archived plan',
+    'repeat "Finished implementation" of `autopilot-concept-package` from its first step with the new head',
     '`DECISIONS_NOT_RECORDED` of `package-result-record`',
+    'Once the gate returned `continue`, no other head is delivered',
     `${BOOKKEEPING_SITES.join(' and ')} decide about the run's own records and get none either`,
   );
   assert.ok(CONCEPT_DECISIONS_OPERATIONS.includes('record'));

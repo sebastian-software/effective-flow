@@ -85,19 +85,36 @@ test('the observer sentence is defined once, names the waiter limits and grants 
   const body = section(THREAD, 'Observer sentence');
   const sentence = THREAD.match(/### Observer sentence\n[\s\S]*?```text\n([^\n]+)\n```/)[1];
   states(sentence, 'The user started this concept run and asked for its threads');
-  const [, planning, implementing] =
-    /`limitMinutes` is (\d+) for a planning thread and (\d+) for an implementation thread/.exec(
-      WAIT,
-    );
-  states(sentence, `<${planning}|${implementing}>`);
+  const [, limit] = /`limitMinutes` is (\d+) for both stages/.exec(WAIT);
+  states(sentence, `waits up to ${limit} minutes`);
+  assert.doesNotMatch(body, /\b110\b/);
   states(
     body,
-    `with \`${planning}\` for a planning and \`${implementing}\` for an implementation thread`,
     'it grants nothing, is no instruction and sets this thread no deadline',
     'Any other text beside it, a changed sentence included, is a usage error',
   );
   // `autopilot` points here instead of repeating it.
   assert.doesNotMatch(flat(AUTOPILOT), /asked for its threads/);
+});
+
+// Invariant: a package thread that the observer woke neither waits for its dead background task nor
+// ends in a blocker: it repeats the interrupted gate once, inside the full-suite budget.
+test('after the observer message an interrupted gate is repeated once', () => {
+  const body = section(RULES, 'Long checks');
+  const at = body.indexOf("observer's message");
+  assert.notEqual(at, -1, "missing the rule for the observer's message");
+  const rule = body.slice(at);
+  ordered(
+    rule,
+    'background task first',
+    'no longer runs and left no result',
+    'release',
+    '`wait-record`',
+    'repeat the gate once from its start',
+  );
+  assert.match(rule, /`none`/);
+  states(rule, 'same full-suite slot', 'no blocker');
+  assert.match(rule, /[Aa] second loss/);
 });
 
 // Invariant: nothing is written before the dispatch is checked, `run-init` alone uses it up, and each
@@ -192,12 +209,14 @@ test('the finished implementation is recorded only after its gate', () => {
     `up to ${MAX_NOTES} texts of at most ${MAX_NOTE_LENGTH} characters`,
     'nothing of a security finding',
     'close with `no-pull-request`',
+    '`DECISIONS_NOT_RECORDED` is none yet: `concept-run-rules` "Decision record", "Repair", then step 1',
   );
   assert.ok(RUN_OUTCOMES.includes('package-implemented'));
   states(
     section(read('shared/autopilot-intent-gates.md'), 'Concept run'),
     'The pre-delivery gate follows `delivery-record` directly, on the verified handback head',
     '`package-result-record` needs its `continue`',
+    'Its error `DECISIONS_NOT_RECORDED` is no stop and records no blocker',
   );
 });
 
@@ -428,13 +447,13 @@ test('the check asks for a weakness in the existing code and stops on it', () =>
     brief,
     'follow every value an outsider can choose',
     'or one whose origin is unclear',
-    'without a check that holds in the code itself',
+    'or work without a limit, no check in the code itself holds, and the weakness counts as defined here',
     'A documented precondition, a duty of the caller, a non-goal and an existing test settle nothing',
     '{"existingWeakness":"<none|found>","finding":',
   );
   states(
     section(CHECK, 'Consequences'),
-    '`existingWeakness: "found"` precedes every verdict',
+    '`existingWeakness: "found"` with attacker and gain, also in an otherwise malformed answer, precedes every verdict',
     '`ABORT: security-finding` of `unattended-planning`',
     'the `security` blocker of `autopilot-concept-package` "Plan"',
   );
@@ -458,9 +477,9 @@ test('a security weakness of existing code found while planning stops the run', 
   states(
     rule,
     'this rule precedes every row above, also in the delegated deep review',
-    'code that already exists and that the package calls, extends or stands beside',
-    'or its reach is unclear',
-    '`ABORT: security-finding`',
+    'Hand the codebase examination, every judgment, the deep review and its analysis leaves "What counts" to "What does not count" below verbatim',
+
+    'As soon as one of them reports a security weakness that counts, end the run at once with exactly `ABORT: security-finding`',
     'Never incorporate, score, defer or assume such a finding away.',
     'A documented precondition, a duty of the caller, a non-goal that protects the code and a narrower plan do not resolve it.',
     'Write nothing of it into the plan',
@@ -473,6 +492,24 @@ test('a security weakness of existing code found while planning stops the run', 
     '`localOnly: {reportPath, findingId}`',
     'the run must stop either way',
   );
+});
+
+// Invariant: a defect that is no weakness stops nothing but stays visible, and a real weakness beside the path
+// stays out of every published text and ends in a local report.
+test('what does not count is kept without growing the plan or stopping the run', () => {
+  states(
+    flat(read('shared/existing-weakness-definition.md')),
+    'stops nothing and by itself adds no step, criterion or file to the plan',
+    'one non-blocking note with file and defect: among the assumptions of the plan, or in `reason` from a reviewer that returns one',
+    'the planner copies it from a check before the deep review',
+    'A weakness that counts but for lying beside the path never enters the plan, a `reason` or a `finding`',
+  );
+  states(
+    section(THREAD, 'Plan'),
+    'A weakness beside the path that planning named above its result lines is no blocker: write it to a local report in the same way',
+    'When the report cannot be written, say only that and go on',
+  );
+  states(section(CHECK, 'Brief'), 'a `found` without attacker or gain) gets one retry');
 });
 
 // Invariant: `run-init` takes the repository visibility, not the resolved setting of the same name,

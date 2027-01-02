@@ -7,7 +7,7 @@ and the report are those of `autopilot-concept-run`; this fragment says what tak
 - `<own thread>` is this session's ID as run `session-identity` returns it. The helpers read it from the
   environment and refuse any other.
 - No step launches, waits for, reads, interrupts or tidies a thread. "Finding a thread without an ID",
-  "Reading the thread" and every waiter do not apply.
+  "Reading the thread", "A wait ended from outside" and every waiter do not apply.
 - While a stage runs, this session writes what that stage writes, in the checkout of the stage only.
 - End the turn only while a background command or child of this session is running that will wake it, for the
   question under "Restart" or with the final message. Answer a message the user sends meanwhile and go on.
@@ -63,7 +63,8 @@ For `plan` with the `remoteOid` of `sync`, for `implement` with the `commit` of 
      the line `Execution root: <checkout>` once, beside the scored lines. `scored-decisions` "Execution root
      of a local stage" binds the workflow to it.
    - Every check, ledger call, gate and blocker stays. Its closed ledger ends the stage, never the session;
-     "Report" is left out.
+     "Report" is left out. What it would name of a weakness beside the path, only the report path and finding ID or
+     that the report could not be written, goes into the notes and the final message.
 6. Once the ledger is closed, run `package-collect` with `{package, dispatchId}`, then `run-next`. Only its answer
    is the result of the stage. An error of "Entry" that left the dispatch unused is "Stop the pass".
 

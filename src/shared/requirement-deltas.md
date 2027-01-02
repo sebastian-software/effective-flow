@@ -166,8 +166,8 @@ The helper resolves and checks the private runtime root from either entry. Keep 
   admits the existing merge checks. Before reporting readiness, re-read with `pending-check`.
   At the Phase-5 apply boundary use `pending-merge` with the same fields and the resolved
   `delivery.mergeMethod`, plus, only for `squash`, `mergeSubject` set to the pinned subject of
-  `{{SKILL:merge-gate}}` Phase 5. Consume its verified
-  success as the result of the forge mutation. Never issue a second merge call in response to a
+  `{{SKILL:merge-gate}}` Phase 5. Only `pr-merge` and `pending-merge` derive that subject. Consume its
+  verified success as the result of the forge mutation. Never issue a second merge call in response to a
   failure or unknown result.
 - To apply an eligible local candidate with pending deltas, call `pending-merge` with
   `{cwd, tool, key, attemptId, localMerge: {operation, input}}`. Pass the exact 8b apply input
@@ -388,8 +388,10 @@ GitHub, Hidden Mode uses this route for qualified pending deltas and keeps `pend
 `pending-merge` for the established no-delta route.
 
 At the Phase-5 boundary call `forge-squash-merge` with the same fields and `mergeSubject` set to
-the current title checked by condition 9. The operation reruns qualification and persists the
-guarded attempt before sending the single head-guarded squash request. For Hidden Mode it holds
+the current title checked by condition 9. `forge-squash-merge` takes that title verbatim, nothing added
+and nothing removed; a `forge-policy` refusal for that alone carries `cause: "subject-differs-from-title"`.
+The operation reruns qualification and persists the guarded attempt before sending the single
+head-guarded squash request. For Hidden Mode it holds
 the pending-state lock from the fresh check through submission. After submission or an ambiguous
 return, call `forge-squash-verify` with `{cwd, tool: "merge-gate", number}` to reconcile the original
 attempt. Use the same verifier on fresh-session entry and before post-merge effects. Only a

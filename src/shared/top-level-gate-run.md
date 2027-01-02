@@ -144,12 +144,19 @@ full-suite-limits
 when: a top-level gate entry is ready to start, or its result is `TIMEOUT` or an unconfirmed termination
 ```
 
+Where `waiting` asks for an exit check, make it after `attach` and the wait record. A command that ended
+before the turn did goes to "Result" with its real exit code like one after a wake; `hostTaskId` is
+`ended-at-start` when the start itself returned the exit code instead of a session.
+
 In a concept run, keep the wait record of `concept-run-rules` "Long checks" from `attach` until the
 result is read.
 
 **Wake disambiguation.** A wake that is not the record's task completion, such as a T3 pull-request
 watch wake or a user message, touches nothing in the execution root: answer it, re-register the
-wait, and leave the workflow suspended. A user message asking to stop triggers "Release".
+wait, and leave the workflow suspended. On Codex under T3 Code this holds only after the later-turn check
+of `waiting` "Exit check on Codex" for the record's session: an exit code there is the task completion
+and goes to "Result". A user message asking to stop triggers "Release". After the observer's message in a
+concept run, `concept-run-rules` "Ended from outside" rules a task without an exit code, before "Result".
 
 ### Result
 
@@ -196,7 +203,8 @@ checks"; otherwise the site's capacity rule decides. At a site without one (`fix
 ### Site bindings
 
 - **`build`:** base attribution stays a targeted leaf run. In `validation-budget`, `phase5Tree` is
-  the tree of the start snapshot, and a valid full run is an accepted top-level run.
+  the tree of the start snapshot, and a valid full run is an accepted top-level run, also as an
+  "Ended from outside" repeat.
 - **`fix`:** in Phase 4, `verificationTree` is the tree of the start snapshot. A valid full run
   requires an accepted top-level run for every deferred entry, and deferred `DONE` stays
   provisional. Bind each reserved slot's tree per Phase 4 of `fix`. Re-derive
@@ -204,7 +212,8 @@ checks"; otherwise the site's capacity rule decides. At a site without one (`fix
   one when the site assigned targeted scope. Match the suite to the exact command and directory
   retained before dispatch. Across entries and separate groups, bind at most one suite launch
   to the reserved slot and start snapshot; a proven capacity refusal is no launch, and
-  a capacity-hold repeat replaces the interrupted launch. Preserve the launch and accepted results on wake.
+  a capacity-hold or "Ended from outside" repeat replaces the interrupted launch. Preserve the launch
+  and accepted results on wake.
   Keep overlapping or unconfirmed suite launches unstarted. Run remaining checks only through
   independently established commands; report a coverage gap when a required check cannot run
   without repeating the suite. A delegated fix hands this work to the top-level caller on its

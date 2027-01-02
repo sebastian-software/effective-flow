@@ -204,6 +204,30 @@ branch its old worktree still holds. `release-stage-checkouts` runs before `clos
 worktrees of finished packages whose work is on the pushed branch; every other one stays and is named
 with its reason. After a security stop every worktree stays.
 
+### Amendment 2027-01-02: waits ended from outside
+
+Settling or archiving a package thread ends its background command, and the recorded wait went on
+protecting it. This amends "The observer waits for a closed ledger" and "A waiting thread says so in
+its own ledger", and replaces two run rules: the waiter limit of 110 minutes for an implementation
+thread, and that the observer never sends a package thread a message.
+
+**The waiter's limit is 60 minutes for both stages.** It also ends early, as `limit`, when a wait that
+it saw as current runs out. A wait that was already over at its first reading does not end it.
+
+**The observer learns the wait from `package-collect`.** Its `pending` answer carries the ledger's
+`wait` with `overdue`, so a restarted observer knows since when the thread waits. A current wait still
+refuses `threadEnded: true` (`WAIT_CURRENT`).
+
+**A thread ended from outside gets one message.** A package thread that was settled or archived after
+the wait began, with no running turn and no pending background task, is sent one fixed neutral text, so
+that it continues and repeats an interrupted gate once. A new launch was rejected: it loses unfinished
+work and an attempt, and would need a weaker `WAIT_CURRENT` protection. The proof that the message was
+sent lives in the package thread: before sending, the observer reads the thread's messages since the
+wait began, so one wait gets one message, also after a restart. Its own notes would not survive one. The
+run cannot tell settling as a wish to stop from tidying up; whoever wants to end a run stops it in the
+observer's thread. The recognition is proven for Codex and Claude only
+([trial](../developer-guide/t3-unattended-run-acceptance.md#2027-01-02-trial-ending-a-wait-from-outside)).
+
 ## Consequences
 
 - Two plans can affect each other in a way that neither the check nor the tests notice. A project whose

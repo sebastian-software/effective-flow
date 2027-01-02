@@ -2887,9 +2887,9 @@ async function requireParallel(run, entry, stage, deps) {
 
 const controlLine = (run, number, id) => `Concept run package: ${run}#${number} ${id}`;
 // What the observer sends a package thread after its invocation. `autopilot-concept-package` "Observer
-// sentence" defines the second line, with the waiter's limit of the stage.
-const launchMessage = (run, number, id, stage) =>
-  `${controlLine(run, number, id)}\nThe user started this concept run and asked for its threads; the observer waits up to ${stage === 'plan' ? 60 : 110} minutes before it checks this thread.`;
+// sentence" defines the second line, with the waiter's limit, which is the same for both stages.
+const launchMessage = (run, number, id) =>
+  `${controlLine(run, number, id)}\nThe user started this concept run and asked for its threads; the observer waits up to 60 minutes before it checks this thread.`;
 
 // Repeated with the same stage and base before the dispatch was launched, the call returns it again.
 function packageDispatchOperation(input, deps) {
@@ -2910,9 +2910,7 @@ function packageDispatchOperation(input, deps) {
       dispatchId: id,
       controlLine: controlLine(conceptRunId, number, id),
       // A local run launches no thread that could read it.
-      ...(isLocalRun(run.record)
-        ? {}
-        : { message: launchMessage(conceptRunId, number, id, stage) }),
+      ...(isLocalRun(run.record) ? {} : { message: launchMessage(conceptRunId, number, id) }),
     });
     const pending = unresolvedDispatch(entry);
     if (
@@ -3240,6 +3238,9 @@ const waitCurrent = (run, dispatch, ledger, deps) =>
   deps.now() <= Date.parse(ledger.wait.until) &&
   !waitedInObserver(run, dispatch);
 
+// A recorded wait with whether it is over at `now`. At its very end it still counts as current.
+const waitWithOverdue = (wait, now) => ({ ...wait, overdue: now > Date.parse(wait.until) });
+
 // How one unresolved dispatch stands, `state` one of `running`, `waiting` (its ledger holds a current
 // wait although the caller says the thread ended), `closed` or `lost`, with a `reason`, the thread's
 // `runId` and its `ledger` where known. `ended` is the caller's proof that the thread ended; with it an
@@ -3419,12 +3420,15 @@ function packageCollectOperation(input, deps) {
     let end = await dispatchEnd(run, entry, dispatch, gone || input.threadEnded === true, deps);
     // The checkout tells which thread holds the dispatch.
     const checkout = end.ledger?.conceptDispatch?.checkout;
+    // The wait of an open ledger tells a restarted observer since when the thread waits.
+    const wait = end.ledger?.state === 'open' ? end.ledger.wait : null;
     const pending = (reason) => ({
       data: answer({
         result: 'pending',
         state: entry.state,
         reason,
         ...(checkout === undefined ? {} : { checkout }),
+        ...(wait ? { wait: waitWithOverdue(wait, deps.now()) } : {}),
       }),
       write: false,
     });
@@ -3851,14 +3855,7 @@ async function nextAction(run, { ready, held, approvals, standings }, deps) {
     controlLine: controlLine(record.conceptRunId, entry.number, dispatch.dispatchId),
     ...(isLocalRun(record)
       ? {}
-      : {
-          message: launchMessage(
-            record.conceptRunId,
-            entry.number,
-            dispatch.dispatchId,
-            dispatch.stage,
-          ),
-        }),
+      : { message: launchMessage(record.conceptRunId, entry.number, dispatch.dispatchId) }),
   }));
   if (securityStop !== undefined) {
     const { package: number, localOnly } = securityStop;
@@ -4151,13 +4148,16 @@ async function threadReading(input, known, deps) {
 
 // Waits for the end of one launched thread and writes nothing. The first result that holds wins, in the
 // order of the checks. The time is taken before each reading, so the one that decides at the limit is
-// not older than the limit.
+// not older than the limit. A wait that an earlier reading saw as current and that is over now ends the
+// waiter before its limit; one that was over from the start does not, since a thread in a long turn
+// would otherwise end every new waiter at once.
 async function threadWaitOperation(input, deps) {
   const started = deps.now();
   const limit = input.limitMinutes * 60 * 1000;
   const known = { read: false, run: null, package: null };
   let bad = 0;
   let wait = null;
+  let sawCurrent = false;
   for (;;) {
     const now = deps.now();
     const reading = await threadReading(input, known, deps);
@@ -4168,6 +4168,7 @@ async function threadWaitOperation(input, deps) {
       ...data,
     });
     if (reading.end !== undefined) return answer(reading.end);
+    let ranOut = false;
     if (reading.unreadable !== undefined) {
       bad += 1;
       if (bad >= MAX_BAD_READINGS) {
@@ -4179,10 +4180,12 @@ async function threadWaitOperation(input, deps) {
       if (!reading.started && now - started >= NOT_STARTED_MS) {
         return answer({ result: 'not-started' });
       }
+      const current = wait !== null && !waitWithOverdue(wait, now).overdue;
+      ranOut = sawCurrent && wait !== null && !current;
+      sawCurrent = current;
     }
-    if (now - started >= limit) {
-      const overdue = wait !== null && now > Date.parse(wait.until);
-      return answer({ result: 'limit', wait: wait === null ? null : { ...wait, overdue } });
+    if (ranOut || now - started >= limit) {
+      return answer({ result: 'limit', wait: wait === null ? null : waitWithOverdue(wait, now) });
     }
     await deps.sleep(Math.min(WAIT_POLL_MS, Math.max(0, started + limit - deps.now())));
   }

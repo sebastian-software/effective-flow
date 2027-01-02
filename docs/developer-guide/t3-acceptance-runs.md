@@ -85,11 +85,17 @@ suspends under the ordinary host watch and starts no background wake
 
 The observer of a concept run does not rely on `t3_thread_wait` for its package threads. Right after
 `dispatch-launched` it starts one thread waiter per launch in the background, `concept-run.mjs
-thread-wait`, with a limit of 60 minutes for a planning thread and 110 for an implementation thread
-and, where the host takes one, a background timeout five minutes above it. The waiter ends on the
-thread's closed ledger, on a thread that never started or at the limit; every wake is only a hint.
+thread-wait`, with a limit of 60 minutes for planning and implementation threads alike and, where
+the host takes one, a background timeout five minutes above it. The waiter ends on the thread's
+closed ledger, on a thread that never started, at the limit, or earlier when a recorded wait that it
+saw as current runs out; every wake is only a hint.
 [`concept-run-thread-wait`](../../src/shared/concept-run-thread-wait.md) owns how its results are
 read, when the thread itself is read and when `threadEnded: true` may be passed.
+
+Settling or archiving a working package thread ends its background command. The observer notices this
+at the next `limit`, or at a new start of the command, and sends the thread one fixed message, so
+that it continues. It cannot tell settling as a wish to stop from tidying up. Whoever wants to end a
+run stops it in the observer's thread.
 
 A native sub-agent brief that the maintainer or the owning thread writes by hand carries the rule
 below. Shipped worker briefs follow their `src/` contracts; a gap there goes to a separate `src/`
@@ -152,14 +158,14 @@ thread that runs `autopilot <concept-file>` in `full-access`; it launches the pa
 | A   | Claude, Codex | Five packages: 1, 2 after 1, 3 independent, 4 blocked by a non-goal, 5 after 4; then the concept is changed, approved and started again                 | One draft with 1 to 3, 4 blocked, 5 skipped; then 4 and 5 in the same PR |
 | B   | Claude, Codex | Packages 1 to 3 of run A, observer and implementation thread interrupted during package 2, a commit by a person added; new start from a new thread      | Same PR; package 1 and the commit unchanged                              |
 | C   | Claude, Codex | Second package leads to a private security finding                                                                                                      | Remote head and PR body unchanged after the finding                      |
-| D   | Claude, Codex | Fixture test runner reports structured missing capacity until it is released after more than 110 minutes                                                | Wait visible, gate repeated, package delivered                           |
+| D   | Claude, Codex | Fixture test runner reports structured missing capacity until it is released after more than 60 minutes                                                 | Wait visible, gate repeated, package delivered                           |
 | E   | Codex         | Suite of over 20 minutes; a new observer thread takes the run over while the suite runs. Then the same with a thread that ended without a closed ledger | "Still working" and "ended"                                              |
 
 - Runs may share one setup; each row still needs its own recorded evidence.
 - In runs B and E stop the old observer together with its waiter before the takeover, because a running
   waiter is unsettled work and refuses it. The thread that ended in run E ends without a current wait;
   otherwise the check waits until that wait is overdue.
-- Run D holds longer than the waiter's 110 minutes. The runner reports the shortage as launch metadata
+- Run D holds longer than the waiter's 60 minutes. The runner reports the shortage as launch metadata
   that proves the suite never started; a text in the test output does not count. At least one hold is
   current when the waiter reaches its limit, so that the observer has to start a new waiter. Set the
   usual capacity wait to a short budget, never `0`, which switches the hold off.
@@ -177,6 +183,37 @@ without a requirement, one a decision with one. The maintainer answers every que
 different areas, 3 changing files of package 1. Record when each thread starts and ends, the answers of the
 independence check and what woke the observer. The result is in
 [T3 unattended run acceptance](t3-unattended-run-acceptance.md#work-package-8-independent-packages-in-parallel).
+
+<a id="concept-run-acceptance-runs-r1-to-r5"></a>
+
+**Whole flow (R1 to R5).** These runs accept the whole flow on both providers and both forges. The result is in
+[T3 unattended run acceptance](t3-unattended-run-acceptance.md#work-package-9-whole-flow).
+
+| Run | Provider, forge | Repository                                   | Setup                                                                                      |
+| --- | --------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| R1  | Claude, GitHub  | Disposable GitHub test repository            | Four packages, host restart, changed decision, confirmation, merge                         |
+| R2  | Codex, Gitea    | Private Gitea repository without a runner    | Same shape as R1, changed decision, notice that requirement changes are merged by hand     |
+| R3  | Claude, Gitea   | Private Gitea repository without a runner    | Two packages whose combination breaks a rule of the shared check; ready step, squash merge |
+| R4  | Codex, GitHub   | Disposable GitHub test repository            | Security finding while another package is being implemented                                |
+| R5  | Codex, GitHub   | Private copy of this repository, Actions off | Six packages, two independent, complete check as gate, a shortage of test capacity         |
+
+- Use one base branch per run. R1's base has one small read-only check workflow. The bases of R2 and R3 are
+  listed in `mergeGate.noCiPolicy.bases`.
+- Each base sets `delivery.baseBranch` to itself and `validation.capacityWaitBudgetMinutes: 10`. R1 to R3 also
+  set `delivery.mergeMethod: squash` and `mergeGate.completion: ask`.
+- R1 and R2 use two areas with a check of about 40 minutes each. Package 3 depends on package 1 and changes its
+  requirement; package 4 conflicts with a non-goal.
+- In R4, package 3 must change code with an existing weakness. Keep packages 1 and 2 away from that code,
+  including everything their output leads to.
+- In R5, hold all runner slots until a ledger shows a `capacity` wait with at least two open package threads,
+  for at most 60 minutes.
+- Waiting Codex threads are listed as "completed". Never settle or archive a thread of a running concept run;
+  check the run record first.
+- A Codex thread opened on mobile starts at effort `low`. Set `medium` before sending the command; package
+  threads inherit it.
+- The maintainer must open a Codex observer.
+- The fixture runner needs the network that its package manager needs, also for the check of the merged state.
+- Approve the concept before sending the command, or the start is refused.
 
 **What the observer waits for.** One background waiter per launched thread (see
 [waits for work started during a run](#waits-for-work-started-during-a-run)): the closed ledger of that
