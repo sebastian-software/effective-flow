@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.3.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v2.2.0...effective-flow-v2.3.0) (2027-01-02)
+
+
+### Features
+
+* **autopilot:** deliver an approved concept unattended to one draft pull request ([8c80bf6](https://github.com/sebastian-software/effective-flow/commit/8c80bf6d2046945abfc6dc0677a54f086239f54b))
+* leave the full test suite to pull request CI in quick mode ([6d7cf2c](https://github.com/sebastian-software/effective-flow/commit/6d7cf2cab646e8435827cae84007f13546dba4bd)), closes [#1132](https://github.com/sebastian-software/effective-flow/issues/1132)
+* **merge-gate:** check and repair the squash title at entry ([ce0b8bc](https://github.com/sebastian-software/effective-flow/commit/ce0b8bc49fdacddfc2192c5a49cdc558191e3170))
+* **merge-gate:** report the Gitea block for requirement deltas before the merge question ([f9ca783](https://github.com/sebastian-software/effective-flow/commit/f9ca783f1d1a924db6798dd17aae3c974c9dceb4)), closes [#1134](https://github.com/sebastian-software/effective-flow/issues/1134)
+* **router:** accept migrate as an alias for maintain ([809ccfb](https://github.com/sebastian-software/effective-flow/commit/809ccfbac912c60b666799ea55d603292d37010b))
+
+
+### Bug Fixes
+
+* **plan-lint:** keep the plan reader's work linear in the file size ([b924f56](https://github.com/sebastian-software/effective-flow/commit/b924f567530407055f3fd2b4eb2827d890f5463f))
+* **remote-tracker:** mark Gitea drafts ready with gt pr edit --ready ([27a6d35](https://github.com/sebastian-software/effective-flow/commit/27a6d358ef8cf95b2da92db4af5d1f3cb8b998f0))
+
 ## [2.2.0](https://github.com/sebastian-software/effective-flow/compare/effective-flow-v2.1.0...effective-flow-v2.2.0) (2026-12-27)
 
 
