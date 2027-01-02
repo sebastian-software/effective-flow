@@ -1,6 +1,6 @@
 # Unattended concept run in one session without T3 Code
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 **Concept package:** 2026-12-27-unattended-concept-delivery-with-autopilot#10
@@ -329,32 +329,32 @@ An earlier build reads a local run as invalid and leaves it alone. Claim fields 
 
 ## Acceptance criteria
 
-- [ ] `start-check` accepts native Claude Code and Codex sessions, refuses a restricted or headless one and one inside T3
+- [x] `start-check` accepts native Claude Code and Codex sessions, refuses a restricted or headless one and one inside T3
       Code, and returns the notice `runtime-mode-unknown` for an unknown mode. A later write with another session ID or
       inside T3 Code is refused as well, in all four helpers. Unit tests cover each case.
-- [ ] A test with real Git repositories drives a local run with three packages, one of them dependent, through the shipped
+- [x] A test with real Git repositories drives a local run with three packages, one of them dependent, through the shipped
       helpers to one integration branch and one report, with never more than one open dispatch.
-- [ ] Tests show that an interrupted local run continues in the same session and in a new one, repeats only the interrupted
+- [x] Tests show that an interrupted local run continues in the same session and in a new one, repeats only the interrupted
       stage, and leaves finished packages and commits added by a person unchanged. One case ends the session between
       `dispatch-launched` and `run-init`.
-- [ ] Tests show that a second session takes over only after a proven end or the user's statement, and that a run is not
+- [x] Tests show that a second session takes over only after a proven end or the user's statement, and that a run is not
       moved between hosts while it is open. A replaced and resumed session gets no `continue-stage`, and an isolated
       process view leads to the question.
-- [ ] A contract test shows that each of the four workflows works in the stage's checkout when the session stands in the
+- [x] A contract test shows that each of the four workflows works in the stage's checkout when the session stands in the
       main checkout, and creates no worktree or branch of its own. A missing line or a foreign path stops it, and a T3
       stage without the line works as today.
-- [ ] `stage-checkout` and `release-stage-checkouts` survive a repeated call at every step, and no worktree with changes or
+- [x] `stage-checkout` and `release-stage-checkouts` survive a repeated call at every step, and no worktree with changes or
       unpushed commits is removed. A planning stage repeated on an unchanged base works; tests cover this.
-- [ ] Every existing T3 case of the concept-run, integration, command-run, overview and cleanup tests passes with unchanged
+- [x] Every existing T3 case of the concept-run, integration, command-run, overview and cleanup tests passes with unchanged
       expectations. Changed expectations are limited to sentences that named T3 Code as the only host.
-- [ ] A contract test names the host decision and proves that a T3 session cannot reach the local fragment.
-- [ ] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass on the candidate.
-- [ ] Run L1 (Claude Code, GitHub) and run L2 (Codex, Gitea) each end in one draft PR with all three packages and the
+- [x] A contract test names the host decision and proves that a T3 session cannot reach the local fragment.
+- [x] `pnpm agent:check`, `pnpm test`, `node build.mjs` and `pnpm test:distribution` pass on the candidate.
+- [x] Run L1 (Claude Code, GitHub) and run L2 (Codex, Gitea) each end in one draft PR with all three packages and the
       complete report, after one interruption, without a question between the start and the final message of each session,
       and without repeating a finished package.
-- [ ] In each run the conversation is compacted at least once during a stage that already used its dispatch, and the same
+- [x] In each run the conversation is compacted at least once during a stage that already used its dispatch, and the same
       dispatch finishes. In each run one suite of over ten minutes gives an accepted result.
-- [ ] The evidence of the host facts and of both runs is recorded in `docs/developer-guide/concept-run-cli-acceptance.md`.
+- [x] The evidence of the host facts and of both runs is recorded in `docs/developer-guide/concept-run-cli-acceptance.md`.
 
 ## Validation plan
 
@@ -461,3 +461,56 @@ Internal review, 2026-12-30:
 ## Open points
 
 - No open points.
+
+## Build completion
+
+**Result:** `autopilot <concept-file>` also runs in native Claude Code and Codex. The session in which it starts takes one
+package after another to one draft pull request, with the same record, rules and report as on T3 Code. All acceptance
+criteria are met, including one real run per host.
+
+**State of package 9:** its fixes were merged into the integration branch as `62f620e3` and into this branch as `de008af2`
+before the acceptance. Four files conflicted, all by additions in the same place. Two sentences of the local fragment
+follow from the new rules: "A wait ended from outside" does not apply, and a weakness beside the path is named in the
+notes and the final message, because a local stage has no thread report.
+
+**Architecture decisions:** as planned. `src/scripts/concept-run-core.mjs` owns hosts, limits, session evidence and the next
+step, `src/scripts/concept-integration-core.mjs` the worktrees and branches of a stage, and
+`src/shared/autopilot-concept-local.md` the instructions, which only a local run loads.
+
+**Additions to the plan, approved by the maintainer:** `run-list` returns `ownProcess`, `run-resume` and `takeover` take
+`oldObserver` and `sessionGone`, and the notes carry a `Process:` line. They cover one conversation open in two processes.
+
+**Known limits:**
+
+- On macOS a second living process of the same conversation is not detected.
+- A worktree removal killed midway is reported as kept.
+- Codex runs interactive sessions in a shared background server. A new Codex conversation therefore usually has to ask
+  whether the old session ended, and a check can go on after Codex was left.
+
+**Validation:**
+
+- The complete suite passed on `de008af2`: 10,818 tests, 10,793 passed, 25 skipped, none failed, as three shards one
+  after another. Format check, build and `pnpm test:distribution` passed, and so did all eight CI checks.
+- Three shards at once in one container failed in part and ran into the time limit. The same shards passed on their own, so
+  that run does not count.
+
+**Real runs:** 2027-01-02, build of `de008af2`. L1 and L2 passed on the first attempt, each with a compaction, one
+interruption in package 2 and no question after the start. An agent operated both programs at the maintainer's request.
+Evidence, deviations and observations are in `docs/developer-guide/concept-run-cli-acceptance.md`.
+
+**Eval evidence:** `pnpm eval all verify` reported no integrity error before the merge. Evidence of the suites is outdated;
+nothing was recorded again, as the plan says.
+
+## Review findings
+
+**Date:** 2026-12-31
+**Reviewer:** `nodejs-reviewer`, with a re-check of the corrections
+
+### Summary
+
+| Status                 | Count |
+| ---------------------- | ----: |
+| Fixed                  |    30 |
+| Open / Not implemented |     0 |
+
+The first pass found 0 Critical, 6 Important and 16 Note, the re-check 8 more points.

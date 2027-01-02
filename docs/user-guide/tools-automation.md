@@ -476,6 +476,10 @@ closed: if it is still open, close it or continue the run there. The same questi
 a conversation that is still open in another running process. Without your confirmation the start
 stops and changes nothing. Only your answer in that chat counts; the command text never does.
 
+Codex runs its sessions in a shared background server that stays when you leave the program. A new Codex
+conversation therefore usually asks this question, and a test run that was going on may continue after you
+left. Resuming the same conversation with `codex resume` is the simpler way: it goes on with that test run.
+
 #### No change of host
 
 An open run stays on its host: you cannot move it between T3 Code, Claude Code and Codex. A start on
