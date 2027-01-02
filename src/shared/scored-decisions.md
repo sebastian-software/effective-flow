@@ -106,9 +106,9 @@ every value spelled out literally.
 - **Planning sub-run** (`plan`, `plan-review`, whose write boundary forbids runtime writes except the
   planner's own `planning-check-record` calls per `unattended-planning`, never a child's): call only `decision-classify` with
   `{"decision":{"site","question","options","escape","stop","scores","tieScores"},"budgetRemaining"}`.
-  Write every applied decision's `decision` object into the plan's machine block. The parent
-  extracts the block with `decision-extract` (`{"planPath":"<absolute>"}`) and persists every
-  record with `decision-record`.
+  Write every applied decision's `decision` object into the plan's machine block and, as a read-only
+  check, read it back with `decision-extract` (`unattended-planning` "Completion" step 1). The parent
+  extracts it with the same call (`{"planPath":"<absolute>"}`) and persists every record with `decision-record`.
 - **Same-session step** of an implementing workflow or `pr`: the Automation caller calls
   `decision-record` with `{"cwd":"<RUNTIME_STATE_ROOT>","runId","record":<decision>}`. A
   decision about a local-only finding is recorded as `{"site","localOnly":{"reportPath",

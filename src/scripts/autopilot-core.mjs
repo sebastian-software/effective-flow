@@ -2481,7 +2481,8 @@ async function planReviewedOperation(input, deps) {
 // observer's own plan checks. `existingWeakness` is the reviewer's answer about the code the plan builds
 // on: required, so that a planning run cannot end without having asked. Malformed requirement deltas
 // fail there through the approval view; well-formed ones are recorded without the precheck, which the
-// observer's `approve` runs.
+// observer's `approve` runs. A scored decision block that `decision-extract` could not read at
+// implementation is refused here as `decision-block-invalid`, while the plan can still be replaced.
 async function packagePlanRecordOperation(input, deps) {
   closed(
     input,
@@ -2533,6 +2534,15 @@ async function packagePlanRecordOperation(input, deps) {
       : 'base-branch-mismatch');
   if (blocked !== null) {
     fail('PLAN_REFUSED', 'the plan cannot be recorded for this package', { blocker: blocked });
+  }
+  try {
+    extractDecisions(content);
+  } catch (error) {
+    if (error?.code !== 'MACHINE_BLOCK_INVALID') throw error;
+    fail('PLAN_REFUSED', 'the scored decisions of the plan cannot be read', {
+      blocker: 'decision-block-invalid',
+      reason: error.message,
+    });
   }
   const recorded = {
     path: input.planPath,

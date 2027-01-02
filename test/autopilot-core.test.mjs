@@ -7093,6 +7093,45 @@ test('package-plan-record records a plan with well-formed requirement deltas', a
   await world.ok(recordPlan(world, thread, plan));
 });
 
+// Invariant: a plan whose scored decision block cannot be read is never recorded as planned, with
+// the reader's own message; a readable block and no block are recorded.
+test('package-plan-record refuses an unreadable decision block and records the others', async (t) => {
+  const world = await openPackageRun(t);
+  const thread = await world.startThread(1);
+  const block = blockOf([
+    decision([
+      ['A', 9],
+      ['B', 4],
+    ]),
+  ]);
+  const withBlock = (heading, body) =>
+    packageRun.planText({ extra: [heading, '', '### Decided by score', '', body, ''] });
+  const heading = '## Assumptions and open points';
+  const refused = {
+    misplaced: withBlock('## Assumptions', block),
+    malformed: withBlock(heading, block.replace('```json', '```')),
+  };
+  const target = join(world.repo, AUTOPILOT_DIR, thread.runId, 'run.json');
+  for (const [label, text] of Object.entries(refused)) {
+    let reason;
+    assert.throws(
+      () => extractDecisions(text),
+      (error) => Boolean((reason = error.message)),
+    );
+    const plan = world.writePlan(thread, { text });
+    const before = readFileSync(target, 'utf8');
+    const result = await recordPlan(world, thread, plan);
+    assert.equal(result.error?.code, 'PLAN_REFUSED', `${label}: ${JSON.stringify(result)}`);
+    assert.equal(result.error.details.blocker, 'decision-block-invalid', label);
+    assert.ok(JSON.stringify(result.error).includes(JSON.stringify(reason).slice(1, -1)), label);
+    assert.equal(readFileSync(target, 'utf8'), before, label);
+  }
+  for (const text of [withBlock(heading, block), packageRun.planText()]) {
+    await world.ok(recordPlan(world, thread, world.writePlan(thread, { text })));
+    assert.ok(world.ledger(thread.runId).packagePlan);
+  }
+});
+
 test('a concept-package source closes only with its two outcomes and without a number', async (t) => {
   const world = await openPackageRun(t);
   const thread = await world.startThread(1);

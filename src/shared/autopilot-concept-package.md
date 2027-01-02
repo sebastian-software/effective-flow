@@ -123,7 +123,9 @@ In this order:
    the checkout, the hash of step 2, and the last three as the reviewer returned them or "A missing part" took them; the helper takes
    only `existingWeakness: "none"`.
    `PLAN_CHANGED` and `PLAN_REFUSED` are `plan-not-approved` blockers, every other error a
-   `post-branch-failure` blocker. Never take a new hash or edit the plan to pass.
+   `post-branch-failure` blocker. Never take a new hash or edit the plan to pass. With
+   `details.blocker: "decision-block-invalid"` the plan's decision block cannot be read: the blocker's
+   `summary` names that code and `details.reason`.
 5. **Close.** Make the literal `autopilot.mjs run-close` call with
    `{cwd, runId, outcome: "package-planned"}`. If it fails, record a `post-branch-failure` blocker and
    close with `no-pull-request`.
