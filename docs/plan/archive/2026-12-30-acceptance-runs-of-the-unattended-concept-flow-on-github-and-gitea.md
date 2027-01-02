@@ -1,6 +1,6 @@
 # Acceptance runs of the unattended concept flow on GitHub and Gitea
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Documentation (`effective-flow docs`)
 **Doc category:** developer-guide
@@ -192,18 +192,18 @@ One run per case shows that something is possible, not how often it works. Appro
 
 ## Acceptance criteria
 
-- [ ] The record names the build's commit, the versions, the provider, the forge and the times of each run, and whether package 10 was part of the build.
+- [x] The record names the build's commit, the versions, the provider, the forge and the times of each run, and whether package 10 was part of the build.
 - [ ] R1 ends in one draft PR with packages 1 to 3 delivered and package 4 blocked by the non-goal. After the restart with two open package threads a new observer continues it: no delivered package is implemented again, no second thread starts beside one that may still work, and each package is integrated once.
-- [ ] On R1's PR the merge check fails with the missing confirmation before the maintainer confirms, and passes at the same head afterwards. The PR contains a decision changed through `iterate`.
-- [ ] R1's PR is merged into its disposable base branch through `merge-gate` after the maintainer's answers.
+- [x] On R1's PR the merge check fails with the missing confirmation before the maintainer confirms, and passes at the same head afterwards. The PR contains a decision changed through `iterate`.
+- [x] R1's PR is merged into its disposable base branch through `merge-gate` after the maintainer's answers.
 - [ ] R2 ends in one draft PR on the real Gitea instance with the same package states, continues after the restart, and contains a decision changed on Codex. `merge-gate` names the manual merge and offers no confirmation.
-- [ ] R3's PR on Gitea is marked ready and merged through `merge-gate`. The record says whether the overlap was missed and reworked or already recognized.
+- [x] R3's PR on Gitea is marked ready and merged through `merge-gate`. The record says whether the overlap was missed and reworked or already recognized.
 - [ ] R4 opens its PR with package 2 and then stops during the gate of package 1: all package threads ended, branch and PR text unchanged after the finding.
 - [ ] R5 runs for at least three hours with this repository's complete check as gate, includes one capacity hold with at least two open package threads, launches no package twice and ends with a final message without a message from the maintainer.
-- [ ] The record compares questions, really changed decisions and blocked packages with the success measure for each run and in total, and gives duration and usage or says why usage is not available.
-- [ ] A run that was not made or did not reach its case is named as open; no test replaces it.
-- [ ] Every failed attempt is recorded with its cause and, for a defect, the pull request that fixes it.
-- [ ] `pnpm agent:check` passes, and the published text contains none of the excluded details.
+- [x] The record compares questions, really changed decisions and blocked packages with the success measure for each run and in total, and gives duration and usage or says why usage is not available.
+- [x] A run that was not made or did not reach its case is named as open; no test replaces it.
+- [x] Every failed attempt is recorded with its cause and, for a defect, the pull request that fixes it.
+- [x] `pnpm agent:check` passes, and the published text contains none of the excluded details.
 
 ## Validation plan
 
@@ -285,3 +285,37 @@ The gap analysis before found nine further points. Three would have made a run m
 ## Open points
 
 - No open points.
+
+## Test results
+
+All five runs were made between 2026-12-31 and 2027-01-02. The record with times, causes and measurements is
+in `docs/developer-guide/t3-unattended-run-acceptance.md`, "Work package 9: whole flow".
+
+- **R1:** complete and merged. Packages 1 to 3 delivered, package 4 blocked by the non-goal, one decision changed
+  through `iterate`, merge check passed at the same head after the confirmation.
+- **R2:** the first run continued after the restart but lost package 3 to a defect. The repeat with the fixes is
+  complete, with both decisions changed and the manual merge named.
+- **R3:** complete and merged. The overlap was recognized before the work, so the rework stays open.
+- **R4:** open by decision of the maintainer after three attempts.
+- **R5:** complete and accepted by the maintainer with one intervention.
+
+Four criteria are not met to the letter and stay unchecked:
+
+- **R1:** the restart met one open package thread instead of two. T3 Code resumed the threads itself, so no new
+  observer took over.
+- **R2:** the restart and the complete package states come from two different runs.
+- **R4:** the security stop came during planning each time, never while another package was implemented and a
+  pull request was open.
+- **R5:** 3 h 17 min in total, but 2 h 30 min after the last message from outside.
+
+Defects found and fixed in their own pull requests: #1140, #1141 and #1147. Four findings stay open and are
+fixed separately, as the maintainer decided.
+
+The figures in the record were compared with run records, ledgers, the forges and the providers' local session
+records. On the final state of this branch
+`pnpm agent:check` and `node build.mjs` passed; the full suite is left to the checks of the pull request.
+
+## Review findings
+
+The documentation workflow has no review phase. The text was checked against its sources; nothing is open
+beyond the points named above.
